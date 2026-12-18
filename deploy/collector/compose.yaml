@@ -1,0 +1,58 @@
+x-container-logging: &container-logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  filebeat:
+    logging: *container-logging
+    image: docker.elastic.co/beats/filebeat:9.5.5
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    environment:
+      CONTROL_INFERENCE_CAPTURE: ${CONTROL_INFERENCE_CAPTURE:-answer}
+      COLLECTOR_LOGSTASH_HOST: ${COLLECTOR_LOGSTASH_HOST:-logstash:5044}
+    volumes:
+      - ./filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - ${COLLECTOR_PULL_DIR:?Set the producer pull directory}:/var/log/zooway/pull:ro
+      - registry:/usr/share/filebeat/data
+  logstash:
+    logging: *container-logging
+    image: docker.elastic.co/logstash/logstash:9.5.5
+    restart: on-failure
+    entrypoint: ["/bin/sh", "/usr/share/logstash/config/start-logstash.sh"]
+    environment:
+      COLLECTOR_ELASTICSEARCH_URL: ${COLLECTOR_ELASTICSEARCH_URL:?Set the Elasticsearch URL}
+      COLLECTOR_ELASTIC_AUTHORIZATION: ${COLLECTOR_ELASTIC_AUTHORIZATION:-}
+      COLLECTOR_ELASTICSEARCH_USERNAME: ${COLLECTOR_ELASTICSEARCH_USERNAME:-}
+      COLLECTOR_ELASTICSEARCH_PASSWORD: ${COLLECTOR_ELASTICSEARCH_PASSWORD:-}
+      CONTROL_ELASTICSEARCH_INDEX_PREFIX: ${CONTROL_ELASTICSEARCH_INDEX_PREFIX:-zooway}
+      CONTROL_INFERENCE_RETENTION: ${CONTROL_INFERENCE_RETENTION:-30d}
+      CONTROL_INFERENCE_KEYWORD_SEARCH: ${CONTROL_INFERENCE_KEYWORD_SEARCH:-true}
+      CONTROL_ELASTICSEARCH_TEXT_ANALYZER: ${CONTROL_ELASTICSEARCH_TEXT_ANALYZER:-standard}
+      CONTROL_ELASTICSEARCH_INFERENCE_SHARDS: ${CONTROL_ELASTICSEARCH_INFERENCE_SHARDS-1}
+      CONTROL_ELASTICSEARCH_ARCHIVE_SHARDS: ${CONTROL_ELASTICSEARCH_ARCHIVE_SHARDS-1}
+      CONTROL_ELASTICSEARCH_AUDIT_SHARDS: ${CONTROL_ELASTICSEARCH_AUDIT_SHARDS-1}
+      CONTROL_ELASTICSEARCH_REQUESTS_SHARDS: ${CONTROL_ELASTICSEARCH_REQUESTS_SHARDS-1}
+      CONTROL_ELASTICSEARCH_CUSTOMER_RATES_SHARDS: ${CONTROL_ELASTICSEARCH_CUSTOMER_RATES_SHARDS-1}
+      CONTROL_ELASTICSEARCH_REPLICAS: ${CONTROL_ELASTICSEARCH_REPLICAS:-}
+      CONTROL_INFERENCE_CAPTURE: ${CONTROL_INFERENCE_CAPTURE:-answer}
+      TZ: ${TZ:-UTC}
+      QUEUE_TYPE: persisted
+      QUEUE_CHECKPOINT_WRITES: 1
+      DEAD_LETTER_QUEUE_ENABLE: "true"
+      PIPELINE_BATCH_SIZE: 32
+      LS_JAVA_OPTS: ${LS_JAVA_OPTS:-}
+    volumes:
+      - ./logstash.conf:/usr/share/logstash/pipeline/logstash.conf:ro
+      - ./start-logstash.sh:/usr/share/logstash/config/start-logstash.sh:ro
+      - ./collector-document.rb:/usr/share/logstash/config/collector-document.rb:ro
+      - ${COLLECTOR_TEMPLATE_FILE:-../../control/src/main/resources/org/zooway/control/collector-template.json}:/usr/share/logstash/config/collector-template.json:ro
+      - ../../control/src/main/resources/org/zooway/control/collector-keyword.json:/usr/share/logstash/config/collector-keyword.json:ro
+      - ../../control/src/main/resources/org/zooway/control/collector-keyword-legacy.json:/usr/share/logstash/config/collector-keyword-legacy.json:ro
+      - ../../control/src/main/resources/org/zooway/control/collector-pipeline.json:/usr/share/logstash/config/collector-pipeline.json:ro
+      - ../../control/src/main/resources/org/zooway/control/collector-legacy-day.json:/usr/share/logstash/config/collector-legacy-day.json:ro
+      - queue:/usr/share/logstash/data
+volumes:
+  registry:
+  queue:

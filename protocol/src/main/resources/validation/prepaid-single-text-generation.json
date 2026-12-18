@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One text generation. RequestProfiles also checks the native protocol, foreground image inputs and eligibility for metered search.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "model": { "type": "string" },
+    "messages": { "$ref": "#/$defs/messages" },
+    "input": { "anyOf": [{ "type": "string" }, { "$ref": "#/$defs/messages" }] },
+    "system": { "$ref": "#/$defs/content" },
+    "instructions": { "type": ["string", "null"] },
+    "stream": { "type": ["boolean", "null"] },
+    "stream_options": {
+      "type": ["object", "null"], "additionalProperties": false,
+      "properties": { "include_usage": { "type": "boolean" } }
+    },
+    "max_tokens": { "$ref": "#/$defs/outputLimit" },
+    "max_completion_tokens": { "$ref": "#/$defs/outputLimit" },
+    "max_output_tokens": { "$ref": "#/$defs/outputLimit" },
+    "n": { "const": 1 },
+    "best_of": { "const": 1 },
+    "response_format": { "anyOf": [
+      { "type": "null" },
+      { "type": "object", "additionalProperties": false, "required": ["type"],
+        "properties": { "type": { "enum": ["text", "json_object"] } } },
+      { "type": "object", "additionalProperties": false, "required": ["type", "json_schema"],
+        "properties": { "type": { "const": "json_schema" }, "json_schema": {
+          "type": "object", "additionalProperties": false, "required": ["name", "schema"],
+          "properties": { "name": { "type": "string", "minLength": 1 }, "description": { "type": "string" },
+            "schema": { "type": "object" }, "strict": { "type": "boolean" } }
+        } } }
+    ] },
+    "enable_thinking": { "type": "boolean" },
+    "reasoning_effort": { "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"] },
+    "thinking": { "type": ["object", "null"], "additionalProperties": false, "required": ["type"],
+      "properties": { "type": { "enum": ["enabled", "disabled", "adaptive"] },
+        "budget_tokens": { "type": "integer", "minimum": 1 }, "display": { "enum": ["summarized", "omitted"] } },
+      "allOf": [
+        { "if": { "required": ["budget_tokens"] }, "then": { "properties": { "type": { "const": "enabled" } } } },
+        { "if": { "required": ["display"] }, "then": { "properties": { "type": { "enum": ["enabled", "adaptive"] } } } }
+      ]
+    },
+    "temperature": { "type": ["number", "null"] },
+    "top_p": { "type": ["number", "null"] },
+    "top_k": { "type": ["integer", "null"] },
+    "frequency_penalty": { "type": ["number", "null"] },
+    "presence_penalty": { "type": ["number", "null"] },
+    "seed": { "type": ["integer", "null"] },
+    "stop": { "anyOf": [{ "type": ["string", "null"] }, { "$ref": "#/$defs/strings" }] },
+    "stop_sequences": { "$ref": "#/$defs/strings" },
+    "user": { "type": ["string", "null"] },
+    "metadata": { "type": "object", "additionalProperties": false,
+      "properties": { "user_id": { "type": "string" } } },
+    "output_config": { "type": "object", "additionalProperties": false,
+      "properties": { "effort": { "enum": ["low", "medium", "high", "max"] } } },
+    "context_management": { "type": "object", "additionalProperties": false, "required": ["edits"],
+      "properties": { "edits": { "type": "array", "minItems": 1, "maxItems": 1,
+        "items": { "type": "object", "additionalProperties": false, "required": ["type", "keep"],
+          "properties": { "type": { "const": "clear_thinking_20251015" }, "keep": { "const": "all" } } } } } },
+    "client_metadata": { "type": "object", "additionalProperties": { "type": "string" } },
+    "prompt_cache_key": { "type": "string" },
+    "include": { "type": "array", "items": { "const": "reasoning.encrypted_content" } },
+    "reasoning": { "type": "object", "additionalProperties": false,
+      "properties": { "summary": { "const": "auto" },
+        "effort": { "enum": ["none", "minimal", "low", "medium", "high", "xhigh", "max"] } } },
+    "tools": { "type": ["array", "null"], "items": { "$ref": "#/$defs/tool" } },
+    "tool_choice": { "anyOf": [
+      { "enum": ["none", "auto", "required", null] },
+      { "type": "object", "additionalProperties": false, "required": ["type"],
+        "properties": { "type": { "enum": ["auto", "any", "none", "tool", "function"] },
+          "name": { "type": "string" }, "function": { "type": "object", "additionalProperties": false,
+            "required": ["name"], "properties": { "name": { "type": "string" } } },
+          "disable_parallel_tool_use": { "type": "boolean" } } }
+    ] },
+    "parallel_tool_calls": { "type": ["boolean", "null"] },
+    "service_tier": { "enum": ["default", null] },
+    "store": { "enum": [false, null] },
+    "background": { "enum": [false, null] }
+  },
+  "$defs": {
+    "cacheControl": { "type": "object", "required": ["type"], "additionalProperties": false,
+      "properties": { "type": { "const": "ephemeral" }, "ttl": { "enum": ["5m", "1h"] } } },
+    "tool": {
+      "anyOf": [
+        { "type": "object", "required": ["type"], "additionalProperties": false,
+          "properties": { "type": { "const": "web_search" }, "external_web_access": { "type": "boolean" } } },
+        { "type": "object", "required": ["name", "input_schema"], "additionalProperties": false,
+          "properties": { "name": { "type": "string" }, "description": { "type": "string" },
+            "type": { "const": "custom" }, "input_schema": { "type": "object" }, "strict": { "type": "boolean" },
+            "cache_control": { "$ref": "#/$defs/cacheControl" } } },
+        { "type": "object", "required": ["type", "function"], "additionalProperties": false,
+          "properties": { "type": { "const": "function" }, "function": { "$ref": "#/$defs/functionDefinition" } } },
+        { "$ref": "#/$defs/responseFunction" },
+        { "type": "object", "additionalProperties": false, "required": ["type", "name", "tools"],
+          "properties": { "type": { "const": "namespace" }, "name": { "type": "string" },
+            "description": { "type": "string" }, "tools": { "type": "array", "minItems": 1,
+              "items": { "$ref": "#/$defs/responseFunction" } } } }
+      ]
+    },
+    "responseFunction": { "allOf": [{ "$ref": "#/$defs/functionDefinition" }, { "required": ["type"] }] },
+    "functionDefinition": { "type": "object", "required": ["name"], "additionalProperties": false,
+      "properties": { "type": { "const": "function" }, "name": { "type": "string" }, "description": { "type": ["string", "null"] },
+        "parameters": { "type": ["object", "null"] }, "strict": { "type": ["boolean", "null"] } } },
+    "chatToolCall": { "type": "object", "required": ["id", "type", "function"], "additionalProperties": false,
+      "properties": { "id": { "type": "string" }, "type": { "const": "function" }, "function": {
+        "type": "object", "required": ["name", "arguments"], "additionalProperties": false,
+        "properties": { "name": { "type": "string" }, "arguments": { "type": "string" } } } } },
+    "messages": {
+      "type": "array", "items": { "anyOf": [
+        { "type": "object", "required": ["role", "content"], "additionalProperties": false, "properties": {
+          "role": { "enum": ["user", "assistant", "system", "developer"] }, "name": { "type": "string" },
+          "type": { "const": "message" }, "id": { "type": "string" }, "status": { "type": "string" },
+          "reasoning_content": { "type": ["string", "null"] }, "content": { "$ref": "#/$defs/content" } } },
+        { "type": "object", "required": ["role", "content"], "additionalProperties": false, "properties": {
+          "role": { "const": "user" }, "name": { "type": "string" }, "type": { "const": "message" },
+          "id": { "type": "string" }, "status": { "type": "string" },
+          "content": { "type": "array", "items": { "anyOf": [
+            { "$ref": "#/$defs/textPart" }, { "$ref": "#/$defs/imagePart" }
+          ] } } } },
+        { "type": "object", "required": ["role", "tool_calls"], "additionalProperties": false,
+          "properties": { "role": { "const": "assistant" }, "content": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/textContent" }] },
+            "reasoning_content": { "type": ["string", "null"] }, "tool_calls": { "type": "array", "items": { "$ref": "#/$defs/chatToolCall" } } } },
+        { "type": "object", "required": ["role", "tool_call_id", "content"], "additionalProperties": false,
+          "properties": { "role": { "const": "tool" }, "tool_call_id": { "type": "string" }, "content": { "$ref": "#/$defs/textContent" } } },
+        { "type": "object", "required": ["type", "call_id", "name", "arguments"], "additionalProperties": false,
+          "properties": { "type": { "const": "function_call" }, "call_id": { "type": "string" }, "id": { "type": "string" },
+            "name": { "type": "string" }, "namespace": { "type": "string" },
+            "arguments": { "type": "string" }, "status": { "type": "string" } } },
+        { "type": "object", "required": ["type", "call_id", "output"], "additionalProperties": false,
+          "properties": { "type": { "const": "function_call_output" }, "call_id": { "type": "string" },
+            "id": { "type": "string" }, "status": { "type": "string" }, "output": { "$ref": "#/$defs/textContent" } } }
+      ] }
+    },
+    "imagePart": { "anyOf": [
+      { "type": "object", "additionalProperties": false, "required": ["type", "image_url"],
+        "properties": { "type": { "const": "image_url" }, "image_url": {
+          "type": "object", "additionalProperties": false, "required": ["url"],
+          "properties": { "url": { "type": "string", "format": "image-source" }, "detail": { "$ref": "#/$defs/detail" } } } } },
+      { "type": "object", "additionalProperties": false, "required": ["type", "image_url"],
+        "properties": { "type": { "const": "input_image" }, "image_url": { "type": "string", "format": "image-source" },
+          "detail": { "$ref": "#/$defs/detail" } } },
+      { "type": "object", "additionalProperties": false, "required": ["type", "source"],
+        "properties": { "type": { "const": "image" }, "cache_control": { "$ref": "#/$defs/cacheControl" },
+          "source": { "type": "object", "additionalProperties": false, "required": ["type", "media_type", "data"],
+            "properties": { "type": { "const": "base64" }, "data": { "type": "string", "minLength": 1 },
+              "media_type": { "enum": ["image/png", "image/jpeg", "image/webp", "image/gif"] } } } } }
+    ] },
+    "detail": { "enum": ["low", "high", "auto", "original"] },
+    "textPart": { "type": "object", "required": ["type", "text"], "additionalProperties": false,
+      "properties": { "type": { "enum": ["text", "input_text", "output_text"] }, "text": { "type": "string" },
+        "annotations": { "type": "array", "maxItems": 0 }, "cache_control": { "$ref": "#/$defs/cacheControl" } } },
+    "textContent": { "anyOf": [
+      { "type": "string" }, { "type": "array", "items": { "$ref": "#/$defs/textPart" } }
+    ] },
+    "content": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "array", "items": { "anyOf": [
+          { "$ref": "#/$defs/textPart" },
+          { "type": "object", "required": ["type", "id", "name", "input"], "additionalProperties": false,
+            "properties": { "type": { "const": "tool_use" }, "id": { "type": "string" }, "name": { "type": "string" },
+              "input": { "type": "object" }, "cache_control": { "$ref": "#/$defs/cacheControl" } } },
+          { "type": "object", "required": ["type", "tool_use_id", "content"], "additionalProperties": false,
+            "properties": { "type": { "const": "tool_result" }, "tool_use_id": { "type": "string" },
+              "content": { "$ref": "#/$defs/textContent" }, "is_error": { "type": "boolean" }, "cache_control": { "$ref": "#/$defs/cacheControl" } } }
+        ] } }
+      ]
+    },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "outputLimit": { "type": ["integer", "null"] }
+  }
+}

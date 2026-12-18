@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "classpath:/validation/ark-chat.json",
+  "properties": {
+    "temperature": { "const": 1 },
+    "top_p": { "const": 0.95 }
+  }
+}

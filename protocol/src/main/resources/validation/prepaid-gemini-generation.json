@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "One foreground Gemini text generation, including functions executed by the caller.",
+  "type": "object", "required": ["contents"], "additionalProperties": false,
+  "properties": {
+    "contents": { "type": "array", "minItems": 1, "items": {
+      "type": "object", "required": ["parts"], "additionalProperties": false,
+      "properties": { "role": { "enum": ["user", "model"] }, "parts": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/part" } } }
+    } },
+    "systemInstruction": { "type": "object", "required": ["parts"], "additionalProperties": false,
+      "properties": { "role": { "type": "string" }, "parts": { "type": "array", "minItems": 1, "items": { "type": "object",
+        "required": ["text"], "additionalProperties": false, "properties": { "text": { "type": "string" } } } } } },
+    "tools": { "type": "array", "items": { "type": "object", "required": ["functionDeclarations"], "additionalProperties": false,
+      "properties": { "functionDeclarations": { "type": "array", "minItems": 1, "items": { "type": "object",
+        "required": ["name"], "additionalProperties": false, "properties": { "name": { "type": "string" }, "description": { "type": "string" },
+          "parameters": { "type": "object" }, "parametersJsonSchema": { "type": "object" },
+          "response": { "type": "object" }, "responseJsonSchema": { "type": "object" } } } } } } },
+    "toolConfig": { "type": "object", "additionalProperties": false, "properties": {
+      "functionCallingConfig": { "type": "object", "additionalProperties": false, "properties": {
+        "mode": { "enum": ["AUTO","ANY","NONE","VALIDATED","MODE_UNSPECIFIED"] },
+        "allowedFunctionNames": { "type": "array", "items": { "type": "string" } } } } } },
+    "generationConfig": { "type": "object", "properties": {
+      "candidateCount": { "const": 1 }, "responseModalities": { "const": ["TEXT"] } } },
+    "safetySettings": { "type": "array" }
+  },
+  "$defs": {
+    "part": { "type": "object", "additionalProperties": false,
+      "oneOf": [{ "required": ["text"] }, { "required": ["inlineData"] }, { "required": ["functionCall"] }, { "required": ["functionResponse"] }],
+      "properties": { "text": { "type": "string" }, "thoughtSignature": { "type": "string" },
+        "inlineData": { "type": "object", "required": ["mimeType", "data"], "additionalProperties": false,
+          "properties": { "mimeType": { "enum": ["image/png", "image/jpeg", "image/webp"] }, "data": { "type": "string", "minLength": 1 } } },
+        "functionCall": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" }, "args": { "type": "object" } } },
+        "functionResponse": { "type": "object", "required": ["name", "response"], "additionalProperties": false, "properties": {
+          "id": { "type": "string" }, "name": { "type": "string" }, "response": { "type": "object" } } }
+      }
+    }
+  }
+}

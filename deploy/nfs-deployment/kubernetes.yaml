@@ -1,0 +1,71 @@
+# Pre-create two RWX claims on NFS, the credentials Secret, and an accessible PostgreSQL 15 database.
+apiVersion: v1
+kind: Service
+metadata:
+  name: zooway
+spec:
+  selector: {app: zooway-nfs}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zooway-nfs
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: zooway-nfs}
+  template:
+    metadata:
+      labels: {app: zooway-nfs}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 350
+      securityContext:
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: zooway:local
+          ports:
+            - {name: http, containerPort: 8088}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          envFrom:
+            - secretRef: {name: zooway-credentials}
+            - secretRef: {name: zooway-providers, optional: true}
+          env:
+            - {name: CONTROL_ACCOUNTS_JDBC_URL, value: "jdbc:postgresql://llm-postgres:5432/zooway"}
+            - {name: CONTROL_ACCOUNTS_DB_USER, value: zooway}
+            - {name: ZOOWAY_STORAGE_MODE, value: nfs-slot}
+            - {name: ZOOWAY_SLOT_SCOPE, value: east-prod}
+            - {name: ZOOWAY_SLOT_COUNT, value: "128"}
+            - {name: ZOOWAY_NFS_BILLING_DIR, value: /nfs/billing}
+            - {name: ZOOWAY_LOG_DIR, value: /var/lib/zooway/logs}
+            - {name: ZOOWAY_LOG_REPORT_MODE, value: pull}
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 3
+            failureThreshold: 1
+          volumeMounts:
+            - {name: billing, mountPath: /nfs/billing}
+            - {name: spool, mountPath: /var/lib/zooway/logs}
+            - {name: diagnostics, mountPath: /var/lib/zooway/logs/pull, subPathExpr: "$(POD_NAME)"}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: billing
+          persistentVolumeClaim: {claimName: llm-billing-east-prod}
+        - name: diagnostics
+          persistentVolumeClaim: {claimName: llm-pod-diagnostics}
+        - {name: spool, emptyDir: {}}
+        - {name: tmp, emptyDir: {}}

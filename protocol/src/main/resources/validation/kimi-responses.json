@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Kimi Responses accepts complete input history. https://platform.kimi.com/docs/api/responses",
+  "type": "object", "required": ["input"], "format": "kimi-inline-media",
+  "properties": {
+    "input": { "type": ["string", "array"] },
+    "previous_response_id": { "type": "null" }, "conversation": { "type": "null" },
+    "reasoning": { "type": "object", "properties": { "effort": { "enum": ["low", "high", "max"], "default": "max" } } },
+    "max_output_tokens": { "type": "integer", "maximum": 1048576 },
+    "prompt_cache_options": { "type": "object", "properties": {
+      "mode": { "const": "implicit" }, "ttl": { "enum": ["5m", "1h"] }
+    } }
+  }
+}

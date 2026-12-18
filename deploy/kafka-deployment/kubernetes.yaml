@@ -1,0 +1,70 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: zooway-kafka
+spec:
+  selector: {app: zooway-kafka}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zooway-kafka
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: zooway-kafka}
+  template:
+    metadata:
+      labels: {app: zooway-kafka}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 350
+      securityContext:
+        fsGroup: 10001
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: gateway
+          image: zooway-mq:local
+          ports:
+            - {name: http, containerPort: 8080}
+          securityContext:
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          envFrom:
+            - secretRef: {name: zooway-credentials}
+            - secretRef: {name: zooway-providers, optional: true}
+          env:
+            - {name: SERVER_ADDRESS, value: "0.0.0.0"}
+            - {name: CONTROL_ACCOUNTS_JDBC_URL, value: "jdbc:postgresql://llm-postgres:5432/zooway"}
+            - {name: CONTROL_ACCOUNTS_DB_USER, value: zooway}
+            - {name: ZOOWAY_STORAGE_MODE, value: mq}
+            - {name: ZOOWAY_MQ_BROKERS, value: "billing-kafka:9092"}
+            - {name: ZOOWAY_MQ_TOPIC, value: llmgw-billing}
+            - {name: ZOOWAY_MQ_GROUP, value: llmgw-billing}
+            - {name: ZOOWAY_MQ_OBSERVABILITY_TOPIC, value: llmgw-observability}
+            - {name: ZOOWAY_MQ_OBSERVABILITY_GROUP, value: llmgw-observability}
+            - {name: ZOOWAY_MQ_OBSERVABILITY_CONSUMERS, value: "1"}
+            - {name: ZOOWAY_MQ_HEALTH_INTERVAL, value: "3s"}
+            - {name: ZOOWAY_MQ_INFLIGHT, value: "8192"}
+            # Consumer count follows the deployment and JVM CPU limit unless explicitly set.
+            - {name: ZOOWAY_MQ_POLL_RECORDS, value: "2048"}
+            - {name: ZOOWAY_MQ_FETCH_MIN_BYTES, value: "524288"}
+            - {name: ZOOWAY_MQ_FETCH_MAX_WAIT_MS, value: "200"}
+            - {name: ZOOWAY_MQ_MAX_PENDING_PER_DAY, value: "1000000"}
+            - {name: ZOOWAY_MQ_OUTBOX_RETENTION_DAYS, value: "14"}
+            - {name: ZOOWAY_MQ_TIMEOUT_MS, value: "3000"}
+            # Pre-create both topics or grant CREATE and enable initialization.
+            - {name: ZOOWAY_MQ_INIT_TOPIC, value: "false"}
+            - {name: ZOOWAY_MQ_TOPIC_PARTITIONS, value: "12"}
+            - {name: ZOOWAY_MQ_TOPIC_REPLICATION_FACTOR, value: "1"}
+            - {name: ZOOWAY_MQ_TOPIC_RETENTION_MS, value: "604800000"}
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}

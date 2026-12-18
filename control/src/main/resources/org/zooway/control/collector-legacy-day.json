@@ -1,0 +1,6 @@
+{
+  "script": {
+    "lang": "painless",
+    "source": "boolean sweep = ctx._source.swept < params.today; if (sweep) { ctx._source.days.entrySet().removeIf(e -> e.getValue().until < params.today); ctx._source.swept = params.today; } def day = ctx._source.days[params.key]; if (day == null) { ctx._source.days[params.key] = ['date':params.day, 'until':params.until]; } else if (day.until < params.until) { day.until = params.until; } else if (!sweep) { ctx.op = 'noop'; }"
+  }
+}

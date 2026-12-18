@@ -1,0 +1,126 @@
+name: Publish container images
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Manual builds accept edge or preview-<name>
+        required: false
+        default: edge
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publish-images
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'zooway-dev/zooway'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Compute image tags
+        id: meta
+        env:
+          MANUAL_TAG: ${{ inputs.tag }}
+        run: python3 -B tools/release_images.py tags
+
+      - name: Build and push standalone image (linux/amd64, native JDK 25 AOT)
+        id: build_app
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/standalone/Dockerfile
+          target: app
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.app_tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/zooway-dev/zooway
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.title=Zooway
+          cache-from: type=gha,scope=zooway-amd64
+          cache-to: type=gha,mode=max,scope=zooway-amd64
+
+      - name: Build and push gateway image (linux/amd64, native JDK 25 AOT)
+        id: build_gateway
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/standalone/Dockerfile
+          target: gateway
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.gateway_tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/zooway-dev/zooway
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.title=Zooway Gateway
+          cache-from: type=gha,scope=zooway-gateway-amd64
+          cache-to: type=gha,mode=max,scope=zooway-gateway-amd64
+
+      - name: Build and push protocol image (linux/amd64, native JDK 25 AOT)
+        id: build_protocol
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/standalone/Dockerfile
+          target: protocol
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.protocol_tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/zooway-dev/zooway
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.title=Zooway Protocol
+          cache-from: type=gha,scope=zooway-protocol-amd64
+          cache-to: type=gha,mode=max,scope=zooway-protocol-amd64
+
+      - name: Build and push control image (linux/amd64, native JDK 25 AOT)
+        id: build_control
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/standalone/Dockerfile
+          target: control
+          platforms: linux/amd64
+          push: true
+          provenance: false
+          tags: ${{ steps.meta.outputs.control_tags }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/zooway-dev/zooway
+            org.opencontainers.image.licenses=Apache-2.0
+            org.opencontainers.image.title=Zooway Control
+          cache-from: type=gha,scope=zooway-control-amd64
+          cache-to: type=gha,mode=max,scope=zooway-control-amd64
+
+      - name: Promote latest tag across all four images
+        if: steps.meta.outputs.is_stable == 'true'
+        env:
+          APP_DIGEST: ${{ steps.build_app.outputs.digest }}
+          GATEWAY_DIGEST: ${{ steps.build_gateway.outputs.digest }}
+          PROTOCOL_DIGEST: ${{ steps.build_protocol.outputs.digest }}
+          CONTROL_DIGEST: ${{ steps.build_control.outputs.digest }}
+        run: python3 -B tools/release_images.py promote

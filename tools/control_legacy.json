@@ -1,0 +1,14 @@
+{
+  "gateway/src/main/kotlin/org/zooway/gateway/access/GatewayAffinity.kt": {
+    "close|reactive-blocking|block": 1
+  },
+  "gateway/src/main/kotlin/org/zooway/gateway/billing/PrepaidLeaseClient.kt": {
+    "returnUnused|reactive-blocking|block": 1
+  },
+  "gateway/src/main/kotlin/org/zooway/gateway/media/MediaBatchGateway.kt": {
+    "stopWorkers|reactive-blocking|block": 1
+  },
+  "protocol/src/main/kotlin/org/zooway/protocol/provider/vertex/VertexAuth.kt": {
+    "validate|reactive-blocking|block": 1
+  }
+}

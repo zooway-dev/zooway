@@ -1,0 +1,66 @@
+# Combine with deploy/standalone/compose.yaml as the first Compose file.
+x-container-logging: &container-logging
+  driver: local
+  options:
+    max-size: "20m"
+    max-file: "5"
+
+services:
+  app:
+    logging: *container-logging
+    environment:
+      ZOOWAY_METRICS_TOKEN: ${ZOOWAY_METRICS_TOKEN:?Set a dedicated metrics token of 32 to 512 characters}
+      GATEWAY_CONTROL_EMBEDDED_PORT: 8081
+      CONTROL_PROMETHEUS_URL: ${CONTROL_PROMETHEUS_URL:-http://prometheus:9090}
+      CONTROL_GRAFANA_URL: ${CONTROL_GRAFANA_URL:-http://127.0.0.1:${ZOOWAY_GRAFANA_PORT:-3000}/d/zooway-runtime}
+    volumes:
+      - ../monitoring/metrics.conf:/etc/nginx/monitoring.d/metrics.conf:ro
+
+  prometheus:
+    logging: *container-logging
+    image: prom/prometheus:v3.15.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=15d
+    ports:
+      - "127.0.0.1:${ZOOWAY_PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ../monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    secrets:
+      - metrics_token
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  grafana:
+    logging: *container-logging
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: ${ZOOWAY_GRAFANA_PASSWORD:?Set a password for the Grafana admin account}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    ports:
+      - "127.0.0.1:${ZOOWAY_GRAFANA_PORT:-3000}:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ../monitoring/grafana/datasource.yaml:/etc/grafana/provisioning/datasources/gateway.yaml:ro
+      - ../monitoring/grafana/provider.yaml:/etc/grafana/provisioning/dashboards/gateway.yaml:ro
+      - ../monitoring/grafana/dashboards:/etc/grafana/gateway-dashboards:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+secrets:
+  metrics_token:
+    environment: ZOOWAY_METRICS_TOKEN
+volumes:
+  prometheus-data:
+  grafana-data:

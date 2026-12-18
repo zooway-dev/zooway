@@ -1,0 +1,14 @@
+{
+  "properties": {
+    "logText": { "type": "text", "analyzer": "__TEXT_ANALYZER__", "norms": false },
+    "bodyPhrase": { "type": "alias", "path": "logText" },
+    "frames": {
+      "type": "object",
+      "dynamic": false,
+      "properties": {
+        "logText": { "type": "text", "analyzer": "__TEXT_ANALYZER__", "norms": false },
+        "bodyPhrase": { "type": "alias", "path": "frames.logText" }
+      }
+    }
+  }
+}

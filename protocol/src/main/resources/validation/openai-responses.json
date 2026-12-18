@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["model"],
+  "properties": {
+    "model": { "type": "string", "minLength": 1 },
+    "input": { "type": ["string", "array", "null"], "items": { "type": "object" } },
+    "stream": { "type": ["boolean", "null"], "default": false },
+    "temperature": { "type": ["number", "null"], "minimum": 0, "maximum": 2 },
+    "top_p": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+    "max_output_tokens": { "type": ["integer", "null"], "minimum": 1 },
+    "tools": { "type": ["array", "null"], "items": { "type": "object" } }
+  }
+}

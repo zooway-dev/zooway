@@ -1,0 +1,19 @@
+services:
+  accounts-db:
+    image: postgres:15-alpine
+    logging:
+      driver: local
+      options:
+        max-size: "20m"
+        max-file: "5"
+    ports:
+      - "127.0.0.1:${ACCOUNTS_DB_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${CONTROL_ACCOUNTS_DB_NAME:-${CONTROL_ACCOUNTS_DB_USER:-zooway}}
+      POSTGRES_USER: ${CONTROL_ACCOUNTS_DB_USER:-zooway}
+      POSTGRES_PASSWORD: ${CONTROL_ACCOUNTS_DB_PASSWORD:?Set CONTROL_ACCOUNTS_DB_PASSWORD in the environment}
+    volumes:
+      - accounts-data:/var/lib/postgresql/data
+
+volumes:
+  accounts-data:

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "format": "ark-public-inputs", "required": ["input"],
+  "properties": {
+    "input": { "type": ["string", "array"] }, "previous_response_id": { "type": "null" },
+    "conversation": { "type": "null" }, "background": { "enum": [false, null] }
+  }
+}

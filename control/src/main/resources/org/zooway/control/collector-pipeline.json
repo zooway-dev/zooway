@@ -1,0 +1,19 @@
+{
+  "description": "Timestamp the first successful immutable archive creation in Elasticsearch.",
+  "processors": [
+    {
+      "set": {
+        "if": "ctx.event == 'archive_manifest' || ctx.event == 'archive_piece'",
+        "field": "archivedAt",
+        "value": "{{{_ingest.timestamp}}}"
+      }
+    },
+    {
+      "set": {
+        "if": "ctx.event == 'archive_manifest' && ctx.previouslyArchivedAt != null && Instant.parse(ctx.previouslyArchivedAt).isBefore(Instant.parse(ctx.archivedAt))",
+        "field": "archivedAt",
+        "copy_from": "previouslyArchivedAt"
+      }
+    }
+  ]
+}

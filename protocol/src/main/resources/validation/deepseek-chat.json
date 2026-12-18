@@ -1,0 +1,162 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "DeepSeek Chat contract in addition to openai-chat. https://api-docs.deepseek.com/zh-cn/api/create-chat-completion/",
+  "type": "object",
+  "properties": {
+    "messages": { "items": { "$ref": "#/$defs/message" }, "format": "reminder-before-user" },
+    "max_tokens": { "maximum": 393216 },
+    "temperature": { "default": 1 },
+    "top_p": { "exclusiveMinimum": 0 },
+    "reasoning_effort": { "enum": ["none", "low", "high", "max", "minimal", "medium", "xhigh"] },
+    "thinking": {
+      "type": ["object", "null"], "required": ["type"],
+      "properties": { "type": { "enum": ["enabled", "disabled"] } }
+    },
+    "response_format": {
+      "type": ["object", "null"], "required": ["type"],
+      "properties": { "type": { "enum": ["text", "json_object"] } }
+    },
+    "stop": {
+      "type": ["string", "array", "null"], "minLength": 1, "format": "utf8-512-bytes",
+      "minItems": 1, "maxItems": 16, "items": { "type": "string", "minLength": 1, "format": "utf8-512-bytes" }
+    },
+    "stream_options": { "type": ["object", "null"], "properties": { "include_usage": { "type": "boolean" } } },
+    "logprobs": { "type": ["boolean", "null"], "default": false },
+    "top_logprobs": { "type": ["integer", "null"], "minimum": 0, "maximum": 20 },
+    "user_id": { "type": ["string", "null"], "format": "utf8-512-bytes" },
+    "safety_check": { "type": ["object", "null"], "required": ["level"], "properties": { "level": { "enum": ["low", "high"] } } },
+    "title": { "type": ["object", "null"], "required": ["enabled"], "properties": { "enabled": { "type": "boolean" } } },
+    "tools": { "items": { "$ref": "#/$defs/tool" }, "format": "unique-tool-names" },
+    "tool_choice": {
+      "anyOf": [
+        { "enum": [null, "auto", "none", "required"] },
+        {
+          "type": "object", "required": ["type", "function"],
+          "properties": {
+            "type": { "const": "function" },
+            "function": { "type": "object", "required": ["name"], "properties": { "name": { "$ref": "#/$defs/toolName" } } }
+          }
+        }
+      ]
+    }
+  },
+  "allOf": [
+    {
+      "if": { "required": ["stream_options"], "properties": { "stream_options": { "type": "object" } } },
+      "then": { "required": ["stream"], "properties": { "stream": { "const": true } } }
+    },
+    {
+      "if": { "required": ["top_logprobs"], "properties": { "top_logprobs": { "type": "integer" } } },
+      "then": { "required": ["logprobs"], "properties": { "logprobs": { "const": true } } }
+    },
+    {
+      "if": { "required": ["tool_choice"], "$ref": "#/$defs/thinkingActive" },
+      "then": {
+        "properties": { "tool_choice": { "type": ["string", "null"] } },
+        "if": { "not": { "$ref": "#/$defs/hasWebTool" } },
+        "then": { "properties": { "tool_choice": { "enum": [null, "auto", "none"] } } }
+      }
+    }
+  ],
+  "$defs": {
+    "thinkingActive": {
+      "if": { "required": ["thinking"], "properties": { "thinking": { "type": "object" } } },
+      "then": { "properties": { "thinking": { "properties": { "type": { "const": "enabled" } } } } },
+      "else": { "not": { "required": ["reasoning_effort"], "properties": { "reasoning_effort": { "const": "none" } } } }
+    },
+    "hasWebTool": {
+      "required": ["tools"],
+      "properties": {
+        "tools": {
+          "type": "array",
+          "contains": { "required": ["type"], "properties": { "type": { "enum": ["deepseek_web_search", "deepseek_read_url"] } } }
+        }
+      }
+    },
+    "toolName": { "type": "string", "minLength": 1, "maxLength": 128, "format": "ascii-tool-name" },
+    "tool": {
+      "type": "object", "required": ["type"],
+      "properties": { "type": { "enum": ["function", "deepseek_web_search", "deepseek_read_url"] } },
+      "if": { "properties": { "type": { "const": "function" } } },
+      "then": {
+        "required": ["function"],
+        "properties": {
+          "function": {
+            "type": "object", "required": ["name"],
+            "properties": {
+              "name": { "$ref": "#/$defs/toolName" }, "description": { "type": "string" },
+              "parameters": { "type": "object" }, "strict": { "type": "boolean" }
+            }
+          }
+        }
+      }
+    },
+    "message": {
+      "type": "object", "required": ["role", "content"],
+      "properties": {
+        "role": { "enum": ["system", "user", "assistant", "tool", "latest_reminder"] },
+        "name": { "type": "string" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "role": { "enum": ["system", "latest_reminder"] } } },
+          "then": { "properties": { "content": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "role": { "const": "assistant" } } },
+          "then": {
+            "properties": {
+              "content": { "type": ["string", "null"] }, "prefix": { "type": "boolean" },
+              "reasoning_content": { "type": ["string", "null"] }, "server_tool_calls": { "type": "array" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "role": { "enum": ["user", "tool"] } } },
+          "then": { "properties": { "content": { "type": ["string", "array"], "minItems": 1, "items": { "$ref": "#/$defs/contentPart" } } } }
+        },
+        {
+          "if": { "properties": { "role": { "const": "tool" } } },
+          "then": { "required": ["tool_call_id"], "properties": { "tool_call_id": { "type": "string" } } }
+        }
+      ]
+    },
+    "contentPart": {
+      "type": "object", "required": ["type"],
+      "properties": { "type": { "enum": ["text", "image_url", "file"] } },
+      "allOf": [
+        {
+          "if": { "properties": { "type": { "const": "text" } } },
+          "then": { "required": ["text"], "properties": { "text": { "type": "string" } } }
+        },
+        {
+          "if": { "properties": { "type": { "const": "image_url" } } },
+          "then": {
+            "required": ["image_url"],
+            "properties": {
+              "image_url": {
+                "type": "object", "required": ["url"],
+                "properties": {
+                  "url": { "type": "string", "format": "image-source" },
+                  "detail": { "enum": ["low", "high", "original", "auto"] }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "type": { "const": "file" } } },
+          "then": {
+            "oneOf": [{ "required": ["file_id"] }, { "required": ["file_data"] }],
+            "properties": {
+              "file_id": { "type": "string", "minLength": 1 },
+              "file_data": { "type": "string", "format": "image-data-url" },
+              "filename": { "type": "string" }
+            },
+            "dependentRequired": { "filename": ["file_data"] }
+          }
+        }
+      ]
+    }
+  }
+}

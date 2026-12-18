@@ -1,0 +1,23 @@
+# Build the 3-process cluster images from a local repository checkout:
+# docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
+services:
+  control:
+    build:
+      context: ../..
+      dockerfile: deploy/standalone/Dockerfile
+      target: control
+    image: ${ZOOWAY_CONTROL_IMAGE:-zooway-control:local}
+
+  protocol:
+    build:
+      context: ../..
+      dockerfile: deploy/standalone/Dockerfile
+      target: protocol
+    image: ${ZOOWAY_PROTOCOL_IMAGE:-zooway-protocol:local}
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/standalone/Dockerfile
+      target: gateway
+    image: ${ZOOWAY_GATEWAY_IMAGE:-zooway-gateway:local}

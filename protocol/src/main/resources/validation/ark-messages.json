@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object", "format": "ark-public-inputs", "required": ["max_tokens"],
+  "properties": {
+    "max_tokens": { "type": "integer", "minimum": 1 },
+    "messages": { "items": { "properties": { "role": { "enum": ["user", "assistant"] } } } }
+  }
+}

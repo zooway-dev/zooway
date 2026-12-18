@@ -1,0 +1,8 @@
+# Build the standalone image from a local repository checkout:
+# docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait
+services:
+  app:
+    build:
+      context: ../..
+      dockerfile: deploy/standalone/Dockerfile
+    image: ${ZOOWAY_IMAGE:-zooway:local}

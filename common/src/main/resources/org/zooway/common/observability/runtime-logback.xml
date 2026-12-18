@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<configuration>
+    <include resource="org/springframework/boot/logging/logback/defaults.xml"/>
+    <include resource="org/springframework/boot/logging/logback/console-appender.xml"/>
+
+    <springProperty name="jvmService" source="zooway.log-service" defaultValue="protocol"/>
+    <springProperty name="reportMode" source="zooway.log-report-mode" defaultValue="push"/>
+    <springProperty name="capture" source="control.inference.capture" defaultValue="answer"/>
+    <property scope="context" name="instance" value="${ZOOWAY_INSTANCE_ID:-${HOSTNAME:-${COMPUTERNAME:-local}}-${PID}}"/>
+    <property name="spool" value="${ZOOWAY_LOG_DIR:-./logs}"/>
+    <property scope="context" name="directory-push" value="${spool}/${jvmService}/${instance}"/>
+    <property scope="context" name="directory-pull" value="${spool}/pull/${jvmService}/${instance}"/>
+    <property name="directory" value="${directory-${reportMode}}"/>
+
+    <springProperty name="billingShards" source="zooway.log-report-billing-shards" defaultValue="${ZOOWAY_LOG_REPORT_BILLING_SHARDS:-4}"/>
+    <springProperty name="storageMode" source="zooway.storage-mode" defaultValue="${ZOOWAY_STORAGE_MODE:-local}"/>
+    <condition class="ch.qos.logback.core.boolex.PropertyEqualityCondition"><key>storageMode</key><value>mq</value></condition>
+    <if><then>
+        <logger name="org.zooway.events" level="INFO" additivity="false"/>
+        <condition class="ch.qos.logback.core.boolex.PropertyEqualityCondition"><key>capture</key><value>none</value></condition>
+        <if><then><logger name="org.zooway.events.inference" level="OFF" additivity="false"/></then></if>
+    </then><else>
+    <appender name="BILLING_FILE" class="org.zooway.common.observability.reporting.BillingFileAppender">
+        <storageMode>${storageMode}</storageMode>
+        <directory>${directory-push}</directory>
+        <shardCount>${billingShards}</shardCount>
+        <spoolCapacity>${ZOOWAY_BILLING_SPOOL_CAPACITY:-4096}</spoolCapacity>
+        <stallMillis>${ZOOWAY_BILLING_SPOOL_STALL_MS:-5000}</stallMillis>
+        <maxFileSize>${ZOOWAY_LOG_MAX_FILE_SIZE:-100MB}</maxFileSize>
+    </appender>
+    <appender name="USAGE_FILE" class="org.zooway.common.observability.reporting.UsageFileAppender">
+        <file>${directory-push}/usage.jsonl</file>
+        <rollingPolicy class="org.zooway.common.observability.reporting.ReportFileRollingPolicy"/>
+        <triggeringPolicy class="org.zooway.common.observability.reporting.ReportSizeTrigger">
+            <maxFileSize>${ZOOWAY_LOG_MAX_FILE_SIZE:-100MB}</maxFileSize>
+        </triggeringPolicy>
+        <encoder><charset>UTF-8</charset><pattern>%msg%n</pattern></encoder>
+    </appender>
+    <!-- A bare LoggerContext stop can run before the reporter. Zero means an unlimited Logback join. -->
+    <appender name="USAGE" class="org.zooway.common.observability.reporting.UsageAsyncAppender">
+        <queueSize>${ZOOWAY_USAGE_QUEUE_SIZE:-4096}</queueSize>
+        <neverBlock>true</neverBlock>
+        <discardingThreshold>0</discardingThreshold>
+        <maxFlushTime>30000</maxFlushTime>
+        <appender-ref ref="USAGE_FILE"/>
+    </appender>
+    <logger name="org.zooway.events.usage" level="INFO" additivity="false"><appender-ref ref="USAGE"/></logger>
+    <appender name="TRACE_FILE" class="org.zooway.common.observability.reporting.ReportFileAppender">
+        <file>${directory}/trace.jsonl</file>
+        <rollingPolicy class="org.zooway.common.observability.reporting.ReportFileRollingPolicy"/>
+        <triggeringPolicy class="org.zooway.common.observability.reporting.ReportSizeTrigger">
+            <maxFileSize>${ZOOWAY_LOG_MAX_FILE_SIZE:-100MB}</maxFileSize>
+        </triggeringPolicy>
+        <encoder><charset>UTF-8</charset><pattern>%msg%n</pattern></encoder>
+    </appender>
+
+    <condition class="ch.qos.logback.core.boolex.PropertyEqualityCondition"><key>capture</key><value>none</value></condition>
+    <if>
+      <then><logger name="org.zooway.events.inference" level="OFF" additivity="false"/></then>
+      <else>
+        <appender name="INFERENCE_FILE" class="org.zooway.common.observability.reporting.ReportFileAppender">
+            <file>${directory}/inference.jsonl</file>
+            <rollingPolicy class="org.zooway.common.observability.reporting.ReportFileRollingPolicy"/>
+            <triggeringPolicy class="org.zooway.common.observability.reporting.ReportSizeTrigger">
+                <maxFileSize>${ZOOWAY_LOG_MAX_FILE_SIZE:-100MB}</maxFileSize>
+            </triggeringPolicy>
+            <encoder><charset>UTF-8</charset><pattern>%msg%n</pattern></encoder>
+        </appender>
+        <appender name="INFERENCE" class="org.zooway.common.observability.reporting.DiagnosticAsyncAppender">
+            <queueSize>${ZOOWAY_INFERENCE_QUEUE_SIZE:-1024}</queueSize>
+            <discardingThreshold>1</discardingThreshold>
+            <neverBlock>true</neverBlock>
+            <maxFlushTime>30000</maxFlushTime>
+            <appender-ref ref="INFERENCE_FILE"/>
+        </appender>
+        <logger name="org.zooway.events.inference" level="INFO" additivity="false"><appender-ref ref="INFERENCE"/></logger>
+      </else>
+    </if>
+
+    <appender name="TRACE" class="org.zooway.common.observability.reporting.DiagnosticAsyncAppender">
+        <queueSize>4096</queueSize>
+        <discardingThreshold>1</discardingThreshold>
+        <neverBlock>true</neverBlock>
+        <maxFlushTime>30000</maxFlushTime>
+        <appender-ref ref="TRACE_FILE"/>
+    </appender>
+
+    <logger name="org.zooway.events.billing" level="INFO" additivity="false"><appender-ref ref="BILLING_FILE"/></logger>
+    <logger name="org.zooway.events.trace" level="INFO" additivity="false"><appender-ref ref="TRACE"/></logger>
+    </else></if>
+    <condition class="ch.qos.logback.core.boolex.IsPropertyDefinedCondition"><key>LOG_FILE</key></condition>
+    <if>
+        <then>
+            <include resource="org/springframework/boot/logging/logback/file-appender.xml"/>
+            <root level="INFO"><appender-ref ref="CONSOLE"/><appender-ref ref="FILE"/></root>
+        </then>
+        <else><root level="INFO"><appender-ref ref="CONSOLE"/></root></else>
+    </if>
+</configuration>

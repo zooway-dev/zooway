@@ -1,0 +1,48 @@
+name: Frontend CI
+on: [push, pull_request]
+
+jobs:
+  frontend:
+    name: ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [portal-fe, control-fe]
+    defaults:
+      run:
+        working-directory: ${{ matrix.app }}
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: ${{ matrix.app }}/package-lock.json
+      - run: npm ci
+      - run: node --test test/*.test.mjs
+      - name: Build live and demo bundles
+        run: |
+          set -euo pipefail
+          npm run build 2>&1 | tee build-live.log
+          VITE_ENABLE_DEMO_MODE=true npm run build -- --outDir dist-demo 2>&1 | tee build-demo.log
+          if grep -F 'Some chunks are larger than' build-live.log build-demo.log; then
+            echo "::error::A Vite chunk exceeds the size limit"
+            exit 1
+          else
+            test "$?" -eq 1
+          fi
+      - name: Reject demo data in live JavaScript
+        run: |
+          set -euo pipefail
+          # Reject fixture IDs and sample form values in either live bundle.
+          if grep -Fl -e 'demoData' -e 'batch_demo_001' -e 'ds-pro' -e 'demo-ep-1' -e 'pool-ds-pro-a' -e '演示模式默认选中' \
+            -e '3f6a82d1-9c44-4c9a-9f11-2a0e18a00101' \
+            -e '8b1d5e90-7712-4a8e-a134-7c2f99000202' \
+            -e '1a2b3c4d-0000-4000-8000-000000000100' dist/assets/*.js; then
+            echo "::error::Live JavaScript includes demo data"
+            exit 1
+          else
+            test "$?" -eq 1
+          fi

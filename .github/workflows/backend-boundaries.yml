@@ -1,0 +1,126 @@
+name: Backend service boundaries
+on: [push, pull_request]
+
+jobs:
+  boundaries:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15-alpine
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      CONTROL_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/postgres
+      CONTROL_TEST_DB_USER: postgres
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - name: Check the single SQL baseline
+        run: test "$(git ls-files -- '*.sql')" = "control/src/main/resources/db/postgresql/V1__init.sql"
+      - name: Warn on undocumented environment variables
+        run: python3 -B tools/check_env_docs.py --warn-only
+      - name: Test offline installation and image release
+        run: python3 -B -m unittest discover -s tests -p 'release_*_test.py'
+      - name: Test service boundaries and controller package placement
+        run: python3 -m unittest discover -s tests -p service_boundaries_test.py
+      - name: Test layer, ownership and package width rules
+        run: python3 -B -m unittest discover -s tests -p architecture_guard_test.py
+      - name: Verify backend rules and shrink-only baselines
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ -n "$BASE_SHA" ] && [ "$BASE_SHA" != 0000000000000000000000000000000000000000 ]; then
+            # A force-push can leave the previous tip outside all checked-out refs.
+            if ! git rev-parse --verify --quiet "$BASE_SHA^{commit}" >/dev/null; then
+              git fetch --no-tags --depth=1 origin "$BASE_SHA"
+            fi
+            python3 -B tools/check_architecture.py --no-cache --base "$BASE_SHA"
+          elif git rev-parse --verify --quiet HEAD^ >/dev/null; then
+            python3 -B tools/check_architecture.py --no-cache --base HEAD^
+          else
+            python3 -B tools/check_architecture.py --no-cache
+          fi
+      - run: >-
+          sh mvnw -B -pl gateway -am clean package
+          -Dtest=PortalMailboxTest,TurnstileTest,OpsWalletTest,PriceSyncTest,FinancialExportTest,LowBalanceAlertTest,RechargeSettlementTest,PaymentChannelTest,SocialSignupTest,ProviderDiscoveryTest,ControlApiBoundaryTest,PageHttpContractTest,FinancialResponseTest,NativePricingTest,ProviderPoolTransactionTest,PostgresRowFieldsTest,PublicationRoutesTest,RuntimeCatalogTest,ReportingDatabaseTest,ReportBodyRetentionTest,EmailRegistrationRetentionTest,KeyTokenWindowRetentionTest,PartitionMaintenanceTest,CustomerRateLimitsTest,CustomerRateWindowTest,BatchUploadFilesTest,BatchMeteringTest,KeyInventoryTest,HttpClientPoolsTest,WalletReserveDatabaseTest,WalletReserveGateTest,PrepaidLeaseTest,PrepaidLeaseBoundaryTest,LocalPrepaidLeaseTest,PrepaidWalletTest,ReactorConcatOverlayTest,ProtocolReactorConcatOverlayTest,AuditOriginTest,PublicLoginAttemptsTest,OperationAuditTest,AggregateOperationAuditTest,AuditReportingTest,PortalAuditTransactionTest,UserLifecycleTest,AccountCredentialsTest,OperatorAccountsTest,AccountImportInputTest,OrganizationImportTest,MemberSourcesTest,OrganizationCostTest,OperatorImportTest,ExternalSessionsTest,IdentityNetworkTest,LdapLoginTest,OidcLoginTest,OidcTokensTest,VendorOAuthTest,CorporateProviderSettingsTest,DirectoryChangesTest,DirectoryLdapRunTest,DirectoryStorageTest,LdapDirectorySyncTest,ScimProtocolTest,FeishuDirectoryTest,DingTalkDirectoryTest,WeComDirectoryTest,CloudDirectoryNetworkTest,CloudDirectoryChangesTest,CloudDirectoryRunTest,SlowElasticReportTest,AccessSnapshotCapacityTest,RuntimeSlotsTest,LogReportRecoveryTest,PortalLookupTest,BillingOutboxTest,BatchTimeoutsTest,CredentialKeyringTest,ManagedCatalogKeysTest,FundedRealtimeTest,PrepaidTextRequestTest,NativeProbeFieldsTest,InferencePageUsageTest,BailianChatTest,BillingShardsTest,UsageBackpressureTest,LocalBillingSpoolTest,InstanceLogIsolationTest,RealtimeBillingSpoolTest
+          -Dsurefire.failIfNoSpecifiedTests=false
+      - run: python3 tools/check_service_boundaries.py --bytecode --packaged
+      - run: python3 tools/protocol_dependencies.py --module control --forbid-cycles packages
+      - run: python3 tools/protocol_dependencies.py --module control --forbid-cycles files
+      - run: python3 tools/protocol_dependencies.py --module protocol --forbid-cycles packages
+      - run: python3 tools/protocol_dependencies.py --module protocol --forbid-cycles files
+      - run: python3 tools/protocol_dependencies.py --module common --forbid-cycles packages
+      - run: python3 tools/protocol_dependencies.py --module common --forbid-cycles files
+      - run: python3 tools/protocol_dependencies.py --module gateway --forbid-cycles packages
+      - run: python3 tools/protocol_dependencies.py --module gateway --forbid-cycles files
+      # The shutdown and login fixtures also load compiled test classes alongside the executable JARs.
+      - uses: actions/upload-artifact@v7
+        with:
+          name: smoke-runtime
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+          path: |
+            gateway/target/gateway-*.jar
+            protocol/target/protocol-*.jar
+            control/target/control-*.jar
+            gateway/target/test-classes/
+            protocol/target/test-classes/
+            control/target/test-classes/
+
+  smoke:
+    needs: boundaries
+    name: Smoke / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: Billing spool and managed keys
+            commands: |
+              python3 -B tests/billing_spool_smoke.py -v
+              python3 -B tests/managed_provider_keys_smoke.py -v
+          - suite: Provider probes, Realtime and Batch
+            commands: |
+              python3 -B tests/provider_runtime_smoke.py ProviderRuntime.test_factory_prepaid_and_postpaid_probe_profiles
+              python3 -B tests/realtime_concurrency_smoke.py RealtimeConcurrency.test_prepaid_two_sockets_rounds_vad_and_terminal_replay
+              python3 -B tests/kimi_batch_smoke.py KimiBatchSmoke.test_embedded KimiBatchSmoke.test_remote
+              python3 -B tests/kimi_batch_billing_smoke.py ManagedKimiBatch.test_protocol_receipt_recovers_an_unbound_prepaid_batch_and_replays_once
+          - suite: Payments and operations
+            commands: |
+              python3 -B tests/payment_channel_smoke.py -v
+              python3 -B tests/ops_identity_smoke.py -v
+              python3 -B tests/ops_wallet_smoke.py -v
+              python3 -B tests/ops_pricing_smoke.py -v
+              python3 -B tests/ops_finance_smoke.py -v
+          - suite: Bailian, media and login
+            commands: |
+              python3 -B tests/bailian_realtime_smoke.py RealtimeTest.test_embedded_two_way_websocket RealtimeTest.test_remote_managed_websocket
+              python3 -B tests/media_prepaid_smoke.py MediaPrepaid.test_shared_image_hold_and_async_video_settlement
+              python3 -B tests/specialized_inference_smoke.py SpecializedInference.test_cloud_routes_managed_endpoints_and_wallet
+              python3 -B tests/enterprise_login_smoke.py
+              # OAuth providers use fixed HTTPS origins. Bind the loopback mock on 443 as the runner.
+              sudo -n /usr/bin/setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
+                --inh-caps=+net_bind_service --ambient-caps=+net_bind_service --no-new-privs \
+                -- env HOME="$HOME" JAVA_HOME="$JAVA_HOME" PATH="$PATH" python3 -B tests/social_oauth_smoke.py -v
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        with:
+          name: smoke-runtime
+      - name: Run smoke tests
+        shell: bash
+        run: ${{ matrix.commands }}

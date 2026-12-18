@@ -1,0 +1,17 @@
+target/
+node_modules/
+__pycache__/
+dist/
+logs/
+data/batch-index/
+data/control-catalog/
+.idea/
+*.iml
+.agents/
+.env
+.env.init.*
+deploy/cloudflare/
+dist-demo/
+.env.local
+*.dump
+*.jfr

@@ -1,0 +1,4 @@
+start.sh text eol=lf
+start-service.sh text eol=lf
+train-aot.sh text eol=lf
+init-env.sh text eol=lf

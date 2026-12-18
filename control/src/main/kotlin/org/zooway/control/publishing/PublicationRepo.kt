@@ -1,0 +1,73 @@
+package org.zooway.control.publishing
+
+import org.zooway.control.audit.auditChange
+import org.zooway.control.catalog.FactoryCatalog
+import org.zooway.control.catalog.PublishedEndpoint
+import org.zooway.control.catalog.catalogRoutes
+import org.zooway.control.http.missing
+import org.springframework.jdbc.core.JdbcTemplate
+import org.springframework.stereotype.Repository
+import java.util.UUID
+
+internal data class SavedPublication(val model: String, val active: Boolean, val routes: Map<String, List<String>>)
+
+@Repository
+internal class PublicationRepo(private val db: JdbcTemplate) {
+    fun current(key: String): SavedPublication? = db.query(
+        "SELECT model_id,active,api_endpoints FROM catalog_publication WHERE public_model=?", { row, _ ->
+            SavedPublication(row.getString(1), row.getBoolean(2), catalogRoutes(row.getString(3)))
+        }, key).singleOrNull()
+
+    fun links(key: String): Map<String, Boolean> = db.query("""SELECT endpoint_id,public_quote FROM catalog_publication_endpoint
+        WHERE public_model=? AND NOT deleted ORDER BY route_order,endpoint_id""", { row, _ ->
+        row.getString(1) to row.getBoolean(2)
+    }, key).toMap()
+
+    fun save(key: String, model: String, active: Boolean, fields: Map<String, Any?>, restore: Boolean,
+             links: List<PublishedEndpoint>, replaceLinks: Boolean) {
+        if (replaceLinks) retireRemovedLinks(key, model, links.map { it.endpointId })
+        // model_id and active are always present. The caller holds the catalog revision lock.
+        val assignments = fields.keys.map { "$it=?" } + if (restore) listOf("deleted=false") else emptyList()
+        val updated = db.update("UPDATE catalog_publication SET last_update_time=clock_timestamp(), ${assignments.joinToString()} WHERE public_model=?",
+            *fields.values.toTypedArray(), key)
+        if (updated == 0) {
+            val columns = listOf("public_model") + fields.keys
+            db.update("INSERT INTO catalog_publication(${columns.joinToString()}) VALUES (${columns.joinToString { "?" }})",
+                key, *fields.values.toTypedArray())
+        }
+        if (replaceLinks && links.isNotEmpty()) db.batchUpdate("""INSERT INTO catalog_publication_endpoint
+            (public_model,endpoint_id,model_id,public_quote,route_order) VALUES (?,?,?,?,?)
+            ON CONFLICT (public_model,endpoint_id) DO UPDATE SET deleted=false,public_quote=excluded.public_quote,
+            route_order=excluded.route_order,last_update_time=clock_timestamp()""",
+            links.mapIndexed { order, link -> arrayOf<Any>(key, link.endpointId, model, link.publicQuote == true, order) })
+        db.auditChange("catalog.publication_updated", "publication", key, summary = mapOf(
+            "active" to active, "modelId" to model, "endpointCount" to links.size))
+    }
+
+    private fun retireRemovedLinks(key: String, model: String, ids: List<String>) {
+        val retired = if (ids.isEmpty()) "" else " AND (model_id<>? OR endpoint_id NOT IN (${ids.joinToString { "?" }}))"
+        val args = if (ids.isEmpty()) listOf(key) else listOf(key, model) + ids
+        db.update("UPDATE catalog_publication_endpoint SET last_update_time=clock_timestamp(), deleted=true WHERE public_model=? AND NOT deleted$retired",
+            *args.toTypedArray())
+    }
+
+    fun retire(key: String) {
+        if (db.update("""UPDATE catalog_publication SET last_update_time=clock_timestamp(), deleted=true
+            WHERE public_model=? AND NOT deleted""", key) != 1) missing()
+        db.auditChange("catalog.retired", "publications", key)
+    }
+
+    fun grant(team: UUID, model: String, endpoint: String) = db.update("""INSERT INTO catalog_prepaid_batch_grant(team_id,public_model,endpoint_id)
+        VALUES (?,?,?) ON CONFLICT(team_id,public_model,endpoint_id) DO UPDATE SET last_update_time=clock_timestamp(), deleted=false
+        WHERE catalog_prepaid_batch_grant.deleted""", team, model, endpoint) == 1
+
+    fun revoke(team: UUID, model: String, endpoint: String) = db.update("""UPDATE catalog_prepaid_batch_grant SET last_update_time=clock_timestamp(), deleted=true
+        WHERE team_id=? AND public_model=? AND endpoint_id=? AND NOT deleted""", team, model, endpoint) == 1
+
+    fun seedFactory(seed: FactoryCatalog) {
+        db.batchUpdate("""INSERT INTO catalog_publication(public_model,model_id,active,guest_visible,guest_price_mode,
+            group_ids,contract_tags,request_profiles) VALUES (?,?,true,false,'NONE',?,?,?)""", seed.publications)
+        db.batchUpdate("""INSERT INTO catalog_publication_endpoint(public_model,endpoint_id,model_id,public_quote,route_order)
+            VALUES (?,?,?,false,?)""", seed.links)
+    }
+}

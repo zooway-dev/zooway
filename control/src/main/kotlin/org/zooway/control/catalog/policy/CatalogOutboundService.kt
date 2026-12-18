@@ -1,0 +1,52 @@
+package org.zooway.control.catalog.policy
+
+import org.zooway.common.catalog.RuntimeCatalog
+import org.zooway.control.catalog.CatalogRevisionManager
+import org.zooway.control.catalog.ModelCatalogRepo
+import org.zooway.control.catalog.catalogId
+import org.zooway.control.catalog.runtime.RuntimeCatalogQuery
+import org.zooway.control.http.badInput
+import org.zooway.control.http.missing
+import org.springframework.stereotype.Service
+
+@Service
+internal class CatalogOutboundService(
+    private val query: RuntimeCatalogQuery,
+    private val revisions: CatalogRevisionManager,
+    private val repo: ModelCatalogRepo,
+) {
+    fun security(): IsolationInput {
+        val value = query.isolation()
+        return IsolationInput(value.defaultUserAgent(), passthroughAnthropicBeta = value.passthroughAnthropicBeta(),
+            hideProviderInErrors = value.hideProviderInErrors(), extraBlockedUpstreamHeaders = value.extraBlockedUpstreamHeaders())
+    }
+
+    fun security(value: IsolationInput) {
+        if (!value.rebuildCleanHeaders || !value.stripInternalBusinessHeaders || !value.rewriteResponseModelToPublic)
+            badInput("Clean provider headers, private header removal and public model rendering are required")
+        if (!safeValue(value.defaultUserAgent) || value.extraBlockedUpstreamHeaders.size > 64 ||
+            value.extraBlockedUpstreamHeaders.any { !headerName(it) || it.lowercase() in reserved }) badInput("Invalid header policy")
+        val policy = RuntimeCatalog.Isolation(value.defaultUserAgent, value.passthroughAnthropicBeta,
+            value.hideProviderInErrors, value.extraBlockedUpstreamHeaders.distinctBy(String::lowercase))
+        revisions.change { repo.writeIsolation(policy) }
+    }
+
+    fun transport(kind: String, id: String, value: RuntimeCatalog.Transport) {
+        val provider = when (kind) { "providers" -> true; "endpoints" -> false; else -> missing() }
+        val body = verifyTransport(value)
+        revisions.change { repo.writeTransport(provider, catalogId(id), body) }
+    }
+
+    fun transform(id: String, body: RuntimeCatalog.Compat) {
+        val strip = body.stripFields().orEmpty().distinct()
+        val rules = body.rewriteRules().orEmpty().distinct()
+        if (!strippable.containsAll(strip) || !rewrites.containsAll(rules)) badInput("Unsupported compatibility rule")
+        if ("response_format" in strip && "response_format" in rules) badInput("Cannot remove and rewrite response_format")
+        val selected = RuntimeCatalog.Compat(strip, rules, body.hideUnrequestedUsageFrame())
+        revisions.change {
+            repo.writeCompat(id, selected)
+            repo.audit("catalog.compat_updated", "endpoint", id, mapOf(
+                "stripFields" to strip, "rewriteRules" to rules, "hideUnrequestedUsageFrame" to body.hideUnrequestedUsageFrame()))
+        }
+    }
+}

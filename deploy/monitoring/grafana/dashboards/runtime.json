@@ -1,0 +1,123 @@
+{
+  "uid": "zooway-runtime",
+  "title": "Zooway 运行指标",
+  "schemaVersion": 39,
+  "tags": ["zooway"],
+  "timezone": "browser",
+  "time": {"from": "now-1h", "to": "now"},
+  "refresh": "15s",
+  "panels": [
+    {
+      "id": 1,
+      "type": "timeseries",
+      "title": "抓取状态",
+      "description": "1 表示 Prometheus 最近一次抓取成功，0 表示失败。",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":0,"y":0,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"up{job=\"zooway\"}","legendFormat":"{{instance}}"}
+      ]
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "活跃 SSE 连接",
+      "description": "客户端断开后，Protocol 仍可能在读取原供应商流。",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":12,"y":0,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"zooway_gateway_active_sse{job=\"zooway\"}","legendFormat":"客户端 {{instance}}"},
+        {"refId":"B","expr":"zooway_protocol_active_sse{job=\"zooway\"}","legendFormat":"供应商 {{instance}}"}
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "首个模型输出耗时",
+      "description": "首个有模型输出的 SSE 分片计入分布，按所有被抓取的 JVM 合并。",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":0,"y":8,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "ms", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"1000 * histogram_quantile(0.5, sum by (le) (rate(zooway_model_ttft_seconds_bucket{job=\"zooway\"}[$__rate_interval])))","legendFormat":"P50"},
+        {"refId":"B","expr":"1000 * histogram_quantile(0.95, sum by (le) (rate(zooway_model_ttft_seconds_bucket{job=\"zooway\"}[$__rate_interval])))","legendFormat":"P95"},
+        {"refId":"C","expr":"1000 * histogram_quantile(0.99, sum by (le) (rate(zooway_model_ttft_seconds_bucket{job=\"zooway\"}[$__rate_interval])))","legendFormat":"P99"}
+      ]
+    },
+    {
+      "id": 4,
+      "type": "timeseries",
+      "title": "供应商并发",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":12,"y":8,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"zooway_gateway_provider_base_slots{job=\"zooway\"}","legendFormat":"基础名额 {{instance}}"},
+        {"refId":"B","expr":"zooway_gateway_provider_burst_slots{job=\"zooway\"}","legendFormat":"补领名额 {{instance}}"},
+        {"refId":"C","expr":"zooway_gateway_provider_in_flight{job=\"zooway\"}","legendFormat":"在途 {{instance}}"}
+      ]
+    },
+    {
+      "id": 5,
+      "type": "timeseries",
+      "title": "客户并发",
+      "description": "一次请求可以占用多个客户额度维度。",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":0,"y":16,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"zooway_gateway_customer_slots{job=\"zooway\"}","legendFormat":"已领名额 {{instance}}"},
+        {"refId":"B","expr":"zooway_gateway_customer_in_flight{job=\"zooway\"}","legendFormat":"在途 {{instance}}"}
+      ]
+    },
+    {
+      "id": 6,
+      "type": "timeseries",
+      "title": "候选满额跳过",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":12,"y":16,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"rate(zooway_gateway_provider_full_skips_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"供应商 {{instance}}"},
+        {"refId":"B","expr":"rate(zooway_gateway_customer_full_skips_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"客户 {{instance}}"}
+      ]
+    },
+    {
+      "id": 7,
+      "type": "timeseries",
+      "title": "各节点所见渠道状态",
+      "description": "各 Gateway 可以同时看见同一渠道，各节点分别展示。",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":0,"y":24,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "short", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"zooway_gateway_channel_healthy{job=\"zooway\"}","legendFormat":"健康 {{instance}}"},
+        {"refId":"B","expr":"zooway_gateway_channel_cooling{job=\"zooway\"}","legendFormat":"冷却 {{instance}}"},
+        {"refId":"C","expr":"zooway_gateway_channel_half_open{job=\"zooway\"}","legendFormat":"等待探测 {{instance}}"},
+        {"refId":"D","expr":"zooway_gateway_channel_probing{job=\"zooway\"}","legendFormat":"探测中 {{instance}}"}
+      ]
+    },
+    {
+      "id": 8,
+      "type": "timeseries",
+      "title": "Control 补领结果",
+      "datasource": {"type":"prometheus","uid":"zooway-prom"},
+      "gridPos": {"x":12,"y":24,"w":12,"h":8},
+      "fieldConfig": {"defaults": {"unit": "ops", "min": 0}, "overrides": []},
+      "targets": [
+        {"refId":"A","expr":"rate(zooway_control_provider_grants_granted_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"provider granted {{instance}}"},
+        {"refId":"B","expr":"rate(zooway_control_provider_grants_exhausted_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"provider exhausted {{instance}}"},
+        {"refId":"C","expr":"rate(zooway_control_provider_grants_stale_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"provider stale {{instance}}"},
+        {"refId":"D","expr":"rate(zooway_control_provider_grants_busy_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"provider busy {{instance}}"},
+        {"refId":"E","expr":"rate(zooway_control_provider_grants_error_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"provider error {{instance}}"},
+        {"refId":"F","expr":"rate(zooway_control_customer_grants_granted_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"customer granted {{instance}}"},
+        {"refId":"G","expr":"rate(zooway_control_customer_grants_exhausted_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"customer exhausted {{instance}}"},
+        {"refId":"H","expr":"rate(zooway_control_customer_grants_stale_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"customer stale {{instance}}"},
+        {"refId":"I","expr":"rate(zooway_control_customer_grants_busy_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"customer busy {{instance}}"},
+        {"refId":"J","expr":"rate(zooway_control_customer_grants_error_total{job=\"zooway\"}[$__rate_interval])","legendFormat":"customer error {{instance}}"}
+      ]
+    }
+  ]
+}

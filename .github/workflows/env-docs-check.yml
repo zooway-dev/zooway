@@ -1,0 +1,33 @@
+name: Env docs drift check
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'install.sh'
+      - 'deploy/**'
+      - 'common/src/main/**'
+      - 'control/src/main/**'
+      - 'gateway/src/main/**'
+      - 'protocol/src/main/**'
+      - 'public-docs/configuration*.md'
+      - 'docs/configuration*.md'
+      - 'tools/check_env_docs.py'
+  pull_request:
+    paths:
+      - 'install.sh'
+      - 'deploy/**'
+      - 'common/src/main/**'
+      - 'control/src/main/**'
+      - 'gateway/src/main/**'
+      - 'protocol/src/main/**'
+      - 'public-docs/configuration*.md'
+      - 'docs/configuration*.md'
+      - 'tools/check_env_docs.py'
+
+jobs:
+  env-docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check production environment variable documentation (warn-only)
+        run: python3 -B tools/check_env_docs.py --warn-only

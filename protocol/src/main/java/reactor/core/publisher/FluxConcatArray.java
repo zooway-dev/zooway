@@ -1,0 +1,520 @@
+/*
+ * Copyright (c) 2016-2026 VMware Inc. or its affiliates, All Rights Reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *   https://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+// Local backport of https://github.com/reactor/reactor-core/pull/4452 at 35eb04ebef53fd97f7edcdc2f6cd9b35036b0361 for https://github.com/reactor/reactor-core/issues/4442 on Reactor Core 3.8.9.
+package reactor.core.publisher;
+
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+
+import org.jspecify.annotations.Nullable;
+import org.reactivestreams.Publisher;
+import org.reactivestreams.Subscription;
+import reactor.core.CoreSubscriber;
+import reactor.core.Exceptions;
+
+/**
+ * Concatenates a fixed array of Publishers' values.
+ *
+ * @param <T> the value type
+ * @see <a href="https://github.com/reactor/reactive-streams-commons">Reactive-Streams-Commons</a>
+ */
+final class FluxConcatArray<T> extends Flux<T> implements SourceProducer<T> {
+
+	static final Object WORKING = new Object();
+	static final Object DONE = new Object();
+
+	final Publisher<? extends T>[] array;
+	
+	final boolean delayError;
+
+	@SafeVarargs
+	FluxConcatArray(boolean delayError, Publisher<? extends T>... array) {
+		this.array = Objects.requireNonNull(array, "array");
+		this.delayError = delayError;
+	}
+
+	@Override
+	public void subscribe(CoreSubscriber<? super T> actual) {
+		Publisher<? extends T>[] a = array;
+
+		if (a.length == 0) {
+			Operators.complete(actual);
+			return;
+		}
+		if (a.length == 1) {
+			Publisher<? extends T> p = a[0];
+
+			if (p == null) {
+				Operators.error(actual, new NullPointerException("The single source Publisher is null"));
+			} else {
+				p = Operators.toFluxOrMono(p);
+				p.subscribe(actual);
+			}
+			return;
+		}
+
+		if (delayError) {
+			ConcatArrayDelayErrorSubscriber<T> parent = new
+					ConcatArrayDelayErrorSubscriber<>(actual, a);
+
+			parent.onComplete();
+			return;
+		}
+		ConcatArraySubscriber<T> parent = new ConcatArraySubscriber<>(actual, a);
+
+		parent.onComplete();
+	}
+
+
+	@Override
+	public @Nullable Object scanUnsafe(Attr key) {
+		if (key == Attr.DELAY_ERROR) return delayError;
+		if (key == Attr.RUN_STYLE) return Attr.RunStyle.SYNC;
+		return SourceProducer.super.scanUnsafe(key);
+	}
+
+	/**
+	 * Returns a new instance which has the additional source to be merged together with
+	 * the current array of sources.
+	 * <p>
+	 * This operation doesn't change the current FluxMerge instance.
+	 * 
+	 * @param source the new source to merge with the others
+	 * @return the new FluxConcatArray instance
+	 */
+	FluxConcatArray<T> concatAdditionalSourceLast(Publisher<? extends T> source) {
+		int n = array.length;
+		@SuppressWarnings("unchecked")
+		Publisher<? extends T>[] newArray = new Publisher[n + 1];
+		System.arraycopy(array, 0, newArray, 0, n);
+		newArray[n] = source;
+		
+		return new FluxConcatArray<>(delayError, newArray);
+	}
+
+	/**
+	 * Returns a new instance which has the additional first source to be concatenated together with
+	 * the current array of sources.
+	 * <p>
+	 * This operation doesn't change the current FluxConcatArray instance.
+	 * 
+	 * @param source the new source to merge with the others
+	 * @return the new FluxConcatArray instance
+	 */
+	FluxConcatArray<T> concatAdditionalSourceFirst(Publisher<? extends T> source) {
+		int n = array.length;
+		@SuppressWarnings("unchecked")
+		Publisher<? extends T>[] newArray = new Publisher[n + 1];
+		System.arraycopy(array, 0, newArray, 1, n);
+		newArray[0] = source;
+		
+		return new FluxConcatArray<>(delayError, newArray);
+	}
+
+	static final class ConcatArraySubscriber<T> extends ThreadLocal<Object> implements InnerOperator<T, T> {
+
+		final CoreSubscriber<? super T> actual;
+		final Publisher<? extends T>[] sources;
+
+		int index;
+		long produced;
+
+		// Requested demand and the current subscription are updated together under this monitor.
+		volatile @Nullable Subscription s;
+		volatile long requested;
+		boolean once;
+
+		volatile boolean cancelled;
+
+		ConcatArraySubscriber(CoreSubscriber<? super T> actual, Publisher<? extends T>[] sources) {
+			this.actual = actual;
+			this.sources = sources;
+		}
+
+		@Override
+		public void onSubscribe(Subscription s) {
+			boolean first = false;
+			long actualRequested = 0L;
+			boolean shouldCancel;
+			synchronized (this) {
+				shouldCancel = this.cancelled;
+				if (!shouldCancel) {
+					this.s = s;
+					first = !this.once;
+					this.once = true;
+					actualRequested = this.requested;
+				}
+			}
+
+			if (shouldCancel) {
+				this.remove();
+				s.cancel();
+				return;
+			}
+			if (first) {
+				this.actual.onSubscribe(this);
+			}
+			else if (actualRequested != 0L) {
+				s.request(actualRequested);
+			}
+		}
+
+		@Override
+		public void onNext(T t) {
+			this.produced++;
+
+			this.actual.onNext(t);
+		}
+
+		@Override
+		public void onError(Throwable t) {
+			this.remove();
+			this.actual.onError(t);
+		}
+
+		@Override
+		public void onComplete() {
+			if (this.get() == WORKING) {
+				this.set(DONE);
+				return;
+			}
+
+			final Publisher<? extends T>[] a = this.sources;
+
+			for (;;) {
+				this.set(WORKING);
+
+				int i = this.index;
+				if (i == a.length) {
+					this.remove();
+
+					if (this.cancelled) {
+						return;
+					}
+
+					this.actual.onComplete();
+					return;
+				}
+
+				Publisher<? extends T> p = a[i];
+
+				if (p == null) {
+					this.remove();
+
+					if (this.cancelled) {
+						return;
+					}
+
+					this.actual.onError(new NullPointerException("Source Publisher at index " + i + " is null"));
+					return;
+				}
+
+				long c = this.produced;
+				this.produced = 0L;
+				synchronized (this) {
+					this.s = null;
+					if (this.requested != Long.MAX_VALUE) {
+						this.requested -= c;
+					}
+				}
+
+				this.index = ++i;
+
+				if (this.cancelled) {
+					return;
+				}
+				p = Operators.toFluxOrMono(p);
+				p.subscribe(this);
+
+				final Object state = this.get();
+				if (state != DONE) {
+					this.remove();
+					return;
+				}
+			}
+		}
+
+		@Override
+		public void request(long n) {
+			if (!Operators.validate(n)) {
+				return;
+			}
+
+			Subscription subscription;
+			synchronized (this) {
+				if (this.cancelled) {
+					return;
+				}
+				this.requested = Operators.addCap(this.requested, n);
+				subscription = this.s;
+			}
+
+			if (subscription != null) {
+				subscription.request(n);
+			}
+		}
+
+		@Override
+		public void cancel() {
+			this.remove();
+
+			Subscription subscription;
+			synchronized (this) {
+				if (this.cancelled) {
+					return;
+				}
+				this.cancelled = true;
+				subscription = this.s;
+				this.s = null;
+			}
+
+			if (subscription != null) {
+				subscription.cancel();
+			}
+		}
+
+		@Override
+		public CoreSubscriber<? super T> actual() {
+			return this.actual;
+		}
+
+		@Override
+		public @Nullable Object scanUnsafe(Attr key) {
+			if (key == Attr.RUN_STYLE) return Attr.RunStyle.SYNC;
+			if (key == Attr.PARENT) return this.s;
+			if (key == Attr.CANCELLED) return cancelled;
+			if (key == Attr.REQUESTED_FROM_DOWNSTREAM) return requested;
+
+			return InnerOperator.super.scanUnsafe(key);
+		}
+	}
+
+	static final class ConcatArrayDelayErrorSubscriber<T> extends ThreadLocal<Object> implements InnerOperator<T, T> {
+
+		final CoreSubscriber<? super T> actual;
+		final Publisher<? extends T>[] sources;
+
+		int index;
+		long produced;
+
+		// Requested demand and the current subscription are updated together under this monitor.
+		volatile @Nullable Subscription s;
+		volatile long requested;
+		boolean once;
+
+		volatile @Nullable Throwable error;
+
+		@SuppressWarnings("rawtypes")
+		static final AtomicReferenceFieldUpdater<ConcatArrayDelayErrorSubscriber, @Nullable Throwable> ERROR =
+				AtomicReferenceFieldUpdater.newUpdater(ConcatArrayDelayErrorSubscriber.class, Throwable.class, "error");
+
+		volatile boolean cancelled;
+
+		ConcatArrayDelayErrorSubscriber(CoreSubscriber<? super T> actual, Publisher<? extends T>[] sources) {
+			this.actual = actual;
+			this.sources = sources;
+		}
+
+		@Override
+		public void onSubscribe(Subscription s) {
+			boolean first = false;
+			long actualRequested = 0L;
+			boolean shouldCancel;
+			synchronized (this) {
+				shouldCancel = this.cancelled;
+				if (!shouldCancel) {
+					this.s = s;
+					first = !this.once;
+					this.once = true;
+					actualRequested = this.requested;
+				}
+			}
+
+			if (shouldCancel) {
+				this.remove();
+				s.cancel();
+				return;
+			}
+			if (first) {
+				this.actual.onSubscribe(this);
+			}
+			else if (actualRequested != 0L) {
+				s.request(actualRequested);
+			}
+		}
+
+		@Override
+		public void onNext(T t) {
+			this.produced++;
+
+			this.actual.onNext(t);
+		}
+
+		@Override
+		public void onError(Throwable t) {
+			if (!Exceptions.addThrowable(ERROR, this, t)) {
+				this.remove();
+				Operators.onErrorDropped(t, this.actual.currentContext());
+				return;
+			}
+
+			onComplete();
+		}
+
+		@Override
+		public void onComplete() {
+			if (this.get() == WORKING) {
+				this.set(DONE);
+				return;
+			}
+
+			final Publisher<? extends T>[] a = this.sources;
+
+			for (;;) {
+				this.set(WORKING);
+
+				int i = this.index;
+				if (i == a.length) {
+					this.remove();
+
+					final Throwable e = Exceptions.terminate(ERROR, this);
+					if (e == Exceptions.TERMINATED) {
+						return;
+					}
+
+					if (e != null) {
+						this.actual.onError(e);
+					} else {
+						this.actual.onComplete();
+					}
+					return;
+				}
+
+				Publisher<? extends T> p = a[i];
+
+				if (p == null) {
+					this.remove();
+
+					if (this.cancelled) {
+						return;
+					}
+
+					final NullPointerException npe = new NullPointerException("Source Publisher at index " + i + " is null");
+					if (!Exceptions.addThrowable(ERROR, this, npe)) {
+						Operators.onErrorDropped(npe, this.actual.currentContext());
+						return;
+					}
+
+					final Throwable throwable = Exceptions.terminate(ERROR, this);
+					if (throwable == Exceptions.TERMINATED) {
+						return;
+					}
+
+					this.actual.onError(throwable);
+					return;
+				}
+
+				long c = this.produced;
+				this.produced = 0L;
+				synchronized (this) {
+					this.s = null;
+					if (this.requested != Long.MAX_VALUE) {
+						this.requested -= c;
+					}
+				}
+
+				this.index = ++i;
+
+				if (this.cancelled) {
+					return;
+				}
+
+				p = Operators.toFluxOrMono(p);
+				p.subscribe(this);
+
+				final Object state = this.get();
+				if (state != DONE) {
+					this.remove();
+					return;
+				}
+			}
+		}
+
+		@Override
+		public void request(long n) {
+			if (!Operators.validate(n)) {
+				return;
+			}
+
+			Subscription subscription;
+			synchronized (this) {
+				if (this.cancelled) {
+					return;
+				}
+				this.requested = Operators.addCap(this.requested, n);
+				subscription = this.s;
+			}
+
+			if (subscription != null) {
+				subscription.request(n);
+			}
+		}
+
+		@Override
+		public void cancel() {
+			this.remove();
+
+			Subscription subscription;
+			synchronized (this) {
+				if (this.cancelled) {
+					return;
+				}
+				this.cancelled = true;
+				subscription = this.s;
+				this.s = null;
+			}
+
+			if (subscription != null) {
+				subscription.cancel();
+			}
+
+			final Throwable throwable = Exceptions.terminate(ERROR, this);
+			if (throwable != null) {
+				Operators.onErrorDropped(throwable, this.actual.currentContext());
+			}
+		}
+
+		@Override
+		public CoreSubscriber<? super T> actual() {
+			return this.actual;
+		}
+
+		@Override
+		public @Nullable Object scanUnsafe(Attr key) {
+			if (key == Attr.DELAY_ERROR) return true;
+			if (key == Attr.TERMINATED) return this.error == Exceptions.TERMINATED;
+			if (key == Attr.ERROR) return this.error != Exceptions.TERMINATED ? this.error : null;
+			if (key == Attr.RUN_STYLE) return Attr.RunStyle.SYNC;
+			if (key == Attr.PARENT) return this.s;
+			if (key == Attr.CANCELLED) return this.cancelled;
+			if (key == Attr.REQUESTED_FROM_DOWNSTREAM) return this.requested;
+
+			return InnerOperator.super.scanUnsafe(key);
+		}
+	}
+
+
+}

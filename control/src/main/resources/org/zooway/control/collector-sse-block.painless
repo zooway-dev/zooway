@@ -1,0 +1,22 @@
+// Updates to one frame range are atomic on its ES primary. A retry or a differently cut batch
+// only appends identities missing from this block. The first copy owns the frame time and bytes.
+boolean added = false;
+for (def frame : params.frames) {
+    if (ctx._source.eventIndex.contains(frame.i)) continue;
+    ctx._source.eventIndex.add(frame.i);
+    ctx._source.frames.add(frame);
+    if (ctx._source.frames.size() == 1) ctx._source.bodyPhraseReady = frame.containsKey('logText');
+    else if (!frame.containsKey('logText')) ctx._source.bodyPhraseReady = false;
+    if (ctx._source.frames.size() == 1 || frame.t < ctx._source.occurredMicros) {
+        ctx._source.occurredMicros = frame.t;
+    }
+    if (ctx._source.frames.size() == 1 || frame.t > ctx._source.lastMicros) {
+        ctx._source.lastMicros = frame.t;
+        long micros = frame.t;
+        ctx._source.timestamp = Instant.ofEpochSecond(micros / 1000000L, (micros % 1000000L) * 1000L).toString();
+    }
+    if (!frame.containsKey('logText')) ctx._source.scanBody = true;
+    added = true;
+}
+if (added) ctx._source.frameCount = ctx._source.frames.size();
+else ctx.op = 'noop';

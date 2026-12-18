@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "format": "bailian-public-inputs",
+  "required": ["input"],
+  "properties": {
+    "input": { "type": ["string", "array"] },
+    "temperature": { "type": ["number", "null"], "minimum": 0, "exclusiveMaximum": 2 },
+    "previous_response_id": { "type": "null" },
+    "conversation": { "type": "null" },
+    "background": { "enum": [false, null] }
+  }
+}

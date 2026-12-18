@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 300" width="24" height="24">
+  <title>万相 Wan</title>
+  <defs>
+    <linearGradient id="violet" x1="0" y1="1" x2="1" y2="0">
+      <stop stop-color="#6844ec"/>
+      <stop offset=".65" stop-color="#6054eb"/>
+      <stop offset="1" stop-color="#a7adfa"/>
+    </linearGradient>
+    <linearGradient id="facet" x1=".17" y1=".66" x2=".33" y2=".56">
+      <stop stop-color="#d6d6ff"/>
+      <stop offset="1" stop-color="#fff"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#violet)" d="M111 2h40q4 0 7 5l16 29h76l22 38q2 4 0 8l-17 29 37 64q3 5 0 10l-17 29q-2 4-7 4h-36l-36 63q-2 4-7 4h-39q-4 0-7-5l-17-29H54q-5 0-7-4l-19-33q-2-4 0-8l17-29L8 113q-2-4 0-8l19-33q2-4 7-4h35l36-62q2-4 6-4Z"/>
+  <path fill="#6435e8" d="m94 109 111 1-55 97zM131 243l16 39q2 3 6 3h36q5 0 7-4l36-63-5-76z"/>
+  <g fill="url(#facet)">
+    <path id="bar" d="m111 9 19 33-19 34h155l-19 33H95L75 74z"/>
+    <use href="#bar" transform="rotate(120 150 141)"/>
+    <use href="#bar" transform="rotate(240 150 141)"/>
+  </g>
+</svg>

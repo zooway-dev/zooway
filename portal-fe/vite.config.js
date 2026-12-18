@@ -1,0 +1,29 @@
+import { defineConfig, loadEnv } from 'vite'
+import vue from '@vitejs/plugin-vue'
+import { resolveDemoModeEnabled } from './src/utils/format.js'
+
+const target = process.env.PORTAL_FE_GATEWAY_URL || 'http://127.0.0.1:8080'
+const proxy = {
+  '/portal/v1/api/': target,
+  '/gateway/': { target, ws: true },
+}
+
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_ENABLE_DEMO_MODE')
+  const isProd = command === 'build' || mode === 'production'
+  const demo = resolveDemoModeEnabled({ ...env, PROD: isProd, DEV: !isProd })
+  return {
+    define: { __DEMO_BUILD__: demo },
+    plugins: [vue()],
+    // Coalesce shared icons without preloading icons used on just one route.
+    build: {
+      rolldownOptions: {
+        output: {
+          codeSplitting: { groups: [{ name: 'icons', test: 'lucide-vue-next', minShareCount: 2 }] },
+        },
+      },
+    },
+    server: { port: 5173, proxy, watch: { usePolling: true, interval: 500 } },
+    preview: { port: 4173, proxy },
+  }
+})

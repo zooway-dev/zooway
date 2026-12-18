@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Kimi K3 native Chat additions. https://platform.kimi.com/docs/api/chat and https://platform.kimi.com/docs/guide/use-thinking-models",
+  "type": "object",
+  "format": "kimi-inline-media",
+  "properties": {
+    "thinking": false,
+    "reasoning_effort": { "enum": ["low", "high", "max"], "default": "max" },
+    "temperature": { "const": 1 }, "top_p": { "const": 0.95 }, "n": { "const": 1 },
+    "presence_penalty": { "const": 0 }, "frequency_penalty": { "const": 0 },
+    "max_completion_tokens": { "type": "integer", "maximum": 1048576 },
+    "max_tokens": { "type": "integer", "maximum": 1048576 },
+    "stop": { "oneOf": [
+      { "type": ["string", "null"], "format": "utf8-32-bytes" },
+      { "type": "array", "maxItems": 5, "items": { "type": "string", "format": "utf8-32-bytes" } }
+    ] },
+    "stream_options": { "type": "object", "properties": { "include_usage": { "type": "boolean" } } },
+    "prompt_cache_options": { "type": "object", "properties": {
+      "mode": { "const": "implicit" }, "ttl": { "enum": ["5m", "1h"] }
+    } },
+    "messages": { "items": { "properties": { "role": { "enum": ["system", "user", "assistant", "tool"] } } } }
+  }
+}

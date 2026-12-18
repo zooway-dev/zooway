@@ -1,0 +1,227 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1140 576" width="1140" height="576" fill="none">
+  <defs>
+    <pattern id="grid-zh-light" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="0.9" fill="#CBD5E1" fill-opacity="0.52"/>
+    </pattern>
+    <filter id="elev-zh-light" x="-6%" y="-10%" width="112%" height="128%">
+      <feDropShadow dx="0" dy="3" stdDeviation="5" flood-color="#0F172A" flood-opacity="0.06"/>
+    </filter>
+    <linearGradient id="accent-gw-zh-light" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#132A4A"/><stop offset="100%" stop-color="#3474AD"/>
+    </linearGradient>
+    <linearGradient id="accent-proto-zh-light" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#1E4B7A"/><stop offset="100%" stop-color="#6BA3D6"/>
+    </linearGradient>
+    <style>
+      text { font-family: 'Noto Sans CJK SC', 'PingFang SC', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+      .h-zone  { font-size: 13px; font-weight: 700; fill: #0F172A; letter-spacing: -0.01em; }
+      .h-meta  { font-size: 11px; font-weight: 500; fill: #64748B; }
+      .t-title { font-size: 14.5px; font-weight: 700; fill: #0F172A; letter-spacing: -0.015em; }
+      .t-sub-gw { font-size: 11.5px; font-weight: 600; fill: #1E4B7A; }
+      .t-sub-pr { font-size: 11.5px; font-weight: 600; fill: #2563EB; }
+      .t-sub-ct { font-size: 11.5px; font-weight: 600; fill: #1E4B7A; }
+      .t-sub-pg { font-size: 11.5px; font-weight: 600; fill: #0F766E; }
+      .t-role-opt { font-size: 11px; font-weight: 600; fill: #64748B; }
+      .t-body  { font-size: 11.5px; font-weight: 400; fill: #334155; }
+      .t-muted { font-size: 11px; font-weight: 400; fill: #64748B; }
+      .t-edge  { font-size: 10.5px; font-weight: 600; fill: #334155; }
+      .t-edge-opt { font-size: 10.5px; font-weight: 500; fill: #475569; }
+    </style>
+  </defs>
+
+  <!-- Canvas + Subtle Engineered Dot Grid -->
+  <rect width="1140" height="576" rx="14" fill="#FFFFFF"/>
+  <rect width="1140" height="576" rx="14" fill="url(#grid-zh-light)"/>
+
+  <!-- ================= ZOOWAY CORE CONTAINER (SOLID = REQUIRED CORE) ================= -->
+  <rect x="256" y="20" width="568" height="396" rx="14" fill="#F8FAFC" stroke="#CBD5E1" stroke-width="1.25"/>
+  <g transform="translate(274 33) scale(0.32)">
+    <g transform="translate(32 32) skewX(-16) translate(-32 -32)">
+      <rect x="9.25" y="23" width="8" height="29" rx="4" fill="#132A4A"/>
+      <rect x="21.75" y="16" width="8" height="36" rx="4" fill="#1E4B7A"/>
+      <rect x="34.25" y="12" width="8" height="36" rx="4" fill="#3474AD"/>
+      <rect x="46.75" y="12" width="8" height="29" rx="4" fill="#6BA3D6"/>
+    </g>
+  </g>
+  <text x="302" y="48" class="h-zone">Zooway Core</text>
+  <text x="804" y="48" text-anchor="end" class="h-meta">单机一体运行 · 或拆分为三个微服务独立扩缩</text>
+  <line x1="274" y1="60" x2="806" y2="60" stroke="#E2E8F0" stroke-width="1"/>
+
+  <!-- ================= CONNECTORS (STRICT ZERO CROSSINGS) ================= -->
+  <!-- 1. API Clients -> Gateway -->
+  <path d="M 224 124 L 270 124" stroke="#2563EB" stroke-width="1.9"/>
+  <polygon points="276,124 268.5,119.8 268.5,128.2" fill="#2563EB"/>
+
+  <!-- 2. Web Consoles -> Gateway -->
+  <path d="M 224 284 L 236 284 C 240 284 242 281 242 277 L 242 173 C 242 169 245 166 249 166 L 270 166" stroke="#2563EB" stroke-width="1.7"/>
+  <polygon points="276,166 268.5,161.8 268.5,170.2" fill="#2563EB"/>
+
+  <!-- 3. Gateway -> Protocol -->
+  <path d="M 506 134 L 568 134" stroke="#2563EB" stroke-width="1.9"/>
+  <polygon points="574,134 566.5,129.8 566.5,138.2" fill="#2563EB"/>
+  <rect x="515" y="114" width="50" height="16" rx="3" fill="#F8FAFC"/>
+  <text x="540" y="125.5" text-anchor="middle" class="t-edge">转发</text>
+
+  <!-- 4. Protocol -> Upstream Providers -->
+  <path d="M 806 134 L 878 134" stroke="#2563EB" stroke-width="1.9"/>
+  <polygon points="884,134 876.5,129.8 876.5,138.2" fill="#2563EB"/>
+  <rect x="830" y="114" width="48" height="16" rx="3" fill="#FFFFFF"/>
+  <text x="854" y="125.5" text-anchor="middle" class="t-edge">上游协议</text>
+
+  <!-- 5. Gateway -> Control (left solid direct path) -->
+  <path d="M 316 196 L 316 343 C 316 349 320 353 326 353 L 370 353" stroke="#1E4B7A" stroke-width="1.75"/>
+  <polygon points="376,353 368.5,348.8 368.5,357.2" fill="#1E4B7A"/>
+  <rect x="276" y="232" width="80" height="32" rx="4" fill="#F8FAFC"/>
+  <text x="316" y="245.5" text-anchor="middle" class="t-edge">鉴权 · 预扣</text>
+  <text x="316" y="259.5" text-anchor="middle" class="t-edge">账务直传</text>
+
+  <!-- 6. Protocol -> Control (right solid direct path) -->
+  <path d="M 756 196 L 756 296" stroke="#1E4B7A" stroke-width="1.75"/>
+  <polygon points="756,302 751.8,294.5 760.2,294.5" fill="#1E4B7A"/>
+  <rect x="720" y="239" width="72" height="18" rx="4" fill="#F8FAFC"/>
+  <text x="756" y="251.5" text-anchor="middle" class="t-edge">用量直传</text>
+
+  <!-- 7. Optional Async Bus: Gateway & Protocol -> Kafka -> Control -->
+  <path d="M 466 196 L 466 218" stroke="#64748B" stroke-width="1.45" stroke-dasharray="4 3"/>
+  <polygon points="466,224 461.8,216.5 470.2,216.5" fill="#64748B"/>
+  <path d="M 626 196 L 626 218" stroke="#64748B" stroke-width="1.45" stroke-dasharray="4 3"/>
+  <polygon points="626,224 621.8,216.5 630.2,216.5" fill="#64748B"/>
+  <path d="M 546 274 L 546 296" stroke="#64748B" stroke-width="1.45" stroke-dasharray="4 3"/>
+  <polygon points="546,302 541.8,294.5 550.2,294.5" fill="#64748B"/>
+
+  <!-- 8. Control -> PostgreSQL 15 (ACID Ledger Persistence) -->
+  <path d="M 806 353 L 878 353" stroke="#0F766E" stroke-width="2.0"/>
+  <polygon points="884,353 876.5,348.8 876.5,357.2" fill="#0F766E"/>
+  <rect x="830" y="333" width="48" height="16" rx="3" fill="#FFFFFF"/>
+  <text x="854" y="344.5" text-anchor="middle" class="t-edge">事务落库</text>
+
+  <!-- 9. Optional Prometheus -> scrapes Zooway Core (/internal/metrics) -->
+  <path d="M 316 466 L 316 422" stroke="#64748B" stroke-width="1.45" stroke-dasharray="4 3"/>
+  <polygon points="316,416 311.8,423.5 320.2,423.5" fill="#64748B"/>
+  <rect x="326" y="432" width="150" height="18" rx="3" fill="#FFFFFF"/>
+  <text x="330" y="444.5" class="t-edge-opt">抓取 /internal/metrics</text>
+
+  <!-- 10. Optional Elasticsearch <-> Control -->
+  <path d="M 720 404 L 720 460" stroke="#64748B" stroke-width="1.45" stroke-dasharray="4 3"/>
+  <polygon points="720,398 715.8,405.5 724.2,405.5" fill="#64748B"/>
+  <polygon points="720,466 715.8,458.5 724.2,458.5" fill="#64748B"/>
+  <rect x="730" y="432" width="150" height="18" rx="3" fill="#FFFFFF"/>
+  <text x="734" y="444.5" class="t-edge-opt">归档写入 · 全文检索</text>
+
+  <!-- ================= COLUMN 1: CLIENTS & WEB CONSOLES ================= -->
+  <rect x="24" y="74" width="200" height="122" rx="11" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="38" y="88" width="28" height="28" rx="7" fill="#EFF6FF"/><g transform="translate(44.0 94.0) scale(0.6667)" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></g>
+  <text x="76" y="107" class="t-title">模型客户端</text>
+  <line x1="38" y1="128" x2="210" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="38" y="151" class="t-body">OpenAI · Anthropic · Gemini</text>
+  <text x="38" y="172" class="t-muted">图视异步 · 实时语音 WS · Batch</text>
+
+  <rect x="24" y="226" width="200" height="122" rx="11" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="38" y="240" width="28" height="28" rx="7" fill="#E6F0FA"/><g transform="translate(44.0 246.0) scale(0.6667)" stroke="#1E4B7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="9" y1="21" x2="9" y2="9"/></g>
+  <text x="76" y="259" class="t-title">双端 Web 界面</text>
+  <line x1="38" y1="280" x2="210" y2="280" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="38" y="303" class="t-body">租户门户 Portal · Playground</text>
+  <text x="38" y="324" class="t-muted">运营后台 Control Console</text>
+
+  <!-- ================= CORE ROW 1: GATEWAY & PROTOCOL ================= -->
+  <g filter="url(#elev-zh-light)">
+    <rect x="276" y="74" width="230" height="122" rx="11" fill="#F4F8FD" stroke="#1E4B7A" stroke-width="1.6"/>
+  </g>
+  <rect x="292" y="75" width="198" height="3" rx="1.5" fill="url(#accent-gw-zh-light)"/>
+  <rect x="290" y="88" width="28" height="28" rx="7" fill="#E6F0FA"/><g transform="translate(296.0 94.0) scale(0.6667)" stroke="#1E4B7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M6 9v6"/><path d="M9 6h6"/><path d="M9 18h3a6 6 0 0 0 6-6V9"/></g>
+  <text x="328" y="102" class="t-title">Gateway</text>
+  <text x="328" y="117" class="t-sub-gw">入口鉴权与选路</text>
+  <line x1="290" y1="128" x2="492" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+  <circle cx="295" cy="144" r="2.2" fill="#3474AD"/>
+  <text x="304" y="147.5" class="t-body">Key / 会话校验 · 预付限速</text>
+  <circle cx="295" cy="163" r="2.2" fill="#3474AD"/>
+  <text x="304" y="166.5" class="t-body">多上游自动容灾 · 渠道别名</text>
+  <circle cx="295" cy="182" r="2.2" fill="#3474AD"/>
+  <text x="304" y="185.5" class="t-body">本地账务落盘与直传</text>
+
+  <g filter="url(#elev-zh-light)">
+    <rect x="574" y="74" width="232" height="122" rx="11" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.35"/>
+  </g>
+  <rect x="590" y="75" width="200" height="3" rx="1.5" fill="url(#accent-proto-zh-light)"/>
+  <rect x="588" y="88" width="28" height="28" rx="7" fill="#EFF6FF"/><g transform="translate(594.0 94.0) scale(0.6667)" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M8 3L4 7l4 4"/><path d="M4 7h16"/><path d="M16 21l4-4-4-4"/><path d="M20 17H4"/></g>
+  <text x="626" y="102" class="t-title">Protocol</text>
+  <text x="626" y="117" class="t-sub-pr">协议适配与上游转发</text>
+  <line x1="588" y1="128" x2="792" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+  <circle cx="593" cy="144" r="2.2" fill="#3474AD"/>
+  <text x="602" y="147.5" class="t-body">原生透传 · 按需跨协议转换</text>
+  <circle cx="593" cy="163" r="2.2" fill="#3474AD"/>
+  <text x="602" y="166.5" class="t-body">上游签名 · SSE 断连收尾</text>
+  <circle cx="593" cy="182" r="2.2" fill="#3474AD"/>
+  <text x="602" y="185.5" class="t-body">精确 Token 与多模态计量</text>
+
+  <!-- ================= OPTIONAL INLINE BUS: KAFKA (DASHED = OPTIONAL) ================= -->
+  <rect x="408" y="224" width="276" height="50" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.25" stroke-dasharray="5 3.5"/>
+  <rect x="420" y="235" width="28" height="28" rx="7" fill="#EEF2F6"/><g transform="translate(426.0 241.0) scale(0.6667)" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 12 12 17 22 12"/><polyline points="2 17 12 22 22 17"/></g>
+  <text x="458" y="246" class="t-title" style="font-size:13.5px">Kafka</text>
+  <text x="672" y="245.5" text-anchor="end" class="t-role-opt">可选 · 异步事件总线</text>
+  <text x="458" y="264" class="t-muted">异步账务与观测流 · 替代本地直传</text>
+
+  <!-- ================= CORE ROW 2: CONTROL ================= -->
+  <g filter="url(#elev-zh-light)">
+    <rect x="376" y="302" width="430" height="96" rx="11" fill="#FFFFFF" stroke="#94A3B8" stroke-width="1.35"/>
+  </g>
+  <rect x="392" y="303" width="398" height="3" rx="1.5" fill="#132A4A"/>
+  <rect x="392" y="316" width="28" height="28" rx="7" fill="#E6F0FA"/><g transform="translate(398.0 322.0) scale(0.6667)" stroke="#1E4B7A" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></g>
+  <text x="430" y="330" class="t-title">Control</text>
+  <text x="430" y="345" class="t-sub-ct">账务核销 · 目录与管理 API</text>
+  <line x1="392" y1="355" x2="790" y2="355" stroke="#E2E8F0" stroke-width="1"/>
+  <circle cx="397" cy="371" r="2.2" fill="#1E4B7A"/>
+  <text x="406" y="374.5" class="t-body">采购成本与对客售价双边核销</text>
+  <circle cx="397" cy="387" r="2.2" fill="#1E4B7A"/>
+  <text x="406" y="390.5" class="t-body">团队钱包 · 模型价目 · 审计与存储清理</text>
+
+  <!-- ================= COLUMN 4: UPSTREAM PROVIDERS & POSTGRESQL 15 ================= -->
+  <rect x="884" y="74" width="232" height="122" rx="11" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2"/>
+  <rect x="898" y="88" width="28" height="28" rx="7" fill="#EFF6FF"/><g transform="translate(904.0 94.0) scale(0.6667)" stroke="#2563EB" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></g>
+  <text x="936" y="107" class="t-title">上游供应商</text>
+  <line x1="898" y1="128" x2="1102" y2="128" stroke="#E2E8F0" stroke-width="1"/>
+  <text x="898" y="147" class="t-body">OpenAI · Claude · Gemini</text>
+  <text x="898" y="166" class="t-muted">Bedrock · Vertex · 百炼 · 方舟</text>
+  <text x="898" y="184" class="t-muted">DeepSeek · Kimi · Z.AI · 兼容站</text>
+
+  <g filter="url(#elev-zh-light)">
+    <rect x="884" y="294" width="232" height="114" rx="11" fill="#F2FAF7" stroke="#0F766E" stroke-width="1.6"/>
+  </g>
+  <rect x="898" y="308" width="28" height="28" rx="7" fill="#E3F5EF"/><g transform="translate(904.0 314.0) scale(0.6667)" stroke="#0F766E" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></g>
+  <text x="936" y="322" class="t-title">PostgreSQL 15</text>
+  <text x="936" y="338" class="t-sub-pg">必选核心存储</text>
+  <line x1="898" y1="351" x2="1102" y2="351" stroke="#E2E8F0" stroke-width="1"/>
+  <circle cx="903" cy="371" r="2.2" fill="#0F766E"/>
+  <text x="912" y="374.5" class="t-body">钱包与双边核销总账</text>
+  <circle cx="903" cy="390" r="2.2" fill="#0F766E"/>
+  <text x="912" y="393.5" class="t-muted">目录 · 价目 · 默认正文日分区</text>
+
+  <!-- ================= BOTTOM ROW: LEGEND + OPTIONAL OBSERVABILITY ================= -->
+  <rect x="24" y="466" width="200" height="88" rx="10" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1.1"/>
+  <text x="38" y="485" class="h-meta" style="font-weight:700">图例</text>
+  <line x1="38" y1="502" x2="64" y2="502" stroke="#2563EB" stroke-width="2"/>
+  <polygon points="67,502 59.5,497.8 59.5,506.2" fill="#2563EB"/>
+  <text x="76" y="505.5" class="t-muted">热路径与直传链路</text>
+  <line x1="38" y1="521" x2="64" y2="521" stroke="#0F766E" stroke-width="2"/>
+  <polygon points="67,521 59.5,516.8 59.5,525.2" fill="#0F766E"/>
+  <text x="76" y="524.5" class="t-muted">ACID 账本事务</text>
+  <line x1="38" y1="540" x2="64" y2="540" stroke="#64748B" stroke-width="1.5" stroke-dasharray="4 3"/>
+  <polygon points="67,540 59.5,535.8 59.5,544.2" fill="#64748B"/>
+  <text x="76" y="543.5" class="t-muted">可选异步与观测</text>
+
+  <!-- Optional Prometheus -->
+  <rect x="256" y="466" width="356" height="88" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.25" stroke-dasharray="5 3.5"/>
+  <rect x="272" y="480" width="28" height="28" rx="7" fill="#FEF3C7"/><g transform="translate(278.0 486.0) scale(0.6667)" stroke="#B45309" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></g>
+  <text x="310" y="498" class="t-title">Prometheus</text>
+  <text x="596" y="497.5" text-anchor="end" class="t-role-opt">可选 · 时序监控</text>
+  <text x="310" y="522" class="t-body">抓取各服务 /internal/metrics 指标</text>
+  <text x="310" y="540" class="t-muted">驱动 Grafana 面板与后台时序图表</text>
+
+  <!-- Optional Elasticsearch -->
+  <rect x="640" y="466" width="476" height="88" rx="10" fill="#F8FAFC" stroke="#94A3B8" stroke-width="1.25" stroke-dasharray="5 3.5"/>
+  <rect x="656" y="480" width="28" height="28" rx="7" fill="#EEF2F6"/><g transform="translate(662.0 486.0) scale(0.6667)" stroke="#475569" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></g>
+  <text x="694" y="498" class="t-title">Elasticsearch</text>
+  <text x="1100" y="497.5" text-anchor="end" class="t-role-opt">可选 · 全文检索与归档</text>
+  <text x="694" y="522" class="t-body">Control 直写或 Filebeat / Logstash 采集</text>
+  <text x="694" y="540" class="t-muted">对话全文短语检索 · 媒体与语音原件归档</text>
+</svg>

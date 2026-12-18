@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "format": "ark-public-inputs",
+  "required": ["model", "state", "questions"],
+  "properties": {
+    "model": { "type": "string", "minLength": 1 },
+    "stream": { "const": false },
+    "state": { "anyOf": [
+      { "type": ["string", "object"] },
+      { "type": "array", "items": { "type": "string" } },
+      { "type": "array", "items": { "type": "object" } }
+    ] },
+    "questions": {
+      "type": "object", "minProperties": 1,
+      "additionalProperties": {
+        "type": "object", "required": ["type"],
+        "oneOf": [
+          { "properties": { "type": { "const": "noul" }, "criteria": { "type": "object" } } },
+          { "required": ["criteria"], "properties": { "type": { "const": "choice" }, "criteria": { "type": "object", "minProperties": 1, "maxProperties": 255 } } },
+          { "required": ["criteria"], "properties": { "type": { "const": "score" }, "criteria": { "type": "array", "minItems": 1, "maxItems": 10 } } }
+        ]
+      }
+    }
+  }
+}

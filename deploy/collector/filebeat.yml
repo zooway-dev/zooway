@@ -1,0 +1,27 @@
+# Mount the producers' pull directory at /var/log/zooway/pull and persist path.data.
+filebeat.inputs:
+  - type: filestream
+    id: zooway-trace
+    paths: ["/var/log/zooway/pull/*/*/trace*.jsonl"]
+    fields: {log_stream: trace}
+    close.on_state_change.removed: true
+    close.reader.after_interval: 5m
+    file_identity.native: ~
+    prospector.scanner.fingerprint.enabled: false
+    message_max_bytes: 16777216
+  - type: filestream
+    id: zooway-inference
+    paths: ["/var/log/zooway/pull/*/*/inference*.jsonl"]
+    fields: {log_stream: inference, inference_capture: "${CONTROL_INFERENCE_CAPTURE:answer}"}
+    close.on_state_change.removed: true
+    close.reader.after_interval: 5m
+    processors:
+      - drop_event:
+          when.equals:
+            fields.inference_capture: "none"
+    file_identity.native: ~
+    prospector.scanner.fingerprint.enabled: false
+    message_max_bytes: 16777216
+
+output.logstash:
+  hosts: ["${COLLECTOR_LOGSTASH_HOST:logstash:5044}"]

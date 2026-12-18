@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<cache xmlns="http://maven.apache.org/BUILD-CACHE-CONFIG/1.4.0">
+    <configuration>
+        <mandatoryClean>true</mandatoryClean>
+        <projectVersioning calculateProjectVersionChecksum="true"/>
+        <attachedOutputs>
+            <dirNames>
+                <dirName>classes</dirName>
+                <dirName>test-classes</dirName>
+                <dirName glob="*.jar.original">.</dirName>
+            </dirNames>
+        </attachedOutputs>
+    </configuration>
+    <input>
+        <global><includes><include glob="*">src</include></includes></global>
+    </input>
+    <executionControl>
+        <runAlways>
+            <plugins>
+                <plugin artifactId="maven-enforcer-plugin"/>
+                <plugin artifactId="maven-surefire-plugin"/>
+                <plugin artifactId="maven-install-plugin"/>
+                <plugin artifactId="maven-deploy-plugin"/>
+            </plugins>
+        </runAlways>
+        <reconcile>
+            <plugins>
+                <plugin artifactId="maven-compiler-plugin" goal="compile">
+                    <reconciles><reconcile propertyName="skipMain" defaultValue="false"/></reconciles>
+                </plugin>
+                <plugin artifactId="maven-resources-plugin" goal="resources">
+                    <reconciles><reconcile propertyName="skip" defaultValue="false"/></reconciles>
+                </plugin>
+                <!-- This mojo and both test compilers use maven.test.skip. A normal run needs their outputs. -->
+                <plugin artifactId="maven-resources-plugin" goal="testResources">
+                    <reconciles><reconcile propertyName="skip" defaultValue="false"/></reconciles>
+                </plugin>
+                <plugin artifactId="spring-boot-maven-plugin" goal="repackage">
+                    <reconciles><reconcile propertyName="skip" defaultValue="false"/></reconciles>
+                </plugin>
+            </plugins>
+        </reconcile>
+    </executionControl>
+</cache>

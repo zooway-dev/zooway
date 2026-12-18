@@ -1,0 +1,67 @@
+-- Both the Control operator API and the standalone psql tool run these named statements.
+-- @query blockers
+SELECT code, detail FROM (VALUES
+ ('current_week','current or future week cannot be archived', @end@ > (clock_timestamp() AT TIME ZONE 'UTC')::date),
+ ('prepaid_lease','a Gateway still holds an unreconciled prepaid lease', EXISTS (
+    SELECT FROM @lease@ WHERE NOT deleted AND NOT forced
+      AND amount>transferred+released)),
+ ('repack_active','a repack task holds this week', EXISTS (
+    SELECT FROM storage_repack_job WHERE ledger_week=@week@ AND NOT deleted
+    AND status IN ('queued','running','interrupted'))),
+ ('unresolved_sale','unresolved sale, conflict or open hold', EXISTS (
+    SELECT FROM @request@ r WHERE NOT r.deleted AND
+    (r.hold_state IN ('held','review') OR
+     (r.sale_status NOT IN ('priced','not_billable') AND NOT
+      (r.hold_state='released' AND r.hold_reason IN ('not_dispatched','unused_vad_slot') AND r.sale_status='awaiting_outcome')
+      AND NOT (r.hold_state IN ('settled','released') AND r.hold_native_billing_id<>'' AND
+        r.sale_status='awaiting_outcome' AND EXISTS(SELECT FROM billing_request n
+        WHERE n.request_id=r.hold_native_billing_id AND n.sale_status IN ('priced','not_billable') AND NOT n.deleted)))))),
+ ('unresolved_purchase','unresolved supplier charge', EXISTS (
+    SELECT FROM @attempt@ WHERE NOT deleted AND
+    (purchase_status NOT IN ('priced','not_billable') OR usage_status='conflicting_records'))),
+ ('current_key_budget','rows still count towards a current Key budget', EXISTS (
+    SELECT FROM @request@ WHERE NOT deleted AND key_id<>'00000000-0000-0000-0000-000000000000'
+    AND accepted_at>=date_trunc('month',now())))
+) AS checks(code, detail, blocked) WHERE blocked
+
+-- @query read_lock
+SELECT archived FROM billing_ledger_week WHERE ledger_week=@week@ AND NOT deleted FOR UPDATE NOWAIT
+
+-- @query lock_rows
+LOCK TABLE @request@, @attempt@, @entry@, @lease@ IN SHARE MODE NOWAIT
+
+-- @query lock_adjustments
+LOCK TABLE billing_adjustment IN SHARE MODE NOWAIT
+
+-- @query carry
+INSERT INTO billing_archived_receivable(team_id,currency,ledger_week,amount)
+SELECT r.team_id,r.sale_currency,@week@,sum(r.sale_amount+coalesce((SELECT sum(c.amount)
+    FROM billing_adjustment c WHERE c.request_id=r.request_id AND c.attempt_id='' AND NOT c.deleted),0))
+FROM @request@ r WHERE r.sale_amount>=0 AND r.sale_currency<>'' AND NOT r.deleted
+  AND NOT EXISTS(SELECT FROM @entry@ e WHERE e.kind='sale' AND e.reference=r.request_id
+                 AND e.team_id=r.team_id AND NOT e.deleted)
+GROUP BY r.team_id,r.sale_currency
+ON CONFLICT(team_id,currency,ledger_week) DO UPDATE SET amount=excluded.amount,
+    deleted=false,last_update_time=statement_timestamp()
+
+-- @query mark_archived
+UPDATE billing_ledger_week SET archived=true,
+    archived_counts=ARRAY[(SELECT count(*) FROM @request@),(SELECT count(*) FROM @attempt@),(SELECT count(*) FROM @entry@),(SELECT count(*) FROM @lease@)],
+    archived_relids=ARRAY['@request@'::regclass::oid,'@attempt@'::regclass::oid,'@entry@'::regclass::oid,'@lease@'::regclass::oid],
+    last_check=jsonb_build_object('checkedAt',clock_timestamp(),'eligible',true,'reasons','[]'::jsonb),
+    last_update_time=statement_timestamp() WHERE ledger_week=@week@ AND NOT deleted
+
+-- @query lock_parents
+LOCK TABLE ONLY billing_request, ONLY billing_attempt, ONLY billing_wallet_entry, ONLY billing_prepaid_lease IN ACCESS EXCLUSIVE MODE NOWAIT
+
+-- @query detach_request
+ALTER TABLE billing_request DETACH PARTITION @request@
+
+-- @query detach_attempt
+ALTER TABLE billing_attempt DETACH PARTITION @attempt@
+
+-- @query detach_entry
+ALTER TABLE billing_wallet_entry DETACH PARTITION @entry@
+
+-- @query detach_lease
+ALTER TABLE billing_prepaid_lease DETACH PARTITION @lease@

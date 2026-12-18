@@ -1,0 +1,7 @@
+* text=auto
+install.sh text eol=lf
+mvnw text eol=lf
+mvnw.cmd text eol=crlf
+deploy/collector/start-logstash.sh text eol=lf
+tests/*.sh text eol=lf
+tools/export_public.sh text eol=lf

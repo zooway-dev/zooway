@@ -1,0 +1,265 @@
+package org.zooway.gateway.diagnostics
+
+import org.zooway.common.config.HttpClientPools
+import org.zooway.common.access.AuditOrigin
+import org.zooway.common.catalog.ChatApi
+import org.zooway.common.config.ControlClientSettings
+import org.zooway.common.delegation.*
+import org.zooway.common.media.MediaApi
+import org.zooway.common.observability.AttemptRef
+import org.zooway.common.access.ModelKeyIdentity
+import org.zooway.gateway.access.DiagnosticDispatch
+import org.zooway.gateway.access.ModelTickets
+import org.zooway.gateway.api.paths.ChatEndpoints
+import org.zooway.gateway.api.paths.MediaEndpoints
+import org.zooway.gateway.control.ControlDestination
+import org.zooway.gateway.config.GatewaySettings
+import org.zooway.gateway.http.GatewayAdmissionFailure
+import org.zooway.gateway.observability.GatewayAttempts
+import org.zooway.gateway.routing.GatewayModels
+import java.net.URI
+import java.time.Duration
+import java.util.concurrent.TimeoutException
+import org.springframework.core.codec.DecodingException
+import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.http.HttpStatusCode
+import org.springframework.http.MediaType
+import org.springframework.stereotype.Component
+import org.springframework.web.server.ResponseStatusException
+import org.springframework.web.reactive.function.UnsupportedMediaTypeException
+import org.springframework.web.reactive.function.client.ClientResponse
+import org.springframework.web.reactive.function.client.WebClientRequestException
+import org.springframework.web.server.ServerWebExchange
+import org.springframework.web.util.UriUtils
+import reactor.core.publisher.Flux
+import reactor.core.publisher.Mono
+import tools.jackson.databind.node.JsonNodeFactory
+import tools.jackson.databind.node.ObjectNode
+
+internal data class OperatorInvocation(val protocol: String = "openai-chat", val endpointId: String? = null, val publicModel: String? = null,
+    val stream: Boolean = false, val applyCompatTransform: Boolean = true, val body: ObjectNode? = null,
+    val prompt: String = "ping", val features: Set<String> = emptySet())
+internal data class ProbeInput(val protocol: String = "openai-chat", val publicModel: String? = null,
+                                val confirmation: ObjectNode? = null)
+
+@Component
+internal class OperatorDiagnostics(destination: ControlDestination, private val models: GatewayModels,
+    private val transport: DiagnosticTransport, private val tickets: ModelTickets,
+    pools: HttpClientPools, settings: ControlClientSettings, gateway: GatewaySettings) {
+    private val metadataTimeout = gateway.diagnosticMetadataTimeout
+    private val serviceToken = settings.catalogToken
+    private val control = pools.controlClient().baseUrl(destination.uri.toString()).build()
+    private val loopback = pools.internalClient().codecs { it.defaultCodecs().maxInMemorySize(16 * 1024 * 1024) }.build()
+
+    fun invoke(exchange: ServerWebExchange, input: OperatorInvocation): Mono<ObjectNode> = Mono.deferContextual { context ->
+        val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
+        val deadline = attempts.startedAt.toEpochMilli() + 300_000
+        val target = input.endpointId ?: input.publicModel ?: input.body?.path("model")?.asString()
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "An endpoint or public model is required")
+        authorize(exchange, "invoke", target, attempts.current).flatMap { actor ->
+            val model = resolveModel(input.publicModel ?: input.body?.path("model")?.asString(), input.endpointId, input.protocol)
+            val call = DiagnosticCall(input.endpointId.orEmpty(), input.protocol, model, input.stream, input.applyCompatTransform,
+                input.body, input.prompt, input.features)
+            val prepared = input.body?.let { Mono.just(it) } ?: transport.prepare(call, attempts.current, deadline)
+            prepared.flatMap { body ->
+                dispatch(exchange, actor, call.copy(body = body), attempts.current, deadline)
+            }
+        }.timeout(remaining(deadline))
+    }
+
+    fun discover(exchange: ServerWebExchange, providerId: String): Mono<ObjectNode> = Mono.deferContextual { context ->
+        val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
+        val ref = attempts.current
+        val deadline = System.currentTimeMillis() + 12_000
+        authorization(exchange, "discover-models", providerId, ref)
+            .bodyToMono(ProviderDiscoveryTarget::class.java).awaitControl()
+            .flatMap { target -> transport.discover(target, ref, deadline) }
+    }
+
+    fun probe(exchange: ServerWebExchange, id: String, input: ProbeInput): Mono<ObjectNode> = Mono.deferContextual { context ->
+        val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
+        val ref = attempts.current
+        val deadline = attempts.startedAt.toEpochMilli() + 300_000
+        val api = MediaApi.entries.firstOrNull { it.id == input.protocol }
+        val names = models.byName.values.filter { id in it.candidates(input.protocol) }.map { it.name }.sorted()
+        if (names.isEmpty()) throw ResponseStatusException(HttpStatus.NOT_FOUND, "请先为所选接入点上架该协议。")
+        val model = input.publicModel ?: names.first()
+        if (model !in names) throw ResponseStatusException(HttpStatus.BAD_REQUEST, "请重新选择已上架的公开模型。")
+        val limits = if (api == null) Mono.just(ProbeLimits()) else {
+            metadata(exchange, "probe-limits", id, ref, ProbeEstimate(api.id, model))
+                .bodyToMono(ProbeLimits::class.java).awaitControl()
+        }
+        limits.flatMap { bounds ->
+            val target = ProbeTarget(id, input.protocol, bounds.mediaLimits)
+            transport.plan(target, ref, deadline).flatMap { plan ->
+                val sample = plan.remove("estimate") as ObjectNode
+                sample.put("publicModel", model).put("protocol", input.protocol)
+                    .put("catalogRevision", plan.path("catalogRevision").longValue())
+                bounds.blocked?.let { sample.put("blocked", it) }
+                metadata(exchange, "probe-estimate", id, ref, sample).bodyToMono(ObjectNode::class.java).awaitControl()
+                    .flatMap { quote -> confirmOrPreview(exchange, input, names, quote, plan, api, ref, deadline) }
+            }
+        }.timeout(remaining(deadline))
+    }
+
+    private fun confirmOrPreview(exchange: ServerWebExchange, input: ProbeInput, names: List<String>, quote: ObjectNode,
+                                 plan: ObjectNode, api: MediaApi?, ref: AttemptRef, deadline: Long): Mono<ObjectNode> {
+        if (input.confirmation == null) {
+            val preview = JsonNodeFactory.instance.objectNode()
+            val available = preview.putArray("publicModels")
+            for (name in names) available.add(name)
+            preview.set("estimate", quote)
+            return Mono.just(preview)
+        }
+        // Recompute the full plan for the caller. Never take the body, price or endpoint from a confirmation.
+        if (quote != input.confirmation || quote.hasNonNull("blocked"))
+            throw ResponseStatusException(HttpStatus.CONFLICT, "规格、预付规则或报价已变化，请重新预估并确认。")
+        val id = plan.path("endpointId").asString()
+        val model = quote.path("publicModel").asString()
+        val run = if (api == null) chatProbe(exchange, id, model, input.protocol, plan, ref, deadline)
+        else authorize(exchange, "probe", id, ref).flatMap { actor ->
+            mediaProbe(exchange, actor, id, model, api, plan, ref, deadline)
+        }
+        return run.flatMap {
+            plan.set("estimate", quote)
+            control.put().uri("$DIAGNOSTIC_REPORT_PATH?endpointId={id}", id).headers { operatorHeaders(it, exchange, ref) }
+                .bodyValue(plan).retrieve().onStatus({ it.isError }) { Mono.just(ResponseStatusException(it.statusCode())) }
+                .toBodilessEntity().awaitControl().thenReturn(plan)
+                .onErrorResume { Mono.just(plan.put("reportNotSaved", true)) }
+        }
+    }
+
+    private fun chatProbe(exchange: ServerWebExchange, id: String, model: String, protocol: String, plan: ObjectNode,
+                          ref: AttemptRef, deadline: Long): Mono<ObjectNode> {
+        val fields = plan.path("cases").toList()
+        val cases = plan.putArray("cases")
+        return Flux.fromIterable(fields).concatMap { item ->
+            val field = item.path("field").asString()
+            val stream = item.path("stream").asBoolean(false)
+            val call = DiagnosticCall(id, protocol, model, stream, false, item.get("body") as ObjectNode, probeField = field)
+            // Re-read the named session before each separately metered model POST.
+            authorize(exchange, "probe", id, ref).flatMap { actor -> dispatch(exchange, actor, call, ref, deadline) }
+                .map { result ->
+                    val verdict = result.path("verdict") as ObjectNode
+                    verdict.put("requestId", result.path("requestId").asString())
+                    verdict.set("usage", result.get("usage"))
+                    cases.add(verdict)
+                    verdict
+                }
+        }.takeUntil { it.path("httpStatus").asInt() in setOf(401, 402, 403, 429) }.then(Mono.fromCallable {
+            plan.put("requestId", ref.requestId())
+            for (key in listOf("httpStatus", "latencyMs", "providerRequestId")) plan.set(key, cases.first().get(key))
+            plan
+        })
+    }
+
+    private fun mediaProbe(exchange: ServerWebExchange, actor: ModelKeyIdentity, id: String, model: String,
+                           api: MediaApi, plan: ObjectNode, ref: AttemptRef, deadline: Long): Mono<ObjectNode> {
+        val body = (plan.remove("mediaBody") as ObjectNode).put("model", model)
+        val path = MediaEndpoints.create.entries.single { it.value == api }.key
+        val call = DiagnosticCall(id, api.id, model, false, false, body)
+        val ticket = DiagnosticDispatch(actor, path, call, ref.requestId(), deadline)
+        val start = System.nanoTime()
+        return submit(exchange, ticket, body) { response -> readMediaProbe(response, api, plan) }
+            .timeout(remaining(deadline).minusMillis(1000).coerceAtLeast(Duration.ofMillis(1)))
+            .onErrorResume { Mono.just(unknownMediaResult(plan)) }
+            .doOnNext { result -> ticket.childRequestId?.let { result.put("requestId", it) } }
+            .map { it.put("latencyMs", (System.nanoTime() - start) / 1_000_000).put("parentRequestId", ref.requestId()) }
+    }
+
+    private fun resolveModel(name: String?, endpoint: String?, api: String): String {
+        if (!name.isNullOrBlank()) return name
+        val names = models.byName.values.filter { endpoint in it.candidates(api) }
+        return when (names.size) {
+            0 -> throw ResponseStatusException(HttpStatus.NOT_FOUND, "Publish a test-team model for this endpoint")
+            1 -> names.single().name
+            else -> throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Select the publicModel to price this endpoint")
+        }
+    }
+
+    private fun authorize(exchange: ServerWebExchange, action: String, target: String, ref: AttemptRef): Mono<ModelKeyIdentity> =
+        authorization(exchange, action, target, ref).bodyToMono(ModelKeyIdentity::class.java).awaitControl()
+
+    private fun authorization(exchange: ServerWebExchange, action: String, target: String, ref: AttemptRef) =
+        metadata(exchange, action, target, ref, null)
+
+    private fun metadata(exchange: ServerWebExchange, action: String, target: String, ref: AttemptRef, body: Any?)
+            : org.springframework.web.reactive.function.client.WebClient.ResponseSpec {
+        val request = control.post().uri("$DIAGNOSTIC_AUTHORIZATION_PATH?target={target}", action, target)
+            .headers { operatorHeaders(it, exchange, ref) }
+        return (if (body == null) request else request.bodyValue(body)).retrieve()
+            .onStatus({ it.isError }) { Mono.just(ResponseStatusException(it.statusCode())) }
+    }
+
+    private fun <T : Any> Mono<T>.awaitControl(): Mono<T> = timeout(metadataTimeout)
+        .onErrorMap({ it is TimeoutException || it is WebClientRequestException }) {
+            GatewayAdmissionFailure.control("operator_diagnostics", "Control diagnostics unavailable", it)
+        }
+
+    private fun operatorHeaders(headers: HttpHeaders, exchange: ServerWebExchange, ref: AttemptRef) {
+        val bearer = exchange.request.headers[HttpHeaders.AUTHORIZATION]?.singleOrNull() ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
+        headers.setBearerAuth(serviceToken)
+        headers.set(DIAGNOSTIC_OPERATOR_HEADER, bearer)
+        exchange.getAttribute<AuditOrigin>(AuditOrigin.HEADER)?.let { headers.set(AuditOrigin.HEADER, it.header) }
+        headers.set("X-Request-Id", ref.requestId())
+    }
+
+    private fun dispatch(exchange: ServerWebExchange, actor: ModelKeyIdentity, call: DiagnosticCall, ref: AttemptRef, deadline: Long): Mono<ObjectNode> {
+        val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+        val path = if (api == ChatApi.GEMINI) {
+            ChatEndpoints.GEMINI_MODELS + UriUtils.encodePathSegment(call.publicModel, Charsets.UTF_8) +
+                if (call.stream) ":streamGenerateContent" else ":generateContent"
+        } else ChatEndpoints.post.entries.first { it.value == api }.key
+        val body = requireNotNull(call.body).deepCopy()
+        if (api != ChatApi.GEMINI) body.put("model", call.publicModel).put("stream", call.stream)
+        val dispatch = DiagnosticDispatch(actor, path, call.copy(body = body), ref.requestId(), deadline)
+        return submit(exchange, dispatch, body, ::readDiagnosticResult).timeout(remaining(deadline))
+    }
+
+    private fun submit(exchange: ServerWebExchange, dispatch: DiagnosticDispatch, body: ObjectNode,
+                       read: (ClientResponse) -> Mono<ObjectNode>): Mono<ObjectNode> {
+        val port = exchange.request.localAddress?.port ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE)
+        return tickets.withTicket(dispatch) { ticket ->
+            loopback.post().uri(URI.create("http://127.0.0.1:$port${dispatch.path}")).headers { it.setBearerAuth(ticket) }
+                .contentType(MediaType.APPLICATION_JSON).bodyValue(body).exchangeToMono(read)
+        }
+    }
+
+    private fun remaining(deadline: Long) = Duration.ofMillis((deadline - System.currentTimeMillis()).coerceAtLeast(1))
+}
+
+internal fun readDiagnosticResult(response: ClientResponse): Mono<ObjectNode> {
+    val status = response.statusCode().takeIf { it.isError } ?: HttpStatus.BAD_GATEWAY
+    return response.bodyToMono(ObjectNode::class.java)
+        .onErrorMap({ it is DecodingException || it is UnsupportedMediaTypeException }) { diagnosticAdmissionFailure(status, null) }
+        .map { result -> if (result.has("httpStatus")) result else throw diagnosticAdmissionFailure(status, result) }
+        .switchIfEmpty(Mono.error { diagnosticAdmissionFailure(status, null) })
+}
+
+// Only messages emitted by the local Gateway can select operator advice. Arbitrary provider text may contain credentials.
+private val diagnosticAdmissionAdvice = mapOf(
+    "Expected a JSON request body" to "请提供 JSON 格式的诊断请求体。",
+    "Expected a JSON object" to "请将诊断请求体设为 JSON 对象。",
+    "Expected a single JSON object" to "诊断请求体必须是单个 JSON 对象。",
+    "Invalid JSON request" to "请检查诊断请求体的 JSON 格式。",
+    "Expected a model string" to "请在诊断请求中提供字符串类型的 model。",
+    "Unknown model" to "请核对诊断使用的公开模型名。",
+    "Model is unavailable on this API" to "请核对所选模型已发布的协议。",
+    "Model is unavailable to this team" to "请核对诊断团队的模型授权。",
+    "No authorized endpoint supports the requested features" to "已授权的端点均不支持所请求的能力，请检查请求字段或端点配置。",
+    "Insufficient available spending amount" to "诊断团队的可用额度不足，请检查余额和预算。",
+    "Customer token limit reached" to "诊断团队已触及 Token 限额，请稍后重试。",
+)
+
+private fun diagnosticAdmissionFailure(status: HttpStatusCode, body: ObjectNode?): ResponseStatusException {
+    val advice = listOfNotNull(body?.path("error")?.get("message"), body?.get("message")).firstNotNullOfOrNull {
+        if (it.isString) diagnosticAdmissionAdvice[it.stringValue()] else null
+    }
+    val fallback = when (status.value()) {
+        400, 422 -> "诊断请求未通过准入校验，请核对请求字段、所选协议和诊断团队的预付限制。"
+        402 -> "请检查诊断团队的余额、预算和预付配置。"
+        else -> null
+    }
+    return ResponseStatusException(status, advice ?: fallback)
+}

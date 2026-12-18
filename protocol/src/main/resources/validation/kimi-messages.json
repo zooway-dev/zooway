@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Kimi Anthropic Messages additions. https://platform.kimi.com/docs/api/messages",
+  "type": "object", "required": ["max_tokens"], "format": "kimi-inline-media",
+  "properties": {
+    "max_tokens": { "type": "integer", "minimum": 1 },
+    "messages": { "items": { "properties": { "role": { "enum": ["user", "assistant"] } } } },
+    "output_config": { "type": "object", "properties": { "effort": { "enum": ["low", "high", "max"], "default": "max" } } },
+    "stop_sequences": { "type": "array", "maxItems": 5, "items": { "type": "string", "format": "utf8-32-bytes" } },
+    "cache_control": { "type": "object", "required": ["type"], "properties": {
+      "type": { "const": "ephemeral" }, "ttl": { "enum": ["5m", "1h"] }
+    } }
+  }
+}

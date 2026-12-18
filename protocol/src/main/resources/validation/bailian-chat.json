@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$comment": "Beijing OpenAI-compatible Chat. Control publishes the request profile for each model and endpoint.",
+  "type": "object",
+  "format": "bailian-public-inputs",
+  "properties": {
+    "temperature": { "type": ["number", "null"], "minimum": 0, "exclusiveMaximum": 2 },
+    "stream_options": { "type": "object", "properties": { "include_usage": { "type": "boolean" } } }
+  }
+}

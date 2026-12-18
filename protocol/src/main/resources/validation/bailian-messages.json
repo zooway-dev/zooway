@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "format": "bailian-public-inputs",
+  "required": ["max_tokens"],
+  "properties": {
+    "max_tokens": { "type": "integer", "minimum": 1 },
+    "temperature": { "type": ["number", "null"], "minimum": 0, "exclusiveMaximum": 2 },
+    "messages": { "items": { "properties": { "role": { "enum": ["user", "assistant"] } } } }
+  }
+}

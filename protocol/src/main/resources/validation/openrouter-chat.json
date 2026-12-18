@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The operator chooses the OpenRouter model and provider routing for the published endpoint.",
+  "type": "object",
+  "properties": {
+    "models": false,
+    "fallbacks": false,
+    "provider": false,
+    "route": false,
+    "preset": false,
+    "plugins": false,
+    "extra_body": false
+  }
+}
