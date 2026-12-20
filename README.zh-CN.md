@@ -18,6 +18,11 @@
     <a href="https://github.com/zooway-dev/zooway/releases/latest"><img src="https://img.shields.io/github/v/release/zooway-dev/zooway" alt="最新发布版本"></a>
   </p>
   <p>
+    <a href="https://zooway-dev.github.io/zooway/zh/"><strong>在线手册</strong></a> ·
+    <a href="https://zooway-dev.github.io/zooway/demo/portal/"><strong>租户门户演示</strong></a> ·
+    <a href="https://zooway-dev.github.io/zooway/demo/control/"><strong>运营后台演示</strong></a>
+  </p>
+  <p>
     <a href="docs/README.zh-CN.md">文档</a> ·
     <a href="docs/deployment.zh-CN.md">快速部署</a> ·
     <a href="docs/configuration.zh-CN.md">环境变量</a> ·

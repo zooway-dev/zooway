@@ -18,6 +18,11 @@
     <a href="https://github.com/zooway-dev/zooway/releases/latest"><img src="https://img.shields.io/github/v/release/zooway-dev/zooway" alt="Latest release"></a>
   </p>
   <p>
+    <a href="https://zooway-dev.github.io/zooway/"><strong>Online handbook</strong></a> ·
+    <a href="https://zooway-dev.github.io/zooway/demo/portal/"><strong>Tenant portal demo</strong></a> ·
+    <a href="https://zooway-dev.github.io/zooway/demo/control/"><strong>Admin console demo</strong></a>
+  </p>
+  <p>
     <a href="docs/README.md">Guides</a> ·
     <a href="docs/deployment.md">Deploy</a> ·
     <a href="docs/configuration.md">Env Vars</a> ·
