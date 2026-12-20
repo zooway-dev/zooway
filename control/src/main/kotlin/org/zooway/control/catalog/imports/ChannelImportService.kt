@@ -12,6 +12,8 @@ import org.zooway.control.catalog.ImportReport
 import org.zooway.control.catalog.ImportResult
 import org.zooway.control.catalog.ModelCatalogRepo
 import org.zooway.control.http.badInput
+import org.zooway.control.http.importMessage
+import org.zooway.control.http.importReason
 import org.zooway.control.pricing.EndpointVersion
 import org.zooway.control.pricing.PricingQuery
 import org.zooway.control.pricing.Rates
@@ -76,11 +78,11 @@ internal class ChannelImportService(
             }
             null
         } catch (failure: ResponseStatusException) {
-            failure.reason ?: "Invalid import item"
+            failure.importReason() ?: importMessage("item")
         } catch (_: JacksonException) {
-            "Invalid config fields or field types"
+            importMessage("config")
         } catch (_: DataIntegrityViolationException) {
-            "Conflicting catalog or price association"
+            importMessage("association")
         }
         return row.copy(valid = error == null, error = error)
     }
@@ -95,10 +97,10 @@ internal class ChannelImportService(
         channels.endpoint(id, value, onCredential)
         for ((field, purpose) in mapOf("purchaseCardId" to "PURCHASE","saleCardId" to "SALE")) {
             if (!item.hasNonNull(field)) continue
-            val card = importText(item,field) ?: badInput("Expected a price card ID for $field")
-            val rates = query.activeCard(card) ?: badInput("Unknown or inactive $field")
+            val card = importText(item,field) ?: badInput(importMessage("card", field))
+            val rates = query.activeCard(card) ?: badInput(importMessage("inactive", field))
             for (protocol in nativeProtocols) if (purpose == "SALE" && !hasApplicableRate(rates,protocol.trim().lowercase()))
-                badInput("$field has no applicable rate for $protocol")
+                badInput(importMessage("rate", field, protocol))
             versions.endpoint(id, purpose, EndpointVersion(cardId=card), pricing::checkPriceWindow, auditVersion = false)
         }
     }

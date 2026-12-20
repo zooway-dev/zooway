@@ -1,5 +1,6 @@
 package org.zooway.control.billing.ledger
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.ControlProblem
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -11,7 +12,7 @@ internal val ledgerParents = listOf("billing_request", "billing_attempt", "billi
 
 internal fun ledgerLeafNames(week: LocalDate): List<String> {
     if (week.year !in 1..9999 || week.dayOfWeek != DayOfWeek.MONDAY)
-        throw ControlProblem(HttpStatus.BAD_REQUEST, "INVALID_LEDGER_WEEK", "week", "账务周须填写 UTC 周一日期")
+        throw ControlProblem(HttpStatus.BAD_REQUEST, "INVALID_LEDGER_WEEK", "week", uiText("ledger.monday"))
     return ledgerParents.map { it + "_w_" + week.format(DateTimeFormatter.BASIC_ISO_DATE) }
 }
 

@@ -762,6 +762,16 @@ class AttemptLogChecks(unittest.TestCase):
         return observed_attempt
 
 
+def wait_for_channels(test, gateway):
+    from local_mode_smoke import wait_for
+    from operations_checks import scrape
+
+    # The next independent request must not race the mock Control's acknowledgement of the previous fault.
+    wait_for(lambda: scrape(test, gateway),
+             lambda m: m["zooway_gateway_channel_snapshot_available"] == 1 and m["zooway_gateway_channel_cooling"] == 0,
+             "Gateway to finish reporting the fixture fault and receive a healthy view")
+
+
 class ChatChainSmoke(AttemptLogChecks):
     @classmethod
     def setUpClass(cls):
@@ -806,6 +816,7 @@ class ChatChainSmoke(AttemptLogChecks):
         wait_for_model_key(cls.gateway, key, (PUBLIC_MODEL,))
 
     def setUp(self):
+        wait_for_channels(self, self.gateway)
         self.upstream.calls = queue.Queue()
         self.upstream.content_types.clear()
         self.upstream.json_reply = None
@@ -850,9 +861,6 @@ class ChatChainSmoke(AttemptLogChecks):
         return observation
 
     def test_native_json_and_http_errors(self):
-        from local_mode_smoke import wait_for
-        from operations_checks import scrape
-
         options = {"anthropic-version": "2023-01-01", "anthropic-beta": "fixture-a,fixture-b"}
         errors = {"responses": {"error": {"code": "rate_limit_exceeded", "message": "fixture limit"}},
                   "messages": {"type": "error", "error": {"type": "rate_limit_error", "message": "fixture limit"}}}
@@ -894,11 +902,7 @@ class ChatChainSmoke(AttemptLogChecks):
                 )
                 self.gateway_traces[request_id, attempt_id] = api, endpoint, status, upstream_http_id
                 if status == 429:
-                    # All cases use the same endpoint. The mock Control acknowledges the fault and returns a healthy view.
-                    wait_for(lambda: scrape(self, self.gateway),
-                             lambda m: m["zooway_gateway_channel_snapshot_available"] == 1 and
-                                       m["zooway_gateway_channel_cooling"] == 0,
-                             "Gateway to finish reporting the fixture 429 before the next native response")
+                    wait_for_channels(self, self.gateway)
 
     def read_native_stream(self, api, terminal, *, detach=False):
         marker = "native-stream-" + secrets.token_hex(12)
@@ -1562,11 +1566,9 @@ class ChatChainSmoke(AttemptLogChecks):
         self.assertEqual(json.loads(raw[len(" usage="):]), usage)
 
     def test_dispatches_two_providers_in_one_protocol(self):
-        fixture = {**self.primary_endpoint, "id": "dispatch-fixture", "protocol": "fixture-chat",
+        fixture = {**self.primary_endpoint, "id": "dispatch-fixture", "protocol": "openai-chat",
                    "providerId": "fixture-operator", "model": "configured-fixture-model", "usage-format": "fixture"}
         catalog = endpoint_catalog(self.primary_endpoint, fixture)
-        # The custom adapter implements the gateway's Chat Completions wire API.
-        catalog["providers"][1]["endpoints"][0]["protocols"].append("openai-chat")
         config = {**self.protocol_env, "SPRING_APPLICATION_JSON": json.dumps({"protocol": catalog})}
         upstream_id = fixture["id"] + "-completion"
         request = {"model": PUBLIC_MODEL, "messages": [{"role": "user", "content": "provider dispatch"}]}
@@ -1764,6 +1766,7 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
         self.upstream = self.resources.enter_context(fake_deepseek())
         self.base = f"http://{HOST}:{self.upstream.server_port}"
         self.key_a, self.key_b = (secrets.token_hex(24) for _ in range(2))
+        self.metrics_token = secrets.token_urlsafe(24)
         self.accounted_requests = {}
 
     def start_routes(self, protocol_env, models=None):
@@ -1771,8 +1774,11 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
         protocol = self.resources.enter_context(service("protocol", config, self.directory))
         return self.start_gateway(protocol, models)
 
-    def start_gateway(self, protocol, models):
-        config = {"GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}"}
+    def start_gateway(self, protocol, models, *, retry=False):
+        config = {"GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}",
+                  "ZOOWAY_METRICS_TOKEN": self.metrics_token}
+        if retry:
+            config["SMOKE_CHAT_RETRY"] = "true"
         if models is not None:
             config["SPRING_APPLICATION_JSON"] = json.dumps({"gateway": {"models": models}})
         return self.resources.enter_context(service("gateway", config, self.directory))
@@ -1800,7 +1806,8 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
         worker.submit(probe.serve_forever)
         self.resources.callback(probe.shutdown)
         model = "客服"
-        gateway = self.start_gateway(probe.server_port, [{"name": model, "chat-endpoint": "ds-flash", "chat-fallbacks": ["ds-pro"]}])
+        gateway = self.start_gateway(probe.server_port, [{"name": model, "chat-endpoint": "ds-flash", "chat-fallbacks": ["ds-pro"]}],
+                                     retry=True)
         path = "/gateway/v1/chat/completions"
         # Preserve escaped names, structure inside strings, duplicate routing fields, whitespace and numeric spelling.
         wire = (br'{ "messages":[{"model":"nested","stream":true,"content":"\"model\":{},[]"}],'
@@ -2054,7 +2061,7 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
         config = {"protocol": endpoint_catalog(*endpoints), "gateway": {"models": models}}
         policy = {"defaultStatuses": [504], "endpointStatuses": {"relay-a": [429, 503], "relay-b": []}}
         env = {"SPRING_APPLICATION_JSON": json.dumps(config), "RELAY_A_KEY": self.key_a, "RELAY_B_KEY": self.key_b,
-               "SMOKE_CHAT_FAILOVER": json.dumps(policy)}
+               "SMOKE_CHAT_FAILOVER": json.dumps(policy), "SMOKE_CHAT_RETRY": "true", "ZOOWAY_METRICS_TOKEN": self.metrics_token}
         if mode == "remote":
             gateway = self.start_routes(env, models)
         else:
@@ -2115,6 +2122,7 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
         backup.stream.force_sse_status = None
         backup.stream.allow_usage.set()
         for status, stream in ((429, False), (503, True)):
+            wait_for_channels(self, gateway)
             self.upstream.json_reply = status, {"error": {"message": "provider busy"}}
             sent = {**request, "stream": stream}
             with post(gateway, "/gateway/v1/chat/completions", sent) as response:
@@ -2210,7 +2218,10 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
                                       ("other-key", "region-flash"))]
         configured = json.dumps({"protocol": {"providers": [provider]}})
         gateway = self.start_routes({"SPRING_APPLICATION_JSON": configured, "SMOKE_REGION_A_KEY": self.key_a,
+                                     "SMOKE_RETIRED_MODEL": "deepseek-flash",
                                      "SMOKE_REGION_B_KEY": self.key_b}, models)
+        with post(gateway, "/gateway/v1/responses", {"model": "ungranted", "input": "outside team"}) as response:
+            self.assertEqual(response.status, 403)
         with post(gateway, "/gateway/v1/responses", {"model": "deepseek-flash", "input": "unpublished default"}) as response:
             self.assertEqual(response.status, 404)
         self.assertTrue(self.upstream.calls.empty(), "a default model remained published alongside the configured list")

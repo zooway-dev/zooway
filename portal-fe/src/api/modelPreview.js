@@ -1,3 +1,4 @@
+import { locale, tr } from '../i18n/index.js'
 const paths = {
   'openai-chat': '/v1/chat/completions',
   'openai-responses': '/v1/responses',
@@ -245,12 +246,12 @@ export function parseNonStreamPreview(rawText, protocol = 'openai-chat') {
 // The preview is bounded independently of how much the model produces.
 export async function readModelPreview(form, modelKey, signal, onHeaders, onText) {
   const token = modelKey.trim()
-  if (!token || token.startsWith('lgs_') || token.startsWith('lgo_')) throw new Error('请使用 sk- 开头的 API Key')
+  if (!token || token.startsWith('lgs_') || token.startsWith('lgo_')) throw new Error(tr('请使用 sk- 开头的 API Key'))
   return readPreview('/gateway', form, token, signal, onHeaders, onText)
 }
 
 export async function readPlaygroundPreview(form, teamId, sessionToken, signal, onHeaders, onText) {
-  if (!teamId || !sessionToken?.startsWith('lgs_')) throw new Error('请重新登录后选择团队')
+  if (!teamId || !sessionToken?.startsWith('lgs_')) throw new Error(tr('请重新登录后选择团队'))
   const base = `/portal/v1/api/account/teams/${encodeURIComponent(teamId)}/playground`
   return readPreview(base, form, sessionToken, signal, onHeaders, onText)
 }
@@ -264,6 +265,7 @@ async function readPreview(base, form, credential, signal, onHeaders, onText) {
   let path = paths[protocol]
   let body = hasTemp ? { model, stream, temperature: Number(temperature) } : { model, stream }
   const headers = { Authorization: `Bearer ${credential}`, 'Content-Type': 'application/json', Accept: stream ? 'text/event-stream' : 'application/json' }
+  headers['Accept-Language'] = locale.value
   if (protocol === 'google-gemini') {
     path = `/v1beta/models/${encodeURIComponent(model)}:${stream ? 'streamGenerateContent?alt=sse' : 'generateContent'}`
     const generationConfig = {}

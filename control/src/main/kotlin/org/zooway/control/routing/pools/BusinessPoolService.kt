@@ -10,6 +10,8 @@ internal class BusinessPoolService(
 ) {
     fun list() = drafts.list()
 
+    fun endpoints(publicModel: String, api: String) = drafts.published(publicModel, api)
+
     fun preview(mayUsePurchasePrice: Boolean, id: UUID, pool: BusinessPoolConfig) =
         drafts.preview(mayUsePurchasePrice, id, pool)
 

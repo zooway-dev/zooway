@@ -1,7 +1,6 @@
 """An HTTP/1.1 load client and an independently scheduled, keep-alive SSE supplier on loopback."""
 import asyncio
 import json
-import math
 import multiprocessing
 import time
 import uuid
@@ -203,44 +202,6 @@ async def single(port, key, prompt, start, existing, raw_mock, *, verify_sse=Fal
     if verify_sse and body_at is not None:
         marks.update(bodyMs=(body_at-start)*1000, bodyBytes=response_bytes)
     return (reader, writer), dict(requestId=ident, status=status, error=code, elapsedMs=elapsed, **marks)
-
-
-async def wave(port, key, count, name, conns=None, raw_mock=False, on_failure=None):
-    # Every worker is registered on a single start event before the timer starts. Cold includes the TCP handshake.
-    barrier = asyncio.Event()
-    start = 0.0
-    async def worker(index):
-        await barrier.wait()
-        try:
-            result = await asyncio.wait_for(single(port, key, f"burst/{name}/{index}", start,
-                                                  conns[index] if conns is not None else None, raw_mock), 150)
-        except asyncio.TimeoutError:
-            result = (None, None), dict(requestId="", status=0, error="client_deadline_150s",
-                                        elapsedMs=round(1000 * (time.perf_counter() - start), 3))
-        if on_failure and result[1]["status"] != 200:
-            on_failure(index)
-        return result
-    jobs = [asyncio.create_task(worker(i)) for i in range(count)]
-    await asyncio.sleep(0)
-    start = time.perf_counter()
-    barrier.set()
-    done = await asyncio.gather(*jobs)
-    elapsed = time.perf_counter() - start
-    connections, rows = zip(*done)
-    return connections, rows, elapsed
-
-
-def summarize(rows, seconds):
-    times = sorted(row["elapsedMs"] for row in rows)
-    errors = Counter(f"{row['status']} {row['error']}" for row in rows if row["error"] or row["status"] != 200)
-    spans = {}
-    for name in ("initiatedMs", "sentMs"):
-        marks = [row[name] for row in rows if name in row]
-        if marks:
-            spans[name] = round(max(marks) - min(marks), 3)
-    return dict(attempted=len(rows), successes=len(rows) - errors.total(), errorClasses=errors,
-                status=Counter(row["status"] for row in rows), seconds=round(seconds, 3), clientLaunchSpan=spans,
-                latencyMs={p: times[math.ceil(len(times) * p / 100) - 1] for p in (50, 95, 99)})
 
 
 async def close_streams(connections):

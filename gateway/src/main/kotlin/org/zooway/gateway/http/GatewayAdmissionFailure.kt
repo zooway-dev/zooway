@@ -9,6 +9,15 @@ import org.springframework.web.reactive.function.client.WebClientResponseExcepti
 import org.springframework.web.server.ResponseStatusException
 import tools.jackson.databind.JsonNode
 
+// Rate limits keep their HTTP 429 semantics even on paths where an admission outage maps to 503.
+internal class CustomerRateDenied private constructor(val failureCode: String, message: String) :
+    ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, message) {
+    companion object {
+        fun requests() = CustomerRateDenied("rpm_exhausted", "Customer request rate limit reached")
+        fun tokens() = CustomerRateDenied("tpm_exhausted", "Customer token limit reached")
+    }
+}
+
 /** Stable trace fields for a rejection before dispatch. The client's error message stays protocol-specific. */
 internal open class GatewayAdmissionFailure(
     val stage: String, val failureCode: String, message: String, cause: Throwable? = null,

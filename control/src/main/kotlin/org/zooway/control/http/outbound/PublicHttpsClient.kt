@@ -1,5 +1,7 @@
 package org.zooway.control.http.outbound
 
+import org.zooway.common.i18n.uiText
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.control.http.badInput
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
@@ -59,7 +61,7 @@ internal class PublicHttpsClient(origins: Set<String>?, private val timeoutSecon
 
     private fun target(value: String): URI {
         val uri = parse(value)
-        if (allowed != null && origin(uri) !in allowed) badInput("HTTPS 来源尚未列入允许名单。")
+        if (allowed != null && origin(uri) !in allowed) badInput(uiText("https.origin"))
         return uri
     }
 
@@ -67,7 +69,7 @@ internal class PublicHttpsClient(origins: Set<String>?, private val timeoutSecon
         val host = name.removeSurrounding("[", "]").lowercase()
         val result = InetAddress.getAllByName(host)
         if (result.isEmpty() || result.any { !publicAddress(it) && !(it.isLoopbackAddress && host in loopbackHosts) })
-            badInput("HTTPS 目标包含未获准的私网、回环或保留地址。")
+            badInput(uiText("https.address"))
         return result
     }
 
@@ -86,21 +88,21 @@ internal class PublicHttpsClient(origins: Set<String>?, private val timeoutSecon
             client.execute(request) { response ->
                 if (response.code !in 200..299) {
                     request.cancel()
-                    unavailable("HTTPS 上游未成功响应（HTTP ${response.code}）。")
+                    unavailable(uiText("https.status", response.code))
                 }
                 val entity = response.entity ?: return@execute byteArrayOf()
                 if (entity.contentLength > wireLimit) {
                     request.cancel()
-                    unavailable("HTTPS 响应超过传输上限。")
+                    unavailable(uiText("https.transfer"))
                 }
                 val bytes = entity.content.readNBytes(wireLimit + 1)
-                if (bytes.size > wireLimit) { request.cancel(); unavailable("HTTPS 响应超过传输上限。") }
+                if (bytes.size > wireLimit) { request.cancel(); unavailable(uiText("https.transfer")) }
                 val decoded = when (response.getFirstHeader("Content-Encoding")?.value?.lowercase()) {
                     null, "", "identity" -> bytes
                     "gzip" -> GZIPInputStream(ByteArrayInputStream(bytes)).use { it.readNBytes(decodedLimit + 1) }
-                    else -> unavailable("HTTPS 响应使用了不支持的内容编码。")
+                    else -> unavailable(uiText("https.encoding"))
                 }
-                if (decoded.size > decodedLimit) unavailable("HTTPS 响应超过解压上限。")
+                if (decoded.size > decodedLimit) unavailable(uiText("https.decoded"))
                 decoded
             }
         }
@@ -108,18 +110,19 @@ internal class PublicHttpsClient(origins: Set<String>?, private val timeoutSecon
 
     // Native DNS may outlive a request cancellation. Bound the caller's total wait and cap those workers as well.
     private fun <T> timed(cancel: () -> Unit, task: () -> T): T {
-        val future = try { workers.submit(Callable { task() }) }
-            catch (_: RejectedExecutionException) { unavailable("HTTPS 请求正在排队，请稍后重试。") }
+        val language = UiLanguage.current()
+        val future = try { workers.submit(Callable { language.inContext(task) }) }
+            catch (_: RejectedExecutionException) { unavailable(uiText("https.queue")) }
         try {
             return future.get(timeoutSeconds,TimeUnit.SECONDS)
         } catch (_: TimeoutException) {
-            cancel(); future.cancel(true); unavailable("HTTPS 上游请求超时。")
+            cancel(); future.cancel(true); unavailable(uiText("https.timeout"))
         } catch (_: InterruptedException) {
-            cancel(); future.cancel(true); Thread.currentThread().interrupt(); unavailable("HTTPS 上游请求已中止。")
+            cancel(); future.cancel(true); Thread.currentThread().interrupt(); unavailable(uiText("https.aborted"))
         } catch (failure: ExecutionException) {
             val cause = failure.cause
             if (cause is ResponseStatusException) throw cause
-            unavailable("无法读取 HTTPS 上游响应，请检查地址、证书与网络。")
+            unavailable(uiText("https.failed"))
         }
     }
 
@@ -127,7 +130,7 @@ internal class PublicHttpsClient(origins: Set<String>?, private val timeoutSecon
 
     companion object {
         private fun parse(value: String): URI {
-            val invalid = "请填写有效的 HTTPS 地址。"
+            val invalid = uiText("https.url")
             if (value.length !in 1..4096 || value.any { it.code <= 32 || it == '\\' }) badInput(invalid)
             val uri = try { URI(value) } catch (_: Exception) { badInput(invalid) }
             if (!uri.scheme.equals("https",true) || uri.host == null || uri.rawUserInfo != null || uri.rawFragment != null ||

@@ -1,5 +1,6 @@
 package org.zooway.control.catalog
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.access.AccessSnapshot
 import org.zooway.control.PostgresFixture
 import org.zooway.control.accounts.*
@@ -71,6 +72,21 @@ internal class CatalogDirectoryTest {
     }
 
     @Test
+    fun `factory realtime speech models are discoverable separately from audio processing`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val c = Catalog(pg)
+            val realtime = setOf("qwen-audio-3.1-realtime-plus", "qwen-audio-3.1-realtime-flash")
+            pg.db.update("""UPDATE catalog_endpoint SET enabled=true,validation_status='passed',approved_protocols=protocols
+                WHERE 'dashscope-realtime'=ANY(protocols)""")
+            pg.db.update("UPDATE catalog_publication SET active=true,guest_visible=true WHERE model_id=ANY(?::text[])", realtime.toTypedArray())
+            val page: JsonNode = pg.mapper.valueToTree(c.directory.list(guest, null, ModelFilter(category = "realtime")).body)
+            assertEquals(realtime, page["items"].values().map { it["publicModel"].asString() }.toSet())
+            assertTrue(page["items"].values().all { it["category"].asString() == "realtime" })
+            assertEquals(0L, c.directory.list(guest, null, ModelFilter(category = "audio")).body!!["total"])
+        }
+    }
+
+    @Test
     fun `factory descriptions and discovery fields are populated without enabling prepaid limits`() {
         PostgresFixture.dml().retainingOnFailure { pg ->
             val modalities = setOf("text", "image", "audio", "video")
@@ -87,7 +103,15 @@ internal class CatalogDirectoryTest {
                     val values = row[key] as List<*>
                     assertTrue(values.isNotEmpty() && values.all { it in modalities }, id)
                 }
-                assertTrue((row["capabilities"] as List<*>).all { it in capabilities }, id)
+                val supported = row["capabilities"] as List<*>
+                assertTrue(supported.all { it in capabilities }, id)
+                // Compare the published category to the seed's capabilities, independently of the adapter names.
+                val output = row["outputModalities"]
+                when {
+                    "realtime-websocket" in supported -> assertEquals("realtime", row["category"], id)
+                    output == listOf("image") -> assertEquals("image", row["category"], id)
+                    output == listOf("video") -> assertEquals("video", row["category"], id)
+                }
                 assertEquals(-1L, row["contextWindow"], id)
                 assertEquals(-1L, row["maxOutputTokens"], id)
             }
@@ -226,6 +250,13 @@ internal class CatalogDirectoryTest {
                 }
                 assertEquals(HttpStatus.CONFLICT, error.statusCode)
                 assertEquals("PUBLICATION_ENDPOINT_MODEL_MISMATCH", error.body.properties?.get("code"))
+                assertEquals("接入点 wrong-model 不属于模型 vision", error.reason)
+                val english = assertThrows(ResponseStatusException::class.java) {
+                    UiLanguage.EN.inContext {
+                        publication(admin, "public/vision", published.copy(endpoints = listOf(PublishedEndpoint("wrong-model"))))
+                    }
+                }
+                assertEquals("Endpoint wrong-model belongs to a different model than vision", english.reason)
                 assertEquals(published.endpoints, detail(admin, "publications", "/public/vision")["endpoints"])
                 assertEquals("private-wire-id", (page(admin, "endpoints", null, null, null) as List<*>).filterIsInstance<Map<*, *>>().single { it["id"] == "ep-a" }["upstreamModel"])
                 assertEquals(vision.contextWindow, detail(admin, "models", "vision")["contextWindow"])
@@ -316,6 +347,7 @@ internal class CatalogDirectoryTest {
             assertTrue(entry(null)["batchPrice"].isNull)
             publications.save(model, publication.copy(endpoints = listOf(online, PublishedEndpoint(batch, true))))
             val visitor = entry(null)
+            assertFalse(visitor["priceHidden"].booleanValue())
             assertEquals(pg.mapper.valueToTree<JsonNode>(live.forDisplay()), visitor.at("/price/prices/0/rates"))
             assertEquals(pg.mapper.valueToTree<JsonNode>(offline.forDisplay()), visitor.at("/batchPrice/prices/0/rates"))
             val contract = entry(postpaid)
@@ -326,6 +358,15 @@ internal class CatalogDirectoryTest {
             assertTrue(restricted["batchPrice"].isNull)
             pg.db.update("INSERT INTO catalog_prepaid_batch_grant(team_id,public_model,endpoint_id) VALUES (?,?,?)", prepaid, model, batch)
             assertEquals(contract, entry(prepaid))
+
+            publications.save(model, publication.copy(guestPriceMode = "NONE"))
+            val hidden = entry(null)
+            assertTrue(hidden["priceHidden"].booleanValue())
+            assertTrue(hidden["price"].isNull && hidden["batchPrice"].isNull)
+            val negotiated = entry(postpaid)
+            assertFalse(negotiated["priceHidden"].booleanValue())
+            checkRange(negotiated["price"], live)
+            checkRange(negotiated["batchPrice"], offline)
 
             // A publication routing only Batch keeps its original price field, even with an online endpoint linked.
             publications.save(model, CatalogPublication(apiEndpoints = mapOf("openai-batch" to listOf(batch))))

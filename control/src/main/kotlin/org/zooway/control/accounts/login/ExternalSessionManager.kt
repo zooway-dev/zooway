@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.login
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.idp.ExternalPrincipal
 import org.zooway.control.accounts.idp.IdentityProviderRepo
@@ -11,8 +12,8 @@ import java.util.UUID
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
 
-private const val SOURCE_UNAVAILABLE = "企业登录配置已变更或停用，请返回登录页重试，仍然失败时联系管理员。"
-internal const val BINDING_UNAVAILABLE = "此企业身份的账号绑定不可用，请联系管理员核对绑定。"
+private val SOURCE_UNAVAILABLE: String get() = uiText("auth.sourceUnavailable")
+internal val BINDING_UNAVAILABLE: String get() = uiText("auth.binding")
 
 internal data class PortalRegistration(val id: UUID, val name: String, val email: String, val display: String)
 
@@ -46,7 +47,7 @@ internal class ExternalSessionManager(
         val (login, status) = accounts.lockExternalProfile(user) ?: forbidden(BINDING_UNAVAILABLE)
         val approved = providers.lockApproval(provider, subject, user) ?: forbidden(BINDING_UNAVAILABLE)
         // A concurrent unbind must not disclose the former owner's status to this subject.
-        if (status != "active") forbidden("你的账号已停用，请联系管理员恢复后再登录。")
+        if (status != "active") forbidden(uiText("auth.accountDisabled"))
         return login to approved
     }
 

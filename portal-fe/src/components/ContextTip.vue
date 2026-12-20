@@ -1,5 +1,6 @@
 <script setup>
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { tr } from '../i18n/index.js'
+import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { Info } from 'lucide-vue-next'
 
 const props = defineProps({
@@ -11,10 +12,12 @@ const props = defineProps({
   },
   note: { type: String, default: '' },
   tone: { type: String, default: 'info' }, // 'info' | 'warn'
-  label: { type: String, default: '查看说明' },
+  label: { type: String, default: '' },
   width: { type: Number, default: 360 },
+  compact: Boolean,
 })
 
+const tipId = useId()
 const triggerEl = ref(null)
 const popoverEl = ref(null)
 const open = ref(false)
@@ -35,7 +38,7 @@ function updatePosition() {
   const rect = el.getBoundingClientRect()
   const vw = window.innerWidth
   const vh = window.innerHeight
-  const popW = Math.min(props.width, vw - 24)
+  const popW = Math.min(props.compact ? popoverEl.value?.offsetWidth || rect.width : props.width, vw - 24)
   let left = rect.left + rect.width / 2 - popW / 2
   left = Math.max(12, Math.min(left, vw - popW - 12))
   const popH = popoverEl.value?.offsetHeight || 190
@@ -46,7 +49,7 @@ function updatePosition() {
   popStyle.value = {
     top: `${Math.round(top)}px`,
     left: `${Math.round(left)}px`,
-    width: `${Math.round(popW)}px`,
+    width: props.compact ? 'max-content' : `${Math.round(popW)}px`,
   }
 }
 
@@ -121,20 +124,24 @@ function onViewport() {
   if (open.value) updatePosition()
 }
 
-onMounted(() => {
+// A page can contain many model badges. Only visible tips need global listeners.
+watch(open, (visible, _, onCleanup) => {
+  if (!visible) return
   document.addEventListener('mousedown', onDocDown)
   document.addEventListener('keydown', onDocKey, true)
   window.addEventListener('resize', onViewport)
   window.addEventListener('scroll', onViewport, true)
+  onCleanup(() => {
+    document.removeEventListener('mousedown', onDocDown)
+    document.removeEventListener('keydown', onDocKey, true)
+    window.removeEventListener('resize', onViewport)
+    window.removeEventListener('scroll', onViewport, true)
+  })
 })
 
 onBeforeUnmount(() => {
   cancelClose()
   hideTopLayer(popoverEl.value)
-  document.removeEventListener('mousedown', onDocDown)
-  document.removeEventListener('keydown', onDocKey, true)
-  window.removeEventListener('resize', onViewport)
-  window.removeEventListener('scroll', onViewport, true)
 })
 </script>
 
@@ -144,28 +151,31 @@ onBeforeUnmount(() => {
       ref="triggerEl"
       type="button"
       class="ctip-btn"
-      :class="[tone === 'warn' ? 'tone-warn' : 'tone-info', { active: open }]"
-      :aria-label="title || label"
+      :class="[tone === 'warn' ? 'tone-warn' : 'tone-info', { active: open, 'custom-trigger': $slots.trigger }]"
+      :aria-label="title || label || tr('查看说明')"
       :aria-expanded="open"
+      :aria-describedby="open && !compact ? tipId : undefined"
       @mouseenter="openPopover"
       @mouseleave="scheduleClose"
       @focus="openPopover"
       @blur="scheduleClose"
       @click.stop="onTriggerClick"
     >
-      <Info :size="13.5" :stroke-width="2" />
+      <slot name="trigger"><Info :size="13.5" :stroke-width="2" /></slot>
     </button>
 
     <div
       v-if="open"
+      :id="tipId"
       ref="popoverEl"
       popover="manual"
       role="tooltip"
       class="ctip-card"
-      :class="tone === 'warn' ? 'card-warn' : 'card-info'"
+      :class="[tone === 'warn' ? 'card-warn' : 'card-info', { compact }]"
       :style="popStyle"
       @mouseenter="cancelClose"
       @mouseleave="scheduleClose"
+      @click.stop
     >
       <div v-if="title" class="ctip-title">{{ title }}</div>
       <p v-if="summary" class="ctip-summary">{{ summary }}</p>
@@ -187,6 +197,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .ctip-wrap {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   vertical-align: middle;
 }
@@ -214,6 +225,18 @@ onBeforeUnmount(() => {
   background: var(--warn-soft);
   color: var(--warn);
 }
+.ctip-btn.custom-trigger {
+  width: auto;
+  height: auto;
+  border-radius: 6px;
+  background: transparent;
+  font: inherit;
+  cursor: help;
+}
+.ctip-btn.custom-trigger:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 .ctip-card {
   position: fixed;
   inset: auto;
@@ -237,6 +260,10 @@ onBeforeUnmount(() => {
 .ctip-card.card-warn {
   border-color: rgba(255, 149, 0, 0.35);
 }
+.ctip-card.compact {
+  padding: 5px 10px;
+  border-radius: 8px;
+}
 .ctip-title {
   font-size: 13px;
   font-weight: 650;
@@ -246,6 +273,10 @@ onBeforeUnmount(() => {
 .ctip-summary {
   margin: 0 0 8px;
   color: var(--text-secondary);
+}
+.ctip-title:last-child,
+.ctip-summary:last-child {
+  margin-bottom: 0;
 }
 .ctip-sec {
   margin-top: 8px;

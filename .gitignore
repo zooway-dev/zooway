@@ -15,3 +15,5 @@ dist-demo/
 .env.local
 *.dump
 *.jfr
+site/.guides/
+site/.vitepress/cache/

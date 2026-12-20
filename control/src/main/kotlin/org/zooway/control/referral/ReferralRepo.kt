@@ -1,5 +1,6 @@
 package org.zooway.control.referral
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.badInput
 import org.zooway.control.http.conflict
 import java.math.BigDecimal
@@ -23,14 +24,14 @@ internal class ReferralRepo(private val db: JdbcTemplate) {
         }
         val code = inviteCode.trim()
         val inviter = db.query("""SELECT user_id FROM referral_profile WHERE code=? AND NOT deleted""",
-            { row,_ -> row.getObject(1,UUID::class.java) },code).singleOrNull() ?: badInput("邀请码无效，请核对后重新注册。")
-        if (inviter == user) badInput("不可使用自己的邀请码。")
+            { row,_ -> row.getObject(1,UUID::class.java) },code).singleOrNull() ?: badInput(uiText("referral.invalid"))
+        if (inviter == user) badInput(uiText("referral.self"))
         // Edges can only be created when inserting a new profile and must point to an existing one.
         // Existing roots and edges never change, so simultaneous signups cannot introduce a cycle.
         val added = db.update("""INSERT INTO referral_profile(user_id,inviter_id) VALUES (?,?)
             ON CONFLICT(user_id) DO NOTHING""",user,inviter)
         if (added == 0 && db.queryForObject("SELECT inviter_id FROM referral_profile WHERE user_id=?",UUID::class.java,user) != inviter)
-            conflict("邀请关系在开户时确定，不能补绑或改绑。")
+            conflict(uiText("referral.immutable"))
     }
 
     fun personalTeam(user: UUID): UUID? = db.query("""SELECT personal_team_id FROM referral_profile
@@ -40,7 +41,7 @@ internal class ReferralRepo(private val db: JdbcTemplate) {
     fun registerPersonal(user: UUID, team: UUID) {
         if (db.update("""UPDATE referral_profile SET personal_team_id=?,last_update_time=clock_timestamp()
                 WHERE user_id=? AND personal_team_id IN (?,?) AND NOT deleted""",team,user,unassignedOwner,team) != 1)
-            conflict("个人钱包归属已经登记。")
+            conflict(uiText("referral.wallet"))
     }
 
     fun paid(user: UUID): ReferralPayer {

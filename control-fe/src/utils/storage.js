@@ -1,6 +1,7 @@
+import { tr } from '../i18n/index.js'
 // The inventory also drives destructive actions. Never treat a partial reply as an empty inventory.
 function requireValue(valid, field) {
-  if (!valid) throw new Error('存储接口缺少字段或格式错误：' + field + '。请刷新盘点并核对服务版本。')
+  if (!valid) throw new Error(tr('存储接口缺少字段或格式错误：') + field + tr('。请刷新盘点并核对服务版本。'))
 }
 
 function fields(value, path, names) {

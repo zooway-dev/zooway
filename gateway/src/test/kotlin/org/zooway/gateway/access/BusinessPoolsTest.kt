@@ -45,6 +45,26 @@ internal class BusinessPoolsTest {
         assertTrue(BusinessPools(listOf(pool)).select("m", api, member, null)!!.endpoints.isEmpty())
     }
 
+    @Test fun `a publication switch denies disjoint snapshots without claiming the API is missing`() {
+        val failover = RuntimeCatalog.ChatFailover(emptySet(), emptyMap())
+        fun routes(id: String) = PublicModel("m", mapOf(api to listOf(id)), failover)
+        fun access(id: String) = ModelAccess(member, mapOf(api to setOf(id)))
+        for ((old, next) in listOf("A" to "B", "B" to "A")) {
+            val switched = access(next)
+            assertTrue(switched.candidates(routes(old), api).isEmpty())
+            val error = assertThrows(ResponseStatusException::class.java) { switched.requireChatCandidates(routes(old), api) }
+            assertEquals(503, error.statusCode.value())
+            assertEquals(listOf(next), switched.requireChatCandidates(routes(next), api))
+        }
+        val nativeAndBridge = PublicModel("m", mapOf(api to listOf("A", "B")), failover, mapOf(api to listOf("A")))
+        val denied = BusinessPools(listOf(rule("A", teamId = team))).select("m", api, member, "unknown")
+        val blocked = listOf(ModelAccess(member, emptyMap()), access("B"), access("B").copy(pool = denied))
+        for (grant in blocked) {
+            val error = assertThrows(ResponseStatusException::class.java) { grant.requireChatCandidates(nativeAndBridge, api, nativeOnly = true) }
+            assertEquals(404, error.statusCode.value())
+        }
+    }
+
     @Test fun `a business pool cannot opt a key into conversion or expand a native-only operation`() {
         val pool = BusinessPools(listOf(rule("bridge", "native", teamId = team))).select("m", api, member, null)
         val model = PublicModel("m", mapOf(api to listOf("bridge", "native")), RuntimeCatalog.ChatFailover(emptySet(), emptyMap()),

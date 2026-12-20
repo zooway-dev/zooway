@@ -73,14 +73,16 @@ internal class TaskSubmissionManager(
             } else requested
             val changed = submissions.recordSubmissionResult(id, attempt, state, status, message)
             if (changed == 1 && state == "rejected") {
-                val uncertain = status != null && (status !in 400..499 || status == 408 || status == 409) ||
-                    submissions.hasUncertainAttempt(id)
-                if (uncertain) {
+                val definitive = status == null || status in 400..499 && status != 408 && status != 409
+                val confirmed = definitive && submissions.confirmRejection(id)
+                if (confirmed) {
+                    submissions.release(id)
+                    submissions.releaseRejectedBatch(id)
+                } else {
                     // A last 429 cannot disprove acceptance of an earlier 5xx. Retain the slot and search only for a receipt.
                     submissions.retainUnknownSubmission(id)
-                } else submissions.release(id)
-                if (!uncertain) submissions.releaseRejectedBatch(id)
-                reject(id, uncertain)
+                }
+                reject(id, !confirmed)
             }
         }
     }

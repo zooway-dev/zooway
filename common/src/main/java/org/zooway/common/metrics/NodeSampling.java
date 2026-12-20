@@ -140,8 +140,13 @@ public final class NodeSampling implements AutoCloseable {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } finally {
-            worker.shutdownNow();
-            jvm.close();
+            abort();
         }
+    }
+
+    /** Local cleanup only, including when runtime resources are already unavailable. */
+    public void abort() {
+        worker.shutdownNow();
+        jvm.close();
     }
 }

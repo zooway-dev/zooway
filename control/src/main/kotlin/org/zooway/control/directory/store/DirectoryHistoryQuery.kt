@@ -3,6 +3,7 @@ package org.zooway.control.directory.store
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.state.requireSecurityActor
 import org.zooway.control.http.badInput
+import org.zooway.control.http.directorySummary
 import org.zooway.control.http.missing
 import java.sql.Timestamp
 import java.util.UUID
@@ -26,7 +27,7 @@ internal class DirectoryHistoryQuery(private val db: JdbcTemplate) {
     private fun fields(r: java.sql.ResultSet): Map<String,Any?> = mapOf("runId" to r.getObject("id",UUID::class.java),
         "sourceId" to r.getString("source_id"),"createTime" to r.getTimestamp("create_time").toInstant(),"mode" to r.getString("mode"),
         "status" to r.getString("status"),"configVersion" to r.getLong("config_version"),"diffDigest" to r.getString("diff_digest"),
-        "stats" to json.readTree(r.getString("stats")),"errorSummary" to r.getString("error_summary"))
+        "stats" to json.readTree(r.getString("stats")),"errorSummary" to directorySummary(r.getString("error_summary")))
 
     @Transactional(readOnly=true)
     fun list(actor: OperatorIdentity, source: String, size: Int, before: UUID?): List<Map<String,Any?>> {

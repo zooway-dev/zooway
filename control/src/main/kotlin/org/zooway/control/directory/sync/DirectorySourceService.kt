@@ -1,5 +1,6 @@
 package org.zooway.control.directory.sync
 
+import org.zooway.control.http.validationMessage
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.idp.IdentityProviderRepo
 import org.zooway.control.accounts.idp.LoginProvider
@@ -87,7 +88,7 @@ internal class DirectorySourceService(
         if (provider.kind != "oidc") {
             val field = if (s.kind == "wecom") "corpId" else "appId"
             if (provider.kind != "oauth2" || provider.preset != s.kind || provider.config.path(field).asString("") != config.appId)
-                badInput("Select the matching corporate login preset and the same $field, or a dedicated OIDC provider.")
+                badInput(validationMessage("field.directorySettings", field))
         }
         if (old != null && (old.kind != s.kind || cloudDirectoryConfig(old.kind,old.config).appId != config.appId))
             conflict("Register a new source and login provider for a different corporate identity namespace.")

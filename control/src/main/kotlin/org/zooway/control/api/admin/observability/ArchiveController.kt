@@ -25,11 +25,12 @@ internal class ArchiveController(
     fun admin(request: HttpServletRequest, @PathVariable(required = false) requestId: String?, @RequestParam(required = false) keyId: UUID?,
               @RequestParam(name = "requestId", required = false) selectedRequest: String?,
               @RequestParam(required = false) from: Instant?, @RequestParam(required = false) to: Instant?,
-              @RequestParam(defaultValue = "0") after: String, @RequestParam(defaultValue = "64") limit: Int): ResponseEntity<*> {
+              @RequestParam(defaultValue = "0") after: String, @RequestParam(defaultValue = "64") limit: Int,
+              @RequestParam(required = false) teamId: UUID? = null): ResponseEntity<*> {
         auth.admin(request)
         if (requestId != null && selectedRequest != null && selectedRequest != requestId)
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Conflicting request IDs")
-        return records.archivePage(null, requestId ?: selectedRequest, keyId, after, limit, from, to)
+        return records.archivePage(null, requestId ?: selectedRequest, keyId, after, limit, from, to, teamId)
     }
 
     @GetMapping("/admin/observability/requests/{requestId}/archives/{id}/content")

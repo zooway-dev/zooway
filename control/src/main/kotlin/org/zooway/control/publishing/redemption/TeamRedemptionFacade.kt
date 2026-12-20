@@ -1,5 +1,6 @@
 package org.zooway.control.publishing.redemption
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.billing.reports.BillingReportQuery
 import org.zooway.control.billing.wallet.WalletFunding
 import org.zooway.control.billing.wallet.WalletFundingService
@@ -25,7 +26,7 @@ internal class TeamRedemptionFacade(
     private fun credit(team: UUID, id: UUID, funding: WalletFunding) {
         if (!wallets.view(team).prepaid) conflict("Redemption requires a prepaid team wallet")
         wallets.redeem(team, id, funding)
-        inbox.systemNotice("redemption/$id", "team:$team", "兑换码已到账",
+        inbox.systemNotice("redemption/$id", "team:$team", uiText("inbox.redeemed"),
             "${funding.reason} · ${funding.amount.toPlainString()} ${funding.currency}")
     }
 }

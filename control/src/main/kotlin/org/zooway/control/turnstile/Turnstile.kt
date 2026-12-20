@@ -1,5 +1,6 @@
 package org.zooway.control.turnstile
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.credentials.StoredCredential
 import org.zooway.control.http.badInput
 
@@ -30,6 +31,6 @@ internal fun turnstileHost(raw: String): String {
     val host = raw.trim().lowercase()
     if (host.length !in 1..253 || host.split('.').any { part -> part.length !in 1..63 ||
             part.startsWith('-') || part.endsWith('-') || part.any { it !in 'a'..'z' && it !in '0'..'9' && it != '-' } })
-        badInput("Turnstile 允许主机须为完整的 ASCII 域名，请勿填写协议、端口或路径。")
+        badInput(uiText("turnstile.domain"))
     return host
 }

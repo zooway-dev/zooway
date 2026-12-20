@@ -1,30 +1,34 @@
 # Environment Variables Reference
 
-English · [简体中文](configuration.zh-CN.md) · [Deployment Guide](deployment.md) · [Guides Index](README.md)
+English · [简体中文](configuration.zh-CN.md) · [Deploy & first setup](deployment.md) · [Documentation](README.md)
 
-The default installer generates four secrets on first use. In the directory for your [deployment mode](deployment.md#quick-install), edit `.env` and run `docker compose up -d --wait` to apply changes.
+First-time installation generates four core secrets in your deployment folder. Open the directory for your [deployment mode](deployment.md#quick-install), edit `.env`, and run `docker compose up -d --wait` to apply changes.
 
 ## Quick jump by scenario
 
 | What you want to configure | Section |
 | --- | --- |
-| Ports, images, time zone, custom host disk for PostgreSQL 15 | [1. Deployment, ports, images & persistence](#deploy-and-storage) |
-| External PostgreSQL, read replica, master encryption & service keys | [2. Database, read replica & core secrets](#database-and-secrets) |
-| White-labeling, login rate limits, self-serve signup SMTP | [3. Branding, auth protection & SMTP](#branding-and-mail) |
-| Billing modes, prepaid leases, media & realtime voice quotas | [4. Billing, prepaid leases & multimodal quotas](#billing-and-media) |
-| Disable prompt capture, plug in Elasticsearch or Prometheus | [5. Prompt retention, log collection & observability](#observability) |
-| Scale into microservices, configure reverse-proxy trusted IPs | [6. Microservices & gateway routing](#microservices-and-routing) |
-| Stateless multi-replica billing via shared NFS slots or Kafka | [7. Multi-replica billing transport: NFS & Kafka](#scale-out-storage) |
-| Fallback upstream API keys & cloud auth via env vars | [8. Upstream provider env fallbacks](#provider-env) |
-| Heap sizing, peak forwarding throughput, Netty HTTP pools | [9. Performance, HTTP pools & JVM tuning](#performance-and-jvm) |
+| Ports, images, time zone, custom host disk for PostgreSQL 15 | [Deployment, ports, images & persistence](#deploy-and-storage) |
+| External PostgreSQL, read replica, master encryption & service keys | [Database, read replica & core secrets](#database-and-secrets) |
+| White-labeling, login rate limits, self-serve signup SMTP | [Branding, auth protection & SMTP](#branding-and-mail) |
+| Billing modes, prepaid leases, media & realtime voice quotas | [Billing, prepaid leases & multimodal quotas](#billing-and-media) |
+| Disable prompt capture, plug in Elasticsearch or Prometheus | [Prompt retention, log collection & observability](#observability) |
+| Scale into microservices, configure reverse-proxy trusted IPs | [Microservices & gateway routing](#microservices-and-routing) |
+| Stateless multi-replica billing via shared NFS slots or Kafka | [Multi-replica billing transport: NFS & Kafka](#scale-out-storage) |
+| Fallback upstream API keys & cloud auth via env vars | [Upstream provider env fallbacks](#provider-env) |
+| Heap sizing, peak forwarding throughput, Netty HTTP pools | [Performance, HTTP pools & JVM tuning](#performance-and-jvm) |
+| Copy-ready `.env` templates | [Common `.env` recipes](#env-recipes) |
 
-> **Scope & pass-through note**: `Compose` = installer or Docker Compose orchestration only; `Gateway` / `Protocol` / `Control` = target backend service (in all-in-one mode, set on the single `app` container); `All nodes` = must match across Gateway, Protocol and Control.
-> **Compose pass-through**: This reference lists settings supported by Zooway services and optional stacks. Common settings are pre-wired in the default `compose.yaml` `environment:` lists (editing `.env` applies them directly). For advanced settings not listed in `compose.yaml` (such as enterprise IdP secret refs or custom pool overrides), add them in a local `compose.override.yaml` or inject them directly in Kubernetes / bare-metal deployments.
+> [!NOTE]
+> **Scope legend**: `Compose` = installer or Docker Compose orchestration only; `Gateway` / `Protocol` / `Control` = target backend service (in all-in-one mode, set on the single `app` container); `All nodes` = must match across Gateway, Protocol, and Control.
+
+> [!TIP]
+> **Compose pass-through**: common settings are pre-wired in the default `compose.yaml` `environment:` lists so editing `.env` applies them directly. For advanced settings not pre-wired (such as enterprise IdP secret refs or custom pool overrides), add them in a local `compose.override.yaml` or inject them directly in Kubernetes / bare-metal deployments.
 
 ---
 
 <a id="deploy-and-storage"></a>
-## 1. Deployment, ports, images & persistence
+## Deployment, ports, images & persistence
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
@@ -33,8 +37,8 @@ The default installer generates four secrets on first use. In the directory for 
 | `ZOOWAY_HTTP_PORT` | `Compose` | `8080` | Host HTTP port mapped to Nginx `8088` inside the container. |
 | `ZOOWAY_PG_DATA` | `Compose` | `pg-data` (Docker named volume) | PostgreSQL 15 data location. Leave unset for a persistent Docker volume, or set a host disk path such as `/data/zooway-pg`. |
 | `TZ` | `Compose` / `All nodes` | Host TZ or `UTC` | Unified business time zone for daily PG partitions and billing reports, e.g. `Asia/Shanghai` or `UTC`. |
-| `ZOOWAY_IMAGE_TAG` | `Compose` prebuilt images | `latest` | Set `ZOOWAY_IMAGE_TAG=v0.0.1` in `.env` to pin every Zooway service to one release. A full image override takes precedence. |
-| `ZOOWAY_IMAGE` | `Compose` standalone | `ghcr.io/zooway-dev/zooway:latest` | All-in-one container image; pin to a release tag such as `:v0.0.1` in production. |
+| `ZOOWAY_IMAGE_TAG` | `Compose` prebuilt images | `latest` | Pin all services to one published version in `.env`. A full image override takes precedence. See [Upgrade and roll back](upgrade.md). |
+| `ZOOWAY_IMAGE` | `Compose` standalone | `ghcr.io/zooway-dev/zooway:latest` | Full image reference for the all-in-one container, including a release tag or digest. |
 | `ZOOWAY_GATEWAY_IMAGE` | `Compose` cluster | `ghcr.io/zooway-dev/zooway-gateway:latest` | Standalone Gateway image for microservice mode. |
 | `ZOOWAY_PROTOCOL_IMAGE` | `Compose` cluster | `ghcr.io/zooway-dev/zooway-protocol:latest` | Standalone Protocol image for microservice mode. |
 | `ZOOWAY_CONTROL_IMAGE` | `Compose` cluster | `ghcr.io/zooway-dev/zooway-control:latest` | Standalone Control image for microservice mode. |
@@ -43,7 +47,7 @@ The default installer generates four secrets on first use. In the directory for 
 ---
 
 <a id="database-and-secrets"></a>
-## 2. Database, read replica & core secrets
+## Database, read replica & core secrets
 
 `init-env.sh` automatically generates `CONTROL_ACCOUNTS_DB_PASSWORD`, `CONTROL_ACCOUNTS_ADMIN_TOKEN`, `ZOOWAY_CREDENTIAL_KEY` and `CONTROL_ACCOUNTS_SERVICE_TOKEN` on first run.
 
@@ -68,7 +72,7 @@ The default installer generates four secrets on first use. In the directory for 
 ---
 
 <a id="branding-and-mail"></a>
-## 3. Branding, auth protection & SMTP
+## Branding, auth protection & SMTP
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
@@ -90,7 +94,7 @@ The default installer generates four secrets on first use. In the directory for 
 ---
 
 <a id="billing-and-media"></a>
-## 4. Billing, prepaid leases & multimodal quotas
+## Billing, prepaid leases & multimodal quotas
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
@@ -118,7 +122,7 @@ The default installer generates four secrets on first use. In the directory for 
 ---
 
 <a id="observability"></a>
-## 5. Prompt retention, log collection & observability
+## Prompt retention, log collection & observability
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
@@ -163,7 +167,7 @@ Run the collector as its own Compose project. Set `COLLECTOR_PULL_DIR` and `COLL
 ---
 
 <a id="microservices-and-routing"></a>
-## 6. Microservices & gateway routing
+## Microservices & gateway routing
 
 All-in-one deployments embed Protocol and Control inside Gateway and need no changes here. Use these settings when running `deploy/cluster/compose.yaml` or Kubernetes microservices:
 
@@ -191,7 +195,7 @@ All-in-one deployments embed Protocol and Control inside Gateway and need no cha
 ---
 
 <a id="scale-out-storage"></a>
-## 7. Multi-replica billing transport: NFS & Kafka
+## Multi-replica billing transport: NFS & Kafka
 
 Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Stateless Kubernetes `Deployment` clusters can choose **shared NFS slots** or **Kafka**.
 
@@ -199,18 +203,20 @@ Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Sta
 | --- | --- | --- | --- |
 | `ZOOWAY_STORAGE_MODE` | `All nodes` | `local` (`local` \| `nfs-slot` \| `mq`) | `local` = local disk + HTTP push; `nfs-slot` = shared NFS recovery slots + HTTP push; `mq` = async Kafka bus (disables local JSONL files). |
 
-### 7.1 Shared NFS slot mode (`ZOOWAY_STORAGE_MODE=nfs-slot`)
+### Shared NFS slot mode (`ZOOWAY_STORAGE_MODE=nfs-slot`)
 
 | Variable | Scope | Default / Range | Purpose |
 | --- | --- | --- | --- |
 | `ZOOWAY_SLOT_SCOPE` | `Gateway` / `Protocol` | **Required in mode** | Cluster namespace scope (e.g. `east-prod`) separating clusters sharing an NFS mount. |
 | `ZOOWAY_NFS_BILLING_DIR` | `Gateway` / `Protocol` | **Required in mode** | Mounted RWX NFS root directory inside the container, e.g. `/nfs/billing`. |
+| `POD_UID` | `Gateway` / `Protocol` | **Required in mode** | Inject `metadata.uid` via the Kubernetes Downward API to identify each Pod. |
 | `ZOOWAY_SLOT_COUNT` | `Control` | `128` (`1..1024`) | Number of assignable writer slots. |
 | `ZOOWAY_SLOT_TTL`, `ZOOWAY_SLOT_GRACE`, `ZOOWAY_SLOT_RENEW_INTERVAL` | `Control` / `All nodes` | `20s` / `2m` / `5s` | Slot lease TTL, crashed-pod tail grace period and renewal interval. |
 | `ZOOWAY_SLOT_AUDIT_INTERVAL`, `ZOOWAY_SLOT_ARCHIVE_RETENTION_DAYS` | `Control` | `5m` / `14` days | Tail-fragment audit sweep interval and `.retained` snapshot retention. |
 
-### 7.2 Kafka async bus mode (`ZOOWAY_STORAGE_MODE=mq`)
+### Kafka async bus mode (`ZOOWAY_STORAGE_MODE=mq`)
 
+> [!WARNING]
 > Keep `ZOOWAY_LOG_REPORT_MODE=push` when `mq` is enabled (`pull` is not compatible with `mq`).
 
 | Variable | Scope | Default / Range | Purpose |
@@ -230,9 +236,10 @@ Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Sta
 ---
 
 <a id="provider-env"></a>
-## 8. Upstream provider env fallbacks
+## Upstream provider env fallbacks
 
-> **Console-managed encrypted keys are recommended** (encrypted at rest via `ZOOWAY_CREDENTIAL_KEY`, rotatable without restarts). Use these `Protocol` env vars only when injecting provider credentials from external Secret Managers.
+> [!TIP]
+> **Console-managed encrypted keys are recommended** (encrypted at rest via `ZOOWAY_CREDENTIAL_KEY` and rotatable without restarts). Use these `Protocol` env vars only when injecting provider credentials from external Secret Managers.
 
 | Variable | Default / Values | Provider & purpose |
 | --- | --- | --- |
@@ -250,7 +257,7 @@ Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Sta
 ---
 
 <a id="performance-and-jvm"></a>
-## 9. Performance, HTTP pools & JVM tuning
+## Performance, HTTP pools & JVM tuning
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
@@ -269,9 +276,13 @@ Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Sta
 
 ---
 
+<a id="env-recipes"></a>
 ## Common `.env` recipes
 
-### Recipe A: Enterprise self-hosted (external PG / RDS, no body capture, custom brand, 2560m fixed heap)
+<a id="recipe-enterprise-host"></a>
+### Recipe A1: Enterprise self-hosted · Single host / bare-metal (external PG / RDS, no body capture, 2560m heap)
+
+Keep the existing external database password and site secrets. When launching with `java -jar` directly, add `-Xms2560m -Xmx2560m` before `-jar`. Only the image entrypoint reads `ZOOWAY_DEFAULT_HEAP`.
 
 ```dotenv
 TZ=Asia/Shanghai
@@ -279,9 +290,36 @@ ZOOWAY_SITE_NAME='Acme AI Gateway'
 CONTROL_ACCOUNTS_JDBC_URL=jdbc:postgresql://your-rds-host:5432/zooway
 CONTROL_ACCOUNTS_DB_USER=zooway
 CONTROL_INFERENCE_CAPTURE=none
-ZOOWAY_JVM_OPTS=-Xms2560m -Xmx2560m
+ZOOWAY_DEFAULT_HEAP=2560m
 ```
 
+<a id="recipe-enterprise-k8s"></a>
+### Recipe A2: Enterprise self-hosted · Kubernetes stateless replicas (external PG + shared NFS slots)
+
+For stateless Kubernetes `Deployment` replicas sharing one RWX NFS mount (e.g. `/nfs/billing`): enable `ZOOWAY_STORAGE_MODE=nfs-slot` so healthy Pods automatically recover unacknowledged billing tails if a Pod restarts; inject database passwords and secrets via Kubernetes Secrets.
+
+```dotenv
+TZ=Asia/Shanghai
+ZOOWAY_SITE_NAME='Acme AI Gateway'
+CONTROL_ACCOUNTS_JDBC_URL=jdbc:postgresql://your-rds-host:5432/zooway
+CONTROL_ACCOUNTS_DB_USER=zooway
+CONTROL_INFERENCE_CAPTURE=none
+ZOOWAY_STORAGE_MODE=nfs-slot
+ZOOWAY_SLOT_SCOPE=prod-k8s
+ZOOWAY_NFS_BILLING_DIR=/nfs/billing
+ZOOWAY_DEFAULT_HEAP=2560m
+```
+
+Add this entry to `env` on each billing writer as shown in the [Deployment example](../deploy/nfs-deployment/kubernetes.yaml). Each Pod needs its own `POD_UID` at startup. Keep it out of shared configuration.
+
+```yaml
+- name: POD_UID
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.uid
+```
+
+<a id="recipe-commercial"></a>
 ### Recipe B: Commercial API operator (reverse proxy, self-serve SMTP, prepaid leases)
 
 ```dotenv
@@ -299,7 +337,10 @@ CONTROL_SIGNUP_SMTP_PASSWORD=your-smtp-app-password
 GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8
 ```
 
+<a id="recipe-observability"></a>
 ### Recipe C: Elasticsearch + Prometheus observability
+
+Use reachable Elasticsearch and Prometheus instances. For standalone Compose, the [monitoring overlay](../deploy/monitoring/compose.yaml) passes `ZOOWAY_METRICS_TOKEN` to the app. A `.env` entry alone has no effect with the base file.
 
 ```dotenv
 CONTROL_OBSERVABILITY_MODE=elk-prometheus

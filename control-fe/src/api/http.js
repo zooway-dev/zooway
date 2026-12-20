@@ -1,4 +1,6 @@
+import { locale, tr } from '../i18n/index.js'
 import { reactive } from 'vue'
+import { normalizePreset } from '../utils/navigation.js'
 import { browserTimeZone, parseNativeDownloadError, resolveEffectiveMode, sanitizeSiteSettings } from '../utils/format.js'
 
 const STORAGE_MODE = 'llm_control_mode'
@@ -54,6 +56,7 @@ export function createHttp(demo) {
     userId: demoSignedIn ? 'op-demo-root' : '',
     login: demoSignedIn ? 'ops.root' : '',
     permissions: demoSignedIn ? [...ALL_ADMIN_SCOPES] : [],
+    sitePreset: '',
     timeZone: browserTimeZone(),
     mqStatus: null,
     // Unconfirmed form details stay in memory. Only a pending reference can survive a reload in this tab.
@@ -102,6 +105,7 @@ export function createHttp(demo) {
     ++authRevision
     if (nextMode !== adminSession.mode) adminSession.pendingWalletEntries = new Map()
     adminSession.mode = nextMode
+    adminSession.sitePreset = nextMode === 'demo' ? normalizePreset(adminSession.demo?.sitePreset) : ''
     localStorage.setItem(STORAGE_MODE, nextMode)
     adminSession.signedIn = nextMode === 'demo'
     if (demoEnabled && nextMode === 'demo') {
@@ -157,10 +161,11 @@ export function createHttp(demo) {
         valid = scopes?.catalog === true || scopes?.accounts === true || mergedPerms.length > 0
         info = scopes
       }
-      if (!valid) throw Object.assign(new Error('管理员令牌无效或无此模块权限。'), { status: 401 })
+      if (!valid) throw Object.assign(new Error(tr('管理员令牌无效或无此模块权限。')), { status: 401 })
     } catch (error) {
       if (revision === authRevision) {
         adminSession.signedIn = false
+        adminSession.sitePreset = ''
         adminSession.permissions = []
         adminSession.userId = ''
         adminSession.login = ''
@@ -177,6 +182,7 @@ export function createHttp(demo) {
     adminSession.userId = info?.userId || ''
     adminSession.login = info?.login || ''
     adminSession.permissions = mergedPerms
+    adminSession.sitePreset = normalizePreset(info?.sitePreset)
     if (info?.timeZone) adminSession.timeZone = info.timeZone
     adminSession.mqStatus = info?.mqStatus ?? null
     adminSession.signedIn = true
@@ -196,10 +202,27 @@ export function createHttp(demo) {
     if (revision !== authRevision || refresh !== refreshRevision) return adminSession.mqStatus
     if (info) {
       adminSession.permissions = derivePermissions(info)
+      adminSession.sitePreset = normalizePreset(info.sitePreset)
       if (info.timeZone) adminSession.timeZone = info.timeZone
       adminSession.mqStatus = info.mqStatus ?? null
     }
     return adminSession.mqStatus
+  }
+
+  async function saveSitePreset(sitePreset) {
+    if (!adminSession.signedIn || !hasPerm('operations')) throw new Error(tr('需要运维权限才能更改站点场景。'))
+    if (sitePreset !== normalizePreset(sitePreset)) throw new Error(tr('请选择有效的站点场景。'))
+    if (demoEnabled && adminSession.mode === 'demo') {
+      adminSession.demo.sitePreset = adminSession.sitePreset = sitePreset
+      return true
+    }
+    const revision = authRevision
+    const saved = await liveRequest('/settings/site/preset', { scope: 'operations', method: 'PUT', body: { sitePreset } })
+    if (revision !== authRevision) return false
+    if (saved?.sitePreset !== sitePreset) throw new Error(tr('未能确认站点场景，请刷新后核对。'))
+    ++refreshRevision // Discard session reads started before this write completed.
+    adminSession.sitePreset = sitePreset
+    return true
   }
 
   function clearAdminSession() {
@@ -207,6 +230,7 @@ export function createHttp(demo) {
     operatorSessions = []
     rememberTokens('', '')
     adminSession.signedIn = false
+    adminSession.sitePreset = ''
     adminSession.userId = ''
     adminSession.login = ''
     adminSession.permissions = []
@@ -242,15 +266,15 @@ export function createHttp(demo) {
   ])
 
   async function liveRequest(path, { scope = 'accounts', token = tokenFor(scope), method = 'GET', body, headers = {}, returnMeta = false } = {}) {
-    if (adminSession.mode !== 'live') throw new Error('Control API requires live mode')
+    if (adminSession.mode !== 'live') throw new Error(tr('请切换至实时模式后再调用运营接口。'))
     const revision = authRevision
     const authExempt = PUBLIC_ADMIN_AUTH_PATHS.has(path)
     if (!token && !authExempt) {
-      const err = new Error('请先登录运营控制台或提供有效会话令牌。')
+      const err = new Error(tr('请先登录运营控制台或提供有效会话令牌。'))
       err.status = 401
       throw err
     }
-    const reqHeaders = { ...headers }
+    const reqHeaders = { ...headers, 'Accept-Language': locale.value }
     if (token) reqHeaders.Authorization = `Bearer ${token}`
     if (body !== undefined && !reqHeaders['Content-Type']) reqHeaders['Content-Type'] = 'application/json'
     const res = await fetch(`/admin/v1/api${path}`, {
@@ -269,14 +293,14 @@ export function createHttp(demo) {
       const problem = await res.json().catch(() => null)
       const fallback = [502, 503, 504].includes(res.status)
         ? (demoEnabled
-            ? `无法连接后端 Gateway（HTTP ${res.status}）：请确认 Gateway 与 Control 已启动，或切回「本地演示模式」。`
-            : `无法连接后端 Gateway（HTTP ${res.status}）：请确认后端服务运行正常。`)
-        : `请求失败 (HTTP ${res.status})`
+            ? tr('无法连接后端 Gateway（HTTP {0}）：请确认 Gateway 与 Control 已启动，或切回「本地演示模式」。', res.status)
+            : tr('无法连接后端 Gateway（HTTP {0}）：请确认后端服务运行正常。', res.status))
+        : tr('请求失败 (HTTP {0})', res.status)
       fail(res.status, problem?.message || fallback)
     }
     const result = await res.json().catch(() => null)
     if (!Number.isInteger(result?.code) || typeof result.message !== 'string' || !Object.hasOwn(result, 'data'))
-      fail(502, '服务返回了无效的页面 API 响应。')
+      fail(502, tr('服务返回了无效的页面 API 响应。'))
     if (result.code !== 200) fail(result.code, result.message)
     return returnMeta ? { data: result.data, etag: res.headers.get('ETag') } : result.data
   }
@@ -296,8 +320,8 @@ export function createHttp(demo) {
   }
 
   async function liveDownload(path, { scope = 'audit', token = tokenFor(scope) } = {}) {
-    if (adminSession.mode !== 'live') throw new Error('Control API requires live mode')
-    const reqHeaders = {}
+    if (adminSession.mode !== 'live') throw new Error(tr('请切换至实时模式后再调用运营接口。'))
+    const reqHeaders = { 'Accept-Language': locale.value }
     if (token) reqHeaders.Authorization = `Bearer ${token}`
     const res = await fetch(`/admin/v1/api${path}`, { headers: reqHeaders, credentials: 'same-origin', cache: 'no-store' })
     const requestId = res.headers.get('X-Request-Id')
@@ -324,6 +348,6 @@ export function createHttp(demo) {
 
   return {
     adminSession, hasPerm, hasAnyPerm, setAdminMode, setAdminTokens, refreshAdminSession, clearAdminSession, logoutAdmin,
-    liveRequest, liveDownload,
+    liveRequest, liveDownload, saveSitePreset,
   }
 }

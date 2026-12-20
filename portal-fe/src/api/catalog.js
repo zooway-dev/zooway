@@ -1,10 +1,11 @@
+import { tr } from '../i18n/index.js'
 import { demoBuild } from './http.js'
 import { compareNewest, compareRecommended } from '../utils/modelPromotion.js'
 
 // The catalog uses a catch-all route. Preserve separators and encode each name segment.
 function catalogPath(id) {
   const parts = id.split('/')
-  if (parts.some(part => !part || part === '.' || part === '..')) throw new Error('目录标识包含无效路径段')
+  if (parts.some(part => !part || part === '.' || part === '..')) throw new Error(tr('模型 ID 包含无效路径段'))
   return parts.map(encodeURIComponent).join('/')
 }
 
@@ -14,6 +15,12 @@ export function createCatalogApi({ session, liveFetch }) {
     return model.guestVisible === true || session.user?.catalogOperator === true
   }
 
+  function demoCard(model, team) {
+    const priceHidden = !team && model.guestPrice?.mode === 'NONE'
+    if (priceHidden) return { ...model, priceHidden, price: null, batchPrice: null }
+    return { ...model, priceHidden, price: team ? model.price : model.guestPrice }
+  }
+
   return {
     // [EXISTING] GET /catalog/models/{*publicModel}
     async getModelDetail(publicModel, teamId = null) {
@@ -21,9 +28,9 @@ export function createCatalogApi({ session, liveFetch }) {
         const m = session.demo.models.find(item => item.publicModel === publicModel)
         const team = session.demo.me.teams.find(t => t.id === teamId)
         if (!m || !demoVisible(m, teamId, team)) {
-          throw Object.assign(new Error('模型不存在'), { status: 404 })
+          throw Object.assign(new Error(tr('模型不存在')), { status: 404 })
         }
-        return { ...m, price: team ? m.price : (m.guestPrice?.mode === 'NONE' ? null : m.guestPrice) }
+        return demoCard(m, team)
       }
       const q = teamId ? `?teamId=${encodeURIComponent(teamId)}` : ''
       return liveFetch(`/catalog/models/${catalogPath(publicModel)}${q}`)
@@ -36,7 +43,7 @@ export function createCatalogApi({ session, liveFetch }) {
         const team = session.demo.me.teams.find(t => t.id === teamId)
         const baseVisible = session.demo.models
           .filter(m => demoVisible(m, teamId, team))
-          .map(m => ({ ...m, price: team ? m.price : (m.guestPrice?.mode === 'NONE' ? null : m.guestPrice) }))
+          .map(m => demoCard(m, team))
 
         const matchNonFacet = (m, ignoreKey = '') => {
           if (ignoreKey !== 'category' && filter.category && m.category !== filter.category) return false

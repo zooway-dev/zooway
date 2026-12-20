@@ -3,7 +3,9 @@ package org.zooway.control.catalog
 import com.fasterxml.jackson.annotation.JsonProperty
 import org.zooway.common.credentials.CredentialKeyring
 import org.zooway.control.http.badInput
+import org.zooway.control.http.conflict
 import org.zooway.control.http.label
+import org.zooway.control.http.validationMessage
 import java.net.URI
 import java.time.LocalDate
 import tools.jackson.databind.JsonNode
@@ -51,6 +53,8 @@ internal data class CatalogPublication(
 )
 
 internal fun catalogId(value: String) = label(value.removePrefix("/"), 256)
+
+internal fun catalogIdTaken(): Nothing = conflict(validationMessage("409.catalog.idTaken"))
 
 internal fun String.optionalText(validate: (String) -> String): String = if (isEmpty()) "" else validate(this)
 

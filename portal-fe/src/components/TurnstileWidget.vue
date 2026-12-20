@@ -1,4 +1,5 @@
 <script setup>
+import { locale, tr, useMessage } from '../i18n/index.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ShieldCheck } from 'lucide-vue-next'
 import { DEMO_MODE_ENABLED, session } from '../api/client.js'
@@ -13,7 +14,7 @@ const emit = defineEmits(['update:modelValue', 'error'])
 
 const containerRef = ref(null)
 const widgetId = ref(null)
-const loadError = ref('')
+const loadError = useMessage()
 const demoChecked = ref(false)
 
 const active = computed(() => isTurnstileSceneActive(props.config, props.scene))
@@ -33,7 +34,7 @@ function loadTurnstileScript() {
       existing.addEventListener('load', () => resolve(window.turnstile || null), { once: true })
       existing.addEventListener('error', () => {
         turnstileScriptPromise = null
-        reject(new Error('无法加载人机验证组件'))
+        reject(new Error(tr('无法加载人机验证组件')))
       }, { once: true })
       return
     }
@@ -46,7 +47,7 @@ function loadTurnstileScript() {
     script.onerror = () => {
       script.remove()
       turnstileScriptPromise = null
-      reject(new Error('无法加载 Cloudflare Turnstile 脚本，请检查网络连接'))
+      reject(new Error(tr('无法加载 Cloudflare Turnstile 脚本，请检查网络连接')))
     }
     document.head.appendChild(script)
   })
@@ -74,6 +75,7 @@ async function mountWidget() {
     if (revision !== widgetRevision || !api || !containerRef.value || !active.value || isDemo.value) return
     widgetId.value = api.render(containerRef.value, {
       sitekey: String(props.config.siteKey || '').trim(),
+      language: locale.value,
       theme: 'light',
       callback: token => {
         if (revision !== widgetRevision) return
@@ -87,13 +89,13 @@ async function mountWidget() {
       'error-callback': () => {
         if (revision !== widgetRevision) return
         emit('update:modelValue', '')
-        loadError.value = '人机验证未通过，请重试'
+        loadError.value = () => tr('人机验证未通过，请重试')
         emit('error', loadError.value)
       },
     })
   } catch (e) {
     if (revision !== widgetRevision) return
-    loadError.value = e.message || '人机验证加载失败'
+    loadError.value = e.message || (() => tr('人机验证加载失败'))
     emit('error', loadError.value)
   }
 }
@@ -135,7 +137,7 @@ defineExpose({ reset, active })
       <label class="turnstile-demo-label">
         <input type="checkbox" :checked="demoChecked" @change="toggleDemoCheck($event.target.checked)" />
         <ShieldCheck :size="15" style="color: var(--accent)" />
-        <span>演示模式 · 模拟通过 Cloudflare Turnstile 人机校验</span>
+        <span>{{ tr('演示模式 · 模拟通过 Cloudflare Turnstile 人机校验') }}</span>
       </label>
     </div>
     <div v-else ref="containerRef" class="turnstile-mount" />

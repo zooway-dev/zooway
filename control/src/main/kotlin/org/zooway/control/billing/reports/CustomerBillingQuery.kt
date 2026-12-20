@@ -14,6 +14,14 @@ import tools.jackson.databind.node.ObjectNode
 // The original request stays available for wallet reconciliation after its native bill takes over the sale.
 internal const val CUSTOMER_BILLING_ROW = "r.hold_native_billing_id=''"
 
+// Both the team bill and an individual receipt show only the attempt delivered to the customer.
+internal const val DELIVERED_ATTEMPT = """a.ledger_week=r.ledger_week AND a.request_id=r.request_id
+    AND a.attempt_id=r.delivered_attempt_id AND NOT a.deleted"""
+internal const val DELIVERED_TOKENS = """
+    coalesce(a.cache_hit,-1) AS "cacheHitTokens",coalesce(a.cache_miss,-1) AS "cacheMissTokens",
+    coalesce(a.cache_write,-1) AS "cacheWriteTokens",coalesce(a.output_tokens,-1) AS "outputTokens"
+"""
+
 internal fun checkBillingPage(limit: Int, offset: Int) {
     if (limit !in 1..200 || offset < 0) badInput("Expected limit 1..200 and a nonnegative offset")
 }
@@ -38,12 +46,10 @@ internal fun JdbcTemplate.teamRequestRows(
     val weeks = historyWeeks(window)
     checkBillingPage(limit, offset)
     val rows = queryForList("""SELECT r.request_id AS "requestId",r.accepted_at AS "acceptedAt",r.public_model AS "publicModel",
-        r.sale_status AS status,r.sale_currency AS currency,r.sale_amount AS amount,r.sale_quote,
-        coalesce(a.cache_hit,-1) AS "cacheHitTokens",coalesce(a.cache_miss,-1) AS "cacheMissTokens",
-        coalesce(a.cache_write,-1) AS "cacheWriteTokens",coalesce(a.output_tokens,-1) AS "outputTokens",
+        r.sale_status AS status,r.sale_currency AS currency,r.sale_amount AS amount,r.sale_quote,$DELIVERED_TOKENS,
         a.endpoint_id AS "bookedEndpoint",n.request_id AS "sourceRequestId",
         (SELECT coalesce(sum(x.amount),0) FROM billing_adjustment x WHERE x.request_id=r.request_id AND x.attempt_id='' AND NOT x.deleted) AS adjustment
-        FROM billing_request r LEFT JOIN billing_attempt a ON a.ledger_week IN $weeks AND r.ledger_week=a.ledger_week AND r.request_id=a.request_id AND r.delivered_attempt_id=a.attempt_id AND NOT a.deleted
+        FROM billing_request r LEFT JOIN billing_attempt a ON a.ledger_week IN $weeks AND $DELIVERED_ATTEMPT
         LEFT JOIN billing_native_usage n ON n.billing_id=r.request_id AND NOT n.deleted
         WHERE NOT r.deleted AND r.ledger_week IN $weeks AND r.team_id=? AND r.accepted_at>=? AND r.accepted_at<? AND $CUSTOMER_BILLING_ROW
         ORDER BY r.accepted_at DESC,r.request_id LIMIT ? OFFSET ?""",

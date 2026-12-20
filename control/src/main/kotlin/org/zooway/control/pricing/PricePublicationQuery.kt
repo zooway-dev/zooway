@@ -1,5 +1,6 @@
 package org.zooway.control.pricing
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.ControlProblem
 import java.math.BigDecimal
 import java.sql.Timestamp
@@ -46,7 +47,7 @@ internal fun JdbcTemplate.requireSchedulablePrice(start: Instant, change: PriceC
         (r.getArray(3).array as Array<*>).map { it as String },r.getTimestamp(4).toInstant(),r.getTimestamp(5).toInstant()) },*args)
     val latest = windows.firstOrNull(affected)?.until ?: return
     val problem = ControlProblem(HttpStatus.CONFLICT,"PREPAID_LEASE_PRICE_WINDOW","effectiveAt",
-        "已签发的预付租约仍在使用这项价格。最早可排期至 $latest。")
+        uiText("pricing.leases", latest))
     problem.body.setProperty("earliestEffectiveAt",latest.toString())
     throw problem
 }

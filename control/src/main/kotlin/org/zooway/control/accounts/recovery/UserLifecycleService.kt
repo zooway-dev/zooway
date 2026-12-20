@@ -1,8 +1,10 @@
 package org.zooway.control.accounts.recovery
 
+import org.zooway.control.http.validationMessage
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import org.zooway.control.accounts.Contacts
 import org.zooway.control.accounts.OperatorIdentity
+import org.zooway.control.accounts.keys.UserKeyImpactQuery
 import org.zooway.control.accounts.operator.OperatorQuery
 import org.zooway.control.http.badInput
 import org.zooway.control.http.label
@@ -14,17 +16,21 @@ internal class UserLifecycleService(
     private val manager: UserLifecycleManager,
     private val profiles: UserProfileQuery,
     private val operators: OperatorQuery,
+    private val impact: UserKeyImpactQuery,
 ) {
     class Profile(val displayName: String? = null, val externalId: String? = null, val email: String? = null, val phone: String? = null) {
         @JsonAnySetter
         fun unsupported(name: String, @Suppress("UNUSED_PARAMETER") value: tools.jackson.databind.JsonNode?) {
-            badInput("Unsupported user profile field: $name")
+            badInput(validationMessage("field.profileField", name))
         }
     }
     class Status(val status: String, val reason: String? = null)
 
     fun detail(actor: OperatorIdentity, user: UUID): Map<String, Any?> =
         manager.detail(user) { profiles.authorizedProfile(actor, user) }
+
+    fun keyImpact(actor: OperatorIdentity, user: UUID, team: UUID?) =
+        manager.keyImpact(user, team) { impact.inspect(actor, user, team) }
 
     fun patch(actor: OperatorIdentity, user: UUID, input: Profile) {
         manager.change(user) {

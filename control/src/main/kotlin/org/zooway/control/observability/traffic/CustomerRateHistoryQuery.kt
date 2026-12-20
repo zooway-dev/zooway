@@ -1,5 +1,6 @@
 package org.zooway.control.observability.traffic
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.billing.reports.historyWeeks
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.customerrate.RATE_CHAT_APIS
@@ -32,7 +33,7 @@ internal class CustomerRateHistoryQuery(private val db: JdbcTemplate) {
         if (listOf(start,end).any { it.nano != 0 || it.epochSecond % 10 != 0L } ||
             start.epochSecond/10 < oldest(now) || end.epochSecond/10 > now.epochSecond/10)
             throw ControlProblem(HttpStatus.BAD_REQUEST,"KEY_RATE_WINDOW_INVALID","from",
-                "Use completed 10-second windows within today and the preceding two dates in ${DeploymentTime.zone.id}")
+                uiText("traffic.rateWindow", DeploymentTime.zone.id))
         return mapOf("keyId" to key, "from" to start, "to" to end, "timeZone" to DeploymentTime.zone.id, "stepSeconds" to 10,
             "points" to points(start.epochSecond/10,end.epochSecond/10,key))
     }

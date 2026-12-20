@@ -66,6 +66,20 @@ internal data class ModelAccess(val client: AccessSnapshot.Client, val endpoints
         return pool?.endpoints?.filter(published.toHashSet()::contains) ?: published
     }
 
+    fun requireChatCandidates(model: PublicModel, api: String, nativeOnly: Boolean = false): List<String> {
+        val allowed = candidates(model, api, nativeOnly)
+        if (allowed.isNotEmpty()) return allowed
+        // A publication can move from A to B between independent account and catalog refreshes.
+        // Only classify disjoint snapshots as temporary. Never route using either snapshot alone.
+        val grant = endpoints?.get(api).orEmpty()
+        if (grant.isNotEmpty() && (pool == null || pool.endpoints.any(grant::contains)) &&
+            model.candidates(api, client.allowProtocolConversion() && !nativeOnly).isNotEmpty() &&
+            model.candidates(api, allowProtocolConversion = true).none(grant::contains)) {
+            throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Model routes are temporarily unavailable")
+        }
+        throw ResponseStatusException(HttpStatus.NOT_FOUND, "Model is unavailable on this API")
+    }
+
     private companion object {
         val chatProfiles = ChatApi.entries.map { it.profile }.toSet()
     }
@@ -195,9 +209,10 @@ class ManagedAccess internal constructor(
         return snapshotProblem(view) == null && view.access.keys()[identity.digest]?.matches(identity) == true
     }
 
-    internal fun playground(session: WebSession, team: UUID): Mono<ModelKeyIdentity> {
+    internal fun playground(session: WebSession, team: UUID, language: String?): Mono<ModelKeyIdentity> {
         if (session.audience != WebAudience.PORTAL) return Mono.error(ResponseStatusException(HttpStatus.UNAUTHORIZED))
         return http.post().uri(WebSession.PLAYGROUND, team)
+            .headers { if (language != null) it.set(HttpHeaders.ACCEPT_LANGUAGE, language) }
             .bodyValue(WebSessionLookup(WebAudience.PORTAL, session.digest))
             .retrieve().bodyToMono(ModelKeyIdentity::class.java)
             .switchIfEmpty(Mono.error { IllegalStateException("Missing Playground identity") }).timeout(timeout)

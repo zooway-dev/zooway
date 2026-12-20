@@ -1,5 +1,6 @@
 package org.zooway.control.alerts
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.id.UuidV7
 import org.zooway.control.http.missing
 import org.springframework.http.HttpStatus
@@ -14,7 +15,7 @@ internal class AlertDeliveryService(
 ) {
     fun test(id: String) {
         if (!history.enabled(id)) missing()
-        val row = repo.enqueue("test/${UuidV7.create()}","test",id,"info","Zooway 测试通知") ?: missing()
+        val row = repo.enqueue("test/${UuidV7.create()}","test",id,"info",uiText("alert.test")) ?: missing()
         if (repo.claim(row)?.let(::send) != true) throw ResponseStatusException(HttpStatus.BAD_GATEWAY,"Alert channel did not confirm delivery")
     }
 

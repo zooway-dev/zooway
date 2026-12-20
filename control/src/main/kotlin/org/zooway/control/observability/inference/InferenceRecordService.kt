@@ -1,5 +1,6 @@
 package org.zooway.control.observability.inference
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.observability.AttemptRef
 import org.zooway.common.observability.evidence.InferenceBodyGzip
 import org.zooway.common.observability.evidence.OutboundRequestDelta
@@ -169,7 +170,7 @@ internal class InferenceRecordService(
         val candidates = anchors(request, position, limit + 1, cutoff, delivery)
         if (captureErrors && candidates.isEmpty() && position == null) return mapOf("requestId" to request,
             "events" to emptyList<Any>(), "nextCursor" to null, "capture" to "errors-only",
-            "code" to "INFERENCE_ERRORS_ONLY", "detail" to "当前仅留存异常正文，此请求在保留期内没有可展示的异常正文。")
+            "code" to "INFERENCE_ERRORS_ONLY", "detail" to uiText("inference.errorsOnly"))
         val sizes = parts(request, candidates.take(limit).map { it.frame() }, false, cutoff)
         var bytes = 0L
         val page = candidates.take(limit).takeWhile { cursor ->

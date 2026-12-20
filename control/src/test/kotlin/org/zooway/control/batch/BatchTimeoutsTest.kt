@@ -9,6 +9,7 @@ import org.zooway.control.catalog.CatalogFixture
 import org.zooway.control.config.BatchSettings
 import org.zooway.control.pricing.PricingQuery
 import org.zooway.control.tasks.observeTask
+import org.zooway.control.tasks.store.batchMeterPending
 import java.sql.Timestamp
 import java.time.Duration
 import java.time.Instant
@@ -51,6 +52,30 @@ internal class BatchTimeoutsTest {
         }
 
         fun deadline(id: UUID) = pg.db.queryForObject("SELECT poll_deadline FROM async_task_resource WHERE id=?",Timestamp::class.java,id.toString())!!.toInstant()
+    }
+
+    @Test fun `only an unbound definite rejection stops protecting outputs for a reused input`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val f = Fixture(pg)
+            val job = f.job("A", "12h", bind = false)
+            val attempt = requireNotNull(pg.db.queryForObject(
+                "SELECT submission_attempt_id FROM async_task_resource WHERE id=?", UUID::class.java, job.toString()))
+            val tasks = taskSubmissions(pg.db, pg.mapper, pg.tx, WalletFixture(pg.db, pg.tx, f.pricing).admission)
+            fun pending() = pg.db.batchMeterPending(f.account.team, "file-A")
+            assertTrue(tasks.dispatch(job, attempt, attempt))
+            assertEquals(true, pending())
+            tasks.result(job, SubmissionResult(attempt.toString(), "rejected", 400, "invalid input"))
+            assertEquals("not_billable", pg.db.queryForObject(
+                "SELECT meter_status FROM async_task_resource WHERE id=? AND task_status='rejected'", String::class.java, job.toString()))
+            assertEquals(false, pending())
+            // Prior versions left the default marker on rejected submissions.
+            pg.db.update("UPDATE async_task_resource SET meter_status='pending' WHERE id=?", job.toString())
+            assertEquals(false, pending())
+            pg.db.update("UPDATE async_task_resource SET meter_status='review' WHERE id=?", job.toString())
+            assertEquals(true, pending())
+            pg.db.update("UPDATE async_task_resource SET meter_status='pending',upstream_id='late-receipt' WHERE id=?", job.toString())
+            assertEquals(true, pending())
+        }
     }
 
     @Test fun `late retry disposition for an unbound task cannot restart submission or polling`() {

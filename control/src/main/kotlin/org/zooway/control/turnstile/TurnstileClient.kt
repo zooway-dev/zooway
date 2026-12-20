@@ -1,5 +1,6 @@
 package org.zooway.control.turnstile
 
+import org.zooway.common.i18n.uiText
 import jakarta.annotation.PreDestroy
 import java.net.URI
 import java.nio.charset.StandardCharsets.UTF_8
@@ -52,7 +53,7 @@ internal class TurnstileClient(env: Environment, private val json: JsonMapper) {
                 ok.isBoolean && ok.booleanValue() && (hostnames.isEmpty() || hostname in hostnames)
             }
         } catch (_: Exception) {
-            throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "人机验证服务暂不可用，请稍后再试。")
+            throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, uiText("turnstile.unavailable"))
         } finally {
             timer.cancel(false)
         }

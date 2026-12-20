@@ -1,5 +1,6 @@
 package org.zooway.control.batch
 
+import org.zooway.common.i18n.uiText
 import java.util.UUID
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
@@ -25,7 +26,7 @@ internal class BatchTimeoutManager(private val repo: BatchMeterRepo, private val
                     repo.reviewTimedOutBatches(jobs.map { it.request })
                     repo.releaseTimedOut(jobs.filter { it.release }.map { it.request })
                     repo.queueBatchTimeouts(jobs.map { "batch-timeout/${it.request}" }.toTypedArray(),
-                        jobs.map { "Batch ${it.job} 超过执行及补报期限，已停止自动轮询，待核。endpoint=${it.endpoint} requestId=${it.request}" }.toTypedArray())
+                        jobs.map { uiText("batch.timeout", it.job, it.endpoint, it.request) }.toTypedArray())
                 }
                 jobs
             }.orEmpty()

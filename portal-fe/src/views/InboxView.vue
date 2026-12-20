@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../i18n/index.js'
 import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, Bell, CheckCheck, Inbox, MailOpen, ShieldAlert, Sparkles, Wallet } from 'lucide-vue-next'
 import { formatTime, portalApi } from '../api/client.js'
@@ -10,9 +11,9 @@ const filterCat = ref('all')
 const selectedId = ref('')
 
 const catMeta = {
-  release: { label: '发布与上新', cls: 'badge-brand', icon: Sparkles },
-  billing: { label: '账务与额度', cls: 'badge-warn', icon: Wallet },
-  ops: { label: '协议与运维', cls: 'badge-info', icon: ShieldAlert },
+  release: { get label() { return tr('发布与上新') }, cls: 'badge-brand', icon: Sparkles },
+  billing: { get label() { return tr('账务与额度') }, cls: 'badge-warn', icon: Wallet },
+  ops: { get label() { return tr('协议与运维') }, cls: 'badge-info', icon: ShieldAlert },
 }
 
 const unreadCount = computed(() => messages.value.filter(m => !m.read).length)
@@ -49,7 +50,7 @@ async function markAllRead() {
   await portalApi.markAllInboxRead()
   for (const m of messages.value) m.read = true
   emit('unread-change', 0)
-  emit('toast', '全部站内信已标记为已读')
+  emit('toast', tr('全部站内信已标记为已读'))
 }
 
 onMounted(load)
@@ -59,24 +60,23 @@ onMounted(load)
   <div>
     <div class="page-head">
       <div>
-        <h1>站内信中心</h1>
-        <p>集中接收团队账务余额提醒、单 Key 预算护栏通知、新模型上线及网关协议运维公告。</p>
+        <h1>{{ tr('站内信中心') }}</h1>
+        <p>{{ tr('集中接收团队账务余额提醒、单 Key 预算护栏通知、新模型上线及网关协议运维公告。') }}</p>
       </div>
       <div style="display: flex; align-items: center; gap: 10px">
-        <span class="badge" :class="unreadCount > 0 ? 'badge-brand' : ''">{{ unreadCount }} 条未读</span>
+        <span class="badge" :class="unreadCount > 0 ? 'badge-brand' : ''">{{ tr('{0} 条未读', [unreadCount]) }}</span>
         <button class="btn" type="button" :disabled="unreadCount === 0" @click="markAllRead">
-          <CheckCheck :size="14" /> 全部标为已读
-        </button>
+          <CheckCheck :size="14" /> {{ tr('全部标为已读') }} </button>
       </div>
     </div>
 
     <div class="inbox-tabs-bar">
-      <div class="tabs" style="margin: 0; overflow: visible">
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'all' }" @click="filterCat = 'all'">全部 ({{ messages.length }})</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'unread' }" @click="filterCat = 'unread'">未读 ({{ unreadCount }})</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'billing' }" @click="filterCat = 'billing'">账务与额度</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'release' }" @click="filterCat = 'release'">发布与上新</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'ops' }" @click="filterCat = 'ops'">协议与运维</button>
+      <div class="tabs" style="margin: 0">
+        <button type="button" class="tab-btn" :class="{ active: filterCat === 'all' }" @click="filterCat = 'all'">{{ tr('全部 ({0})', [messages.length]) }}</button>
+        <button type="button" class="tab-btn" :class="{ active: filterCat === 'unread' }" @click="filterCat = 'unread'">{{ tr('未读 ({0})', [unreadCount]) }}</button>
+        <button type="button" class="tab-btn" :class="{ active: filterCat === 'billing' }" @click="filterCat = 'billing'">{{ tr('账务与额度') }}</button>
+        <button type="button" class="tab-btn" :class="{ active: filterCat === 'release' }" @click="filterCat = 'release'">{{ tr('发布与上新') }}</button>
+        <button type="button" class="tab-btn" :class="{ active: filterCat === 'ops' }" @click="filterCat = 'ops'">{{ tr('协议与运维') }}</button>
       </div>
     </div>
 
@@ -85,7 +85,7 @@ onMounted(load)
       <section class="card inbox-list">
         <div v-if="!filtered.length" class="empty-state" style="padding: 48px 20px">
           <Inbox :size="24" style="color: var(--text-muted); margin-bottom: 8px" />
-          <div>当前分类下暂无站内信</div>
+          <div>{{ tr('当前分类下暂无站内信') }}</div>
         </div>
         <button
           v-for="m in filtered"
@@ -100,7 +100,7 @@ onMounted(load)
             <span class="num" style="font-size: 11.5px; color: var(--text-muted)">{{ formatTime(m.createdAt) }}</span>
           </div>
           <div class="inbox-item-title">
-            <span v-if="!m.read" class="unread-dot" aria-label="未读" />
+            <span v-if="!m.read" class="unread-dot" :aria-label="tr('未读')" />
             <span>{{ m.title }}</span>
           </div>
           <div class="inbox-item-sum">{{ m.summary }}</div>
@@ -113,7 +113,7 @@ onMounted(load)
           <div class="detail-head">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
               <span class="badge" :class="catMeta[selected.category]?.cls || ''">{{ catMeta[selected.category]?.label || selected.category }}</span>
-              <span class="badge" :class="selected.read ? '' : 'badge-brand'">{{ selected.read ? '已读' : '未读' }}</span>
+              <span class="badge" :class="selected.read ? '' : 'badge-brand'">{{ selected.read ? tr('已读') : tr('未读') }}</span>
               <span class="num" style="font-size: 12px; color: var(--text-muted); margin-left: auto">{{ formatTime(selected.createdAt) }}</span>
             </div>
             <h2 style="margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.015em">{{ selected.title }}</h2>
@@ -123,14 +123,14 @@ onMounted(load)
 
           <div v-if="selected.actionRoute" class="detail-foot">
             <button class="btn btn-primary" type="button" @click="emit('navigate', selected.actionRoute)">
-              <span>{{ selected.actionLabel || '立即查看' }}</span>
+              <span>{{ selected.actionLabel || tr('立即查看') }}</span>
               <ArrowRight :size="14" />
             </button>
           </div>
         </template>
         <div v-else class="empty-state" style="padding: 80px 24px">
           <MailOpen :size="26" style="color: var(--text-muted); margin-bottom: 8px" />
-          <div>从左侧选择一条消息查看详情</div>
+          <div>{{ tr('从左侧选择一条消息查看详情') }}</div>
         </div>
       </section>
     </div>

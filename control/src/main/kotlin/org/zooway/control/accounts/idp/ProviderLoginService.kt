@@ -1,5 +1,7 @@
 package org.zooway.control.accounts.idp
 
+import org.zooway.control.http.validationMessage
+import org.zooway.common.i18n.uiText
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.teams.TeamEligibilityQuery
@@ -58,8 +60,8 @@ internal class ProviderLoginService(
     private fun saveSettings(id: String, p: LoginProvider, input: Settings) {
         val clear = input.clearClientSecret == true
         if (input.clientSecret != null && (clear || !input.secretEnv.isNullOrEmpty()))
-            badInput("每次请选择托管密钥或环境变量中的一种。")
-        if (input.clientSecret != null && p.kind == "ldap") badInput("LDAPS 绑定口令使用 secretEnv。")
+            badInput(uiText("auth.credentialChoice"))
+        if (input.clientSecret != null && p.kind == "ldap") badInput(uiText("auth.ldapSecret"))
         val secret = if (input.clientSecret != null) "" else input.secretEnv ?: p.secretEnv
         checkSecretReference(secret)
         val stored = when {
@@ -105,14 +107,14 @@ internal class ProviderLoginService(
             }
             else -> {
                 if (secret.isEmpty() && stored == null && !(clear && !p.config.isEmpty))
-                    badInput("请配置应用的 clientSecret 或 secretEnv。")
+                    badInput(uiText("auth.requiredSecret"))
                 validateRedirects(config,corporate=true)
                 if (p.social) {
                     val clientId = field(config,"clientId",256)
                     if (clientId.any { it == ':' || it.isWhitespace() }) badInput("Invalid OAuth2 client ID.")
                     config.get("minTrustLevel")?.let {
                         if (!it.isIntegralNumber || !it.canConvertToInt() || it.intValue() !in 0..4)
-                            badInput("Linux.do 最低信任等级须为 0 至 4 的整数。")
+                            badInput(uiText("auth.minimumTrust"))
                     }
                     setOf("clientId")
                 } else {
@@ -137,7 +139,7 @@ internal class ProviderLoginService(
             if (key != appField && !config.has(key)) continue
             val id = field(config,key,256)
             if (id == "." || id == ".." || id.any { it !in 'a'..'z' && it !in 'A'..'Z' && it !in '0'..'9' && it !in "_.-" })
-                badInput("Use a valid corporate identifier for $key.")
+                badInput(validationMessage("field.corporateId", key))
         }
         if (preset == "wecom") {
             val agent = field(config,"agentId",32)
@@ -164,7 +166,7 @@ internal class ProviderLoginService(
 
     private fun field(config: JsonNode, key: String, max: Int = 2048): String =
         config.get(key)?.takeIf { it.isString }?.asString()?.takeIf { it.isNotBlank() && it.length <= max && it.none(Char::isISOControl) }
-            ?: badInput("Missing or invalid identity provider setting: $key.")
+            ?: badInput(validationMessage("field.providerSetting", key))
 
     companion object {
         private val NO_TEAM = UUID(0,0)

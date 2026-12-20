@@ -1,4 +1,5 @@
 <script setup>
+import { locale, tr } from '../i18n/index.js'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
   AlertTriangle,
@@ -15,7 +16,12 @@ import {
   SlidersHorizontal,
   TestTube2,
 } from 'lucide-vue-next'
-import { controlApi, fmtTime } from '../api/client.js'
+import { adminSession, controlApi, fmtTime, hasPerm } from '../api/client.js'
+import { useControlPage } from '../api/useControlPage.js'
+import PaginationBar from '../components/PaginationBar.vue'
+import CatalogPicker from '../components/catalog/CatalogPicker.vue'
+import HistoryFilter from '../components/catalog/HistoryFilter.vue'
+import { teamPage } from '../components/catalog/routingChoices.js'
 import {
   buildIdentityCredentialPatch,
   evaluateRunForceConfirm,
@@ -29,9 +35,30 @@ const ZERO_UUID = '00000000-0000-0000-0000-000000000000'
 
 const activeTab = ref('providers')
 const loading = ref(false)
-const providers = ref([])
 const sources = ref([])
-const teams = ref([])
+const providerPage = ref(1)
+const providerSize = ref(20)
+const providerFilter = ref('')
+const providerQuery = ref('')
+const { items: providers, total: providerTotal, loading: providerLoading, load: loadProviders } = useControlPage(
+  () => controlApi.listIdentityProviders(providerPage.value, providerSize.value, providerQuery.value),
+  error => emit('toast', error.message || tr('加载企业身份与目录配置失败'), 'danger'),
+)
+watch([providerPage, providerSize], loadProviders)
+
+function searchProviders() {
+  providerQuery.value = providerFilter.value.trim()
+  if (providerPage.value === 1) return loadProviders()
+  providerPage.value = 1
+}
+
+async function identityPage({ page, size, q }) {
+  if (!hasPerm('security')) return { items: [], total: 0 }
+  const result = await controlApi.listIdentityProviders(page, size, q)
+  return { ...result, items: result.items.map(({ id, name, kind, preset }) => ({
+    id, name: name + ' · ' + formatIdentityPreset(kind, preset),
+  })) }
+}
 
 // Selected directory source run history
 const activeSourceId = ref('')
@@ -156,45 +183,42 @@ function splitLines(text) {
 }
 
 function kindBadgeLabel(kind) {
-  const map = { ldap: 'LDAP / AD', scim: 'SCIM 2.0', feishu: '飞书通讯录', dingtalk: '钉钉通讯录', wecom: '企业微信通讯录' }
+  const map = { ldap: 'LDAP / AD', scim: 'SCIM 2.0', feishu: tr('飞书通讯录'), dingtalk: tr('钉钉通讯录'), wecom: tr('企业微信通讯录') }
   return map[kind] || kind
 }
 
 function runStatusMeta(status) {
-  if (status === 'succeeded') return { label: '已完成', cls: 'badge-ok' }
-  if (status === 'tripped_guardrail') return { label: '触发护栏待核', cls: 'badge-warn' }
-  if (status === 'failed') return { label: '运行失败', cls: 'badge-danger' }
-  if (status === 'running') return { label: '同步中', cls: 'badge-info' }
-  return { label: status || '未知', cls: '' }
+  if (status === 'succeeded') return { label: tr('已完成'), cls: 'badge-ok' }
+  if (status === 'tripped_guardrail') return { label: tr('触发护栏待核'), cls: 'badge-warn' }
+  if (status === 'failed') return { label: tr('运行失败'), cls: 'badge-danger' }
+  if (status === 'running') return { label: tr('同步中'), cls: 'badge-info' }
+  return { label: status || tr('未知'), cls: '' }
 }
 
 function runModeLabel(mode) {
-  if (mode === 'dry_run') return '差异预览'
-  if (mode === 'manual') return '手动同步'
-  if (mode === 'scheduled') return '定时同步'
+  if (mode === 'dry_run') return tr('差异预览')
+  if (mode === 'manual') return tr('手动同步')
+  if (mode === 'scheduled') return tr('定时同步')
   return mode || '—'
 }
 
-async function copyText(text, label = '已复制') {
+async function copyText(text, label = tr('已复制')) {
   try {
     await navigator.clipboard.writeText(text)
     emit('toast', label)
   } catch {
-    emit('toast', '复制失败，请手动选中复制', 'warn')
+    emit('toast', tr('复制失败，请手动选中复制'), 'warn')
   }
 }
 
 async function loadAll() {
   loading.value = true
   try {
-    const [provRes, srcRes, teamRes] = await Promise.all([
-      controlApi.listIdentityProviders(1, 100),
+    const [, srcRes] = await Promise.all([
+      loadProviders(),
       controlApi.listDirectorySources(1, 100),
-      controlApi.listTeams().catch(() => []),
     ])
-    providers.value = Array.isArray(provRes?.items) ? provRes.items : (Array.isArray(provRes) ? provRes : [])
     sources.value = Array.isArray(srcRes?.items) ? srcRes.items : (Array.isArray(srcRes) ? srcRes : [])
-    teams.value = Array.isArray(teamRes) ? teamRes : []
 
     if (!activeSourceId.value) {
       const firstPull = sources.value.find(s => s.kind !== 'scim') || sources.value[0]
@@ -204,7 +228,7 @@ async function loadAll() {
       await loadRuns(activeSourceId.value, false)
     }
   } catch (e) {
-    emit('toast', e.message || '加载企业身份与目录配置失败', 'danger')
+    emit('toast', e.message || tr('加载企业身份与目录配置失败'), 'danger')
   } finally {
     loading.value = false
   }
@@ -216,12 +240,15 @@ async function loadRuns(sourceId, append = false) {
   runsLoading.value = true
   try {
     const before = append && runs.value.length ? runs.value[runs.value.length - 1].runId : undefined
+    const language = locale.value
     const list = await controlApi.listDirectoryRuns(sourceId, { size: 20, before })
+    if (sourceId !== activeSourceId.value) return
+    if (language !== locale.value) return await loadRuns(sourceId, append)
     const rows = Array.isArray(list) ? list : []
     runs.value = append ? [...runs.value, ...rows] : rows
     runsHasMore.value = rows.length >= 20
   } catch (e) {
-    emit('toast', e.message || '加载运行记录失败', 'danger')
+    emit('toast', e.message || tr('加载运行记录失败'), 'danger')
   } finally {
     runsLoading.value = false
   }
@@ -259,7 +286,7 @@ function openEditProviderMeta(p) {
 async function submitProviderMeta() {
   const id = metaForm.id.trim()
   if (!id || !metaForm.name.trim()) {
-    emit('toast', '请填写来源 ID 与显示名称', 'warn')
+    emit('toast', tr('请填写来源 ID 与显示名称'), 'warn')
     return
   }
   metaSaving.value = true
@@ -275,10 +302,10 @@ async function submitProviderMeta() {
     }
     await controlApi.saveIdentityProvider(id, body)
     metaDlg.value?.close()
-    emit('toast', metaEdit.value ? `身份源 ${id} 元数据已保存` : `已登记身份源 ${id}，请继续完成参数配置`)
+    emit('toast', metaEdit.value ? tr('身份源 {0} 元数据已保存', id) : tr('已登记身份源 {0}，请继续完成参数配置', id))
     await loadAll()
   } catch (e) {
-    emit('toast', e.message || '保存身份源失败', 'danger')
+    emit('toast', e.message || tr('保存身份源失败'), 'danger')
   } finally {
     metaSaving.value = false
   }
@@ -323,7 +350,7 @@ async function openConfigureProvider(p) {
     })
     cfgDlg.value?.showModal()
   } catch (e) {
-    emit('toast', e.message || '读取身份源详情失败', 'danger')
+    emit('toast', e.message || tr('读取身份源详情失败'), 'danger')
   }
 }
 
@@ -409,10 +436,10 @@ async function submitProviderConfig() {
 
     await controlApi.configureIdentityProvider(p.id, payload)
     closeCfgModal()
-    emit('toast', `身份源 ${p.id} 参数已更新`)
+    emit('toast', tr('身份源 {0} 参数已更新', p.id))
     await loadAll()
   } catch (e) {
-    emit('toast', e.message || '保存身份源参数失败', 'danger')
+    emit('toast', e.message || tr('保存身份源参数失败'), 'danger')
   } finally {
     cfgSaving.value = false
   }
@@ -422,9 +449,9 @@ async function runProviderTest(p) {
   cfgTestingId.value = p.id
   try {
     await controlApi.testIdentityProvider(p.id)
-    emit('toast', `身份源 ${p.name} 连通性测试通过`)
+    emit('toast', tr('身份源 {0} 连通性测试通过', p.name))
   } catch (e) {
-    emit('toast', e.message || `身份源 ${p.name} 测试失败`, 'danger')
+    emit('toast', e.message || tr('身份源 {0} 测试失败', p.name), 'danger')
   } finally {
     cfgTestingId.value = ''
   }
@@ -443,7 +470,7 @@ function openCreateSource() {
     id: '',
     name: '',
     kind: 'feishu',
-    identityProviderId: providers.value[0]?.id || '',
+    identityProviderId: '',
     enabled: false,
     authoritativeForDisable: false,
     scheduleIntervalMinutes: 60,
@@ -497,14 +524,14 @@ async function openEditSource(s) {
     })
     srcDlg.value?.showModal()
   } catch (e) {
-    emit('toast', e.message || '读取目录同步源失败', 'danger')
+    emit('toast', e.message || tr('读取目录同步源失败'), 'danger')
   }
 }
 
 async function submitDirectorySource() {
   const id = srcForm.id.trim()
   if (!id || !srcForm.name.trim() || !srcForm.identityProviderId.trim()) {
-    emit('toast', '请填写同步源 ID、名称与关联身份源 ID', 'warn')
+    emit('toast', tr('请填写同步源 ID、名称与关联身份源 ID'), 'warn')
     return
   }
   srcSaving.value = true
@@ -548,10 +575,10 @@ async function submitDirectorySource() {
 
     await controlApi.saveDirectorySource(id, payload)
     srcDlg.value?.close()
-    emit('toast', `目录同步源 ${id} 已保存`)
+    emit('toast', tr('目录同步源 {0} 已保存', id))
     await loadAll()
   } catch (e) {
-    emit('toast', e.message || '保存目录同步源失败', 'danger')
+    emit('toast', e.message || tr('保存目录同步源失败'), 'danger')
   } finally {
     srcSaving.value = false
   }
@@ -562,10 +589,10 @@ async function triggerSync(source, dryRun) {
   try {
     const res = await controlApi.triggerDirectoryRun(source.id, { dryRun })
     await loadRuns(source.id, false)
-    emit('toast', dryRun ? `差异预览已完成（${runStatusMeta(res.status).label}）` : `目录同步已执行（${runStatusMeta(res.status).label}）`, res.status === 'tripped_guardrail' ? 'warn' : 'ok')
+    emit('toast', dryRun ? tr('差异预览已完成（{0}）', runStatusMeta(res.status).label) : tr('目录同步已执行（{0}）', runStatusMeta(res.status).label), res.status === 'tripped_guardrail' ? 'warn' : 'ok')
     await openRunDetail(source.id, res.runId)
   } catch (e) {
-    emit('toast', e.message || '触发目录同步失败', 'danger')
+    emit('toast', e.message || tr('触发目录同步失败'), 'danger')
   } finally {
     runActionBusy.value = ''
   }
@@ -575,10 +602,12 @@ async function openRunDetail(sourceId, runId) {
   runDetailLoading.value = true
   confirmChecked.value = false
   try {
-    runDetail.value = await controlApi.getDirectoryRunDetail(sourceId, runId)
+    const language = locale.value
+    const detail = await controlApi.getDirectoryRunDetail(sourceId, runId)
+    runDetail.value = language === locale.value ? detail : await controlApi.getDirectoryRunDetail(sourceId, runId)
     if (!runDlg.value?.open) runDlg.value?.showModal()
   } catch (e) {
-    emit('toast', e.message || '读取运行明细失败', 'danger')
+    emit('toast', e.message || tr('读取运行明细失败'), 'danger')
   } finally {
     runDetailLoading.value = false
   }
@@ -593,9 +622,9 @@ async function runPreviewFromDetail() {
     await loadRuns(r.sourceId, false)
     runDetail.value = preview
     confirmChecked.value = false
-    emit('toast', `已生成新差异预览 ${preview.runId.slice(-8)}，核对后可执行确认应用`)
+    emit('toast', tr('已生成新差异预览 {0}，核对后可执行确认应用', preview.runId.slice(-8)))
   } catch (e) {
-    emit('toast', e.message || '生成差异预览失败', 'danger')
+    emit('toast', e.message || tr('生成差异预览失败'), 'danger')
   } finally {
     previewFromDetailBusy.value = false
   }
@@ -614,12 +643,12 @@ async function submitForceConfirm() {
         diffDigest: r.diffDigest,
       },
     })
-    emit('toast', `已按预览快照 ${r.runId.slice(-8)} 完成确认应用`)
+    emit('toast', tr('已按预览快照 {0} 完成确认应用', r.runId.slice(-8)))
     await loadRuns(r.sourceId, false)
     runDetail.value = next
     confirmChecked.value = false
   } catch (e) {
-    emit('toast', e.message || '确认应用失败（若目录或配置已变化请重新预览）', 'danger')
+    emit('toast', e.message || tr('确认应用失败（若目录或配置已变化请重新预览）'), 'danger')
   } finally {
     confirmBusy.value = false
   }
@@ -629,9 +658,9 @@ function formatMissingCandidate(item) {
   if (typeof item === 'string') return item
   if (!item || typeof item !== 'object') return '—'
   const parts = []
-  if (item.subject) parts.push(`主体 ${item.subject}`)
+  if (item.subject) parts.push(tr('主体 {0}', item.subject))
   else if (item.login || item.externalId || item.userId) parts.push(item.login || item.externalId || item.userId)
-  if (item.scope) parts.push(`范围 ${item.scope}`)
+  if (item.scope) parts.push(tr('范围 {0}', item.scope))
   if (item.reason) parts.push(item.reason)
   return parts.length ? parts.join(' · ') : JSON.stringify(item)
 }
@@ -640,10 +669,10 @@ function formatMembershipCandidate(item) {
   if (typeof item === 'string') return item
   if (!item || typeof item !== 'object') return '—'
   const parts = []
-  if (item.subject) parts.push(`主体 ${item.subject}`)
+  if (item.subject) parts.push(tr('主体 {0}', item.subject))
   else if (item.login || item.externalId) parts.push(item.login || item.externalId)
-  if (item.department) parts.push(`部门 ${item.department}`)
-  else if (item.teamName || item.departmentId) parts.push(`部门 ${item.teamName || item.departmentId}`)
+  if (item.department) parts.push(tr('部门 {0}', item.department))
+  else if (item.teamName || item.departmentId) parts.push(tr('部门 {0}', item.teamName || item.departmentId))
   if (item.reason) parts.push(item.reason)
   return parts.length ? parts.join(' · ') : JSON.stringify(item)
 }
@@ -651,45 +680,72 @@ function formatMembershipCandidate(item) {
 function summarizeStats(stats) {
   if (!stats) return '—'
   const parts = []
-  if (stats.usersCreated || stats.usersChanged) parts.push(`人员 +${stats.usersCreated || 0}/改${stats.usersChanged || 0}`)
-  if (stats.explicitDisabled) parts.push(`停用 ${stats.explicitDisabled}`)
-  if (stats.missingCandidates) parts.push(`缺席 ${stats.missingCandidates}`)
-  if (stats.membershipCandidates) parts.push(`关系待核 ${stats.membershipCandidates}`)
-  if (stats.missingScopes || stats.removedGrants) parts.push(`范围收缩 ${(stats.missingScopes || 0) + (stats.removedGrants || 0)}`)
-  return parts.length ? parts.join(' · ') : `基线 ${stats.previousActive ?? 0} 人，无变更`
+  if (stats.usersCreated || stats.usersChanged) parts.push(tr('人员 +{0}/改{1}', stats.usersCreated || 0, stats.usersChanged || 0))
+  if (stats.explicitDisabled) parts.push(tr('停用 {0}', stats.explicitDisabled))
+  if (stats.missingCandidates) parts.push(tr('缺席 {0}', stats.missingCandidates))
+  if (stats.membershipCandidates) parts.push(tr('关系待核 {0}', stats.membershipCandidates))
+  if (stats.missingScopes || stats.removedGrants) parts.push(tr('范围收缩 {0}', (stats.missingScopes || 0) + (stats.removedGrants || 0)))
+  return parts.length ? parts.join(' · ') : tr('基线 {0} 人，无变更', stats.previousActive ?? 0)
+}
+
+// Refresh only the failure text. Keep pagination, acknowledgement and any open editor intact.
+async function refreshRunSummaries(language) {
+  if (adminSession.mode === 'demo') return loadAll()
+  const source = activeSourceId.value
+  const current = runs.value
+  const detail = runDetail.value
+  try {
+    if (runDlg.value?.open && detail?.errorSummary) {
+      const fresh = await controlApi.getDirectoryRunDetail(detail.sourceId, detail.runId)
+      if (language === locale.value && detail === runDetail.value) detail.errorSummary = fresh.errorSummary
+    }
+    for (let i = 0; i < current.length; i += 20) {
+      const page = current.slice(i, i + 20)
+      if (!page.some(row => row.errorSummary)) continue
+      const batch = await controlApi.listDirectoryRuns(source, { size: 20, before: current[i - 1]?.runId })
+      if (language !== locale.value || source !== activeSourceId.value || current !== runs.value) return
+      const summaries = new Map(batch.map(row => [row.runId, row.errorSummary]))
+      for (const row of page) {
+        if (row.errorSummary && summaries.has(row.runId)) row.errorSummary = summaries.get(row.runId)
+      }
+    }
+  } catch (error) {
+    if (language === locale.value) emit('toast', error.message || tr('加载运行记录失败'), 'danger')
+  }
 }
 
 onMounted(loadAll)
+watch(locale, refreshRunSummaries)
 </script>
 
 <template>
   <div class="view-stack">
     <div class="page-head">
       <div>
-        <h1>企业身份与目录同步</h1>
+        <h1>{{ tr('企业身份与目录同步') }}</h1>
         <p class="sub">
-          管理企业单点登录（OIDC / LDAPS / 飞书·钉钉·企业微信扫码）与通讯录同步、SCIM 2.0 推送及护栏确认；需要 <code class="mono">security</code> 权限。
+          {{ tr('管理企业单点登录（OIDC / LDAPS / 飞书·钉钉·企业微信扫码）与通讯录同步、SCIM 2.0 推送及护栏确认；需要') }} <code class="mono">security</code> {{ tr('权限。') }}
         </p>
       </div>
       <div class="filter-bar">
         <button class="btn" type="button" :disabled="loading" @click="loadAll">
-          <RefreshCw :size="14" /> 刷新
+          <RefreshCw :size="14" /> {{ tr('刷新') }}
         </button>
         <button v-if="activeTab === 'providers'" class="btn btn-primary" type="button" @click="openCreateProvider">
-          <Plus :size="14" /> 登记身份源
+          <Plus :size="14" /> {{ tr('登记身份源') }}
         </button>
         <button v-else class="btn btn-primary" type="button" @click="openCreateSource">
-          <Plus :size="14" /> 新建同步源
+          <Plus :size="14" /> {{ tr('新建同步源') }}
         </button>
       </div>
     </div>
 
     <div class="tabs">
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'providers' }" @click="activeTab = 'providers'">
-        <KeyRound :size="14" /> 统一登录身份源 ({{ providers.length }})
+        <KeyRound :size="14" /> {{ tr('统一登录身份源 ({0})', providerTotal) }}
       </button>
       <button type="button" class="tab-btn" :class="{ active: activeTab === 'directory' }" @click="activeTab = 'directory'">
-        <Building2 :size="14" /> 目录同步与 SCIM ({{ sources.length }})
+        <Building2 :size="14" /> {{ tr('目录同步与 SCIM ({0})', sources.length) }}
       </button>
     </div>
 
@@ -697,25 +753,29 @@ onMounted(loadAll)
     <section v-if="activeTab === 'providers'" class="card">
       <div class="card-header">
         <div>
-          <h2>已登记的身份源</h2>
-          <p class="sub">支持托管加密密钥（写专用）或环境变量引用（<code class="mono">ZOOWAY_IDP_SECRET_*</code>）。GitHub / Linux.do 仅允许门户登录；运营后台始终要求安全管理员显式批准身份绑定。</p>
+          <h2>{{ tr('已登记的身份源') }}</h2>
+          <p class="sub">{{ tr('支持托管加密密钥（写专用）或环境变量引用（') }}<code class="mono">ZOOWAY_IDP_SECRET_*</code>{{ tr('）。GitHub / Linux.do 仅允许门户登录；运营后台始终要求安全管理员显式批准身份绑定。') }}</p>
+        </div>
+        <div class="provider-search">
+          <HistoryFilter v-model="providerFilter" :label="tr('搜索 ID 或名称')" @submit="searchProviders" />
+          <button class="btn" type="button" @click="searchProviders">{{ tr('查询') }}</button>
         </div>
       </div>
       <div class="table-wrap">
         <table class="data-table">
           <thead>
             <tr>
-              <th>来源 ID / 名称</th>
-              <th>协议与预设</th>
-              <th>启用状态</th>
-              <th>适用受众</th>
-              <th style="text-align: right">操作</th>
+              <th>{{ tr('来源 ID / 名称') }}</th>
+              <th>{{ tr('协议与预设') }}</th>
+              <th>{{ tr('启用状态') }}</th>
+              <th>{{ tr('适用受众') }}</th>
+              <th style="text-align: right">{{ tr('操作') }}</th>
             </tr>
           </thead>
           <tbody>
             <tr v-if="!providers.length">
               <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 28px">
-                暂无身份源，点击右上角「登记身份源」接入 OIDC、LDAP 或飞书/钉钉/企业微信扫码。
+                {{ providerLoading ? tr('加载中…') : providerQuery ? tr('没有匹配项') : tr('暂无身份源，点击右上角「登记身份源」接入 OIDC、LDAP 或飞书/钉钉/企业微信扫码。') }}
               </td>
             </tr>
             <tr v-for="p in providers" :key="p.id">
@@ -728,25 +788,25 @@ onMounted(loadAll)
                 <span class="mono sub" style="margin-left: 6px">{{ p.kind }}{{ p.preset ? `/${p.preset}` : '' }}</span>
               </td>
               <td>
-                <span class="badge" :class="p.enabled ? 'badge-ok' : ''">{{ p.enabled ? '已启用' : '未启用' }}</span>
+                <span class="badge" :class="p.enabled ? 'badge-ok' : ''">{{ p.enabled ? tr('已启用') : tr('未启用') }}</span>
               </td>
               <td>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                  <span v-if="p.portalEnabled" class="badge badge-info">门户可用</span>
-                  <span v-if="p.adminEnabled" class="badge badge-warn">后台可用</span>
-                  <span v-if="!p.portalEnabled && !p.adminEnabled" class="sub">未开放受众</span>
+                  <span v-if="p.portalEnabled" class="badge badge-info">{{ tr('门户可用') }}</span>
+                  <span v-if="p.adminEnabled" class="badge badge-warn">{{ tr('后台可用') }}</span>
+                  <span v-if="!p.portalEnabled && !p.adminEnabled" class="sub">{{ tr('未开放受众') }}</span>
                 </div>
               </td>
               <td style="text-align: right; white-space: nowrap">
                 <div style="display: inline-flex; gap: 6px">
                   <button class="btn btn-sm" type="button" @click="openEditProviderMeta(p)">
-                    <Settings2 :size="13" /> 元数据
+                    <Settings2 :size="13" /> {{ tr('元数据') }}
                   </button>
                   <button class="btn btn-sm btn-soft" type="button" @click="openConfigureProvider(p)">
-                    <SlidersHorizontal :size="13" /> 参数配置
+                    <SlidersHorizontal :size="13" /> {{ tr('参数配置') }}
                   </button>
                   <button class="btn btn-sm" type="button" :disabled="cfgTestingId === p.id" @click="runProviderTest(p)">
-                    <TestTube2 :size="13" /> {{ cfgTestingId === p.id ? '测试中…' : '测试连通' }}
+                    <TestTube2 :size="13" /> {{ cfgTestingId === p.id ? tr('测试中…') : tr('测试连通') }}
                   </button>
                 </div>
               </td>
@@ -754,6 +814,7 @@ onMounted(loadAll)
           </tbody>
         </table>
       </div>
+      <PaginationBar v-model:page="providerPage" v-model:page-size="providerSize" :total="providerTotal" />
     </section>
 
     <!-- Tab 2: Directory Sync & SCIM -->
@@ -761,9 +822,9 @@ onMounted(loadAll)
       <section class="card">
         <div class="card-header">
           <div>
-            <h2>目录同步源与 SCIM 2.0 接入</h2>
+            <h2>{{ tr('目录同步源与 SCIM 2.0 接入') }}</h2>
             <p class="sub">
-              飞书 / 钉钉 / 企业微信 / LDAP 支持差异预览（<code class="mono">dryRun</code>）、熔断与授权范围收缩护栏（<code class="mono">forceConfirm</code>）；SCIM 源通过机器凭据实时推送，每源上限 20,000 对象。
+              {{ tr('飞书 / 钉钉 / 企业微信 / LDAP 支持差异预览（') }}<code class="mono">dryRun</code>{{ tr('）、熔断与授权范围收缩护栏（') }}<code class="mono">forceConfirm</code>{{ tr('）；SCIM 源通过机器凭据实时推送，每源上限 20,000 对象。') }}
             </p>
           </div>
         </div>
@@ -771,17 +832,17 @@ onMounted(loadAll)
           <table class="data-table">
             <thead>
               <tr>
-                <th>同步源 ID / 名称</th>
-                <th>类型</th>
-                <th>关联身份源</th>
-                <th>运行策略</th>
-                <th style="text-align: right">操作</th>
+                <th>{{ tr('同步源 ID / 名称') }}</th>
+                <th>{{ tr('类型') }}</th>
+                <th>{{ tr('关联身份源') }}</th>
+                <th>{{ tr('运行策略') }}</th>
+                <th style="text-align: right">{{ tr('操作') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!sources.length">
                 <td colspan="5" style="text-align: center; color: var(--text-muted); padding: 28px">
-                  暂无目录同步源，点击右上角「新建同步源」配置通讯录同步或 SCIM 2.0。
+                  {{ tr('暂无目录同步源，点击右上角「新建同步源」配置通讯录同步或 SCIM 2.0。') }}
                 </td>
               </tr>
               <tr v-for="s in sources" :key="s.id" :class="{ 'row-selected': s.id === activeSourceId }">
@@ -793,23 +854,23 @@ onMounted(loadAll)
                 <td class="mono">{{ s.identityProviderId }}</td>
                 <td>
                   <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                    <span class="badge" :class="s.enabled ? 'badge-ok' : ''">{{ s.enabled ? '已启用' : '未启用' }}</span>
-                    <span v-if="s.authoritativeForDisable" class="badge badge-warn">权威停用</span>
-                    <span v-else class="badge">仅待核停用</span>
+                    <span class="badge" :class="s.enabled ? 'badge-ok' : ''">{{ s.enabled ? tr('已启用') : tr('未启用') }}</span>
+                    <span v-if="s.authoritativeForDisable" class="badge badge-warn">{{ tr('权威停用') }}</span>
+                    <span v-else class="badge">{{ tr('仅待核停用') }}</span>
                   </div>
                 </td>
                 <td style="text-align: right; white-space: nowrap">
                   <div style="display: inline-flex; gap: 6px">
                     <button class="btn btn-sm" type="button" @click="openEditSource(s)">
-                      <SlidersHorizontal :size="13" /> 配置
+                      <SlidersHorizontal :size="13" /> {{ tr('配置') }}
                     </button>
                     <template v-if="s.kind === 'scim'">
                       <button
                         class="btn btn-sm btn-soft"
                         type="button"
-                        @click="copyText(scimUrlFor(s.id), 'SCIM 2.0 基址已复制')"
+                        @click="copyText(scimUrlFor(s.id), tr('SCIM 2.0 基址已复制'))"
                       >
-                        <Copy :size="13" /> 复制 SCIM 基址
+                        <Copy :size="13" /> {{ tr('复制 SCIM 基址') }}
                       </button>
                     </template>
                     <template v-else>
@@ -819,7 +880,7 @@ onMounted(loadAll)
                         :disabled="runActionBusy === `${s.id}:dry`"
                         @click="triggerSync(s, true)"
                       >
-                        <Play :size="13" /> {{ runActionBusy === `${s.id}:dry` ? '预览中…' : '预览差异' }}
+                        <Play :size="13" /> {{ runActionBusy === `${s.id}:dry` ? tr('预览中…') : tr('预览差异') }}
                       </button>
                       <button
                         class="btn btn-sm"
@@ -827,11 +888,11 @@ onMounted(loadAll)
                         :disabled="runActionBusy === `${s.id}:apply`"
                         @click="triggerSync(s, false)"
                       >
-                        {{ runActionBusy === `${s.id}:apply` ? '执行中…' : '立即同步' }}
+                        {{ runActionBusy === `${s.id}:apply` ? tr('执行中…') : tr('立即同步') }}
                       </button>
                     </template>
                     <button class="btn btn-sm btn-ghost" type="button" @click="loadRuns(s.id, false)">
-                      <History :size="13" /> 运行历史
+                      <History :size="13" /> {{ tr('运行历史') }}
                     </button>
                   </div>
                 </td>
@@ -846,43 +907,43 @@ onMounted(loadAll)
         <div class="card-header">
           <div>
             <h2>
-              <History :size="15" /> 运行历史 · {{ activeSource.name }}
+              <History :size="15" /> {{ tr('运行历史 · {0}', activeSource.name) }}
               <span class="mono sub">({{ activeSource.id }})</span>
             </h2>
-            <p class="sub">运行明细保留 12 个 UTC 自然月；触发护栏或预览发现缺席/范围收缩时，点击「详情与确认」核对后执行 <code class="mono">forceConfirm</code>。</p>
+            <p class="sub">{{ tr('运行明细保留 12 个 UTC 自然月；触发护栏或预览发现缺席/范围收缩时，点击「详情与确认」核对后执行') }} <code class="mono">forceConfirm</code>{{ tr('。') }}</p>
           </div>
           <button class="btn btn-sm" type="button" :disabled="runsLoading" @click="loadRuns(activeSource.id, false)">
-            <RefreshCw :size="13" /> 刷新记录
+            <RefreshCw :size="13" /> {{ tr('刷新记录') }}
           </button>
         </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>时间</th>
-                <th>运行 ID / 版本</th>
-                <th>模式</th>
-                <th>状态</th>
-                <th>变更与待核摘要</th>
-                <th style="text-align: right">操作</th>
+                <th>{{ tr('时间') }}</th>
+                <th>{{ tr('运行 ID / 版本') }}</th>
+                <th>{{ tr('模式') }}</th>
+                <th>{{ tr('状态') }}</th>
+                <th>{{ tr('变更与待核摘要') }}</th>
+                <th style="text-align: right">{{ tr('操作') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-if="!runs.length">
                 <td colspan="6" style="text-align: center; color: var(--text-muted); padding: 24px">
-                  {{ activeSource.kind === 'scim' ? 'SCIM 为推送型同步源，请通过 SCIM 端点推送并查看操作审计。' : '暂无同步运行记录，可先点击上方「预览差异」。' }}
+                  {{ activeSource.kind === 'scim' ? tr('SCIM 为推送型同步源，请通过 SCIM 端点推送并查看操作审计。') : tr('暂无同步运行记录，可先点击上方「预览差异」。') }}
                 </td>
               </tr>
               <tr v-for="r in runs" :key="r.runId">
                 <td class="mono">{{ fmtTime(r.createTime) }}</td>
                 <td>
                   <div class="mono">…{{ r.runId.slice(-12) }}</div>
-                  <div class="sub">配置 v{{ r.configVersion }}</div>
+                  <div class="sub">{{ tr('配置 v{0}', r.configVersion) }}</div>
                 </td>
                 <td><span class="badge">{{ runModeLabel(r.mode) }}</span></td>
                 <td>
                   <span class="badge" :class="runStatusMeta(r.status).cls">{{ runStatusMeta(r.status).label }}</span>
-                  <span v-if="r.details?.confirmedBy" class="badge badge-ok" style="margin-left: 4px">已确认应用</span>
+                  <span v-if="r.details?.confirmedBy" class="badge badge-ok" style="margin-left: 4px">{{ tr('已确认应用') }}</span>
                 </td>
                 <td>
                   <div>{{ summarizeStats(r.stats) }}</div>
@@ -890,7 +951,7 @@ onMounted(loadAll)
                 </td>
                 <td style="text-align: right">
                   <button class="btn btn-sm btn-soft" type="button" @click="openRunDetail(r.sourceId || activeSource.id, r.runId)">
-                    {{ r.mode === 'dry_run' && r.status === 'tripped_guardrail' && !r.details?.confirmedBy ? '核对并确认' : (r.status === 'tripped_guardrail' ? '查看护栏' : '查看详情') }}
+                    {{ r.mode === 'dry_run' && r.status === 'tripped_guardrail' && !r.details?.confirmedBy ? tr('核对并确认') : (r.status === 'tripped_guardrail' ? tr('查看护栏') : tr('查看详情')) }}
                   </button>
                 </td>
               </tr>
@@ -899,7 +960,7 @@ onMounted(loadAll)
         </div>
         <div v-if="runsHasMore" class="card-pad" style="border-top: 1px solid var(--border-subtle); text-align: center">
           <button class="btn btn-sm" type="button" :disabled="runsLoading" @click="loadRuns(activeSource.id, true)">
-            加载更早记录
+            {{ tr('加载更早记录') }}
           </button>
         </div>
       </section>
@@ -909,60 +970,60 @@ onMounted(loadAll)
     <dialog ref="metaDlg" class="modal">
       <form class="modal-inner" @submit.prevent="submitProviderMeta">
         <div class="modal-header">
-          <h3>{{ metaEdit ? `编辑身份源元数据 · ${metaForm.id}` : '登记新身份源' }}</h3>
-          <button class="btn btn-ghost btn-sm" type="button" @click="metaDlg?.close()">关闭</button>
+          <h3>{{ metaEdit ? tr('编辑身份源元数据 · {0}', metaForm.id) : tr('登记新身份源') }}</h3>
+          <button class="btn btn-ghost btn-sm" type="button" @click="metaDlg?.close()">{{ tr('关闭') }}</button>
         </div>
         <div class="modal-body">
           <div class="form-grid">
             <div class="field">
-              <label>来源 ID（英文短标识）</label>
+              <label>{{ tr('来源 ID（英文短标识）') }}</label>
               <input v-model="metaForm.id" class="input mono" placeholder="feishu-corp / corp-oidc / ad-ldaps" :disabled="metaEdit" required />
             </div>
             <div class="field">
-              <label>显示名称（登录按钮文案）</label>
-              <input v-model="metaForm.name" class="input" placeholder="企业飞书扫码 / 公司单点登录" required />
+              <label>{{ tr('显示名称（登录按钮文案）') }}</label>
+              <input v-model="metaForm.name" class="input" :placeholder="tr('企业飞书扫码 / 公司单点登录')" required />
             </div>
             <div class="field">
-              <label>协议类型</label>
+              <label>{{ tr('协议类型') }}</label>
               <select v-model="metaForm.kind" class="select" :disabled="metaEdit">
-                <option value="oauth2">OAuth2 预设（社交 / 企业扫码）</option>
-                <option value="oidc">通用 OIDC（Authorization Code + PKCE）</option>
-                <option value="ldap">LDAP / LDAPS 域账号</option>
+                <option value="oauth2">{{ tr('OAuth2 预设（社交 / 企业扫码）') }}</option>
+                <option value="oidc">{{ tr('通用 OIDC（Authorization Code + PKCE）') }}</option>
+                <option value="ldap">{{ tr('LDAP / LDAPS 域账号') }}</option>
               </select>
             </div>
             <div v-if="metaForm.kind === 'oauth2'" class="field">
-              <label>OAuth2 预设</label>
+              <label>{{ tr('OAuth2 预设') }}</label>
               <select v-model="metaForm.preset" class="select" :disabled="metaEdit">
-                <option value="github">GitHub（社交登录 · 仅门户）</option>
-                <option value="linuxdo">Linux.do（社区登录 · 仅门户）</option>
-                <option value="feishu">飞书（Feishu 企业扫码）</option>
-                <option value="dingtalk">钉钉（DingTalk 企业扫码）</option>
-                <option value="wecom">企业微信（WeCom 企业扫码）</option>
+                <option value="github">{{ tr('GitHub（社交登录 · 仅门户）') }}</option>
+                <option value="linuxdo">{{ tr('Linux.do（社区登录 · 仅门户）') }}</option>
+                <option value="feishu">{{ tr('飞书（Feishu 企业扫码）') }}</option>
+                <option value="dingtalk">{{ tr('钉钉（DingTalk 企业扫码）') }}</option>
+                <option value="wecom">{{ tr('企业微信（WeCom 企业扫码）') }}</option>
               </select>
             </div>
           </div>
           <div class="switch-list">
             <label class="switch-row">
-              <span><strong>启用此身份源</strong>（完成参数配置和测试连通后再打开）</span>
+              <span><strong>{{ tr('启用此身份源') }}</strong>{{ tr('（完成参数配置和测试连通后再打开）') }}</span>
               <input v-model="metaForm.enabled" type="checkbox" class="switch" />
             </label>
             <label class="switch-row">
-              <span><strong>开放给门户用户（portalEnabled）</strong></span>
+              <span><strong>{{ tr('开放给门户用户（portalEnabled）') }}</strong></span>
               <input v-model="metaForm.portalEnabled" type="checkbox" class="switch" />
             </label>
             <label class="switch-row" :style="{ opacity: isMetaSocial ? 0.65 : 1 }">
               <span>
-                <strong>开放给运营后台（adminEnabled）</strong>
-                <template v-if="isMetaSocial">（仅允许门户登录，GitHub / Linux.do 强制关闭后台登录）</template>
-                <template v-else>（仅已由安全管理员批准绑定的运营员可登录）</template>
+                <strong>{{ tr('开放给运营后台（adminEnabled）') }}</strong>
+                <template v-if="isMetaSocial">{{ tr('（仅允许门户登录，GitHub / Linux.do 强制关闭后台登录）') }}</template>
+                <template v-else>{{ tr('（仅已由安全管理员批准绑定的运营员可登录）') }}</template>
               </span>
               <input v-model="metaForm.adminEnabled" type="checkbox" class="switch" :disabled="isMetaSocial" />
             </label>
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn" type="button" @click="metaDlg?.close()">取消</button>
-          <button class="btn btn-primary" type="submit" :disabled="metaSaving">{{ metaSaving ? '保存中…' : '保存元数据' }}</button>
+          <button class="btn" type="button" @click="metaDlg?.close()">{{ tr('取消') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="metaSaving">{{ metaSaving ? tr('保存中…') : tr('保存元数据') }}</button>
         </div>
       </form>
     </dialog>
@@ -971,21 +1032,21 @@ onMounted(loadAll)
     <dialog ref="cfgDlg" class="modal modal-lg" @click.self="closeCfgModal" @cancel.prevent="closeCfgModal">
       <form v-if="cfgProvider" class="modal-inner" @submit.prevent="submitProviderConfig">
         <div class="modal-header">
-          <h3>配置身份源参数 · {{ cfgProvider.name }} ({{ cfgProvider.id }})</h3>
-          <button class="btn btn-ghost btn-sm" type="button" @click="closeCfgModal">关闭</button>
+          <h3>{{ tr('配置身份源参数 · {0} ({1})', cfgProvider.name, cfgProvider.id) }}</h3>
+          <button class="btn btn-ghost btn-sm" type="button" @click="closeCfgModal">{{ tr('关闭') }}</button>
         </div>
         <div class="modal-body">
           <div class="alert alert-info">
-            当前类型：<strong>{{ formatIdentityPreset(cfgProvider.kind, cfgProvider.preset) }}</strong>。修改回调 URI 或应用参数后，未完成的浏览器登录需重新发起。
-            <template v-if="isCfgSocial"> 社交身份源仅开放门户登录，禁止用于运营后台。</template>
+            {{ tr('当前类型：') }}<strong>{{ formatIdentityPreset(cfgProvider.kind, cfgProvider.preset) }}</strong>{{ tr('。修改回调 URI 或应用参数后，未完成的浏览器登录需重新发起。') }}
+            <template v-if="isCfgSocial"> {{ tr('社交身份源仅开放门户登录，禁止用于运营后台。') }}</template>
           </div>
 
           <div v-if="cfgProvider.kind !== 'ldap'" class="sub-box">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px">
-              <div style="font-size: 12.5px; font-weight: 600; color: var(--text-secondary)">应用密钥（托管加密密钥或环境变量）</div>
+              <div style="font-size: 12.5px; font-weight: 600; color: var(--text-secondary)">{{ tr('应用密钥（托管加密密钥或环境变量）') }}</div>
               <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap">
                 <span class="badge" :class="cfgForm.currentCredentialMode === 'managed' ? 'badge-ok' : cfgForm.currentCredentialMode === 'environment' ? 'badge-brand' : ''">
-                  {{ cfgForm.currentCredentialMode === 'managed' ? '托管加密密钥' : cfgForm.currentCredentialMode === 'environment' ? '环境变量' : '未配置密钥' }}
+                  {{ cfgForm.currentCredentialMode === 'managed' ? tr('托管加密密钥') : cfgForm.currentCredentialMode === 'environment' ? tr('环境变量') : tr('未配置密钥') }}
                 </span>
                 <span v-if="cfgForm.currentCredentialMode === 'managed'" class="mono sub">
                   {{ cfgForm.currentCredentialMask || '****' }}{{ cfgForm.currentCredentialVersion ? ` (${cfgForm.currentCredentialVersion})` : '' }}
@@ -995,36 +1056,36 @@ onMounted(loadAll)
             </div>
             <div class="form-grid">
               <div class="field">
-                <label>密钥配置方式</label>
+                <label>{{ tr('密钥配置方式') }}</label>
                 <select v-model="cfgForm.credAction" class="select">
-                  <option value="keep">保留当前密钥（不改动）</option>
-                  <option value="managed">{{ cfgForm.currentCredentialMode === 'managed' ? '轮换托管加密密钥 (clientSecret)' : '设置托管加密密钥 (clientSecret)' }}</option>
-                  <option value="env">使用环境变量 (secretEnv)</option>
+                  <option value="keep">{{ tr('保留当前密钥（不改动）') }}</option>
+                  <option value="managed">{{ cfgForm.currentCredentialMode === 'managed' ? tr('轮换托管加密密钥 (clientSecret)') : tr('设置托管加密密钥 (clientSecret)') }}</option>
+                  <option value="env">{{ tr('使用环境变量 (secretEnv)') }}</option>
                   <option v-if="cfgForm.currentCredentialMode !== 'none'" value="clear">
-                    {{ cfgForm.currentCredentialMode === 'managed' ? '清除托管密钥 (clearClientSecret: true)' : '清除环境变量引用' }}
+                    {{ cfgForm.currentCredentialMode === 'managed' ? tr('清除托管密钥 (clearClientSecret: true)') : tr('清除环境变量引用') }}
                   </option>
                 </select>
               </div>
               <div v-if="cfgForm.credAction === 'managed'" class="field">
-                <label>托管密钥明文（写专用，保存或关闭后立即清空）</label>
+                <label>{{ tr('托管密钥明文（写专用，保存或关闭后立即清空）') }}</label>
                 <input
                   v-model="cfgForm.clientSecret"
                   class="input mono"
                   type="password"
                   autocomplete="new-password"
-                  placeholder="粘贴 OAuth2 / OIDC Client Secret"
+                  :placeholder="tr('粘贴 OAuth2 / OIDC Client Secret')"
                   required
                 />
               </div>
               <div v-else-if="cfgForm.credAction === 'env'" class="field">
-                <label>环境变量名（须以 ZOOWAY_IDP_SECRET_ 开头）</label>
+                <label>{{ tr('环境变量名（须以 ZOOWAY_IDP_SECRET_ 开头）') }}</label>
                 <input v-model="cfgForm.secretEnv" class="input mono" placeholder="ZOOWAY_IDP_SECRET_GITHUB" required />
               </div>
               <div v-else-if="cfgForm.credAction === 'clear'" class="field" style="justify-content: center">
                 <div class="sub">
                   {{ cfgForm.currentCredentialMode === 'managed'
-                    ? '保存后将提交 clearClientSecret: true 清除数据库托管密文。'
-                    : '保存后将提交空字符串清除环境变量引用（OIDC 将切为 PKCE 公共客户端）。' }}
+                    ? tr('保存后将提交 clearClientSecret: true 清除数据库托管密文。')
+                    : tr('保存后将提交空字符串清除环境变量引用（OIDC 将切为 PKCE 公共客户端）。') }}
                 </div>
               </div>
             </div>
@@ -1032,21 +1093,26 @@ onMounted(loadAll)
 
           <div class="form-grid">
             <div v-if="cfgProvider.kind === 'ldap'" class="field">
-              <label>凭据环境变量名（secretEnv）</label>
+              <label>{{ tr('凭据环境变量名（secretEnv）') }}</label>
               <input v-model="cfgForm.secretEnv" class="input mono" placeholder="ZOOWAY_IDP_SECRET_AD_BIND" required />
             </div>
             <div class="field" :style="{ gridColumn: cfgProvider.kind === 'ldap' ? 'auto' : '1 / -1' }">
-              <label>门户首次登录默认团队（可选）</label>
-              <select v-model="cfgForm.defaultTeamId" class="select">
-                <option value="">不分配默认团队（开启 jitProvision 时社交登录自动建个人预付团队）</option>
-                <option v-for="t in teams" :key="t.id" :value="t.id">{{ t.name }}{{ t.costCenter ? ` (${t.costCenter})` : '' }}</option>
-              </select>
-              <div class="sub" style="margin-top: 4px">开启 <code class="mono">jitProvision</code> 且留空默认团队时，首次社交登录自动创建个人预付团队与个人钱包。</div>
+              <label>{{ tr('门户首次登录默认团队（可选）') }}</label>
+              <CatalogPicker v-if="hasPerm('accounts')" v-model="cfgForm.defaultTeamId" name-first
+                :label="tr('门户首次登录默认团队（可选）')" :load-page="teamPage" :empty-label="tr('不分配默认团队')" />
+              <template v-else>
+                <select v-model="cfgForm.defaultTeamId" class="select" :disabled="!cfgForm.originalDefaultTeamId">
+                  <option value="">{{ tr('不分配默认团队') }}</option>
+                  <option v-if="cfgForm.originalDefaultTeamId" :value="cfgForm.originalDefaultTeamId">{{ cfgForm.originalDefaultTeamId }}</option>
+                </select>
+                <div class="sub">{{ tr('更换默认团队需要账号管理权限。') }}</div>
+              </template>
+              <div class="sub" style="margin-top: 4px">{{ tr('开启') }} <code class="mono">jitProvision</code> {{ tr('且留空默认团队时，首次社交登录自动创建个人预付团队与个人钱包。') }}</div>
             </div>
           </div>
 
           <label class="switch-row">
-            <span><strong>门户自动建号（jitProvision）</strong> — 未绑定用户首次登录时按稳定身份自动建号；运营后台永不自动建号</span>
+            <span><strong>{{ tr('门户自动建号（jitProvision）') }}</strong> {{ tr('— 未绑定用户首次登录时按稳定身份自动建号；运营后台永不自动建号') }}</span>
             <input v-model="cfgForm.jitProvision" type="checkbox" class="switch" />
           </label>
 
@@ -1054,7 +1120,7 @@ onMounted(loadAll)
           <template v-if="cfgProvider.kind === 'oidc'">
             <div class="form-grid">
               <div class="field">
-                <label>Issuer URL（HTTPS）</label>
+                <label>{{ tr('Issuer URL（HTTPS）') }}</label>
                 <input v-model="cfgForm.issuer" class="input mono" placeholder="https://idp.example.com" required />
               </div>
               <div class="field">
@@ -1072,13 +1138,13 @@ onMounted(loadAll)
                 <input v-model="cfgForm.clientId" class="input mono" :placeholder="cfgProvider.preset === 'github' ? 'Ov23li...' : 'linuxdo-client-id'" required />
               </div>
               <div v-if="cfgProvider.preset === 'linuxdo'" class="field">
-                <label>最低信任等级（config.minTrustLevel，0–4）</label>
+                <label>{{ tr('最低信任等级（config.minTrustLevel，0–4）') }}</label>
                 <select v-model.number="cfgForm.minTrustLevel" class="select">
-                  <option :value="0">0 级 · 所有已激活且未禁言用户</option>
-                  <option :value="1">1 级 · 基本成员 (TL1+)</option>
-                  <option :value="2">2 级 · 正式成员 (TL2+)</option>
-                  <option :value="3">3 级 · 核心成员 (TL3+)</option>
-                  <option :value="4">4 级 · 领袖成员 (TL4)</option>
+                  <option :value="0">{{ tr('0 级 · 所有已激活且未禁言用户') }}</option>
+                  <option :value="1">{{ tr('1 级 · 基本成员 (TL1+)') }}</option>
+                  <option :value="2">{{ tr('2 级 · 正式成员 (TL2+)') }}</option>
+                  <option :value="3">{{ tr('3 级 · 核心成员 (TL3+)') }}</option>
+                  <option :value="4">{{ tr('4 级 · 领袖成员 (TL4)') }}</option>
                 </select>
               </div>
             </div>
@@ -1088,12 +1154,12 @@ onMounted(loadAll)
           <template v-if="cfgProvider.kind === 'oauth2' && cfgProvider.preset === 'feishu'">
             <div class="form-grid">
               <div class="field">
-                <label>飞书 App ID</label>
+                <label>{{ tr('飞书 App ID') }}</label>
                 <input v-model="cfgForm.appId" class="input mono" placeholder="cli_..." required />
               </div>
               <div class="field">
-                <label>Tenant Key（可选，配置后拒绝跨租户登录）</label>
-                <input v-model="cfgForm.tenantKey" class="input mono" placeholder="留空不限租户" />
+                <label>{{ tr('Tenant Key（可选，配置后拒绝跨租户登录）') }}</label>
+                <input v-model="cfgForm.tenantKey" class="input mono" :placeholder="tr('留空不限租户')" />
               </div>
             </div>
           </template>
@@ -1101,11 +1167,11 @@ onMounted(loadAll)
           <template v-if="cfgProvider.kind === 'oauth2' && cfgProvider.preset === 'dingtalk'">
             <div class="form-grid">
               <div class="field">
-                <label>钉钉企业内部应用 AppKey（appId）</label>
+                <label>{{ tr('钉钉企业内部应用 AppKey（appId）') }}</label>
                 <input v-model="cfgForm.appId" class="input mono" placeholder="ding..." required />
               </div>
               <div class="field">
-                <label>企业 CorpID（可选，配置后校验企业与内部员工）</label>
+                <label>{{ tr('企业 CorpID（可选，配置后校验企业与内部员工）') }}</label>
                 <input v-model="cfgForm.corpId" class="input mono" placeholder="dingcorp..." />
               </div>
             </div>
@@ -1114,11 +1180,11 @@ onMounted(loadAll)
           <template v-if="cfgProvider.kind === 'oauth2' && cfgProvider.preset === 'wecom'">
             <div class="form-grid">
               <div class="field">
-                <label>企业微信 CorpID</label>
+                <label>{{ tr('企业微信 CorpID') }}</label>
                 <input v-model="cfgForm.corpId" class="input mono" placeholder="ww..." required />
               </div>
               <div class="field">
-                <label>自建应用 AgentId（正整数字符串）</label>
+                <label>{{ tr('自建应用 AgentId（正整数字符串）') }}</label>
                 <input v-model="cfgForm.agentId" class="input mono" placeholder="1000002" required />
               </div>
             </div>
@@ -1128,15 +1194,15 @@ onMounted(loadAll)
           <div v-if="cfgProvider.kind === 'oidc' || cfgProvider.kind === 'oauth2'" class="form-grid">
             <div class="field" :style="{ gridColumn: isCfgSocial ? '1 / -1' : 'auto' }">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-                <label>门户回调 URI 白名单（每行一条精确 HTTPS URI，最多 8 条）</label>
-                <button class="btn btn-sm btn-ghost" type="button" @click="appendCurrentPortalRedirect">填入当前回调</button>
+                <label>{{ tr('门户回调 URI 白名单（每行一条精确 HTTPS URI，最多 8 条）') }}</label>
+                <button class="btn btn-sm btn-ghost" type="button" @click="appendCurrentPortalRedirect">{{ tr('填入当前回调') }}</button>
               </div>
               <textarea v-model="cfgForm.portalRedirectUrisText" class="textarea mono" rows="3" placeholder="https://portal.example.com/" />
             </div>
             <div v-if="!isCfgSocial" class="field">
               <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-                <label>运营后台回调 URI 白名单（每行一条，最多 8 条）</label>
-                <button class="btn btn-sm btn-ghost" type="button" @click="appendCurrentAdminRedirect">填入当前后台页</button>
+                <label>{{ tr('运营后台回调 URI 白名单（每行一条，最多 8 条）') }}</label>
+                <button class="btn btn-sm btn-ghost" type="button" @click="appendCurrentAdminRedirect">{{ tr('填入当前后台页') }}</button>
               </div>
               <textarea v-model="cfgForm.adminRedirectUrisText" class="textarea mono" rows="3" placeholder="https://admin.example.com/" />
             </div>
@@ -1146,30 +1212,30 @@ onMounted(loadAll)
           <template v-if="cfgProvider.kind === 'ldap'">
             <div class="form-grid">
               <div class="field">
-                <label>LDAPS 地址</label>
+                <label>{{ tr('LDAPS 地址') }}</label>
                 <input v-model="cfgForm.url" class="input mono" placeholder="ldaps://ldap.corp.local:636" required />
               </div>
               <div class="field">
-                <label>服务账号 Bind DN</label>
+                <label>{{ tr('服务账号 Bind DN') }}</label>
                 <input v-model="cfgForm.bindDn" class="input mono" placeholder="cn=svc-llmgw,dc=corp,dc=local" required />
               </div>
               <div class="field" style="grid-column: 1 / -1">
-                <label>用户检索 Base DN（AD 建议收窄至用户 OU 或使用 3269 全局编录）</label>
+                <label>{{ tr('用户检索 Base DN（AD 建议收窄至用户 OU 或使用 3269 全局编录）') }}</label>
                 <input v-model="cfgForm.baseDn" class="input mono" placeholder="ou=people,dc=corp,dc=local" required />
               </div>
               <div class="field">
-                <label>登录名属性（loginAttribute）</label>
+                <label>{{ tr('登录名属性（loginAttribute）') }}</label>
                 <select v-model="cfgForm.loginAttribute" class="select">
-                  <option value="uid">uid（OpenLDAP 默认）</option>
-                  <option value="sAMAccountName">sAMAccountName（AD 登录名）</option>
-                  <option value="userPrincipalName">userPrincipalName（AD UPN）</option>
+                  <option value="uid">{{ tr('uid（OpenLDAP 默认）') }}</option>
+                  <option value="sAMAccountName">{{ tr('sAMAccountName（AD 登录名）') }}</option>
+                  <option value="userPrincipalName">{{ tr('userPrincipalName（AD UPN）') }}</option>
                 </select>
               </div>
               <div class="field">
-                <label>稳定主体属性（subjectAttribute）</label>
+                <label>{{ tr('稳定主体属性（subjectAttribute）') }}</label>
                 <select v-model="cfgForm.subjectAttribute" class="select">
-                  <option value="entryUUID">entryUUID（OpenLDAP 默认）</option>
-                  <option value="objectGUID">objectGUID（Microsoft AD）</option>
+                  <option value="entryUUID">{{ tr('entryUUID（OpenLDAP 默认）') }}</option>
+                  <option value="objectGUID">{{ tr('objectGUID（Microsoft AD）') }}</option>
                 </select>
               </div>
             </div>
@@ -1177,8 +1243,8 @@ onMounted(loadAll)
         </div>
 
         <div class="modal-footer">
-          <button class="btn" type="button" @click="closeCfgModal">取消</button>
-          <button class="btn btn-primary" type="submit" :disabled="cfgSaving">{{ cfgSaving ? '保存中…' : '保存参数' }}</button>
+          <button class="btn" type="button" @click="closeCfgModal">{{ tr('取消') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="cfgSaving">{{ cfgSaving ? tr('保存中…') : tr('保存参数') }}</button>
         </div>
       </form>
     </dialog>
@@ -1187,48 +1253,45 @@ onMounted(loadAll)
     <dialog ref="srcDlg" class="modal modal-lg">
       <form class="modal-inner" @submit.prevent="submitDirectorySource">
         <div class="modal-header">
-          <h3>{{ srcEdit ? `配置目录同步源 · ${srcForm.id}` : '新建目录同步源' }}</h3>
-          <button class="btn btn-ghost btn-sm" type="button" @click="srcDlg?.close()">关闭</button>
+          <h3>{{ srcEdit ? tr('配置目录同步源 · {0}', srcForm.id) : tr('新建目录同步源') }}</h3>
+          <button class="btn btn-ghost btn-sm" type="button" @click="srcDlg?.close()">{{ tr('关闭') }}</button>
         </div>
         <div class="modal-body">
           <div class="form-grid">
             <div class="field">
-              <label>同步源 ID</label>
+              <label>{{ tr('同步源 ID') }}</label>
               <input v-model="srcForm.id" class="input mono" placeholder="feishu-hr / wecom-sync / ad-scim" :disabled="srcEdit" required />
             </div>
             <div class="field">
-              <label>名称</label>
-              <input v-model="srcForm.name" class="input" placeholder="飞书全员通讯录" required />
+              <label>{{ tr('名称') }}</label>
+              <input v-model="srcForm.name" class="input" :placeholder="tr('飞书全员通讯录')" required />
             </div>
             <div class="field">
-              <label>同步源类型</label>
+              <label>{{ tr('同步源类型') }}</label>
               <select v-model="srcForm.kind" class="select" :disabled="srcEdit" @change="applyDefaultRootDept(srcForm.kind)">
-                <option value="feishu">飞书通讯录（feishu）</option>
-                <option value="dingtalk">钉钉通讯录（dingtalk）</option>
-                <option value="wecom">企业微信通讯录（wecom）</option>
-                <option value="ldap">LDAP / AD 定时同步（ldap）</option>
-                <option value="scim">SCIM 2.0 实时推送（scim）</option>
+                <option value="feishu">{{ tr('飞书通讯录（feishu）') }}</option>
+                <option value="dingtalk">{{ tr('钉钉通讯录（dingtalk）') }}</option>
+                <option value="wecom">{{ tr('企业微信通讯录（wecom）') }}</option>
+                <option value="ldap">{{ tr('LDAP / AD 定时同步（ldap）') }}</option>
+                <option value="scim">{{ tr('SCIM 2.0 实时推送（scim）') }}</option>
               </select>
             </div>
             <div class="field">
-              <label>关联登录身份源（identityProviderId）</label>
-              <select v-if="providers.length" v-model="srcForm.identityProviderId" class="select" :disabled="srcEdit" required>
-                <option v-for="p in providers" :key="p.id" :value="p.id">
-                  {{ p.name }} ({{ p.id }} · {{ formatIdentityPreset(p.kind, p.preset) }})
-                </option>
-              </select>
-              <input v-else v-model="srcForm.identityProviderId" class="input mono" placeholder="先在左侧标签登记身份源" required />
+              <label>{{ tr('关联登录身份源') }}</label>
+              <CatalogPicker v-model="srcForm.identityProviderId" name-first :disabled="srcEdit" :items="providers"
+                :label="tr('关联登录身份源')" :load-page="identityPage" />
+              <div v-if="!srcEdit && !providerQuery && !providerTotal" class="sub">{{ tr('先在左侧标签登记身份源') }}</div>
             </div>
             <div class="field">
-              <label>凭据环境变量名（secretEnv）</label>
+              <label>{{ tr('凭据环境变量名（secretEnv）') }}</label>
               <input
                 v-model="srcForm.secretEnv"
                 class="input mono"
-                :placeholder="srcForm.kind === 'scim' ? 'SCIM_BEARER_TOKEN' : (srcForm.kind === 'ldap' ? '留空复用登录身份源密码' : 'FEISHU_APP_SECRET')"
+                :placeholder="srcForm.kind === 'scim' ? 'SCIM_BEARER_TOKEN' : (srcForm.kind === 'ldap' ? tr('留空复用登录身份源密码') : 'FEISHU_APP_SECRET')"
               />
             </div>
             <div v-if="srcForm.kind !== 'scim'" class="field">
-              <label>定时同步周期（分钟）</label>
+              <label>{{ tr('定时同步周期（分钟）') }}</label>
               <input v-model.number="srcForm.scheduleIntervalMinutes" class="input num" type="number" min="5" max="10080" />
             </div>
           </div>
@@ -1236,23 +1299,23 @@ onMounted(loadAll)
           <div v-if="srcForm.kind === 'scim'" class="alert alert-info">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
               <div>
-                <strong>SCIM 2.0 机器接口基址：</strong>
+                <strong>{{ tr('SCIM 2.0 机器接口基址：') }}</strong>
                 <code class="mono">{{ scimEndpointUrl }}</code>
-                <div class="sub">使用此源独立 Bearer 凭据与 <code class="mono">application/scim+json</code>；每源上限 20,000 个未删除用户与群组。</div>
+                <div class="sub">{{ tr('使用此源独立 Bearer 凭据与') }} <code class="mono">application/scim+json</code>{{ tr('；每源上限 20,000 个未删除用户与群组。') }}</div>
               </div>
-              <button class="btn btn-sm" type="button" @click="copyText(scimEndpointUrl, 'SCIM 2.0 基址已复制')">
-                <Copy :size="13" /> 复制地址
+              <button class="btn btn-sm" type="button" @click="copyText(scimEndpointUrl, tr('SCIM 2.0 基址已复制'))">
+                <Copy :size="13" /> {{ tr('复制地址') }}
               </button>
             </div>
           </div>
 
           <div class="switch-list">
             <label class="switch-row">
-              <span><strong>启用同步源</strong></span>
+              <span><strong>{{ tr('启用同步源') }}</strong></span>
               <input v-model="srcForm.enabled" type="checkbox" class="switch" />
             </label>
             <label class="switch-row">
-              <span><strong>权威离职源（authoritativeForDisable）</strong> — 收到明确禁用/离职证据时自动停用账号并撤销 API Key（缺席员工仍进入待核）</span>
+              <span><strong>{{ tr('权威离职源（authoritativeForDisable）') }}</strong> {{ tr('— 收到明确禁用/离职证据时自动停用账号并撤销 API Key（缺席员工仍进入待核）') }}</span>
               <input v-model="srcForm.authoritativeForDisable" type="checkbox" class="switch" />
             </label>
           </div>
@@ -1261,63 +1324,63 @@ onMounted(loadAll)
           <template v-if="srcForm.kind !== 'scim'">
             <div class="form-grid">
               <div class="field">
-                <label>批量停用熔断比例（maxDisableRatio，如 0.2）</label>
+                <label>{{ tr('批量停用熔断比例（maxDisableRatio，如 0.2）') }}</label>
                 <input v-model="srcForm.maxDisableRatio" class="input mono" placeholder="0.2" />
               </div>
               <div class="field">
-                <label>熔断最小人数门槛（maxDisableMinCount）</label>
+                <label>{{ tr('熔断最小人数门槛（maxDisableMinCount）') }}</label>
                 <input v-model.number="srcForm.maxDisableMinCount" class="input num" type="number" min="1" max="10000" />
               </div>
 
               <template v-if="srcForm.kind === 'ldap'">
                 <div class="field">
-                  <label>子树 Base DN（可选，限定本源管理范围）</label>
-                  <input v-model="srcForm.baseDn" class="input mono" placeholder="留空沿用身份源 Base DN" />
+                  <label>{{ tr('子树 Base DN（可选，限定本源管理范围）') }}</label>
+                  <input v-model="srcForm.baseDn" class="input mono" :placeholder="tr('留空沿用身份源 Base DN')" />
                 </div>
                 <div class="field">
-                  <label>分页大小（1～1000）</label>
+                  <label>{{ tr('分页大小（1～1000）') }}</label>
                   <input v-model.number="srcForm.pageSize" class="input num" type="number" min="1" max="1000" />
                 </div>
               </template>
 
               <template v-if="srcForm.kind === 'feishu' || srcForm.kind === 'dingtalk'">
                 <div class="field">
-                  <label>{{ srcForm.kind === 'feishu' ? '飞书 App ID' : '钉钉应用 AppKey（appId）' }}</label>
+                  <label>{{ srcForm.kind === 'feishu' ? tr('飞书 App ID') : tr('钉钉应用 AppKey（appId）') }}</label>
                   <input v-model="srcForm.appId" class="input mono" required />
                 </div>
                 <div class="field">
-                  <label>根部门 ID（rootDepartmentId）</label>
+                  <label>{{ tr('根部门 ID（rootDepartmentId）') }}</label>
                   <input v-model="srcForm.rootDepartmentId" class="input mono" :placeholder="srcForm.kind === 'feishu' ? '0' : '1'" />
                 </div>
               </template>
 
               <template v-if="srcForm.kind === 'wecom'">
                 <div class="field">
-                  <label>企业微信 CorpID</label>
+                  <label>{{ tr('企业微信 CorpID') }}</label>
                   <input v-model="srcForm.corpId" class="input mono" required />
                 </div>
                 <div class="field">
-                  <label>自建应用 AgentId</label>
+                  <label>{{ tr('自建应用 AgentId') }}</label>
                   <input v-model="srcForm.agentId" class="input mono" required />
                 </div>
                 <div class="field">
-                  <label>根部门 ID（正整数字符串）</label>
+                  <label>{{ tr('根部门 ID（正整数字符串）') }}</label>
                   <input v-model="srcForm.rootDepartmentId" class="input mono" placeholder="1" />
                 </div>
               </template>
             </div>
 
             <label v-if="srcForm.kind === 'dingtalk'" class="switch-row">
-              <span><strong>读取智能人事离职名单（readDismissions）</strong> — 作为钉钉明确离职撤权证据</span>
+              <span><strong>{{ tr('读取智能人事离职名单（readDismissions）') }}</strong> {{ tr('— 作为钉钉明确离职撤权证据') }}</span>
               <input v-model="srcForm.readDismissions" type="checkbox" class="switch" />
             </label>
 
             <div class="field">
-              <label>计费团队映射范围（mappedDepartmentIds）</label>
+              <label>{{ tr('计费团队映射范围（mappedDepartmentIds）') }}</label>
               <select v-model="srcForm.mappedMode" class="select">
-                <option value="all">映射全部可见部门（"all"）</option>
-                <option value="custom">仅映射指定部门 ID</option>
-                <option value="none">不映射团队（空数组，仅同步人员与归属）</option>
+                <option value="all">{{ tr('映射全部可见部门（"all"）') }}</option>
+                <option value="custom">{{ tr('仅映射指定部门 ID') }}</option>
+                <option value="none">{{ tr('不映射团队（空数组，仅同步人员与归属）') }}</option>
               </select>
               <textarea
                 v-if="srcForm.mappedMode === 'custom'"
@@ -1325,15 +1388,15 @@ onMounted(loadAll)
                 class="textarea mono"
                 rows="3"
                 style="margin-top: 8px"
-                placeholder="每行或逗号分隔实际部门 ID / OU UUID"
+                :placeholder="tr('每行或逗号分隔实际部门 ID / OU UUID')"
               />
             </div>
           </template>
         </div>
 
         <div class="modal-footer">
-          <button class="btn" type="button" @click="srcDlg?.close()">取消</button>
-          <button class="btn btn-primary" type="submit" :disabled="srcSaving">{{ srcSaving ? '保存中…' : '保存同步源' }}</button>
+          <button class="btn" type="button" @click="srcDlg?.close()">{{ tr('取消') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="srcSaving">{{ srcSaving ? tr('保存中…') : tr('保存同步源') }}</button>
         </div>
       </form>
     </dialog>
@@ -1342,24 +1405,24 @@ onMounted(loadAll)
     <dialog ref="runDlg" class="modal modal-lg">
       <div class="modal-inner">
         <div class="modal-header">
-          <h3>同步运行详情与护栏确认</h3>
-          <button class="btn btn-ghost btn-sm" type="button" @click="runDlg?.close()">关闭</button>
+          <h3>{{ tr('同步运行详情与护栏确认') }}</h3>
+          <button class="btn btn-ghost btn-sm" type="button" @click="runDlg?.close()">{{ tr('关闭') }}</button>
         </div>
         <div v-if="runDetailLoading" class="modal-body" style="text-align: center; padding: 32px; color: var(--text-muted)">
-          正在加载运行详情…
+          {{ tr('正在加载运行详情…') }}
         </div>
         <div v-else-if="runDetail" class="modal-body">
           <div class="run-meta-grid">
-            <div><span class="sub">运行 ID</span><div class="mono">{{ runDetail.runId }}</div></div>
-            <div><span class="sub">时间</span><div class="mono">{{ fmtTime(runDetail.createTime) }}</div></div>
+            <div><span class="sub">{{ tr('运行 ID') }}</span><div class="mono">{{ runDetail.runId }}</div></div>
+            <div><span class="sub">{{ tr('时间') }}</span><div class="mono">{{ fmtTime(runDetail.createTime) }}</div></div>
             <div>
-              <span class="sub">模式 / 状态</span>
+              <span class="sub">{{ tr('模式 / 状态') }}</span>
               <div style="display: flex; gap: 6px; margin-top: 2px">
                 <span class="badge">{{ runModeLabel(runDetail.mode) }}</span>
                 <span class="badge" :class="runStatusMeta(runDetail.status).cls">{{ runStatusMeta(runDetail.status).label }}</span>
               </div>
             </div>
-            <div><span class="sub">配置版本 / 差异摘要</span><div class="mono">v{{ runDetail.configVersion }} · {{ (runDetail.diffDigest || '—').slice(0, 18) }}</div></div>
+            <div><span class="sub">{{ tr('配置版本 / 差异摘要') }}</span><div class="mono">v{{ runDetail.configVersion }} · {{ (runDetail.diffDigest || '—').slice(0, 18) }}</div></div>
           </div>
 
           <div v-if="runDetail.errorSummary" class="alert alert-danger">
@@ -1367,42 +1430,43 @@ onMounted(loadAll)
           </div>
           <div v-if="runDetail.details?.confirmedBy" class="alert alert-ok" style="display: flex; align-items: center; gap: 8px">
             <CheckCircle2 :size="15" />
-            <span>该预览已由运行 <code class="mono">{{ runDetail.details.confirmedBy }}</code> 确认应用，不可重复使用。</span>
+            <span>{{ tr('该预览已由运行') }} <code class="mono">{{ runDetail.details.confirmedBy }}</code> {{ tr('确认应用，不可重复使用。') }}</span>
           </div>
           <div v-if="runDetail.details?.confirmedPreview" class="alert alert-info">
-            本次运行依据预览快照 <code class="mono">{{ runDetail.details.confirmedPreview }}</code> 执行了人工确认应用。
+            {{ tr('本次运行依据预览快照') }} <code class="mono">{{ runDetail.details.confirmedPreview }}</code> {{ tr('执行了人工确认应用。') }}
           </div>
 
           <!-- Stats grid -->
           <div v-if="runDetail.stats" class="kpi-mini-grid">
-            <div class="kpi-mini"><span>基线在职</span><strong class="num">{{ runDetail.stats.previousActive ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>新增 / 变更人员</span><strong class="num">{{ runDetail.stats.usersCreated ?? 0 }} / {{ runDetail.stats.usersChanged ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>明确停用撤权</span><strong class="num">{{ runDetail.stats.explicitDisabled ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>未激活保留</span><strong class="num">{{ runDetail.stats.unactivated ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>快照缺席待核</span><strong class="num">{{ runDetail.stats.missingCandidates ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>关系待核</span><strong class="num">{{ runDetail.stats.membershipCandidates ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>失联部门范围</span><strong class="num">{{ runDetail.stats.missingScopes ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>撤回授权标识</span><strong class="num">{{ runDetail.stats.removedGrants ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('基线在职') }}</span><strong class="num">{{ runDetail.stats.previousActive ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('新增 / 变更人员') }}</span><strong class="num">{{ runDetail.stats.usersCreated ?? 0 }} / {{ runDetail.stats.usersChanged ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('明确停用撤权') }}</span><strong class="num">{{ runDetail.stats.explicitDisabled ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('未激活保留') }}</span><strong class="num">{{ runDetail.stats.unactivated ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('快照缺席待核') }}</span><strong class="num">{{ runDetail.stats.missingCandidates ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('关系待核') }}</span><strong class="num">{{ runDetail.stats.membershipCandidates ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('失联部门范围') }}</span><strong class="num">{{ runDetail.stats.missingScopes ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('撤回授权标识') }}</span><strong class="num">{{ runDetail.stats.removedGrants ?? 0 }}</strong></div>
           </div>
 
           <!-- Candidate lists -->
           <div class="cand-stack">
             <div v-if="runDetail.details?.missing_scopes?.length" class="cand-box cand-warn">
-              <h4><ShieldAlert :size="14" /> 未见部门范围（missing_scopes · {{ runDetail.details.missing_scopes.length }}）</h4>
+              <h4><ShieldAlert :size="14" /> {{ tr('本次未找到的部门范围（{0}）', runDetail.details.missing_scopes.length) }}</h4>
               <div class="chip-list">
                 <span v-for="id in runDetail.details.missing_scopes" :key="id" class="badge badge-warn mono">{{ id }}</span>
               </div>
             </div>
 
             <div v-if="runDetail.details?.removed_grants?.length" class="cand-box cand-warn">
-              <h4><ShieldAlert :size="14" /> 无法证实有效的授权标识（removed_grants · {{ runDetail.details.removed_grants.length }}）</h4>
+              <h4><ShieldAlert :size="14" /> {{ tr('待核实的授权（{0}）', runDetail.details.removed_grants.length) }}</h4>
               <div class="chip-list">
                 <span v-for="g in runDetail.details.removed_grants" :key="g" class="badge badge-warn mono">{{ g }}</span>
               </div>
             </div>
 
             <div v-if="runDetail.details?.missing_candidates?.length" class="cand-box">
-              <h4>缺席员工待核名单（missing_candidates · {{ runDetail.details.missing_candidates.length }}）</h4>
+              <h4>{{ tr('本次未匹配的员工（{0}）', runDetail.details.missing_candidates.length) }}</h4>
+              <div class="sub">{{ tr('请先核对员工是否仍在本次同步范围内。') }}</div>
               <ul class="cand-list">
                 <li v-for="(item, idx) in runDetail.details.missing_candidates" :key="idx" class="mono">
                   {{ formatMissingCandidate(item) }}
@@ -1411,7 +1475,8 @@ onMounted(loadAll)
             </div>
 
             <div v-if="runDetail.details?.unowned_disable_candidates?.length" class="cand-box">
-              <h4>未接管停用候选（unowned_disable_candidates · {{ runDetail.details.unowned_disable_candidates.length }}）</h4>
+              <h4>{{ tr('待核实的停用建议（{0}）', runDetail.details.unowned_disable_candidates.length) }}</h4>
+              <div class="sub">{{ tr('这些账号不由当前同步源管理。停用前请先核实归属。') }}</div>
               <ul class="cand-list">
                 <li v-for="(item, idx) in runDetail.details.unowned_disable_candidates" :key="idx" class="mono">
                   {{ formatMissingCandidate(item) }}
@@ -1420,7 +1485,7 @@ onMounted(loadAll)
             </div>
 
             <div v-if="runDetail.details?.membership_candidates?.length" class="cand-box">
-              <h4>存疑成员关系待核（membership_candidates · {{ runDetail.details.membership_candidates.length }}）</h4>
+              <h4>{{ tr('待核实的成员关系（{0}）', runDetail.details.membership_candidates.length) }}</h4>
               <ul class="cand-list">
                 <li v-for="(item, idx) in runDetail.details.membership_candidates" :key="idx" class="mono">
                   {{ formatMembershipCandidate(item) }}
@@ -1434,7 +1499,7 @@ onMounted(loadAll)
             <div style="display: flex; align-items: flex-start; gap: 8px">
               <AlertTriangle :size="16" style="color: var(--warn); flex-shrink: 0; margin-top: 2px" />
               <div style="font-size: 12.5px">
-                <strong>需先生成差异预览后再确认</strong>：当前记录属于 <code class="mono">{{ runModeLabel(runDetail.mode) }}（{{ runDetail.mode }}）</code>，服务端仅允许确认模式为 <code class="mono">dry_run</code> 的最新预览快照（直接确认非预览运行会返回 409）。请点击下方「运行差异预览」生成最新预览，再勾选核对并提交 <code class="mono">forceConfirm</code>。
+                <strong>{{ tr('需先生成差异预览后再确认') }}</strong>{{ tr('：当前记录属于') }} <code class="mono">{{ tr('{0}（{1}）', runModeLabel(runDetail.mode), runDetail.mode) }}</code>{{ tr('，服务端仅允许确认模式为') }} <code class="mono">dry_run</code> {{ tr('的最新预览快照（直接确认非预览运行会返回 409）。请点击下方「运行差异预览」生成最新预览，再勾选核对并提交') }} <code class="mono">forceConfirm</code>{{ tr('。') }}
               </div>
             </div>
           </div>
@@ -1444,17 +1509,17 @@ onMounted(loadAll)
             <div style="display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px">
               <AlertTriangle :size="16" style="color: var(--warn); flex-shrink: 0; margin-top: 2px" />
               <div style="font-size: 12.5px">
-                <strong>二次确认应用（forceConfirm）</strong>：后端将重读实时目录并核对 <code class="mono">runId + configVersion + diffDigest</code>，一并应用本预览中的成员关系、部门范围与授权变更；同一预览只能成功确认一次。
+                <strong>{{ tr('二次确认应用（forceConfirm）') }}</strong>{{ tr('：后端将重读实时目录并核对') }} <code class="mono">runId + configVersion + diffDigest</code>{{ tr('，一并应用本预览中的成员关系、部门范围与授权变更；同一预览只能成功确认一次。') }}
               </div>
             </div>
             <label style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; cursor: pointer">
               <input v-model="confirmChecked" type="checkbox" />
-              <span>我已逐项核对上述变更与范围收缩清单，确认按此快照提交变更</span>
+              <span>{{ tr('我已逐项核对上述变更与范围收缩清单，确认按此快照提交变更') }}</span>
             </label>
           </div>
         </div>
         <div class="modal-footer">
-          <button class="btn" type="button" @click="runDlg?.close()">关闭</button>
+          <button class="btn" type="button" @click="runDlg?.close()">{{ tr('关闭') }}</button>
           <button
             v-if="needsPreviewBeforeConfirm"
             class="btn btn-primary"
@@ -1462,7 +1527,7 @@ onMounted(loadAll)
             :disabled="previewFromDetailBusy"
             @click="runPreviewFromDetail"
           >
-            <Play :size="13" /> {{ previewFromDetailBusy ? '生成预览中…' : '运行差异预览' }}
+            <Play :size="13" /> {{ previewFromDetailBusy ? tr('生成预览中…') : tr('运行差异预览') }}
           </button>
           <button
             v-if="canForceConfirm"
@@ -1471,7 +1536,7 @@ onMounted(loadAll)
             :disabled="!confirmChecked || confirmBusy"
             @click="submitForceConfirm"
           >
-            {{ confirmBusy ? '重读核对并应用中…' : '确认应用此预览（forceConfirm）' }}
+            {{ confirmBusy ? tr('重读核对并应用中…') : tr('确认应用此预览（forceConfirm）') }}
           </button>
         </div>
       </div>
@@ -1480,6 +1545,8 @@ onMounted(loadAll)
 </template>
 
 <style scoped>
+.provider-search { display: flex; gap: 6px; align-items: center; min-width: 0; flex: 0 1 300px; }
+.form-grid > .field { min-width: 0; }
 .view-stack { display: flex; flex-direction: column; gap: 16px; }
 .page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
 .page-head h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }

@@ -35,7 +35,7 @@ internal class ArkImageHandler : ArkMediaAdapter() {
         }
         plan.body.put("prompt", plan.prompt).put("size", size)
         plan.usage.put("generated_images", 1).put("input_images", 0).putArray("output_sizes").add(size)
-        return "文生图 1 张 · $size"
+        return plan.language.text("probe.imageSpec", size)
     }
 }
 
@@ -66,8 +66,8 @@ internal class ArkVideoHandler : ArkMediaAdapter() {
         plan.body.put("duration", 4).put("resolution", "480p").put("ratio", "1:1")
         val tokens = 640 * 640 * 4 * 24 / 1024
         if (plan.limits?.maxVideoTokens()?.let { it < tokens } == true)
-            plan.estimate.put("blocked", "最小视频预计 $tokens Token，超过预付 Token 上限。")
+            plan.estimate.put("blocked", plan.language.text("probe.videoLimit", tokens))
         plan.usage.put("completion_tokens", tokens).put("has_input_video", false).put("resolution", "480p")
-        return "文生视频 1 条 · 480P · 4 秒 · 1:1 · 预计 $tokens Token"
+        return plan.language.text("probe.videoTokens", tokens)
     }
 }

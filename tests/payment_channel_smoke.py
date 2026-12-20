@@ -294,8 +294,11 @@ class PaymentChannelSmoke(unittest.TestCase):
         base = "/portal/v1/api/account/"
         password = secrets.token_urlsafe(24)
         call(self.port, "POST", base+"registration/email", body={"email":address}, expect=202)
-        recipient, code = self.relay.mailbox.get(timeout=5)
+        recipient, subject, lines = self.relay.mailbox.get(timeout=5)
         self.assertEqual("<" + address + ">", recipient)
+        self.assertEqual("门户注册验证码", subject)
+        code = lines[1]
+        self.assertEqual(43, len(code))
         account = call(self.port, "POST", base+"registration/confirm",
                        body={"email":address, "code":code, "password":password, "inviteCode":invitation}, expect=201)
         session = call(self.port, "POST", base+"login", body={"login":address, "password":password})["sessionToken"]

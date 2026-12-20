@@ -1,5 +1,6 @@
 package org.zooway.control.checkin
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.conflict
 import java.math.BigDecimal
 import java.time.LocalDate
@@ -14,5 +15,5 @@ internal class CheckinRepo(private val db: JdbcTemplate) {
             VALUES (?,?,?,?,?,?,1+coalesce((SELECT streak FROM checkin_record WHERE user_id=? AND checkin_day=? AND NOT deleted),0))
             ON CONFLICT(user_id,checkin_day) DO NOTHING RETURNING streak""",
             { r,_ -> r.getInt(1) },user,team,day,ref,currency,amount,user,day.minusDays(1)).singleOrNull()
-            ?: conflict("今天已经签到，请明天再来。")
+            ?: conflict(uiText("checkin.already"))
 }

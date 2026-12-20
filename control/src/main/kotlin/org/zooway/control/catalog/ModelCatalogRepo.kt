@@ -1,5 +1,6 @@
 package org.zooway.control.catalog
 
+import org.zooway.control.http.validationMessage
 import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.common.id.UuidV7
 import org.zooway.control.audit.auditChange
@@ -111,7 +112,7 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
         }
         if (exists) return
         val values = createDefaults + fields
-        for ((column, name) in required) if (values[column] == null) badInput("Missing $name")
+        for ((column, name) in required) if (values[column] == null) badInput(validationMessage("field.required", name))
         val columns = listOf("id") + values.keys
         db.update("$insertSql(${columns.joinToString()}) VALUES (${columns.joinToString { "?" }})", key, *values.values.toTypedArray())
     }

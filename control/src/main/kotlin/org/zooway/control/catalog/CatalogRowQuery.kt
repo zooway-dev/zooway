@@ -1,14 +1,33 @@
 package org.zooway.control.catalog
 
+import org.zooway.common.i18n.UiLanguage
 import java.sql.ResultSet
 
 internal const val CREDENTIAL_METADATA = """nullif(credential_mask,'') AS "credentialMask",
     nullif(credential_version,'') AS "credentialKeyVersion" """
 
-internal const val CARD_COLUMNS = """m.display_name AS "displayName", m.model_code AS "modelCode", m.category, nullif(m.version,'') AS version, nullif(m.description,'') AS description,
+/** One bound dictionary per English query, shared by all facets. Filtering and ranking
+ * use exactly the projected fields before pagination. No dictionary is sent in Chinese. */
+internal class CatalogLabels(enabled: Boolean = true) {
+    val english = enabled && UiLanguage.current() == UiLanguage.EN
+    val prefix = if (english) "WITH factory_labels(data) AS MATERIALIZED (VALUES (?::jsonb)) " else ""
+    val args = if (english) listOf(FactoryCatalog.englishLabels) else emptyList()
+
+    private fun field(key: String, id: String, column: String) =
+        if (english) "coalesce((SELECT data FROM factory_labels)->'$key'->$id->>$column,$column)" else column
+
+    val displayName = field("displayName", "m.id", "m.display_name")
+    val description = field("description", "m.id", "m.description")
+    fun vendor(id: String, name: String) = field("vendor", id, name)
+    val providerName = field("provider", "id", "name")
+
+    val cardColumns = """$displayName AS "displayName", m.model_code AS "modelCode", m.category, nullif(m.version,'') AS version, nullif($description,'') AS description,
     m.release_date AS "releaseDate", nullif(m.release_month,'') AS "releaseMonth", nullif(m.lifecycle,'') AS lifecycle, m.tags, nullif(m.documentation_url,'') AS "documentationUrl", nullif(m.license,'') AS license,
     m.context_window AS "contextWindow", m.max_output_tokens AS "maxOutputTokens",
     m.input_modalities AS "inputModalities", m.output_modalities AS "outputModalities", m.capabilities"""
+}
+
+internal val CARD_COLUMNS = CatalogLabels(enabled = false).cardColumns
 
 internal fun catalogRow(row: ResultSet): Map<String, Any?> = buildMap {
     for (column in 1..row.metaData.columnCount) {
@@ -26,7 +45,7 @@ internal fun catalogRow(row: ResultSet): Map<String, Any?> = buildMap {
         }
         val value = row.getObject(column)
         put(name, when {
-            name == "capabilitySupport" -> catalogJson.readTree(row.getString(column))
+            name == "capabilitySupport" || name == "localized" -> catalogJson.readTree(row.getString(column))
             value is java.sql.Array -> try { (value.array as Array<*>).toList() } finally { value.free() }
             name == "requestProfiles" || name == "protocolConversions" -> catalogProfiles(row.getString(column))
             name == "apiEndpoints" -> catalogRoutes(row.getString(column))

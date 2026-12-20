@@ -1,5 +1,6 @@
 package org.zooway.control.turnstile
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.config.SystemConfigRepo
 import org.zooway.control.config.SystemPolicy
@@ -29,21 +30,21 @@ internal class TurnstileManager(private val config: SystemConfigRepo, private va
     @Transactional
     fun save(input: TurnstileInput): Turnstile {
         val old = read(lock = true)
-        if (input.clearSecretKey == true && input.secretKey != null) badInput("清除密钥和设置密钥不能同时提交。")
+        if (input.clearSecretKey == true && input.secretKey != null) badInput(uiText("turnstile.conflict"))
         val secret = when {
             input.clearSecretKey == true -> null
             input.secretKey != null -> keys.seal(TURNSTILE_CREDENTIAL_SCOPE, "1", input.secretKey)
             else -> old.secret
         }
         val siteKey = input.siteKey ?: old.siteKey
-        if (siteKey.length > 256 || siteKey.any { it.code !in 33..126 }) badInput("Turnstile 站点密钥须为至多 256 个可见 ASCII 字符。")
+        if (siteKey.length > 256 || siteKey.any { it.code !in 33..126 }) badInput(uiText("turnstile.key"))
         val hosts = input.allowedHostnames?.let {
-            if (it.size > 64) badInput("Turnstile 最多配置 64 个主机名。")
+            if (it.size > 64) badInput(uiText("turnstile.max"))
             it.map(::turnstileHost).distinct()
         } ?: old.hostnames
         val value = Turnstile(input.enabled ?: old.enabled, siteKey, input.protectSignup ?: old.protectSignup,
             input.protectPasswordReset ?: old.protectPasswordReset, input.protectCheckin ?: old.protectCheckin, hosts, secret)
-        if (value.enabled && (siteKey.isEmpty() || secret == null)) badInput("启用 Turnstile 前请先设置站点密钥与验证密钥。")
+        if (value.enabled && (siteKey.isEmpty() || secret == null)) badInput(uiText("turnstile.required"))
         config.savePolicy(SystemPolicy.TURNSTILE, mapOf("enabled" to value.enabled, "siteKey" to siteKey,
             "protectSignup" to value.protectSignup, "protectPasswordReset" to value.protectPasswordReset,
             "protectCheckin" to value.protectCheckin, "allowedHostnames" to hosts, "secretVersion" to secret?.version.orEmpty(),

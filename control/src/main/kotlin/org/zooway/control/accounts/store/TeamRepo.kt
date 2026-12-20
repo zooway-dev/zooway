@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.store
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.billing.WalletReservation
 import org.zooway.common.id.UuidV7
 import org.zooway.control.billing.ledgerRequest
@@ -108,7 +109,7 @@ internal class TeamRepo(private val db: JdbcTemplate) {
             JOIN account_team t ON t.id=m.team_id WHERE m.user_id=? AND m.team_id=? AND m.portal_access
             AND NOT m.deleted AND u.status='active' AND NOT u.deleted AND NOT t.deleted FOR SHARE OF u,m,t""",
             { row, _ -> row.getString(1) }, user, team).singleOrNull()
-            ?: forbidden("需要该团队的有效门户成员资格。")
+            ?: forbidden(uiText("team.membership"))
     }
 
     fun requirePrepaidAdmin(user: UUID, team: UUID, locking: Boolean = false) {
@@ -117,8 +118,8 @@ internal class TeamRepo(private val db: JdbcTemplate) {
         val mode = db.query("""SELECT t.billing_mode FROM account_member m JOIN account_user u ON u.id=m.user_id
             JOIN account_team t ON t.id=m.team_id WHERE m.team_id=? AND m.user_id=? AND m.portal_access AND m.team_admin
             AND NOT m.deleted AND NOT t.deleted AND NOT u.deleted AND u.status='active'$lock""",
-            { rs,_ -> rs.getString(1) },team,user).singleOrNull() ?: forbidden("需要该团队的有效管理员权限。")
-        if (mode != "PREPAID") org.zooway.control.http.badInput("低余额通知仅适用于预付团队。")
+            { rs,_ -> rs.getString(1) },team,user).singleOrNull() ?: forbidden(uiText("team.manager"))
+        if (mode != "PREPAID") org.zooway.control.http.badInput(uiText("team.lowBalancePrepaid"))
     }
 
     fun lockPrepaidTeams(ids: List<UUID>): Set<UUID> {

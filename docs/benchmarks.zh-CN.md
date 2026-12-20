@@ -1,8 +1,9 @@
 # 容量实测报告
 
-[English](benchmarks.md) · 简体中文 · [文档目录](README.zh-CN.md)
+[English](benchmarks.md) · 简体中文 · [使用手册](README.zh-CN.md)
 
-**在 3,400 TPS 下，所有流式响应全部送达，但后台入账开始落后；微服务拆分部署在 3,300 TPS 实时扣款与全量诊断下完整通过，单机一体部署在 2,700 TPS 通过。**
+> [!NOTE]
+> **核心结论**：在 3,400 TPS 下所有流式响应全部送达，但后台入账开始落后；**微服务拆分部署在 3,300 TPS 实时扣款 + 全量诊断下完整通过，单机一体部署在 2,700 TPS 通过**。两组最高通过的扣款窗口共逐笔核销 **720,000 笔请求**，全程零死锁、零 Full GC、停机后零冻结残留。
 
 本组数据测于 2026 年 12 月 17 日，使用预发布构建与返回 501 字节 Chat SSE 正文的本地模拟上游，不包含大模型推理耗时、公网延迟、TLS 卸载与外部反向代理。规划线上限额前，请用你自己的真实流量和磁盘条件跑更长窗口验证。
 
@@ -77,4 +78,4 @@ python3 tests/capacity_bench.py summarize "$run_dir/results" --format both
 
 复跑 A 纯转发改为 `A:off:epoll:11000` 并移除两条 `protocol:` 参数；复跑默认 `auto` 模式去掉 `SPRING_REACTOR_CONTEXT_PROPAGATION` 覆盖，分别从 `A:off:epoll:8250` 或 `C:off:epoll:10250` 起步，每组配置使用新的结果目录。
 
-[文档目录](README.zh-CN.md) · [部署指南](deployment.zh-CN.md) · [环境变量参考](configuration.zh-CN.md)
+[使用手册](README.zh-CN.md) · [部署指南](deployment.zh-CN.md) · [环境变量参考](configuration.zh-CN.md) · [产品路线图](roadmap.zh-CN.md)

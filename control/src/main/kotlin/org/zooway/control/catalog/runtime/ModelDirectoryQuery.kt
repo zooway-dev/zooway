@@ -2,7 +2,7 @@ package org.zooway.control.catalog.runtime
 
 import org.zooway.control.accounts.auth.ACTIVE_CATALOG_OPERATOR
 import org.zooway.control.accounts.auth.PORTAL_MEMBERS
-import org.zooway.control.catalog.CARD_COLUMNS
+import org.zooway.control.catalog.CatalogLabels
 import org.zooway.control.catalog.catalogRead
 import org.zooway.control.catalog.catalogRow
 import org.zooway.control.catalog.EFFECTIVE_TEAM_MODELS
@@ -40,10 +40,16 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
     /** Visibility, facets, eligible endpoints and viewer-specific prices must reflect the same publication. */
     fun <T : Any> consistent(block: ModelDirectoryQuery.() -> T): T = snapshot.execute { block() }
 
-    class Scope(val from: String, val args: List<Any>)
+    class Scope(val from: String, val args: List<Any>, val labels: CatalogLabels = CatalogLabels(),
+                val keyword: Boolean = false) {
+        val vendorName = labels.vendor("v.id", "v.name")
+    }
 
-    fun count(scope: Scope): Long =
-        db.queryForObject("SELECT count(*) " + scope.from, Long::class.java, *scope.args.toTypedArray())!!
+    fun count(scope: Scope): Long {
+        val sql = "SELECT count(*) " + scope.from
+        if (!scope.keyword) return db.queryForObject(sql, Long::class.java, *scope.args.toTypedArray())!!
+        return db.queryForObject(scope.labels.prefix + sql, Long::class.java, *(scope.labels.args + scope.args).toTypedArray())!!
+    }
 
     fun visible(user: UUID?, team: UUID?, exactName: String? = null, byPublication: Boolean = false): Scope {
         val conditions = mutableListOf("EXISTS (SELECT FROM $AVAILABLE_ENDPOINTS e WHERE e.public_model=p.public_model)")
@@ -109,24 +115,26 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
             WHERE e.public_model=p.public_model AND e.protocols && ?::text[])""", filter.protocols)
         filter.minContext?.let { conditions += "m.context_window>=?"; args += it }
         add("lower(?)=ANY(m.tags)", filter.tag)
-        add("""strpos(lower(concat_ws(' ',array_to_string(p.names,' '),m.display_name,m.model_code,v.name,m.description,
-                array_to_string(m.tags,' '))),lower(?))>0""", filter.q?.takeIf(String::isNotBlank))
+        val keyword = filter.q?.takeIf(String::isNotBlank)
+        add("""strpos(lower(concat_ws(' ',array_to_string(p.names,' '),${visible.labels.displayName},m.model_code,
+                ${visible.vendorName},${visible.labels.description},array_to_string(m.tags,' '))),lower(?))>0""", keyword)
         val where = if (conditions.isEmpty()) "" else conditions.joinToString(" AND ", prefix=" AND ")
-        return Scope(visible.from + where, args)
+        return Scope(visible.from + where, args, visible.labels, keyword != null)
     }
 
     fun facets(visible: Scope, filter: ModelFilter): Map<String, Any> {
         val groups = mapOf("vendors" to "v.id", "categories" to "m.category", "capabilities" to "unnest(m.capabilities)",
             "modalities" to "unnest(m.input_modalities)", "protocols" to """unnest(ARRAY(SELECT DISTINCT api
                  FROM $AVAILABLE_ENDPOINTS e,unnest(e.protocols) api WHERE e.public_model=p.public_model))""")
-        val params = mutableListOf<Any>()
+        val params = mutableListOf<Any>().apply { addAll(visible.labels.args) }
         val queries = groups.map { (kind, field) ->
             val scope = narrow(visible, filter, kind)
             params.addAll(scope.args)
-            val name = if (kind == "vendors") "v.name" else "NULL::text"
+            val name = if (kind == "vendors") visible.vendorName else "NULL::text"
             "SELECT '$kind' AS kind,$field AS id,$name AS name,count(*) AS n ${scope.from} GROUP BY 2,3"
         }
-        val rows = db.queryForList(queries.joinToString(" UNION ALL ") + " ORDER BY 1,2", *params.toTypedArray()).groupBy { it["kind"] }
+        val sql = visible.labels.prefix + queries.joinToString(" UNION ALL ") + " ORDER BY 1,2"
+        val rows = db.queryForList(sql, *params.toTypedArray()).groupBy { it["kind"] }
         val total = count(visible)
         return groups.keys.associateWith { kind ->
             if (kind == "vendors") rows[kind].orEmpty().map { mapOf("id" to it["id"], "name" to it["name"], "count" to it["n"]) }
@@ -149,10 +157,10 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
             "context_desc" -> "m.context_window DESC NULLS LAST,p.public_model"
             else -> "p.public_model"
         }
-        val args = if (limit == null) scope.args else scope.args + listOf(limit, offset)
-        val rows = db.query("""SELECT p.public_model AS "publicModel", v.id AS "vendorId", v.name AS "vendorName",
+        val args = scope.labels.args + scope.args + if (limit == null) emptyList() else listOf(limit, offset)
+        val rows = db.query(scope.labels.prefix + """SELECT p.public_model AS "publicModel", v.id AS "vendorId", ${scope.vendorName} AS "vendorName",
             nullif(v.logo_url,'') AS "vendorLogo", p.guest_visible AS "guestVisible",
-            p.guest_price_mode AS "guestMode", p.names, p.visibility, $CARD_COLUMNS,
+            p.guest_price_mode AS "guestMode", p.names, p.visibility, ${scope.labels.cardColumns},
             ARRAY(SELECT DISTINCT api FROM $AVAILABLE_ENDPOINTS e CROSS JOIN LATERAL unnest(e.protocols) a(api)
                   WHERE e.public_model=p.public_model ORDER BY api) AS protocols """ +
             scope.from + " ORDER BY $order" + if (limit == null) "" else " LIMIT ? OFFSET ?",

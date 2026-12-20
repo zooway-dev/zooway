@@ -11,6 +11,7 @@ import org.zooway.control.checkin.CheckinUpdate
 import org.zooway.control.config.bootstrap.ControlBootstrapConfiguration
 import org.zooway.control.config.site.PersonalModelsQuery
 import org.zooway.control.config.site.SiteManager
+import org.zooway.control.config.site.SitePresetUpdate
 import org.zooway.control.config.site.SiteService
 import org.zooway.control.config.site.SiteUpdate
 import org.zooway.control.observability.dashboard.ExternalDashboard
@@ -98,11 +99,75 @@ internal class SystemConfigTest {
             val visible = pg.tx.execute { site.save(SiteUpdate(siteSubtitle = "")) }
             assertEquals("Studio", visible["siteName"])
             assertEquals("", visible["siteSubtitle"])
-            assertEquals(setOf("siteName","siteSubtitle","logoUrl","faviconUrl","footerText","termsUrl","privacyUrl","supportUrl"), visible.keys)
+            assertEquals(setOf("siteName","siteSubtitle","logoUrl","faviconUrl","footerText","termsUrl","privacyUrl",
+                "supportUrl","hasSupportChannels"), visible.keys)
+            assertEquals(false, visible["hasSupportChannels"])
             assertEquals(listOf("x-access"), headers.current().additionalHeaders)
             assertEquals("/gateway/", settings.baseUrl())
             assertEquals("metrics", links.list().single().path("id").asString())
             assertEquals(probeKey, settings.probeKey())
+        }
+    }
+
+    @Test fun `tenant guide is opt-in and independent of support, site name and administrator preferences`() {
+        PostgresFixture.dml().use { pg ->
+            val config = SystemConfigRepo(pg.db)
+            val site = SiteService(SiteManager(config, OperatorAuditRepo(pg.db)), PersonalModelsQuery(pg.db))
+            val original = site.site().keys
+            assertFalse("tenantGuideUrl" in original || "hideTenantGuide" in original)
+            overlap(pg, { site.save(SiteUpdate(tenantGuideUrl = "/help", supportUrl = "/contact")) },
+                { site.savePreset(SitePresetUpdate("b2b")) })
+            startSite(config, "Deployment")
+            assertEquals("Deployment", site.site()["siteName"])
+            assertEquals("b2b", site.sitePreset())
+            assertEquals("/help", site.save(SiteUpdate(siteSubtitle = "Team"))["tenantGuideUrl"])
+            val hidden = site.save(SiteUpdate(hideTenantGuide = true, tenantGuideUrl = ""))
+            assertEquals(original + setOf("tenantGuideUrl", "hideTenantGuide"), hidden.keys)
+            assertEquals(true, hidden["hideTenantGuide"])
+            assertEquals("/contact", hidden["supportUrl"])
+            for (invalid in listOf("//host", "javascript:alert(1)", "/%2Fevil", "https://name@invalid.example")) {
+                assertThrows(org.springframework.web.server.ResponseStatusException::class.java) {
+                    site.save(SiteUpdate(hideTenantGuide = false, tenantGuideUrl = invalid))
+                }
+            }
+            assertEquals(true, site.site()["hideTenantGuide"])
+            val restored = site.save(SiteUpdate(hideTenantGuide = false))
+            assertEquals(false, restored["hideTenantGuide"])
+            assertEquals("", restored["tenantGuideUrl"])
+            assertEquals("b2b", site.sitePreset())
+        }
+    }
+
+    @Test fun `a preset edit preserves branding and concurrent site updates across restarts`() {
+        PostgresFixture.dml().use { pg ->
+            val config = SystemConfigRepo(pg.db)
+            val site = SiteService(SiteManager(config, OperatorAuditRepo(pg.db)), PersonalModelsQuery(pg.db))
+            fun otherFields() = pg.db.queryForObject("""SELECT (value - 'sitePreset')::text FROM system_config
+                WHERE config_key='site'""", String::class.java)
+            val initial = otherFields()
+            assertEquals("", site.sitePreset())
+            site.savePreset(SitePresetUpdate("b2c"))
+            // The full JSON includes the probe key. Keep it out of any failure output.
+            assertTrue(initial == otherFields())
+            startSite(config, "Deployment")
+            assertEquals("Deployment", site.site()["siteName"])
+            assertEquals("b2c", site.sitePreset())
+
+            overlap(pg, { site.save(SiteUpdate(siteName = "Studio")) }, { site.savePreset(SitePresetUpdate("full")) })
+            assertEquals("full", site.sitePreset())
+            overlap(pg, { site.savePreset(SitePresetUpdate("internal")) }, { site.save(SiteUpdate(siteSubtitle = "Local")) })
+            assertEquals("internal", site.sitePreset())
+            assertEquals("Local", site.site()["siteSubtitle"])
+            val customized = otherFields()
+            site.savePreset(SitePresetUpdate(""))
+            assertTrue(customized == otherFields())
+            startSite(config, "Another deployment")
+            assertEquals("Studio", site.site()["siteName"])
+            assertEquals("", site.sitePreset())
+
+            config.patchSite(mapOf("sitePreset" to "future"))
+            assertEquals("", site.savePreset(SitePresetUpdate(null)))
+            assertEquals("future", config.sitePreset())
         }
     }
 

@@ -45,6 +45,7 @@
 }
 .brand-btn {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 9px;
   border: 0;
@@ -53,6 +54,9 @@
   cursor: pointer;
 }
 .brand-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 15px;
   font-weight: 650;
   letter-spacing: -0.02em;
@@ -111,13 +115,29 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: none;
 }
-.top-team-select {
+.portal-nav-right > .btn-primary { flex: none; white-space: nowrap; }
+.portal-nav-right > .badge { max-width: 172px; overflow: hidden; text-overflow: ellipsis; }
+.portal-nav-right :deep(.top-team-select) {
   width: auto;
   min-width: 168px;
   max-width: 220px;
   height: 34px;
   font-size: 13px;
+}
+@media (min-width: 861px) and (max-width: 1159px) {
+  .portal-nav-inner { padding-inline: 16px; gap: 10px; }
+  .portal-nav-left, .portal-nav-right { gap: 6px; }
+  .portal-nav-right :deep(.top-team-select) { min-width: 120px; max-width: 146px; }
+  .portal-nav-right .top-user-name, .top-link svg { display: none; }
+  .top-link { padding-inline: 8px; white-space: nowrap; }
+}
+@media (min-width: 861px) and (max-width: 960px) {
+  .portal-nav-left .brand-name { display: none; }
+  .portal-nav-right :deep(.top-team-select) { width: 120px; }
+  .portal-nav-right > .badge { max-width: 120px; }
+  .portal-nav-right > .btn-primary { padding-inline: 8px; }
 }
 .top-user {
   display: inline-flex;
@@ -401,6 +421,25 @@
 .dot-amber { background: #ff9500; box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.16); }
 .status-label { font-size: 12.5px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .topbar-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.guide-help {
+  position: fixed;
+  inset: 54px 16px auto auto;
+  width: min(325px, calc(100vw - 32px));
+  max-height: calc(100dvh - 70px);
+  padding: 16px;
+  margin: 0;
+  box-shadow: var(--shadow-modal);
+  color: var(--text);
+}
+.guide-help .filter-bar { margin: 12px 0; }
+.guide-steps summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
+.guide-steps ol { margin: 0 0 8px; padding-inline-start: 20px; color: var(--text-secondary); }
+.guide-steps li { line-height: 1.55; margin-block: 6px; }
+.guide-help a { display: block; padding: 8px 0; color: var(--accent-soft-text); }
+@media (max-width: 680px) {
+  #portal-help, .guide-help .btn { min-width: 44px; min-height: 44px; }
+  .guide-help a { padding: 12px 0; }
+}
 
 .mobile-only { display: none; }
 .mobile-scrim {
@@ -459,7 +498,7 @@
 .toast-warn { background: rgba(161, 82, 6, 0.94); }
 
 @media (max-width: 860px) {
-  .desktop-only { display: none !important; }
+  .desktop-only, .portal-nav-right :deep(.top-team-select) { display: none !important; }
   .mobile-only { display: inline-flex; }
   .mobile-scrim { display: block; }
   .mobile-drawer { display: flex; }
@@ -481,4 +520,13 @@
   }
   .sidebar.drawer-open { transform: translateX(0); }
   .topbar, .content { padding-left: 16px; padding-right: 16px; }
+}
+@media (max-width: 480px) {
+  .portal-nav-inner, .topbar { gap: 6px; padding-inline: 10px; }
+  .portal-nav-right, .topbar-right { gap: 4px; }
+  .portal-nav-right > .btn-primary { padding-inline: 9px; }
+  .portal-nav-left .brand-btn { gap: 5px; }
+}
+@media (max-width: 369px) {
+  .portal-nav-left .brand-name, .topbar-right > .badge { display: none; }
 }

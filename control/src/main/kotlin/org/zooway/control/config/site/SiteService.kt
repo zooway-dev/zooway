@@ -4,10 +4,21 @@ import org.zooway.control.http.label
 import org.springframework.stereotype.Service
 
 internal data class PersonalModelUpdate(val defaultPersonalModels: List<String?>? = null)
+internal data class SitePresetUpdate(val sitePreset: String? = null)
 
 @Service
 internal class SiteService(private val settings: SiteManager, private val defaults: PersonalModelsQuery) {
-    fun site() = settings.site()
+    fun site(signedIn: Boolean = false) = settings.site(signedIn)
+    fun adminSite() = settings.adminSite()
+    fun supportChannels(signedIn: Boolean) = settings.supportChannels(signedIn)
+
+    fun sitePreset() = settings.sitePreset()
+
+    fun savePreset(input: SitePresetUpdate): String {
+        val preset = input.sitePreset ?: return sitePreset()
+        settings.savePreset(preset)
+        return preset
+    }
 
     fun personalModels() = defaults.personalModels()
 

@@ -1,5 +1,6 @@
 package org.zooway.control.commerce
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.audit.auditChange
 import org.zooway.control.http.conflict
 import org.zooway.control.http.missing
@@ -47,7 +48,7 @@ internal class RechargeRepo(private val db: JdbcTemplate) {
         if (db.update("""UPDATE recharge_order SET checkout_session_id=?,last_update_time=clock_timestamp()
                 WHERE id=? AND channel IN ('stripe','creem') AND checkout_session_id IN ('',?)
                 AND (channel<>'stripe' OR status<>'paid' OR provider_trade_no=?)""",sessionId,order,sessionId,sessionId)!=1)
-            conflict("收银台会话与订单不符，请核对本单的收银台会话 ID。")
+            conflict(uiText("recharge.verifySession"))
     }
 
     fun matchesSession(order:UUID,sessionId:String) = db.queryForObject("""SELECT EXISTS(SELECT FROM recharge_order
@@ -75,7 +76,7 @@ internal class RechargeRepo(private val db: JdbcTemplate) {
             db.update("""UPDATE recharge_order SET status='paid',provider_trade_no=?,provider_paid_minor=?,provider_tax_minor=?,paid_at=clock_timestamp(),
                 last_update_time=clock_timestamp() WHERE id=?""",trade,gross,tax,id)
         } catch (_: DuplicateKeyException) {
-            conflict("该第三方流水号已用于其他充值订单。")
+            conflict(uiText("recharge.duplicateTrade"))
         }
     }
 

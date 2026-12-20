@@ -13,6 +13,11 @@
     <img src="https://img.shields.io/badge/Ledger-PostgreSQL_15-475569.svg" alt="PostgreSQL 15">
   </p>
   <p>
+    <a href="https://github.com/zooway-dev/zooway/actions/workflows/backend-boundaries.yml?query=branch%3Amain"><img src="https://github.com/zooway-dev/zooway/actions/workflows/backend-boundaries.yml/badge.svg?branch=main" alt="Backend CI on main"></a>
+    <a href="https://github.com/zooway-dev/zooway/actions/workflows/frontend-ci.yml?query=branch%3Amain"><img src="https://github.com/zooway-dev/zooway/actions/workflows/frontend-ci.yml/badge.svg?branch=main" alt="Frontend CI on main"></a>
+    <a href="https://github.com/zooway-dev/zooway/releases/latest"><img src="https://img.shields.io/github/v/release/zooway-dev/zooway" alt="Latest release"></a>
+  </p>
+  <p>
     <a href="docs/README.md">Guides</a> ·
     <a href="docs/deployment.md">Deploy</a> ·
     <a href="docs/configuration.md">Env Vars</a> ·
@@ -33,7 +38,9 @@ We refuse to benchmark an empty proxy with no billing and pretend it reflects pr
 
 ### Quick launch with Docker
 
-Run on Linux or macOS with Docker 25+ installed; the script checks Docker versions and starts Zooway with PostgreSQL 15:
+> **Image architecture** — Official Zooway images currently target `linux/amd64` (x86-64) only. On Apple Silicon Macs and other ARM64 hosts, check that Docker can emulate `linux/amd64` containers or use an x86-64 host.
+
+Run this command on Linux or macOS with Docker Engine 25.0+ and Compose v2.20.2+. The installer checks both versions and starts Zooway with PostgreSQL 15.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash
@@ -42,7 +49,7 @@ curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh |
 PostgreSQL 15 data is stored in a persistent Docker volume by default and survives container upgrades or rebuilds. To mount a dedicated host disk path instead, set `ZOOWAY_PG_DATA=/data/zooway-pg` before running. Microservices cluster, Windows, white-labeling and manual install are covered in the [Deployment Guide](docs/deployment.md#quick-install).
 
 - **Operator Console**: `http://127.0.0.1:8080/control/`, follow the [First-Time Setup & Provider Keys Guide](docs/deployment.md#first-time-setup) for admin setup, upstream keys and team grants
-- **Tenant Portal**: `http://127.0.0.1:8080/portal/`, model plaza, API keys and Playground
+- **Tenant Portal**: `http://127.0.0.1:8080/portal/`, model catalog, API keys and Playground
 - **API Endpoint**: `http://127.0.0.1:8080/gateway/v1`, drop-in for standard SDKs, see [API Quickstart](docs/quickstart-api.md) for Anthropic, Responses and Gemini
 
 ### Make your first API call
@@ -77,8 +84,8 @@ curl http://127.0.0.1:8080/gateway/v1/chat/completions \
 ---
 
 <p align="center">
-  <a href="assets/portal-models.png">
-    <img src="assets/portal-models.png" alt="Zooway tenant portal model plaza showing 12 vendors, multimodal and realtime voice catalog" width="100%">
+  <a href="assets/portal-models-en.png">
+    <img src="assets/portal-models-en.png" alt="Zooway tenant portal model plaza with vendor filters, protocol badges and sample prices" width="100%">
   </a>
 </p>
 
@@ -118,22 +125,24 @@ Across the two live billing tiers, **720,000 requests** were reconciled individu
 
 ## Interface preview
 
+Both consoles follow your browser language. Use the language switch in the upper right, even before signing in. The screenshots show the v0.0.2 development build with sample teams, prices and usage.
+
 <table>
   <tr>
     <th width="50%">Model detail · Aliases &amp; pricing</th>
     <th width="50%">Cost &amp; margin analytics</th>
   </tr>
   <tr>
-    <td><a href="assets/portal-model-detail.png"><img src="assets/portal-model-detail.png" width="400" alt="Model detail with channel aliases and pricing"></a></td>
-    <td><a href="assets/control-cost-analytics.png"><img src="assets/control-cost-analytics.png" width="400" alt="Revenue, purchase cost and net margin analytics"></a></td>
+    <td><a href="assets/portal-model-detail-en.png"><img src="assets/portal-model-detail-en.png" width="400" alt="Model detail with channel aliases and pricing"></a></td>
+    <td><a href="assets/control-cost-analytics-en.png"><img src="assets/control-cost-analytics-en.png" width="400" alt="Revenue, purchase cost and gross profit analytics"></a></td>
   </tr>
   <tr>
     <th width="50%">Billing ledger &amp; top-up operations</th>
     <th width="50%">Storage &amp; partition maintenance</th>
   </tr>
   <tr>
-    <td><a href="assets/control-billing-requests.png"><img src="assets/control-billing-requests.png" width="400" alt="Per-request billing, async tasks and recharge"></a></td>
-    <td><a href="assets/control-cluster-storage.png"><img src="assets/control-cluster-storage.png" width="400" alt="PostgreSQL daily partitions and retention cleanup"></a></td>
+    <td><a href="assets/control-billing-requests-en.png"><img src="assets/control-billing-requests-en.png" width="400" alt="Per-request billing, async tasks and recharge"></a></td>
+    <td><a href="assets/control-cluster-storage-en.png"><img src="assets/control-cluster-storage-en.png" width="400" alt="PostgreSQL daily partitions and retention cleanup"></a></td>
   </tr>
 </table>
 

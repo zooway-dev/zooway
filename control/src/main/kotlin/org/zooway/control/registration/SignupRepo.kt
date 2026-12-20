@@ -1,5 +1,6 @@
 package org.zooway.control.registration
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.http.ControlProblem
 import java.sql.Timestamp
@@ -39,7 +40,7 @@ internal class SignupRepo(private val db: JdbcTemplate) {
             WHERE account_email_quota.window_start<>excluded.window_start OR account_email_quota.sent<?""",
             at, DeploymentTime.postgresZone, hourlyLimit)
         if (reserved == 0) throw ControlProblem(HttpStatus.TOO_MANY_REQUESTS, "SIGNUP_MAIL_LIMIT", "email",
-            "本小时验证码邮件已达上限，请稍后重试。运营人员可检查 control.signup.smtp.hourly-limit。")
+            uiText("mail.hourly"))
         return day
     }
 

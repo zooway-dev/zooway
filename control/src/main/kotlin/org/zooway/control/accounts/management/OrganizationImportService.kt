@@ -10,6 +10,7 @@ import org.zooway.control.accounts.idp.IdentityProviderQuery
 import org.zooway.control.accounts.state.OperatorSystemQuery
 import org.zooway.control.accounts.store.AccountRepo
 import org.zooway.control.http.badInput
+import org.zooway.control.http.importMessage
 import org.zooway.control.http.conflict
 import org.zooway.control.http.forbidden
 import org.zooway.control.http.label
@@ -51,7 +52,7 @@ internal class OrganizationImportService(
         if (!actor.accounts) forbidden()
         val byType = rows.groupBy { row ->
             if (row.flag("adminLoginApproved") != null || row.flag("teamAdmin") != null) forbidden()
-            row.required("type").also { if (it !in setOf("team", "user", "member")) badInput("Row ${row.index} has an unknown type") }
+            row.required("type").also { if (it !in setOf("team", "user", "member")) badInput(importMessage("type", row.index)) }
         }
         val profiles = userRows(byType["user"].orEmpty())
         val hashes = profiles.associate { user ->
@@ -84,8 +85,8 @@ internal class OrganizationImportService(
 
     private fun userId(row: AccountImportRow, key: Subject?, bound: IdentityBinding?): UUID? {
         val id = row.uuid("userId")
-        if (id == UUID(0, 0) || id == null && key == null) badInput("Row ${row.index} requires userId or a provider and stable subject")
-        if (bound != null && id != null && bound.user != id) conflict("Row ${row.index} identifies different users")
+        if (id == UUID(0, 0) || id == null && key == null) badInput(importMessage("user", row.index))
+        if (bound != null && id != null && bound.user != id) conflict(importMessage("differentUsers", row.index))
         return id ?: bound?.user
     }
 
@@ -97,13 +98,13 @@ internal class OrganizationImportService(
         return rows.map { row ->
             row.only("type", "userId", "login", "password", "displayName", "email", "phone", "providerId", "externalSubject", "externalUsername")
             val key = subject(row)
-            if (key == null && row.text("externalUsername") != null) badInput("Row ${row.index} requires a provider and stable subject")
+            if (key == null && row.text("externalUsername") != null) badInput(importMessage("subject", row.index))
             val id = userId(row, key, binding(key))
             val login = row.text("login")?.let { label(it, 80).lowercase() }
             val currentLogin = id?.let(teamQuery::importLogin)
             val name = login ?: currentLogin?.lowercase()
             if ((id != null && !owners.add(id)) || (name != null && !logins.add(name)) || (key != null && !subjects.add(key)))
-                badInput("Row ${row.index} repeats a user, login or external subject in this import")
+                badInput(importMessage("duplicateIdentity", row.index))
             UserRow(row, key, login, currentLogin != null)
         }
     }
@@ -114,11 +115,11 @@ internal class OrganizationImportService(
         val bound = binding(key)
         val id = userId(row, key, bound) ?: UuidV7.create()
         // Another import may have bound a previously unseen subject while this batch prepared passwords.
-        if (!owners.add(id)) badInput("Row ${row.index} repeats a user in this import")
+        if (!owners.add(id)) badInput(importMessage("duplicateUser", row.index))
         val old = users.lockImportProfile(id)
-        if (old?.deleted == true) conflict("Row ${row.index} references a deleted user")
-        val login = input.login ?: old?.login ?: badInput("Row ${row.index} requires login")
-        if (old != null && login != old.login) conflict("Row ${row.index} cannot change an existing login")
+        if (old?.deleted == true) conflict(importMessage("deleted", row.index))
+        val login = input.login ?: old?.login ?: badInput(importMessage("login", row.index))
+        if (old != null && login != old.login) conflict(importMessage("changeLogin", row.index))
         val contacts = Contacts(row.text("email"), row.text("phone"))
         val email = contacts.emailValue() ?: old?.email.orEmpty()
         val phone = contacts.phoneValue() ?: old?.phone.orEmpty()
@@ -128,9 +129,9 @@ internal class OrganizationImportService(
         val changed = old == null || old.email != email || old.phone != phone || old.display != display
         if (old?.operator == true && (changed || bind) || bound?.approved == true && bind) forbidden()
         if (key != null && (!bind || old?.active == false)) providers.checkSource(key.provider, false)
-        if (old?.active == false && bind) conflict("Row ${row.index} cannot change login bindings of a disabled user")
+        if (old?.active == false && bind) conflict(importMessage("disabled", row.index))
         if (old == null) {
-            if (key == null && hash == null) badInput("Row ${row.index} requires a password for a new local user")
+            if (key == null && hash == null) badInput(importMessage("password", row.index))
             users.createImported(id, login, hash, display, email, phone)
         } else if (changed) users.updateImported(id, display, email, phone)
         if (key != null && bind) bindings.bindPortal(key.provider, key.subject, username, id)
@@ -143,10 +144,10 @@ internal class OrganizationImportService(
         val key = subject(row)
         if (key != null) providers.checkSource(key.provider, false)
         val bound = binding(key)
-        val user = userId(row, key, bound) ?: badInput("Row ${row.index} references an unknown external identity")
-        if (key != null && bound == null) conflict("Row ${row.index} references an unbound external identity")
+        val user = userId(row, key, bound) ?: badInput(importMessage("unknownIdentity", row.index))
+        if (key != null && bound == null) conflict(importMessage("unboundIdentity", row.index))
         val source = importIdentifier(row.text("sourceId"), 128, "sourceId")
-        if (source == "manual") badInput("Row ${row.index} requires an import source other than manual")
+        if (source == "manual") badInput(importMessage("manual", row.index))
         return Member(row.index, team, user, source, row.flag("remove") == true)
     }
 
@@ -155,7 +156,7 @@ internal class OrganizationImportService(
         val actions = mutableMapOf<Triple<UUID, UUID, String>, Boolean>()
         for (m in members) {
             val previous = actions.putIfAbsent(Triple(m.team, m.user, m.source), m.remove)
-            if (previous != null && previous != m.remove) conflict("Row ${m.index} both grants and removes the same membership source")
+            if (previous != null && previous != m.remove) conflict(importMessage("membership", m.index))
         }
         // A source handoff within this transaction never ends membership: apply incoming sources before
         // withdrawals so a temporarily empty source set cannot revoke keys the user should keep.

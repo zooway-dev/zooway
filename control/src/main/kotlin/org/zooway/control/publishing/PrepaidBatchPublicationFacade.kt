@@ -1,6 +1,8 @@
 package org.zooway.control.publishing
 
 import org.zooway.control.http.badInput
+import org.zooway.control.http.batchExplanations
+import org.zooway.control.http.validationMessage
 import org.zooway.control.pricing.PricingQuery
 import java.sql.Timestamp
 import java.util.UUID
@@ -13,7 +15,7 @@ internal data class BatchPublicationCheck(val teamId: UUID, val publicModel: Str
     val ready get() = reasons.isEmpty()
     val code get() = if (ready) "READY" else "PREPAID_BATCH_CONFIG_INCOMPLETE"
     val missingFields get() = reasons.keys.toList()
-    val detail get() = if (ready) "Ready for prepaid Batch" else reasons.entries.joinToString { (field, reason) -> "$field: $reason" }
+    val detail get() = if (ready) validationMessage("batch.ready") else reasons.entries.joinToString { (field, reason) -> "$field: $reason" }
 }
 
 internal class IncompleteBatchPublication(val check: BatchPublicationCheck) : ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, check.detail)
@@ -48,6 +50,6 @@ internal class PrepaidBatchPublicationFacade(private val publications: Publicati
         val prices = pricing.batchTerms(team, model, endpoint, (row["checked_at"] as Timestamp).toInstant(),
             (row["context_window"] as? Number)?.toLong() ?: 0, (row["max_output_tokens"] as? Number)?.toLong() ?: 0,
             walletCurrency = wallet)
-        return BatchPublicationCheck(team, model, endpoint, row["granted"] == true, issues + prices.issues)
+        return BatchPublicationCheck(team, model, endpoint, row["granted"] == true, batchExplanations(issues + prices.issues))
     }
 }

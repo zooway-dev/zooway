@@ -1,19 +1,15 @@
 """Check every Ark text route, including System One, against real local services."""
-import hashlib
 import json
 import secrets
 import tempfile
 import unittest
-import uuid
 from contextlib import ExitStack
 from pathlib import Path
-from unittest.mock import patch
 
 from accounts_smoke import wait_for_model_key
-from ark_images_smoke import Ark, FLASH, LAYER, supplier
+from ark_images_smoke import Ark, FLASH, LAYER, supplier, team_access
 from chat_chain_smoke import HOST, jsonl_rows, native_reply, post, service, sse_data, sse_frame
 from local_mode_smoke import get_json, wait_for
-from runtime_catalog_fixture import CatalogHandler
 
 
 LITE = "doubao-seed-2-1-lite-260915"
@@ -94,27 +90,6 @@ class ChatSupplier(Ark):
         self.wfile.write(payload)
 
 
-def team_access(peer, other_key, managed):
-    # Both modes authenticate. Use the shared Control's real seed routes, including single-endpoint aliases.
-    original = CatalogHandler.control_fixture
-    primary = hashlib.sha256(peer.user_key.encode()).hexdigest()
-    secondary = hashlib.sha256(other_key.encode()).hexdigest()
-    other_team = str(uuid.uuid4())
-
-    def control_fixture(handler):
-        access = handler.server.access
-        if handler.path == "/internal/accounts/access" and primary not in access["keys"]:
-            client = next(iter(access["keys"].values()))
-            role = {**client, **peer.access["keys"][primary]}
-            access["keys"] = {primary: role, secondary: dict(role, teamId=other_team,
-                                                           userId=str(uuid.uuid4()), keyId=str(uuid.uuid4()))}
-            visible = list(MODELS) if managed else list(access["publicationEndpoints"])
-            access["teamModels"] = {peer.team: visible, other_team: list(MODELS)}
-        return original(handler)
-
-    return patch.object(CatalogHandler, "control_fixture", control_fixture)
-
-
 class ArkChat(unittest.TestCase):
     def exercise(self, managed):
         with ExitStack() as stack:
@@ -122,7 +97,7 @@ class ArkChat(unittest.TestCase):
             peer = stack.enter_context(supplier(ChatSupplier))
             origin = f"http://{HOST}:{peer.server_port}"
             other_key = "sk-" + secrets.token_urlsafe(32)
-            stack.enter_context(team_access(peer, other_key, managed))
+            stack.enter_context(team_access(peer, MODELS, managed, other_key))
             config = {"ZOOWAY_LOG_DIR": str(folder / "logs"), "ARK_BASE_URL": origin, "ARK_API_KEY": peer.vendor_key,
                       "SMOKE_CATALOG_ENDPOINT_IDS": json.dumps({"ark-" + LITE: ENDPOINT})}
             if managed:

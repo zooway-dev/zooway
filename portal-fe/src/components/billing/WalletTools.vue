@@ -1,4 +1,5 @@
 <script setup>
+import { tr, useMessage } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { BellRing, CalendarCheck2, Save, Send } from 'lucide-vue-next'
 import TurnstileWidget from '../TurnstileWidget.vue'
@@ -19,7 +20,7 @@ let disposed = false
 const checkinData = ref(null)
 const checkinLoading = ref(false)
 const checkinClaiming = ref(false)
-const checkinError = ref('')
+const checkinError = useMessage()
 const checkinTurnstileToken = ref('')
 const checkinTurnstileRef = ref(null)
 const showCheckinHistory = ref(false)
@@ -29,7 +30,7 @@ const canManageLowBalance = computed(() => props.team?.billingMode !== 'POSTPAID
 const alertLoading = ref(false)
 const alertSaving = ref(false)
 const alertTesting = ref(false)
-const alertError = ref('')
+const alertError = useMessage()
 const alertMeta = ref(null)
 const alertTestResult = ref(null)
 const alertForm = reactive({
@@ -58,7 +59,7 @@ async function loadCheckinStatus() {
     if (!disposed) checkinData.value = data
   } catch (e) {
     checkinData.value = null
-    if (e.status !== 404) checkinError.value = e.message || '加载签到状态失败'
+    if (e.status !== 404) checkinError.value = e.message || (() => tr('加载签到状态失败'))
   } finally {
     checkinLoading.value = false
   }
@@ -69,7 +70,7 @@ async function submitClaimCheckin() {
   if (!checkinData.value?.enabled || checkinData.value.signedToday || !checkinData.value.currencyMatches) return
   checkinError.value = ''
   if (isTurnstileSceneActive(publicTurnstile.value, 'checkin') && !checkinTurnstileToken.value) {
-    checkinError.value = '请先完成人机验证后再领取每日签到赠金'
+    checkinError.value = () => tr('请先完成人机验证后再领取每日签到赠金')
     return
   }
   checkinClaiming.value = true
@@ -77,12 +78,12 @@ async function submitClaimCheckin() {
     const res = await portalApi.claimCheckin(checkinTurnstileToken.value)
     if (disposed) return
     checkinTurnstileRef.value?.reset()
-    emit('toast', `签到成功！已领取 ${formatMoney(res.amount, res.currency)}（连续第 ${res.streak} 天）`, 'ok')
+    emit('toast', tr('签到成功！已领取 {0}（连续第 {1} 天）', [formatMoney(res.amount, res.currency), res.streak]), 'ok')
     await Promise.all([loadCheckinStatus(), props.reloadWallet()])
   } catch (e) {
     if (disposed) return
     checkinTurnstileRef.value?.reset()
-    checkinError.value = e.message || '领取每日签到赠金失败'
+    checkinError.value = e.message || (() => tr('领取每日签到赠金失败'))
     emit('toast', checkinError.value, 'danger')
   } finally {
     checkinClaiming.value = false
@@ -114,7 +115,7 @@ async function loadLowBalanceAlert() {
     clearAlertWebhookInput()
   } catch (e) {
     alertMeta.value = null
-    if (e.status !== 404 && e.status !== 403) alertError.value = e.message || '加载低余额预警配置失败'
+    if (e.status !== 404 && e.status !== 403) alertError.value = e.message || (() => tr('加载低余额预警配置失败'))
   } finally {
     alertLoading.value = false
   }
@@ -139,10 +140,10 @@ async function saveLowBalanceAlert() {
     if (disposed || !canManageLowBalance.value) return
     alertMeta.value = saved
     clearAlertWebhookInput()
-    emit('toast', '预付低余额预警配置已保存')
+    emit('toast', tr('预付低余额预警配置已保存'))
   } catch (e) {
     if (disposed || !canManageLowBalance.value) return
-    alertError.value = e.message || '保存低余额预警失败'
+    alertError.value = e.message || (() => tr('保存低余额预警失败'))
   } finally {
     alertSaving.value = false
   }
@@ -157,21 +158,21 @@ async function sendLowBalanceTest() {
     const res = await portalApi.testLowBalanceAlert(props.team.id)
     if (disposed || !canManageLowBalance.value) return
     alertTestResult.value = res
-    emit('toast', res?.status === 'delivered' ? '测试预警已送达' : `测试预警完成（状态：${res?.status || 'unknown'}）`, res?.status === 'delivered' ? 'ok' : 'warn')
+    emit('toast', res?.status === 'delivered' ? tr('测试预警已送达') : tr('测试预警完成（状态：{0}）', [res?.status || 'unknown']), res?.status === 'delivered' ? 'ok' : 'warn')
     await loadLowBalanceAlert()
   } catch (e) {
     if (disposed || !canManageLowBalance.value) return
-    alertError.value = e.message || '发送测试预警失败'
+    alertError.value = e.message || (() => tr('发送测试预警失败'))
   } finally {
     alertTesting.value = false
   }
 }
 
 function deliveryStatusBadge(status) {
-  if (status === 'delivered') return { label: '已送达', cls: 'badge-ok' }
-  if (status === 'partial') return { label: '部分送达', cls: 'badge-warn' }
-  if (status === 'failed') return { label: '发送失败', cls: 'badge-danger' }
-  return { label: status || '尚未触发', cls: '' }
+  if (status === 'delivered') return { label: tr('已送达'), cls: 'badge-ok' }
+  if (status === 'partial') return { label: tr('部分送达'), cls: 'badge-warn' }
+  if (status === 'failed') return { label: tr('发送失败'), cls: 'badge-danger' }
+  return { label: status || tr('尚未触发'), cls: '' }
 }
 
 onMounted(() => {
@@ -199,7 +200,7 @@ watch(() => props.active, active => {
       <div class="card-header">
         <h2 style="display: inline-flex; align-items: center; gap: 6px">
           <CalendarCheck2 :size="15" style="color: var(--accent)" />
-          <span>每日签到送赠金</span>
+          <span>{{ tr('每日签到送赠金') }}</span>
         </h2>
         <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
           <span v-if="checkinData" class="badge" :class="checkinData.enabled ? 'badge-brand' : ''">
@@ -207,33 +208,31 @@ watch(() => props.active, active => {
               <span :title="formatExactDecimal(checkinData.minAmount, checkinData.currency)">{{ formatSummaryMoney(checkinData.minAmount, checkinData.currency) }}</span>
               <template v-if="checkinData.minAmount !== checkinData.maxAmount">
                 ～ <span :title="formatExactDecimal(checkinData.maxAmount, checkinData.currency)">{{ formatSummaryMoney(checkinData.maxAmount, checkinData.currency) }}</span>
-              </template>
-              / 日
-            </template>
-            <template v-else>暂未开启</template>
+              </template> {{ tr('/ 日') }} </template>
+            <template v-else>{{ tr('暂未开启') }}</template>
           </span>
-          <span v-if="checkinData" class="badge badge-info num">连续 {{ checkinData.streak ?? 0 }} 天</span>
+          <span v-if="checkinData" class="badge badge-info num">{{ tr('连续 {0} 天', [checkinData.streak ?? 0]) }}</span>
         </div>
       </div>
       <div class="card-body wallet-tool-body">
-        <div v-if="checkinLoading && !checkinData" class="hint">正在读取签到状态…</div>
+        <div v-if="checkinLoading && !checkinData" class="hint">{{ tr('正在读取签到状态…') }}</div>
         <template v-else-if="checkinData">
           <div class="checkin-status-row">
             <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
               <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
                 <span class="badge" :class="checkinData.signedToday ? 'badge-ok' : (checkinData.enabled && checkinData.currencyMatches ? 'badge-brand' : '')">
-                  {{ checkinData.signedToday ? '今日已签到' : checkinData.enabled ? '今日待领取' : '活动未开启' }}
+                  {{ checkinData.signedToday ? tr('今日已签到') : checkinData.enabled ? tr('今日待领取') : tr('活动未开启') }}
                 </span>
                 <span class="badge" :class="checkinData.currencyMatches ? 'badge-ok' : 'badge-warn'">
-                  {{ checkinData.walletCurrency ? `个人钱包 ${checkinData.walletCurrency}${checkinData.currencyMatches ? ' · 币种匹配' : ' · 币种不符'}` : '未登记个人预付钱包' }}
+                  {{ checkinData.walletCurrency ? tr('个人钱包 {0}{1}', [checkinData.walletCurrency, checkinData.currencyMatches ? tr(' · 币种匹配') : tr(' · 币种不符')]) : tr('未登记个人预付钱包') }}
                 </span>
               </div>
               <div class="hint">
-                <template v-if="!checkinData.enabled">运营端尚未开启每日签到赠金策略。</template>
-                <template v-else-if="!checkinData.walletCurrency">签到赠金仅入账至个人预付钱包（通过邮箱注册或社交首次开户自动创建）。</template>
-                <template v-else-if="!checkinData.currencyMatches">当前签到策略币种为 {{ checkinData.currency }}，与您的个人预付钱包币种（{{ checkinData.walletCurrency }}）不一致。</template>
-                <template v-else-if="checkinData.signedToday">今日（{{ checkinData.today }}）已完成签到，明日零点（{{ tz }}）后可继续领取。</template>
-                <template v-else>每日可领取一次签到赠金，直接入账至您的个人预付钱包并记入资金流水。</template>
+                <template v-if="!checkinData.enabled">{{ tr('运营端尚未开启每日签到赠金策略。') }}</template>
+                <template v-else-if="!checkinData.walletCurrency">{{ tr('签到赠金仅入账至个人预付钱包（通过邮箱注册或社交首次开户自动创建）。') }}</template>
+                <template v-else-if="!checkinData.currencyMatches">{{ tr('当前签到策略币种为 {0}，与您的个人预付钱包币种（{1}）不一致。', [checkinData.currency, checkinData.walletCurrency]) }}</template>
+                <template v-else-if="checkinData.signedToday">{{ tr('今日（{0}）已完成签到，明日零点（{1}）后可继续领取。', [checkinData.today, tz]) }}</template>
+                <template v-else>{{ tr('每日可领取一次签到赠金，直接入账至您的个人预付钱包并记入资金流水。') }}</template>
               </div>
             </div>
             <button
@@ -244,7 +243,7 @@ watch(() => props.active, active => {
               @click="submitClaimCheckin"
             >
               <CalendarCheck2 :size="14" />
-              <span>{{ checkinClaiming ? '领取中…' : checkinData.signedToday ? '今日已领取' : '今日签到领取' }}</span>
+              <span>{{ checkinClaiming ? tr('领取中…') : checkinData.signedToday ? tr('今日已领取') : tr('今日签到领取') }}</span>
             </button>
           </div>
 
@@ -261,21 +260,21 @@ watch(() => props.active, active => {
 
           <div v-if="(checkinData.records || []).length" class="checkin-history">
             <div class="checkin-history-head">
-              <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary)">近 30 天签到记录（{{ checkinData.records.length }} 条）</span>
+              <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary)">{{ tr('近 30 天签到记录（{0} 条）', [checkinData.records.length]) }}</span>
               <button v-if="checkinData.records.length > 4" type="button" class="link-btn" style="font-size: 12px" @click="showCheckinHistory = !showCheckinHistory">
-                {{ showCheckinHistory ? '收起' : '展开全部' }}
+                {{ showCheckinHistory ? tr('收起') : tr('展开全部') }}
               </button>
             </div>
             <div class="checkin-pills">
               <div v-for="rec in (showCheckinHistory ? checkinData.records : checkinData.records.slice(0, 4))" :key="rec.day" class="checkin-pill">
                 <span class="mono">{{ rec.day }}</span>
                 <strong class="num" style="color: var(--ok)" :title="formatExactDecimal(rec.amount, rec.currency)">+{{ formatChargeMoney(rec.amount, rec.currency) }}</strong>
-                <span class="hint">连签 {{ rec.streak }}d</span>
+                <span class="hint">{{ tr('连签 {0}d', [rec.streak]) }}</span>
               </div>
             </div>
           </div>
         </template>
-        <div v-else class="hint">{{ checkinError || '暂未获取到签到信息。' }}</div>
+        <div v-else class="hint">{{ checkinError || tr('暂未获取到签到信息。') }}</div>
       </div>
     </section>
 
@@ -284,7 +283,7 @@ watch(() => props.active, active => {
       <div class="card-header">
         <h2 style="display: inline-flex; align-items: center; gap: 6px">
           <BellRing :size="15" style="color: var(--accent)" />
-          <span>低余额预警</span>
+          <span>{{ tr('低余额预警') }}</span>
         </h2>
         <span v-if="alertMeta" class="badge" :class="deliveryStatusBadge(alertMeta.lastDeliveryStatus).cls">
           {{ deliveryStatusBadge(alertMeta.lastDeliveryStatus).label }}
@@ -294,35 +293,35 @@ watch(() => props.active, active => {
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap">
           <label class="switch-inline-row">
             <input v-model="alertForm.enabled" type="checkbox" class="switch" role="switch" />
-            <span><strong>启用可用余额预警</strong>（可用额 ≤ 阈值触发）</span>
+            <span><strong>{{ tr('启用可用余额预警') }}</strong> {{ tr('（可用额 ≤ 阈值触发）') }}</span>
           </label>
           <label class="switch-inline-row">
             <input v-model="alertForm.notifyEmail" type="checkbox" class="switch" role="switch" />
-            <span>邮件通知</span>
+            <span>{{ tr('邮件通知') }}</span>
           </label>
         </div>
 
         <div class="alert-grid-2">
           <div class="field">
-            <label>预警阈值（{{ walletCurrency }}，十进制）</label>
-            <input v-model="alertForm.threshold" class="input num" type="text" inputmode="decimal" placeholder="如 100.00" required />
+            <label>{{ tr('预警阈值（{0}，十进制）', [walletCurrency]) }}</label>
+            <input v-model="alertForm.threshold" class="input num" type="text" inputmode="decimal" :placeholder="tr('如 100.00')" required />
           </div>
           <div class="field">
-            <label>通知冷却（60～43200 分钟）</label>
+            <label>{{ tr('通知冷却（60～43200 分钟）') }}</label>
             <input v-model="alertForm.cooldownMinutes" class="input num" type="number" min="60" max="43200" step="1" required />
           </div>
         </div>
 
         <div class="field">
-          <label>收件邮箱（逗号或换行分隔，留空通知有效团队管理员）</label>
+          <label>{{ tr('收件邮箱（逗号或换行分隔，留空通知有效团队管理员）') }}</label>
           <input v-model="alertForm.emailRecipientsText" class="input" placeholder="finance@company.com, ops@company.com" />
         </div>
 
         <div class="field">
           <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
-            <label style="margin: 0">Webhook 地址（写专用，留空保留原值）</label>
+            <label style="margin: 0">{{ tr('Webhook 地址（写专用，留空保留原值）') }}</label>
             <span class="badge" :class="alertMeta?.webhookConfigured ? 'badge-ok' : ''">
-              {{ alertMeta?.webhookConfigured ? `已配置 (${alertMeta.webhookMask || '****'})` : '未配置' }}
+              {{ alertMeta?.webhookConfigured ? tr('已配置 ({0})', [alertMeta.webhookMask || '****']) : tr('未配置') }}
             </span>
           </div>
           <input
@@ -331,34 +330,33 @@ watch(() => props.active, active => {
             type="password"
             autocomplete="new-password"
             :disabled="alertForm.clearWebhook"
-            placeholder="https://hooks.example.com/wallet-alert（留空保留）"
+            :placeholder="tr('https://hooks.example.com/wallet-alert（留空保留）')"
           />
           <label v-if="alertMeta?.webhookConfigured" class="clear-check">
             <input v-model="alertForm.clearWebhook" type="checkbox" @change="alertForm.clearWebhook && (alertForm.webhookUrl = '')" />
-            <span>清除已保存的 Webhook 地址</span>
+            <span>{{ tr('清除已保存的 Webhook 地址') }}</span>
           </label>
         </div>
 
         <div v-if="alertMeta && (alertMeta.lastNotifiedAt || alertMeta.lastTestAt || alertMeta.lastDeliveryError)" class="alert-meta-strip">
-          <span v-if="alertMeta.lastNotifiedAt">最近预警：{{ formatTime(alertMeta.lastNotifiedAt) }}</span>
-          <span v-if="alertMeta.lastTestAt">最近测试：{{ formatTime(alertMeta.lastTestAt) }}</span>
-          <span v-if="alertMeta.lastDeliveryError" style="color: var(--danger)">错误：{{ alertMeta.lastDeliveryError }}</span>
+          <span v-if="alertMeta.lastNotifiedAt">{{ tr('最近预警：{0}', [formatTime(alertMeta.lastNotifiedAt)]) }}</span>
+          <span v-if="alertMeta.lastTestAt">{{ tr('最近测试：{0}', [formatTime(alertMeta.lastTestAt)]) }}</span>
+          <span v-if="alertMeta.lastDeliveryError" style="color: var(--danger)">{{ tr('错误：{0}', [alertMeta.lastDeliveryError]) }}</span>
         </div>
 
-        <div v-if="alertTestResult" class="alert" :class="alertTestResult.status === 'delivered' ? 'alert-ok' : 'alert-warn'" style="margin: 0">
-          测试预警已执行 · 状态 <strong>{{ alertTestResult.status }}</strong> · eventId <code class="mono">{{ alertTestResult.eventId }}</code>
-          <template v-if="alertTestResult.error"> · 错误：<code class="mono">{{ alertTestResult.error }}</code></template>
+        <div v-if="alertTestResult" class="alert" :class="alertTestResult.status === 'delivered' ? 'alert-ok' : 'alert-warn'" style="margin: 0"> {{ tr('测试预警已执行 · 状态') }} <strong>{{ alertTestResult.status }}</strong> · eventId <code class="mono">{{ alertTestResult.eventId }}</code>
+          <template v-if="alertTestResult.error"> {{ tr('· 错误：') }} <code class="mono">{{ alertTestResult.error }}</code></template>
         </div>
         <p v-if="alertError" class="alert alert-danger" style="margin: 0">{{ alertError }}</p>
 
         <div class="wallet-tool-foot">
           <button type="button" class="btn btn-sm" :disabled="alertBusy" @click="sendLowBalanceTest">
             <Send :size="13" />
-            <span>{{ alertTesting ? '发送中…' : '发送测试预警' }}</span>
+            <span>{{ alertTesting ? tr('发送中…') : tr('发送测试预警') }}</span>
           </button>
           <button type="submit" class="btn btn-sm btn-primary" :disabled="alertBusy">
             <Save :size="13" />
-            <span>{{ alertSaving ? '保存中…' : '保存预警配置' }}</span>
+            <span>{{ alertSaving ? tr('保存中…') : tr('保存预警配置') }}</span>
           </button>
         </div>
       </form>

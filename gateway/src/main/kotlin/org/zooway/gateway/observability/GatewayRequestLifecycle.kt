@@ -10,6 +10,7 @@ import org.zooway.common.delegation.ENDPOINT_ID_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
 import org.zooway.common.delegation.REALTIME_API
 import org.zooway.common.id.UuidV7
+import org.zooway.common.lifecycle.InFlightCalls
 import org.zooway.common.metrics.NodeMetrics
 import org.zooway.common.lifecycle.Readiness
 import org.zooway.common.observability.AttemptRef
@@ -142,6 +143,7 @@ internal class GatewayAttempts(val startedAt: Instant, initial: AttemptRef = Att
 
 @Component
 class GatewayRequestLifecycle(private val embedded: ChatDelegation?, mapper: ObjectMapper,
+                              private val shutdown: InFlightCalls,
                               private val slot: org.zooway.common.slots.SlotAdmission? = null) : HttpHandlerDecoratorFactory {
     private val log = LoggerFactory.getLogger(javaClass)
     private val traceLog = LoggerFactory.getLogger("org.zooway.events.trace")
@@ -195,8 +197,10 @@ class GatewayRequestLifecycle(private val embedded: ChatDelegation?, mapper: Obj
             it.set("X-Attempt-Id", attempt.attemptId())
         }.build()
         val handling = Mono.defer { next.handle(traced, response) }
-        val admitted = if (embedded != null && api != null && request.method == HttpMethod.POST) {
-            embedded.acceptGatewayRequest(response, handling)
+        val admitted = if (api != null && request.method == HttpMethod.POST) {
+            // A remote Protocol has its own drain. End the local dispatch before the Gateway flushes its receipts.
+            embedded?.acceptGatewayRequest(response, handling)
+                ?: shutdown.trackRequest(response, handling, checkAdmission = true)
         } else handling
         val responseMetrics = if (api != null) NodeMetrics.countSse(response, admitted) else admitted
         responseMetrics

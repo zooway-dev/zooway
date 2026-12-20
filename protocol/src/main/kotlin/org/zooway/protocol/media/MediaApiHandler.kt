@@ -1,5 +1,6 @@
 package org.zooway.protocol.media
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.media.MediaApi
 import org.zooway.common.media.MediaSubmission
@@ -28,7 +29,8 @@ internal interface MediaApiHandler {
 
 /** No upstream call is made while determining the smallest safe sample and its billable units. */
 internal class MediaProbe(val model: String, val limits: MediaPrepaidLimits?, val body: ObjectNode,
-                          val estimate: ObjectNode, val usage: ObjectNode) {
+                          val estimate: ObjectNode, val usage: ObjectNode, val language: UiLanguage = UiLanguage.ZH_CN) {
+    // This is the fixed upstream test input. Localizing it would change the request and estimate.
     val prompt get() = "蓝色背景上一颗缓慢旋转的白色小球。"
 }
 

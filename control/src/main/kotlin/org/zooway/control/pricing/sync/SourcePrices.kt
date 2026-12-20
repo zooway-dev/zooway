@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.sync
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.pricing.Rates
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
@@ -41,7 +42,7 @@ internal object SourcePrices {
         if (it.isString) it.stringValue().takeIf { value -> value.length in 1..512 && value.none(Char::isISOControl) } ?: invalid()
         else invalid()
     }
-    private fun invalid(): Nothing = throw ResponseStatusException(HttpStatus.BAD_GATEWAY,"上游价目格式无效或模型标识重复。")
+    private fun invalid(): Nothing = throw ResponseStatusException(HttpStatus.BAD_GATEWAY,uiText("sync.invalid"))
     private class UnsupportedRate : RuntimeException()
 
     private fun amount(node: JsonNode, key: String): BigDecimal? {
@@ -68,7 +69,7 @@ internal object SourcePrices {
     private fun extract(id: String, provider: String = "", build: () -> Rates): SourcePrice {
         val rates = try { build() } catch (_: UnsupportedRate) { null }
         return if (rates?.cacheMiss == null || rates.output == null || rates.textRates().any { !validAmount(it) })
-            SourcePrice(provider,id,null,"来源包含阶梯、独立计费项、缺失或无法表示的价格，请人工核价。")
+            SourcePrice(provider,id,null,uiText("sync.review"))
         else SourcePrice(provider,id,rates)
     }
 

@@ -1,5 +1,6 @@
 package org.zooway.control.billing.wallet
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.billing.BillingMode
 import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.billing.WalletReservation
@@ -192,7 +193,7 @@ internal class WalletAdmissionManager(
             val date = accepted.toInstant().atZone(DeploymentTime.zone).toLocalDate()
             val start = if (config["budget_period"]=="daily") date else date.withDayOfMonth(1)
             notifyBudget("key-budget/$key/${config["budget_period"]}/$start/${grant.currency()}","user:${config["user_id"]}",
-                "API Key 预算提醒","Key ${config["name"]} 本期的已入账金额与在途预扣合计已达到预算的 80%。")
+                uiText("wallet.keyTitle"),uiText("wallet.keyBudget", config["name"]))
         }
     }
 

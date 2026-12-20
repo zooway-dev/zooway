@@ -1,4 +1,6 @@
 <script setup>
+import { locale, tr } from '../i18n/index.js'
+import LanguageSwitch from '../components/LanguageSwitch.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ArrowLeftRight,
@@ -21,6 +23,7 @@ import {
 } from 'lucide-vue-next'
 import { modelQuote } from '../utils/modelQuote.js'
 import { modelBadge } from '../utils/modelPromotion.js'
+import ContextTip from '../components/ContextTip.vue'
 import VendorLogo from '../components/VendorLogo.vue'
 import { formatInt, portalApi, session } from '../api/client.js'
 import {
@@ -41,8 +44,8 @@ const catalogOperator = computed(() => session.user?.catalogOperator === true)
 const showAll = ref(false)
 const siteView = computed(() => catalogOperator.value && (!props.team || showAll.value))
 const directoryTeam = computed(() => siteView.value ? null : props.team)
-const privatePriceHint = '私有签约模型 · 未公开报价'
-const conversionHint = '含协议转换：支持将入站协议转换为上游原生协议，需在团队设置与 API Key 双级开启'
+const privatePriceHint = computed(() => tr('私有签约模型 · 未公开报价'))
+const conversionRequirement = computed(() => tr('请在团队设置和 API Key 上同时开启协议转换。'))
 const BATCH_SIZE = 12
 const BATCH_PROTOCOL = 'openai-batch'
 const loading = ref(false)
@@ -75,35 +78,36 @@ const selected = ref(null)
 const detailDialog = ref(null)
 const detailCodeTab = ref('chat')
 const copiedModel = ref('')
+let modelCopyTimer
 const copiedCode = ref(false)
 const apiUrls = computed(() => resolveModelApiUrls(session.modelApiBase))
 
 const categoryOptions = [
-  { value: '', label: '全部模型', icon: Sparkles },
-  { value: 'chat', label: '对话与推理', icon: MessageSquare },
-  { value: 'batch', label: '离线 Batch', icon: Layers },
-  { value: 'image', label: '图像生成', icon: ImageIcon },
-  { value: 'video', label: '视频生成', icon: Film },
-  { value: 'realtime', label: '实时语音', icon: AudioLines },
-  { value: 'embedding', label: '向量嵌入', icon: Sparkles },
-  { value: 'rerank', label: '重排模型', icon: Sparkles },
-  { value: 'audio', label: '音频处理', icon: AudioLines },
+  { value: '', get label() { return tr('全部模型') }, icon: Sparkles },
+  { value: 'chat', get label() { return tr('对话与推理') }, icon: MessageSquare },
+  { value: 'batch', get label() { return tr('离线 Batch') }, icon: Layers },
+  { value: 'image', get label() { return tr('图像生成') }, icon: ImageIcon },
+  { value: 'video', get label() { return tr('视频生成') }, icon: Film },
+  { value: 'realtime', get label() { return tr('实时语音') }, icon: AudioLines },
+  { value: 'embedding', get label() { return tr('向量嵌入') }, icon: Sparkles },
+  { value: 'rerank', get label() { return tr('重排模型') }, icon: Sparkles },
+  { value: 'audio', get label() { return tr('音频处理') }, icon: AudioLines },
 ]
 
 const capabilityMeta = [
-  { id: 'reasoning', label: '深度思考' },
-  { id: 'tool-calling', label: '工具调用' },
-  { id: 'vision', label: '视觉理解' },
-  { id: 'prompt-caching', label: 'Prompt 缓存' },
-  { id: 'async-task', label: '异步任务' },
-  { id: 'realtime-websocket', label: '实时语音 WS' },
+  { id: 'reasoning', get label() { return tr('深度思考') } },
+  { id: 'tool-calling', get label() { return tr('工具调用') } },
+  { id: 'vision', get label() { return tr('视觉理解') } },
+  { id: 'prompt-caching', get label() { return tr('Prompt 缓存') } },
+  { id: 'async-task', get label() { return tr('异步任务') } },
+  { id: 'realtime-websocket', get label() { return tr('实时语音 WS') } },
 ]
 
 const modalityMeta = [
-  { id: 'text', label: '文本' },
-  { id: 'image', label: '图像' },
-  { id: 'audio', label: '音频' },
-  { id: 'video', label: '视频' },
+  { id: 'text', get label() { return tr('文本') } },
+  { id: 'image', get label() { return tr('图像') } },
+  { id: 'audio', get label() { return tr('音频') } },
+  { id: 'video', get label() { return tr('视频') } },
 ]
 
 const protocolMeta = [
@@ -114,20 +118,20 @@ const protocolMeta = [
   { id: 'bedrock-converse', label: 'Bedrock Converse' },
   { id: 'openai-batch', label: 'Batch' },
   { id: 'openai-images', label: 'Images' },
-  { id: 'ark-images', label: '方舟图像' },
-  { id: 'dashscope-video', label: '百炼视频' },
-  { id: 'ark-video', label: '方舟视频' },
+  { id: 'ark-images', get label() { return tr('方舟图像') } },
+  { id: 'dashscope-video', get label() { return tr('百炼视频') } },
+  { id: 'ark-video', get label() { return tr('方舟视频') } },
   { id: 'dashscope-realtime', label: 'Realtime' },
   { id: 'openai-embeddings', label: 'Embeddings' },
   { id: 'cohere-rerank', label: 'Rerank' },
-  { id: 'openai-audio-speech', label: 'TTS 语音' },
-  { id: 'openai-audio-transcription', label: 'STT 转写' },
+  { id: 'openai-audio-speech', get label() { return tr('TTS 语音') } },
+  { id: 'openai-audio-transcription', get label() { return tr('STT 转写') } },
 ]
 
 const contextOptions = [
-  { value: '', label: '不限' },
-  { value: '131072', label: '128K 以上' },
-  { value: '262144', label: '256K 以上' },
+  { value: '', get label() { return tr('不限') } },
+  { value: '131072', get label() { return tr('128K 以上') } },
+  { value: '262144', get label() { return tr('256K 以上') } },
 ]
 
 const facetVendors = computed(() => {
@@ -145,27 +149,27 @@ const activeFilterChips = computed(() => {
   const chips = []
   if (filter.category) {
     const c = categoryOptions.find(x => x.value === filter.category)
-    chips.push({ key: 'category', value: filter.category, label: `分类：${c?.label || filter.category}` })
+    chips.push({ key: 'category', value: filter.category, label: tr('分类：{0}', [c?.label || filter.category]) })
   }
   for (const vid of filter.vendorIds) {
     const v = facetVendors.value.find(x => x.id === vid)
-    chips.push({ key: 'vendorIds', value: vid, label: `厂商：${v?.name || vid}` })
+    chips.push({ key: 'vendorIds', value: vid, label: tr('厂商：{0}', [v?.name || vid]) })
   }
   for (const cap of filter.capabilities) {
     const c = capabilityMeta.find(x => x.id === cap)
-    chips.push({ key: 'capabilities', value: cap, label: `能力：${c?.label || cap}` })
+    chips.push({ key: 'capabilities', value: cap, label: tr('能力：{0}', [c?.label || cap]) })
   }
   for (const mod of filter.modalities) {
     const m = modalityMeta.find(x => x.id === mod)
-    chips.push({ key: 'modalities', value: mod, label: `输入：${m?.label || mod}` })
+    chips.push({ key: 'modalities', value: mod, label: tr('输入：{0}', [m?.label || mod]) })
   }
   for (const pr of filter.protocols) {
     const p = protocolMeta.find(x => x.id === pr)
-    chips.push({ key: 'protocols', value: pr, label: `协议：${p?.label || pr}` })
+    chips.push({ key: 'protocols', value: pr, label: tr('协议：{0}', [p?.label || pr]) })
   }
   if (filter.minContext) {
     const ctx = contextOptions.find(x => x.value === filter.minContext)
-    chips.push({ key: 'minContext', value: filter.minContext, label: `上下文：${ctx?.label || filter.minContext}` })
+    chips.push({ key: 'minContext', value: filter.minContext, label: tr('上下文：{0}', [ctx?.label || filter.minContext]) })
   }
   return chips
 })
@@ -288,7 +292,7 @@ function tokenLimit(value) {
 
 function modalityLabels(values) {
   const labels = modalityMeta.filter(m => values?.includes(m.id)).map(m => m.label)
-  return labels.join('、') || '—'
+  return labels.join(tr('、')) || '—'
 }
 
 function contextLimits(item) {
@@ -306,7 +310,7 @@ function displayReleaseDate(item) {
 
 function cardFeatureTags(item) {
   const tags = []
-  if (item.contextWindow > 0) tags.push(`${tokenLimit(item.contextWindow)} 上下文`)
+  if (item.contextWindow > 0) tags.push(tr('{0} 上下文', [tokenLimit(item.contextWindow)]))
   for (const c of item.capabilities || []) {
     if (c === 'streaming') continue
     const found = capabilityMeta.find(m => m.id === c)
@@ -320,10 +324,10 @@ function hasProtocolConversion(item) {
 }
 
 function protocolModeLabel(mode) {
-  if (mode === 'native') return '原生'
-  if (mode === 'mixed') return '原生 + 转换'
-  if (mode === 'converted') return '协议转换'
-  return mode || '原生'
+  if (mode === 'native') return tr('原生')
+  if (mode === 'mixed') return tr('原生 + 转换')
+  if (mode === 'converted') return tr('协议转换')
+  return mode || tr('原生')
 }
 
 function protocolModeClass(mode) {
@@ -349,8 +353,8 @@ function modelCards(model) {
   if (price || (siteView.value && !online.length)) cards.push({
     ...model,
     category: 'batch',
-    displayName: `${model.displayName || model.publicModel} · 离线 Batch`,
-    description: '上传 JSONL 文件，异步处理同一模型的多条请求。',
+    displayName: tr('{0} · 离线 Batch', [model.displayName || model.publicModel]),
+    description: tr('上传 JSONL 文件，异步处理同一模型的多条请求。'),
     protocols: [BATCH_PROTOCOL],
     protocolSupport: model.protocolSupport?.filter(ps => ps.protocol === BATCH_PROTOCOL),
     capabilities: model.capabilities?.filter(c => c !== 'batch' && c !== 'streaming'),
@@ -362,7 +366,12 @@ function modelCards(model) {
 const pricedItems = computed(() => items.value.flatMap(modelCards)
   .filter(item => !filter.category || item.category === filter.category)
   .filter(item => !filter.protocols.length || filter.protocols.some(p => item.protocols?.includes(p)))
-  .map(item => ({ item, quote: modelQuote(item, directoryTeam.value), badge: modelBadge(item, today.value) })))
+  .map(item => ({
+    item,
+    quote: modelQuote(item, directoryTeam.value),
+    badge: modelBadge(item, today.value),
+    features: cardFeatureTags(item),
+  })))
 
 // 目录总数按模型名统计。离线协议数量包含未授权渠道，仅在已加载完的结果中数离线卡。
 const visibleCount = computed(() => hasMore.value ? total.value : new Set(pricedItems.value.map(row => row.item.publicModel)).size)
@@ -377,7 +386,7 @@ const selectedBadge = computed(() => selected.value && modelBadge(selected.value
 const selectedPriceTables = computed(() => selectedQuote.value?.tables || [])
 const retrying = ref(new Set())
 
-async function retryPrice(item) {
+async function retryPrice(item, warnMissingPrice = true) {
   // 按视角隔离请求。切回原团队后，之前发出的详情也不能覆盖新结果。
   const pending = retrying.value
   if (pending.has(item.publicModel)) return
@@ -393,7 +402,7 @@ async function retryPrice(item) {
       if (!card) closeDetail()
       selected.value = card
     }
-    if (!modelQuote(card, directoryTeam.value)) emit('toast', '暂未获取到可用报价，请稍后重试。', 'warn')
+    if (warnMissingPrice && !modelQuote(card, directoryTeam.value)) emit('toast', tr('暂未获取到可用报价，请稍后重试。'), 'warn')
   } catch (e) {
     if (pending === retrying.value) emit('toast', e.message, 'danger')
   } finally {
@@ -403,15 +412,15 @@ async function retryPrice(item) {
 
 function modeLabel(mode) {
   const map = {
-    FIXED: '固定参考价',
-    FIXED_LIST: '固定对客刊例价',
-    ENDPOINT_LIST: '随实际交付渠道计价',
-    CONTRACT_NET: '合同协议净价',
-    MIN: '最低价参考（起）',
-    AVG: '渠道均价参考',
-    MAX: '渠道最高价参考',
+    FIXED: tr('固定参考价'),
+    FIXED_LIST: tr('固定对客刊例价'),
+    ENDPOINT_LIST: tr('随实际交付渠道计价'),
+    CONTRACT_NET: tr('合同协议净价'),
+    MIN: tr('最低价参考（起）'),
+    AVG: tr('渠道均价参考'),
+    MAX: tr('渠道最高价参考'),
   }
-  return map[mode] || mode || '未配置'
+  return map[mode] || mode || tr('未配置')
 }
 
 const detailCodeTabs = computed(() => {
@@ -426,7 +435,7 @@ const detailCodeTabs = computed(() => {
   if (protos.has('openai-batch')) tabs.push({ id: 'batch', label: 'Batch' })
   if (protos.has('openai-chat') || protos.has('openai-responses')) tabs.push({ id: 'openai-sdk', label: 'OpenAI SDK' })
   if (protos.has('openai-images') || protos.has('ark-images')) tabs.push({ id: 'images', label: 'Images' })
-  if (protos.has('dashscope-image-sync') || protos.has('dashscope-image-async')) tabs.push({ id: 'media-image', label: '异步生图/编辑' })
+  if (protos.has('dashscope-image-sync') || protos.has('dashscope-image-async')) tabs.push({ id: 'media-image', label: tr('异步生图/编辑') })
   if (protos.has('dashscope-video') || protos.has('ark-video')) tabs.push({ id: 'video', label: 'Video' })
   if (protos.has('dashscope-realtime')) tabs.push({ id: 'realtime', label: 'Realtime WS' })
 
@@ -451,7 +460,7 @@ const detailSnippet = computed(() => {
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${id}",
-    "input": "你好，请做个简短介绍",
+    "input": "${tr('你好，请做个简短介绍')}",
     "stream": true
   }'`
   }
@@ -463,25 +472,25 @@ const detailSnippet = computed(() => {
   -d '{
     "model": "${id}",
     "max_tokens": 1024,
-    "messages": [{ "role": "user", "content": "你好" }]
+    "messages": [{ "role": "user", "content": "${tr('你好')}" }]
   }'`
   }
   if (tab === 'gemini') {
-    return `# 原生 Gemini 协议（支持 x-goog-api-key 或 Authorization: Bearer）
+    return `# ${tr('原生 Gemini 协议（支持 x-goog-api-key 或 Authorization: Bearer）')}
 curl "${urls.geminiModels}/${id}:streamGenerateContent?alt=sse" \\
   -H "x-goog-api-key: $ZOOWAY_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "contents": [{ "role": "user", "parts": [{ "text": "你好，请做个简短介绍" }] }]
+    "contents": [{ "role": "user", "parts": [{ "text": "${tr('你好，请做个简短介绍')}" }] }]
   }'`
   }
   if (tab === 'batch') {
-    return `# 1. 上传 JSONL 输入文件（每行请求体指定 "model": "${id}"）
+    return `# 1. ${tr('上传 JSONL 输入文件（每行请求体指定 "model": "{0}"）', [id])}
 curl ${urls.v1}/files \\
   -H "Authorization: Bearer $ZOOWAY_API_KEY" \\
   -F "purpose=batch" -F "file=@tasks.jsonl"
 
-# 2. 创建 Batch 离线任务
+# 2. ${tr('创建 Batch 离线任务')}
 curl ${urls.v1}/batches \\
   -H "Authorization: Bearer $ZOOWAY_API_KEY" \\
   -H "Content-Type: application/json" \\
@@ -503,7 +512,7 @@ const client = new OpenAI({
 
 const res = await client.responses.create({
   model: '${id}',
-  input: '你好，请做个简短介绍',
+  input: '${tr('你好，请做个简短介绍')}',
 })`
       : `import OpenAI from 'openai'
 
@@ -512,10 +521,10 @@ const client = new OpenAI({
   apiKey: process.env.ZOOWAY_API_KEY,
 })
 
-// 同时支持 client.chat.completions.create 与 client.responses.create
+// ${tr('同时支持 client.chat.completions.create 与 client.responses.create')}
 const res = await client.responses.create({
   model: '${id}',
-  input: '你好，请做个简短介绍',
+  input: '${tr('你好，请做个简短介绍')}',
 })`
   }
   if (tab === 'images') {
@@ -527,7 +536,7 @@ const res = await client.responses.create({
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${id}",
-    "prompt": "极简苹果风格的玻璃质感产品静物摄影，柔和自然光",
+    "prompt": "${tr('极简苹果风格的玻璃质感产品静物摄影，柔和自然光')}",
     "size": "1024x1024",
     "n": 1
   }'`
@@ -538,14 +547,14 @@ const res = await client.responses.create({
   -H "Content-Type: application/json" \\
   -d '{
     "model": "${id}",
-    "prompt": "将背景替换为清晨薄雾森林，保留主体质感",
+    "prompt": "${tr('将背景替换为清晨薄雾森林，保留主体质感')}",
     "size": "1024*1024"
   }'`
   }
   if (tab === 'video') {
     const ark = m.protocols?.includes('ark-video') && !m.protocols?.includes('dashscope-video')
     const url = ark ? urls.arkVideo : urls.dashscopeVideo
-    const prompt = '清晨海面微光荡漾，航拍镜头缓慢推进'
+    const prompt = tr('清晨海面微光荡漾，航拍镜头缓慢推进')
     // DashScope prepaid requests inherit the resolution approved for the selected endpoint.
     const body = ark
       ? { model: id, prompt, duration: 5, resolution: '1080p' }
@@ -556,7 +565,7 @@ const res = await client.responses.create({
   -d '${JSON.stringify(body, null, 2).replaceAll("'", "'\\''")}'`
   }
   if (tab === 'realtime') {
-    return `// WebSocket 双向实时语音连接
+    return `// ${tr('WebSocket 双向实时语音连接')}
 const ws = new WebSocket(
   '${urls.realtimeWs}?model=${id}',
   ['realtime', 'openai-insecure-api-key.' + process.env.ZOOWAY_API_KEY]
@@ -569,7 +578,7 @@ const ws = new WebSocket(
     "model": "${id}",
     "stream": true,
     "stream_options": { "include_usage": true },
-    "messages": [{ "role": "user", "content": "你好" }]
+    "messages": [{ "role": "user", "content": "${tr('你好')}" }]
   }'`
 })
 
@@ -594,10 +603,12 @@ async function copyModelId(id) {
   try {
     await navigator.clipboard.writeText(id)
     copiedModel.value = id
-    emit('toast', `已复制模型名 ${id}`)
-    setTimeout(() => { if (copiedModel.value === id) copiedModel.value = '' }, 1600)
+    emit('toast', tr('已复制模型名 {0}', [id]))
+    clearTimeout(modelCopyTimer)
+    modelCopyTimer = setTimeout(() => { copiedModel.value = '' }, 1600)
   } catch {
-    emit('toast', '复制失败', 'warn')
+    copiedModel.value = ''
+    emit('toast', tr('复制失败'), 'warn')
   }
 }
 
@@ -605,10 +616,10 @@ async function copyDetailSnippet() {
   try {
     await navigator.clipboard.writeText(detailSnippet.value)
     copiedCode.value = true
-    emit('toast', '示例代码已复制')
+    emit('toast', tr('示例代码已复制'))
     setTimeout(() => { copiedCode.value = false }, 1600)
   } catch {
-    emit('toast', '复制失败', 'warn')
+    emit('toast', tr('复制失败'), 'warn')
   }
 }
 
@@ -632,11 +643,21 @@ onMounted(() => {
   setupObserver()
 })
 onBeforeUnmount(() => {
+  clearTimeout(modelCopyTimer)
   if (observer) observer.disconnect()
   window.removeEventListener('scroll', checkAndFillViewport)
   window.removeEventListener('resize', checkAndFillViewport)
 })
 watch(sentinelRef, setupObserver)
+
+watch(locale, () => {
+  copiedCode.value = false
+  // The server localizes vendor facets, search results and detail fields independently.
+  // A previous-language quote must not overwrite the new result.
+  retrying.value = new Set()
+  if (selected.value && detailDialog.value?.open) retryPrice(selected.value, false)
+  reloadFromStart()
+})
 
 function resetDirectory() {
   closeDetail()
@@ -666,13 +687,11 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
     <!-- Top Hero / Context Bar -->
     <div class="page-head market-head">
       <div>
-        <h1>模型广场</h1>
-        <p v-if="siteView">当前以目录管理员视角展示全站已上架模型（含私有签约模型）</p>
-        <p v-else-if="directoryTeam">
-          已为 <strong>{{ directoryTeam.name }}</strong> 展示授权模型与实时签约价
-          <template v-if="directoryTeam.discount && Number(directoryTeam.discount) < 1">（当前客户组 {{ formatDiscount(directoryTeam.discount) }} 折）</template>
+        <h1>{{ tr('模型广场') }}</h1>
+        <p v-if="siteView">{{ tr('你拥有模型管理权限，可查看全站已上架模型，包括私有签约模型。') }}</p>
+        <p v-else-if="directoryTeam"> {{ tr('已为') }} <strong>{{ directoryTeam.name }}</strong> {{ tr('展示授权模型与实时签约价') }} <template v-if="directoryTeam.discount && Number(directoryTeam.discount) < 1">{{ tr('（当前客户组 {0} 折）', [formatDiscount(directoryTeam.discount)]) }}</template>
         </p>
-        <p v-else>当前显示公开参考价，登录后可查看所在团队的适用单价并在线体验对话模型。</p>
+        <p v-else>{{ tr('当前显示公开参考价，登录后可查看所在团队的适用单价并在线体验对话模型。') }}</p>
       </div>
       <div v-if="directoryTeam" style="display: flex; gap: 8px; align-items: center">
         <button class="btn" type="button" @click="emit('navigate', 'keys')">
@@ -689,7 +708,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
         <div class="facet-head">
           <span class="facet-head-title">
             <SlidersHorizontal :size="14" :stroke-width="1.8" />
-            <span>多维筛选</span>
+            <span>{{ tr('多维筛选') }}</span>
             <span v-if="activeFilterChips.length" class="facet-badge num">{{ activeFilterChips.length }}</span>
           </span>
           <button
@@ -700,14 +719,14 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
             @click="resetFilters"
           >
             <RotateCcw :size="11.5" />
-            <span>重置</span>
+            <span>{{ tr('重置') }}</span>
           </button>
         </div>
 
         <div class="facet-body">
           <!-- Category -->
           <div class="facet-group">
-            <div class="facet-label">模型分类</div>
+            <div class="facet-label">{{ tr('模型分类') }}</div>
             <div class="facet-list">
               <button
                 v-for="cat in categoryOptions"
@@ -730,7 +749,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <!-- Vendors with real VendorLogo -->
           <div class="facet-group">
-            <div class="facet-label">模型厂商</div>
+            <div class="facet-label">{{ tr('模型厂商') }}</div>
             <div v-if="facetVendors.length" class="facet-list">
               <button
                 v-for="v in facetVendors"
@@ -747,12 +766,12 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                 <span class="facet-count num">{{ v.count }}</span>
               </button>
             </div>
-            <div v-else class="sub" style="padding: 2px 4px">暂无已发布厂商</div>
+            <div v-else class="sub" style="padding: 2px 4px">{{ tr('暂无已发布厂商') }}</div>
           </div>
 
           <!-- Capabilities -->
           <div class="facet-group">
-            <div class="facet-label">核心能力</div>
+            <div class="facet-label">{{ tr('核心能力') }}</div>
             <div class="facet-chips">
               <button
                 v-for="cap in capabilityMeta"
@@ -770,7 +789,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <!-- Context Window -->
           <div class="facet-group">
-            <div class="facet-label">上下文窗口</div>
+            <div class="facet-label">{{ tr('上下文窗口') }}</div>
             <div class="facet-chips">
               <button
                 v-for="ctx in contextOptions"
@@ -787,7 +806,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <!-- Input Modalities -->
           <div class="facet-group">
-            <div class="facet-label">输入模态</div>
+            <div class="facet-label">{{ tr('输入模态') }}</div>
             <div class="facet-chips">
               <button
                 v-for="mod in modalityMeta"
@@ -804,7 +823,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <!-- Protocols -->
           <div class="facet-group">
-            <div class="facet-label">开放协议</div>
+            <div class="facet-label">{{ tr('开放协议') }}</div>
             <div class="facet-chips">
               <button
                 v-for="pr in protocolMeta"
@@ -828,32 +847,32 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div class="toolbar-left">
             <button class="btn mobile-filter-btn" type="button" @click="showMobileFilters = !showMobileFilters">
               <SlidersHorizontal :size="14" />
-              <span>筛选</span>
+              <span>{{ tr('筛选') }}</span>
             </button>
             <div class="search-field market-search">
               <Search :size="14" :stroke-width="1.8" class="search-icon" />
               <input
                 v-model="filter.q"
                 class="input search-input"
-                placeholder="搜索模型名称、Model ID、厂商或协议…"
+                :placeholder="tr('搜索模型名称、Model ID、厂商或协议…')"
                 @input="reloadFromStart()"
               />
-              <button v-if="filter.q" type="button" class="clear-x" aria-label="清除搜索" @click="filter.q = ''; reloadFromStart()">
+              <button v-if="filter.q" type="button" class="clear-x" :aria-label="tr('清除搜索')" @click="filter.q = ''; reloadFromStart()">
                 <X :size="13" />
               </button>
             </div>
-            <span class="result-count num">共 <strong>{{ visibleCount }}</strong> 个模型</span>
+            <span class="result-count num">{{ tr('模型数') }} <strong>{{ visibleCount }}</strong></span>
           </div>
 
-          <div v-if="catalogOperator && team" class="tabs" role="group" aria-label="目录视角">
-            <button type="button" class="tab-btn" :class="{ active: !siteView }" :aria-pressed="!siteView" @click="switchScope(false)">当前团队</button>
-            <button type="button" class="tab-btn" :class="{ active: siteView }" :aria-pressed="siteView" @click="switchScope(true)">全站全部模型</button>
+          <div v-if="catalogOperator && team" class="tabs" role="group" :aria-label="tr('模型可见范围')">
+            <button type="button" class="tab-btn" :class="{ active: !siteView }" :aria-pressed="!siteView" @click="switchScope(false)">{{ tr('当前团队') }}</button>
+            <button type="button" class="tab-btn" :class="{ active: siteView }" :aria-pressed="siteView" @click="switchScope(true)">{{ tr('全站全部模型') }}</button>
           </div>
-          <select v-model="filter.sort" class="select" style="width: 150px" aria-label="排序方式" @change="reloadFromStart()">
-            <option value="recommended">综合推荐</option>
-            <option value="newest">最新发布</option>
-            <option value="price_asc">输入单价由低到高</option>
-            <option value="context_desc">上下文由大到小</option>
+          <select v-model="filter.sort" class="select" style="width: 150px" :aria-label="tr('排序方式')" @change="reloadFromStart()">
+            <option value="recommended">{{ tr('综合推荐') }}</option>
+            <option value="newest">{{ tr('最新发布') }}</option>
+            <option value="price_asc">{{ tr('输入单价由低到高') }}</option>
+            <option value="context_desc">{{ tr('上下文由大到小') }}</option>
           </select>
         </div>
 
@@ -861,9 +880,9 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
         <div v-if="activeFilterChips.length" class="active-chips-bar">
           <span v-for="chip in activeFilterChips" :key="`${chip.key}-${chip.value}`" class="active-chip">
             <span>{{ chip.label }}</span>
-            <button type="button" aria-label="移除筛选" @click="removeChip(chip)"><X :size="11.5" /></button>
+            <button type="button" :aria-label="tr('移除筛选')" @click="removeChip(chip)"><X :size="11.5" /></button>
           </span>
-          <button class="btn btn-ghost btn-sm" type="button" style="height: 24px; font-size: 11.5px" @click="resetFilters">清空全部</button>
+          <button class="btn btn-ghost btn-sm" type="button" style="height: 24px; font-size: 11.5px" @click="resetFilters">{{ tr('清空全部') }}</button>
         </div>
 
         <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
@@ -871,9 +890,9 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
         <!-- Grid View (Infinite Scroll) -->
         <template v-if="pricedItems.length || hasMore">
           <div class="model-grid">
-            <article v-for="{ item, quote, badge } in pricedItems" :key="`${item.category}:${item.publicModel}`" class="card model-card" @click="openDetail(item)">
+            <article v-for="{ item, quote, badge, features } in pricedItems" :key="`${item.category}:${item.publicModel}`" class="card model-card" @click="openDetail(item)">
               <div class="mc-head">
-                <span v-if="item.guestVisible === false" class="badge private-badge"><LockKeyhole :size="11" aria-hidden="true" />私有</span>
+                <span v-if="item.guestVisible === false" class="badge private-badge"><LockKeyhole :size="11" aria-hidden="true" />{{ tr('私有') }}</span>
                 <VendorLogo :model="item" :vendor-id="item.vendor?.id" :vendor-name="item.vendor?.name" :logo-url="item.vendor?.logoUrl" :size="34" />
                 <div class="mc-title-col">
                   <div class="mc-title-row">
@@ -882,29 +901,29 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                         {{ item.displayName || item.publicModel }}
                       </button>
                     </h2>
-                    <span
+                    <ContextTip
                       v-if="hasProtocolConversion(item)"
-                      class="badge badge-warn mc-conversion"
-                      role="img"
-                      :title="conversionHint"
-                      :aria-label="conversionHint"
+                      tone="warn"
+                      :title="tr('协议转换')"
+                      :summary="tr('可将客户端请求转换为上游支持的原生协议。')"
+                      :note="conversionRequirement"
+                      :width="300"
                     >
-                      <ArrowLeftRight :size="13" aria-hidden="true" />
-                    </span>
-                    <span
-                      v-if="badge"
-                      class="badge model-badge"
-                      :class="badge.tone"
-                      role="img"
-                      :title="badge.label"
-                      :aria-label="badge.label"
-                    >{{ badge.shortLabel }}</span>
+                      <template #trigger>
+                        <span class="badge badge-warn mc-conversion"><ArrowLeftRight :size="13" aria-hidden="true" /></span>
+                      </template>
+                    </ContextTip>
+                    <ContextTip v-if="badge" :title="badge.label" compact>
+                      <template #trigger>
+                        <span class="badge model-badge" :class="badge.tone">{{ badge.shortLabel }}</span>
+                      </template>
+                    </ContextTip>
                   </div>
                   <button
                     type="button"
                     class="mc-id-btn mono"
-                    :aria-label="`复制模型 ID ${item.publicModel}`"
-                    :title="`点击复制 ${item.publicModel}`"
+                    :aria-label="tr('复制模型 ID {0}', [item.publicModel])"
+                    :title="tr('点击复制 {0}', [item.publicModel])"
                     @click.stop="copyModelId(item.publicModel)"
                   >
                     <span>{{ item.publicModel }}</span>
@@ -918,38 +937,38 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
               <div class="mc-tags">
                 <span class="mc-tag mc-tag-cat" :title="item.category === 'batch' ? 'POST /v1/batches' : undefined">{{ categoryLabel(item.category) }}</span>
-                <span v-for="tag in cardFeatureTags(item).slice(0, 2)" :key="tag" class="mc-tag" :title="tag">{{ tag }}</span>
-                <span v-if="cardFeatureTags(item).length > 2" class="mc-tag mc-tag-more" :title="cardFeatureTags(item).slice(2).join('、')">
-                  +{{ cardFeatureTags(item).length - 2 }}
-                </span>
+                <span v-for="tag in features.slice(0, 2)" :key="tag" class="mc-tag" :title="tag">{{ tag }}</span>
+                <ContextTip v-if="features.length > 2" :title="tr('更多特性')" :summary="features.slice(2).join(tr('、'))" :width="240">
+                  <template #trigger><span class="mc-tag mc-tag-more">+{{ features.length - 2 }}</span></template>
+                </ContextTip>
               </div>
 
               <div v-if="quote" class="mc-price-box">
-                <span v-if="directoryTeam && quote.mode === 'CONTRACT_NET'" class="badge badge-brand mc-pill">合同净价</span>
+                <span v-if="directoryTeam && quote.mode === 'CONTRACT_NET'" class="badge badge-brand mc-pill">{{ tr('合同净价') }}</span>
                 <span v-else-if="directoryTeam && formatDiscount(quote.discount)" class="badge badge-ok mc-pill">
-                  {{ formatDiscount(quote.discount) }} 折
-                </span>
+                  {{ tr('{0} 折', [formatDiscount(quote.discount)]) }} </span>
                 <div v-for="price in quote.tables" :key="price.currency" class="mc-price-row">
                   <div class="mc-price-cols" :class="{ 'mc-native': price.useNative }">
                     <div v-for="(cell, idx) in price.items" :key="cell.label" class="mc-price-cell">
                       <span class="mc-price-k">
                         {{ cell.label }}
                         <span v-if="!idx && price.currency !== 'CNY'" class="mc-price-unit">{{ price.currency }}</span>
-                        <span v-if="!price.useNative && idx === price.items.length - 1" class="mc-price-unit" title="每百万 Token">/ 1M</span>
+                        <span v-if="!price.useNative && idx === price.items.length - 1" class="mc-price-unit" :title="tr('每百万 Token')">/ 1M</span>
                       </span>
                       <span class="mc-price-v num" :title="cell.val">{{ cell.val }}</span>
                     </div>
                   </div>
                   <div v-if="price.search" class="mc-search-price">
-                    <span>联网搜索</span>
+                    <span>{{ tr('联网搜索') }}</span>
                     <span class="mc-price-v num" :title="price.search">{{ price.search }}</span>
                   </div>
                 </div>
               </div>
               <div v-else-if="item.guestVisible === false" class="mc-price-box mc-price-empty">{{ privatePriceHint }}</div>
+              <div v-else-if="item.priceHidden" class="mc-price-box mc-price-empty">{{ tr('价格未公开') }}</div>
               <div v-else class="mc-price-box mc-price-empty">
-                {{ directoryTeam ? '暂未获取到团队报价' : '暂无公开参考价' }}
-                <button class="btn btn-sm" type="button" :disabled="retrying.has(item.publicModel)" @click.stop="retryPrice(item)">重试报价</button>
+                {{ directoryTeam ? tr('暂未获取到团队报价') : tr('暂无公开参考价') }}
+                <button class="btn btn-sm" type="button" :disabled="retrying.has(item.publicModel)" @click.stop="retryPrice(item)">{{ tr('重试报价') }}</button>
               </div>
             </article>
           </div>
@@ -958,14 +977,12 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div ref="sentinelRef" class="scroll-footer">
             <div v-if="loadingMore" class="scroll-status">
               <Loader2 :size="15" class="spin" />
-              <span>正在加载更多模型…</span>
+              <span>{{ tr('正在加载更多模型…') }}</span>
             </div>
-            <button v-else-if="hasMore" class="btn btn-sm" type="button" @click="loadMore">
-              加载更多（剩余 {{ Math.max(0, total - items.length) }} 个）
-            </button>
+            <button v-else-if="hasMore" class="btn btn-sm" type="button" @click="loadMore"> {{ tr('加载更多（剩余 {0} 个）', [Math.max(0, total - items.length)]) }} </button>
             <div v-else class="scroll-end num">
               <span class="end-line" />
-              <span>已展示全部 {{ visibleCount }} 个模型</span>
+              <span>{{ tr('已展示全部 {0} 个模型', [visibleCount]) }}</span>
               <span class="end-line" />
             </div>
           </div>
@@ -973,9 +990,9 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
         <div v-else-if="!loading" class="card empty-state">
           <Search :size="26" style="opacity: 0.35" />
-          <div v-if="directoryTeam && (!directoryTeam.models?.length || (!activeFilterChips.length && !filter.q))">{{ emptyModelReason(directoryTeam) || '当前团队暂无已上架模型，请联系管理员确认模型状态。' }}</div>
-          <div v-else>当前筛选条件下未找到匹配模型</div>
-          <button v-if="activeFilterChips.length || filter.q" class="btn btn-sm" type="button" @click="resetFilters">清空筛选条件</button>
+          <div v-if="directoryTeam && (!directoryTeam.models?.length || (!activeFilterChips.length && !filter.q))">{{ emptyModelReason(directoryTeam) || tr('当前团队暂无已上架模型，请联系管理员确认模型状态。') }}</div>
+          <div v-else>{{ tr('当前筛选条件下未找到匹配模型') }}</div>
+          <button v-if="activeFilterChips.length || filter.q" class="btn btn-sm" type="button" @click="resetFilters">{{ tr('清空筛选条件') }}</button>
         </div>
       </div>
     </div>
@@ -989,7 +1006,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
             <div>
               <div class="model-name-line">
                 <h3>{{ selected.displayName || selected.publicModel }}</h3>
-                <span v-if="selected.guestVisible === false" class="badge model-badge private-badge"><LockKeyhole :size="12" aria-hidden="true" />私有</span>
+                <span v-if="selected.guestVisible === false" class="badge model-badge private-badge"><LockKeyhole :size="12" aria-hidden="true" />{{ tr('私有') }}</span>
                 <span v-if="selectedBadge" class="badge model-badge" :class="selectedBadge.tone">{{ selectedBadge.label }}</span>
               </div>
               <div class="model-subtitle">
@@ -999,7 +1016,8 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
               </div>
             </div>
           </div>
-          <button class="btn btn-ghost btn-sm btn-icon" type="button" aria-label="关闭" @click="closeDetail">
+          <LanguageSwitch />
+          <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="closeDetail">
             <X :size="16" :stroke-width="1.8" />
           </button>
         </div>
@@ -1010,33 +1028,31 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
             class="model-description"
           >
             {{ selected.description }}
-            <template v-if="selected.category === 'batch'">
-              每行使用上方的公开模型名，上传后通过 <code>POST /v1/batches</code> 创建离线任务。
-            </template>
+            <template v-if="selected.category === 'batch'"> {{ tr('每行使用上方的公开模型名，上传后通过') }} <code>POST /v1/batches</code> {{ tr('创建离线任务。') }} </template>
             <a
               v-if="selected.documentationUrl"
               :href="selected.documentationUrl"
               target="_blank"
               rel="noopener noreferrer"
               class="model-docs"
-            >官方文档 ↗</a>
+            >{{ tr('官方文档 ↗') }}</a>
           </p>
 
           <div class="spec-grid">
             <div class="spec-box">
-              <div class="hint">厂商与上架时间</div>
+              <div class="hint">{{ tr('厂商与上架时间') }}</div>
               <div>{{ selected.vendor?.name }} · {{ displayReleaseDate(selected) }}</div>
             </div>
             <div class="spec-box">
-              <div class="hint">上下文 / 最大输出</div>
+              <div class="hint">{{ tr('上下文 / 最大输出') }}</div>
               <div class="num">{{ contextLimits(selected) }}</div>
             </div>
             <div class="spec-box">
-              <div class="hint">输入 / 输出模态</div>
+              <div class="hint">{{ tr('输入 / 输出模态') }}</div>
               <div>{{ modalityLabels(selected.inputModalities) }} → {{ modalityLabels(selected.outputModalities) }}</div>
             </div>
             <div class="spec-box">
-              <div class="hint">开放协议</div>
+              <div class="hint">{{ tr('开放协议') }}</div>
               <div class="proto-pills">
                 <span v-for="pr in selected.protocols || []" :key="pr" class="badge mono">{{ pr }}</span>
               </div>
@@ -1045,8 +1061,8 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <section v-if="selected.aliases?.length" class="modal-section" aria-labelledby="channel-aliases">
             <div class="modal-section-head">
-              <h3 id="channel-aliases">可用渠道别名</h3>
-              <span class="sub">用别名指定上游渠道，协议和价格以该别名为准。</span>
+              <h3 id="channel-aliases">{{ tr('可用渠道别名') }}</h3>
+              <span class="sub">{{ tr('用别名指定上游渠道，协议和价格以该别名为准。') }}</span>
             </div>
             <div class="channel-aliases">
               <button
@@ -1054,11 +1070,11 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                 :key="alias.publicModel"
                 type="button"
                 class="btn channel-alias"
-                :aria-label="`复制渠道别名 ${alias.publicModel}${alias.guestVisible === false ? '（私有）' : ''}`"
+                :aria-label="tr('复制渠道别名 {0}{1}', [alias.publicModel, alias.guestVisible === false ? tr('（私有）') : ''])"
                 @click="copyModelId(alias.publicModel)"
               >
                 <span class="mono">{{ alias.publicModel }}</span>
-                <span v-if="alias.guestVisible === false" class="badge private-badge">私有</span>
+                <span v-if="alias.guestVisible === false" class="badge private-badge">{{ tr('私有') }}</span>
                 <Check v-if="copiedModel === alias.publicModel" :size="14" style="color: var(--ok)" />
                 <Copy v-else :size="14" />
               </button>
@@ -1067,16 +1083,16 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <div v-if="selected.category !== 'batch' && selected.protocolSupport?.length" class="modal-section">
             <div class="modal-section-head">
-              <h3>协议支持与转换说明</h3>
-              <span class="sub">转换协议需同时在「团队设置」与「API Key」双级开启协议转换</span>
+              <h3>{{ tr('协议支持与转换说明') }}</h3>
+              <span class="sub">{{ conversionRequirement }}</span>
             </div>
             <div class="table-wrap modal-table-wrap">
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>入口协议</th>
-                    <th>承载模式</th>
-                    <th>出站映射与已知限制</th>
+                    <th>{{ tr('入口协议') }}</th>
+                    <th>{{ tr('承载模式') }}</th>
+                    <th>{{ tr('出站映射与已知限制') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1087,10 +1103,10 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                       <template v-if="ps.conversions?.length">
                         <div v-for="(conv, cIdx) in ps.conversions" :key="cIdx" style="margin-bottom: 4px">
                           <span class="mono" style="font-weight: 500">→ {{ conv.outboundProtocol }}</span>
-                          <span v-if="conv.limitations?.length">：{{ conv.limitations.join('；') }}</span>
+                          <span v-if="conv.limitations?.length">{{ tr('：{0}', [conv.limitations.join(tr('；'))]) }}</span>
                         </div>
                       </template>
-                      <span v-else>上游原生透传，无额外协议转换损耗</span>
+                      <span v-else>{{ tr('上游原生透传，无额外协议转换损耗') }}</span>
                     </td>
                   </tr>
                 </tbody>
@@ -1100,26 +1116,23 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
           <div class="modal-section">
             <div class="modal-section-head">
-              <h3>{{ selected.category === 'batch' ? '离线 Batch 计价明细' : '计价明细' }}</h3>
+              <h3>{{ selected.category === 'batch' ? tr('离线 Batch 计价明细') : tr('计价明细') }}</h3>
               <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
                 <span v-if="selectedQuote" class="badge badge-brand">{{ modeLabel(selectedQuote.mode) }}</span>
-                <span v-if="formatDiscount(selectedQuote?.discount)" class="badge badge-ok">
-                  签约 {{ formatDiscount(selectedQuote?.discount) }} 折
-                </span>
+                <span v-if="formatDiscount(selectedQuote?.discount)" class="badge badge-ok"> {{ tr('签约 {0} 折', [formatDiscount(selectedQuote?.discount)]) }} </span>
               </div>
             </div>
             <div v-if="selectedPriceTables.length" style="display: flex; flex-direction: column; gap: 10px">
               <div v-for="tbl in selectedPriceTables" :key="tbl.currency" class="table-wrap modal-table-wrap">
-                <div v-if="selectedPriceTables.length > 1" style="padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle)">
-                  币种：{{ tbl.currency }}
+                <div v-if="selectedPriceTables.length > 1" style="padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle)"> {{ tr('币种：{0}', [tbl.currency]) }}
                 </div>
                 <table v-if="!tbl.useNative && tbl.text.length" class="data-table">
                   <thead>
                     <tr>
-                      <th>计费项</th>
-                      <th>计价单位</th>
-                      <th v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'">刊例参考价</th>
-                      <th>{{ directoryTeam ? '团队适用单价' : '公开参考价' }} ({{ tbl.currency }})</th>
+                      <th>{{ tr('计费项') }}</th>
+                      <th>{{ tr('计价单位') }}</th>
+                      <th v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'">{{ tr('刊例参考价') }}</th>
+                      <th>{{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1134,10 +1147,10 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                 <table v-if="tbl.native.length" class="data-table">
                   <thead>
                     <tr>
-                      <th>计费维度</th>
-                      <th>内部键</th>
-                      <th v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'">刊例价</th>
-                      <th>{{ directoryTeam ? '团队适用单价' : '公开参考价' }} ({{ tbl.currency }})</th>
+                      <th>{{ tr('计费维度') }}</th>
+                      <th>{{ tr('内部键') }}</th>
+                      <th v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'">{{ tr('刊例价') }}</th>
+                      <th>{{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1152,9 +1165,10 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
               </div>
             </div>
             <div v-else-if="selected.guestVisible === false" class="mc-price-box mc-price-empty">{{ privatePriceHint }}</div>
+            <div v-else-if="selected.priceHidden" class="mc-price-box mc-price-empty">{{ tr('价格未公开') }}</div>
             <div v-else class="alert alert-info" style="margin: 0">
-              {{ directoryTeam ? '暂未获取到团队报价' : '暂无公开参考价' }}
-              <button class="btn btn-sm" type="button" :disabled="retrying.has(selected.publicModel)" @click="retryPrice(selected)">重试报价</button>
+              {{ directoryTeam ? tr('暂未获取到团队报价') : tr('暂无公开参考价') }}
+              <button class="btn btn-sm" type="button" :disabled="retrying.has(selected.publicModel)" @click="retryPrice(selected)">{{ tr('重试报价') }}</button>
             </div>
           </div>
 
@@ -1163,7 +1177,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
             <div class="modal-section-head">
               <h3>
                 <Terminal :size="14" style="color: var(--accent)" />
-                <span>API 接入示例</span>
+                <span>{{ tr('API 接入示例') }}</span>
               </h3>
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
                 <div v-if="detailCodeTabs.length > 1" class="tabs" style="margin: 0">
@@ -1181,7 +1195,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                 <button class="btn btn-sm" type="button" @click="copyDetailSnippet">
                   <Check v-if="copiedCode" :size="13" />
                   <Copy v-else :size="13" />
-                  <span>{{ copiedCode ? '已复制' : '复制' }}</span>
+                  <span>{{ copiedCode ? tr('已复制') : tr('复制') }}</span>
                 </button>
               </div>
             </div>
@@ -1191,17 +1205,18 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
         <div class="modal-footer">
           <button class="btn" type="button" @click="copyModelId(selected.publicModel)">
-            <Copy :size="14" :stroke-width="1.8" />
-            <span>复制模型名</span>
+            <Check v-if="copiedModel === selected.publicModel" :size="14" :stroke-width="1.8" />
+            <Copy v-else :size="14" :stroke-width="1.8" />
+            <span>{{ copiedModel === selected.publicModel ? tr('已复制') : tr('复制模型名') }}</span>
           </button>
-          <span v-if="siteView" class="scope-note">全站目录仅供查看，调用权限以团队授权为准。</span>
+          <span v-if="siteView" class="scope-note">{{ tr('全站模型仅供查看，调用权限以团队授权为准。') }}</span>
           <button v-else class="btn" type="button" @click="closeDetail(); emit('navigate', 'keys')">
             <KeyRound :size="14" :stroke-width="1.8" />
-            <span>签发 API Key</span>
+            <span>{{ tr('签发 API Key') }}</span>
           </button>
           <button v-if="!siteView && selected.category === 'chat'" class="btn btn-primary" type="button" @click="trySelectedModel">
             <Terminal :size="14" :stroke-width="1.8" />
-            <span>在线体验</span>
+            <span>{{ tr('在线体验') }}</span>
           </button>
         </div>
       </div>
@@ -1487,8 +1502,8 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   align-items: center;
   gap: 4px;
 }
-.mc-title-row > .badge {
-  flex: 0 0 20px;
+.mc-title-row .badge {
+  flex: none;
   justify-content: center;
   width: 20px;
   min-width: 0;
@@ -1496,7 +1511,11 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   padding: 0;
   border-radius: 6px;
 }
-.mc-conversion { cursor: help; }
+.mc-title-row .model-badge:lang(en) {
+  width: auto;
+  padding-inline: 5px;
+  font-size: 10.5px;
+}
 .mc-title,
 .mc-open {
   white-space: nowrap;
@@ -1788,7 +1807,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
 @media (max-width: 1100px) {
   .market-layout { grid-template-columns: minmax(0, 1fr); }
-  .mobile-filter-btn { display: inline-flex; }
+  .mobile-filter-btn.btn { display: inline-flex; flex: none; white-space: nowrap; padding-inline: 10px; }
   .facet-rail { display: none; position: static; max-height: none; }
   .facet-rail.open { display: flex; }
 }

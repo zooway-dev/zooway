@@ -34,7 +34,7 @@ internal class BillingAlertQuery(
 
     private fun frozenTeams(now: Instant, limit: Int, offset: Int): List<Map<String, Any?>> = db.queryForList("""
         WITH overdue AS (
-            SELECT h.hold_team_id AS team_id,h.request_id,h.hold_native_billing_id AS native_billing_id,
+            SELECT h.hold_team_id AS team_id,h.request_id,h.hold_amount,h.hold_native_billing_id AS native_billing_id,
                 h.hold_gateway_instance AS gateway_instance,h.hold_created_at AS create_time,sum(h.hold_amount) OVER (PARTITION BY h.hold_team_id) AS overdue_amount,
                 count(*) OVER (PARTITION BY h.hold_team_id) AS requests,
                 row_number() OVER (PARTITION BY h.hold_team_id ORDER BY h.hold_created_at,h.request_id) AS position
@@ -43,7 +43,7 @@ internal class BillingAlertQuery(
         )
         SELECT t.id AS "teamId",t.name AS "teamName",w.currency,w.reserved AS "totalFrozen",o.overdue_amount AS "overdueAmount",
             o.requests AS "requestCount",o.create_time AS "oldestFrozenAt",o.request_id AS "oldestRequestId",
-            o.gateway_instance AS "oldestGatewayInstance",b.sale_status AS "oldestSaleStatus",
+            o.hold_amount AS "oldestHoldAmount",o.gateway_instance AS "oldestGatewayInstance",b.sale_status AS "oldestSaleStatus",
             floor(extract(epoch FROM (?::timestamptz-o.create_time)))::bigint AS "oldestAgeSeconds",count(*) OVER () AS "affectedTeams"
         FROM overdue o JOIN account_team t ON t.id=o.team_id AND NOT t.deleted
             JOIN billing_wallet w ON w.team_id=o.team_id AND NOT w.deleted

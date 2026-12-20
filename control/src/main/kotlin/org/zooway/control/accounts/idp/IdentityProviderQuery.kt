@@ -18,10 +18,13 @@ import tools.jackson.databind.json.JsonMapper
 @Repository
 internal class IdentityProviderQuery(private val db: JdbcTemplate) {
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun list(actor: OperatorIdentity, page: Int, size: Int): Map<String, Any> {
+    fun list(actor: OperatorIdentity, page: Int, size: Int, q: String = ""): Map<String, Any> {
         db.requireSecurityActor(actor)
-        return db.listPage(ControlListPage(page, size), "SELECT count(*) FROM external_identity_provider WHERE NOT deleted",
-            """SELECT id,name,kind,preset,enabled,portal_enabled,admin_enabled FROM external_identity_provider WHERE NOT deleted ORDER BY id""")
+        val needle = q.trim()
+        val from = """FROM external_identity_provider WHERE NOT deleted
+            AND (? = '' OR strpos(lower(id),lower(?)) > 0 OR strpos(lower(name),lower(?)) > 0)"""
+        return db.listPage(ControlListPage(page, size), "SELECT count(*) $from",
+            "SELECT id,name,kind,preset,enabled,portal_enabled,admin_enabled $from ORDER BY id", listOf(needle, needle, needle))
     }
 
     @Transactional(readOnly = true)

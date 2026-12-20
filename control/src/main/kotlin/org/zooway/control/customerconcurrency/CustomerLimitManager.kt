@@ -1,5 +1,6 @@
 package org.zooway.control.customerconcurrency
 
+import org.zooway.control.http.validationMessage
 import org.zooway.control.customerconcurrency.store.CustomerLimitRepo
 import org.zooway.control.http.badInput
 import java.util.UUID
@@ -16,7 +17,7 @@ internal class CustomerLimitManager(private val limits: CustomerLimitRepo) {
         if (!limits.teamExists(config.teamId)) badInput("Unknown team")
         val target = target(config)
         val existing = limits.ruleId(config.teamId, config.scope, target)
-        if (existing != null && existing != ruleId) throw ResponseStatusException(HttpStatus.CONFLICT, "This limit uses rule ID $existing")
+        if (existing != null && existing != ruleId) throw ResponseStatusException(HttpStatus.CONFLICT, validationMessage("field.limitId", existing))
         val count = limits.save(ruleId, config.scope, config.teamId, target, config.limit, config.preallocatePercent, config.batchSize)
         if (count == 0) throw ResponseStatusException(HttpStatus.CONFLICT, "Rule ID already belongs to a different limit")
     }

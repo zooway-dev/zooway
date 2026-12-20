@@ -2,9 +2,14 @@ package org.zooway.protocol.llm
 
 import org.zooway.protocol.llm.transport.ChatClient
 import org.zooway.protocol.llm.transport.ChatExecution
+import org.zooway.protocol.llm.transport.ChatWire
+import org.zooway.protocol.llm.transport.NativeChatClient
+import org.zooway.protocol.llm.transport.NativeChatExchange
+import org.zooway.protocol.llm.transport.NativeChatTransport
 import org.zooway.protocol.llm.usage.ChatUsageFormat
 import org.slf4j.LoggerFactory
 import org.springframework.boot.webclient.WebClientCustomizer
+import org.springframework.context.annotation.Primary
 import org.springframework.http.MediaType
 import org.springframework.http.server.reactive.ServerHttpResponse
 import org.springframework.stereotype.Component
@@ -24,6 +29,16 @@ class FixtureWebClientDefaults : WebClientCustomizer {
                 next.exchange(ClientRequest.from(request).header("baggage", "tenant=process").build())
             }
     }
+}
+
+/** Keep the real OpenAI route and usage format selection. Only replace the fixture provider's HTTP exchange. */
+@Component
+@Primary
+internal class FixtureExchange(private val real: NativeChatTransport, private val fixture: FixtureChatClient) : NativeChatExchange {
+    override fun execute(adapter: NativeChatClient, request: ObjectNode, downstream: ServerHttpResponse,
+                         execution: ChatExecution, wire: ChatWire): Mono<Void> =
+        if (execution.endpoint.providerId == "fixture-operator") fixture.execute(request, downstream, execution)
+        else real.execute(adapter, request, downstream, execution, wire)
 }
 
 @Component

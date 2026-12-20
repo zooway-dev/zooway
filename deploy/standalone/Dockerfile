@@ -26,7 +26,8 @@ RUN --mount=type=cache,target=/root/.npm \
 COPY portal-fe/ portal-fe/
 COPY control-fe/ control-fe/
 RUN npm --prefix portal-fe run build -- --base=/portal/ && \
-    npm --prefix control-fe run build -- --base=/control/
+    npm --prefix control-fe run build -- --base=/control/ && \
+    chmod -R a+rX portal-fe/dist control-fe/dist
 
 # Shared Azul Zulu JDK 25 official runtime base (same Azul Zulu 25 + glibc family as our capacity benchmarks).
 FROM azul-zulu:25-jre-headless AS runtime-base
@@ -111,8 +112,12 @@ RUN apt-get update && \
 WORKDIR /opt/zooway
 COPY --from=sites /src/portal-fe/dist/ /srv/www/portal/
 COPY --from=sites /src/control-fe/dist/ /srv/www/control/
-COPY deploy/standalone/nginx.conf /etc/nginx/nginx.conf
+COPY --chmod=644 deploy/standalone/nginx.conf /etc/nginx/nginx.conf
 COPY --chmod=755 deploy/standalone/start.sh ./start.sh
+# Vite copies public files with their source mode. Check the actual reader even for umask 077 builds.
+USER 10001:10001
+RUN test -r /etc/nginx/nginx.conf && test -r /srv/www/portal/favicon.svg && test -r /srv/www/control/favicon.svg
+USER root
 ENV ZOOWAY_LOG_DIR=/var/lib/zooway/logs
 EXPOSE 8088
 STOPSIGNAL SIGTERM

@@ -13,6 +13,10 @@ internal class UserLifecycleController(private val users: UserLifecycleService) 
     @GetMapping
     fun detail(request: HttpServletRequest, @PathVariable userId: UUID) = users.detail(request.operator(), userId)
 
+    @GetMapping("/key-impact")
+    fun keyImpact(request: HttpServletRequest, @PathVariable userId: UUID, @RequestParam(required = false) teamId: UUID?) =
+        users.keyImpact(request.operator(), userId, teamId)
+
     @PatchMapping
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun patch(request: HttpServletRequest, @PathVariable userId: UUID, @RequestBody input: UserLifecycleService.Profile) =

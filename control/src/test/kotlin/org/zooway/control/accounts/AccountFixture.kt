@@ -16,6 +16,7 @@ import org.zooway.control.accounts.idp.ProviderLoginService
 import org.zooway.control.accounts.keys.PortalKeyManager
 import org.zooway.control.accounts.keys.PortalKeyQuery
 import org.zooway.control.accounts.keys.PortalKeyService
+import org.zooway.control.accounts.keys.UserKeyImpactQuery
 import org.zooway.control.accounts.management.AccountAdministrationManager
 import org.zooway.control.accounts.management.AccountAdministrationService
 import org.zooway.control.accounts.management.OperatorImportService
@@ -91,7 +92,7 @@ internal class AccountFixture(
     val operatorImport = OperatorImportService(operatorManager, passwords, providers, bindings, system, AccountQuery(db),
         operatorQuery, accounts, operators, audit)
     val lifecycleManager = UserLifecycleManager(tx, systemRepo, accounts, operators, keys, audit)
-    val lifecycle = UserLifecycleService(lifecycleManager, UserProfileQuery(db), operatorQuery)
+    val lifecycle = UserLifecycleService(lifecycleManager, UserProfileQuery(db), operatorQuery, UserKeyImpactQuery(db))
 
     val wallets by lazy { existingWallets ?: WalletFixture(db, tx, PricingQuery(db)) }
     val administrationManager by lazy { AccountAdministrationManager(tx, accounts, teams, wallets.repo, audit, systemRepo) }

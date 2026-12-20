@@ -1,3 +1,4 @@
+import { locale } from '../i18n/index.js'
 import { formatDecimalMoney, resolveDemoModeEnabled } from '../utils/format.js'
 import { createHttp } from './http.js'
 import { createAccountsApi } from './accounts.js'
@@ -21,6 +22,7 @@ export const { adminSession, hasPerm, hasAnyPerm, setAdminMode, setAdminTokens, 
  * Endpoints tagged [PROPOSED] denote ideal aggregated views not yet provided by Control.
  */
 export const controlApi = {
+  saveSitePreset: http.saveSitePreset,
   ...createAccountsApi(http, demo),
   ...createCatalogApi(http, demo),
   ...createBillingApi(http, demo),
@@ -32,13 +34,13 @@ export function fmtTime(val, timeZone = adminSession.timeZone) {
   const d = typeof val === 'number' ? new Date(val) : new Date(val)
   if (Number.isNaN(d.getTime())) return String(val)
   try {
-    return new Intl.DateTimeFormat('zh-CN', {
+    return new Intl.DateTimeFormat(locale.value, {
       timeZone: timeZone || undefined,
-      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
     }).format(d)
   } catch {
-    return new Intl.DateTimeFormat('zh-CN', {
-      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+    return new Intl.DateTimeFormat(locale.value, {
+      month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
     }).format(d)
   }
 }

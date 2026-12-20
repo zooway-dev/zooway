@@ -4,6 +4,7 @@ import org.zooway.control.catalog.CatalogPublication
 import org.zooway.control.catalog.CatalogRevisionManager
 import org.zooway.control.catalog.PublishedEndpoint
 import org.zooway.control.catalog.catalogId
+import org.zooway.control.catalog.catalogIdTaken
 import org.zooway.control.catalog.catalogJson
 import org.zooway.control.catalog.names
 import org.zooway.control.catalog.profileJson
@@ -15,9 +16,10 @@ import java.util.UUID
 @Service
 internal class PublicationService(private val revisions: CatalogRevisionManager, private val repo: PublicationRepo,
                                   private val query: PublicationQuery) {
-    fun save(id: String, body: CatalogPublication) = revisions.change {
+    fun save(id: String, body: CatalogPublication, createOnly: Boolean = false) = revisions.change {
         val key = catalogId(id)
         val old = repo.current(key)
+        if (createOnly && old != null) catalogIdTaken()
         val model = body.modelId?.let { label(it, 256) } ?: old?.model ?: badInput("Missing modelId")
         val previous = repo.links(key)
         val links = body.endpoints?.map { link ->

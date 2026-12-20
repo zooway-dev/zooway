@@ -49,7 +49,7 @@ internal abstract class BailianImage(api: MediaApi, path: String, tasks: MediaTa
             val tier = if (width.toLong() * height <= 2_250_000) "qima_output_1k" else "qima_output_2k"
             plan.usage.put("input_image_count", 0).put("output_image_type", tier)
         }
-        return "文生图 1 张 · $size"
+        return plan.language.text("probe.imageSpec", size)
     }
 }
 
@@ -99,6 +99,6 @@ internal class BailianVideo : BailianMediaAdapter(MediaApi.VIDEO, "/api/v1/servi
         val parameters = plan.body.putObject("parameters").put("duration", seconds)
         if (model.startsWith("kling/")) parameters.put("mode", "std") else parameters.put("resolution", resolution.uppercase())
         plan.usage.put("duration", seconds).put("resolution", resolution).put("image_count", 0)
-        return "文生视频 1 条 · ${resolution.uppercase()} · $seconds 秒"
+        return plan.language.text("probe.videoSpec", resolution.uppercase(), seconds)
     }
 }

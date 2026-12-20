@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.keys
 
+import org.zooway.control.http.validationMessage
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import org.zooway.control.http.badInput
 import java.math.BigDecimal
@@ -16,7 +17,7 @@ internal data class KeyRequest(val teamId: UUID, val name: String, val retryEnab
     // Issuing a usable key after silently dropping a requested restriction grants too much access.
     @JsonAnySetter
     fun unsupported(name: String, @Suppress("UNUSED_PARAMETER") value: tools.jackson.databind.JsonNode?) {
-        badInput("Unsupported API key option: $name")
+        badInput(validationMessage("field.keyOption", name))
     }
 }
 
@@ -25,7 +26,7 @@ internal data class KeyGuardrails(val expiresAt: Instant? = null, val allowedMod
                       val tpmLimit: Long? = null, val allowedIps: Set<String>? = null, val neverExpires: Boolean? = null) {
     @JsonAnySetter
     fun unsupported(name: String, @Suppress("UNUSED_PARAMETER") value: tools.jackson.databind.JsonNode?) {
-        badInput("Unsupported API key option: $name")
+        badInput(validationMessage("field.keyOption", name))
     }
 }
 

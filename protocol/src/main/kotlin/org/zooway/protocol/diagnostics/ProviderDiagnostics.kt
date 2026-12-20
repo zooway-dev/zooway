@@ -1,5 +1,7 @@
 package org.zooway.protocol.diagnostics
 
+import org.zooway.common.delegation.DIAGNOSTIC_PROMPT_LIMIT
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.GeminiAction
 import org.zooway.common.delegation.DiagnosticCall
@@ -26,22 +28,22 @@ import tools.jackson.databind.node.ObjectNode
 
 @Component
 class ProviderDiagnostics internal constructor(private val registry: DiagnosticEndpointLookup, private val mapper: ObjectMapper) : DiagnosticDelegation {
-    override fun prepare(call: DiagnosticCall): ObjectNode {
+    override fun prepare(call: DiagnosticCall, language: UiLanguage): ObjectNode {
         val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST)
-        if (call.prompt.length > 32768) throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Diagnostic prompt is too long")
-        val body = call.body?.deepCopy() ?: diagnosticBody(mapper, api, call.prompt, 128, call.features)
+        if (call.prompt.length > DIAGNOSTIC_PROMPT_LIMIT) throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("probe.promptLimit"))
+        val body = call.body?.deepCopy() ?: diagnosticBody(mapper, api, call.prompt, 128, call.features, language)
         if (api != ChatApi.GEMINI) body.put("model", call.publicModel).put("stream", call.stream)
         return body
     }
-    override fun execute(call: DiagnosticCall, attempt: AttemptRef, deadline: Long): Mono<ObjectNode> = Mono.defer {
-        val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported diagnostic protocol")
+    override fun execute(call: DiagnosticCall, attempt: AttemptRef, deadline: Long, language: UiLanguage): Mono<ObjectNode> = Mono.defer {
+        val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("probe.unsupported"))
         val route = registry.diagnostic(call.endpointId, api)?.second ?: throw PrepaidRequestRejected(
-            ResponseStatusException(HttpStatus.NOT_FOUND, "Endpoint does not support the diagnostic protocol"))
+            ResponseStatusException(HttpStatus.NOT_FOUND, language.text("probe.unsupportedEndpoint")))
         val inspection = ProviderInspection(call.applyCompatTransform)
         val response = PreviewResponse()
         val headers = HttpHeaders()
         val started = System.nanoTime()
-        val request = prepare(call)
+        val request = prepare(call, language)
         call.maxOutputTokens?.let { headers.set(PREPAID_MAX_OUTPUT_HEADER, it.toString()) }
         if (api == ChatApi.GEMINI) headers.set(GeminiAction.HEADER, if (call.stream) GeminiAction.STREAM.wire else GeminiAction.GENERATE.wire)
         else {
@@ -77,7 +79,7 @@ class ProviderDiagnostics internal constructor(private val registry: DiagnosticE
                     usage.put("cachedTokens", counts.path("cacheHitTokens").asLong(-1))
                     usage.put("completionTokens", counts.path("outputTokens").asLong(-1))
                 }
-                call.probeField?.let { result.set("verdict", probeVerdict(mapper, api, it, result)) }
+                call.probeField?.let { result.set("verdict", probeVerdict(mapper, api, it, result, language)) }
                 result
             })
     }.onErrorResume(PrepaidRequestRejected::class.java) { rejection ->

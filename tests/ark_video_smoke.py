@@ -13,10 +13,10 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from accounts_smoke import call, history_url, postgres, wait_for_model_key
+from accounts_smoke import call, history_url, issue_model_key, postgres, wait_for_model_key
 from bailian_media_smoke import DashScope, TASKS, VIDEO, VIDEO_MODEL, launch, media_rows, upstream
 from chat_chain_smoke import HOST, service, service_directory
-from local_mode_smoke import make_local_submission_due, wait_for
+from local_mode_smoke import wait_for
 from runtime_catalog_fixture import control_connection
 
 
@@ -131,16 +131,32 @@ def ark():
 
 
 class SeedanceTasks(unittest.TestCase):
-    def kill_during_creates(self, gateway, process, journal, seedance, bailian):
+    def task_control(self, stack, root, models, wire_model=None):
+        db, container, docker = stack.enter_context(postgres())
+        admin, system = secrets.token_urlsafe(36), secrets.token_urlsafe(36)
+        control = launch(stack, root, "control", "control", {**db, "CONTROL_ACCOUNTS_ADMIN_TOKEN": admin,
+                         "CONTROL_ACCOUNTS_SERVICE_TOKEN": system})
+        if wire_model:
+            call(control, "PUT", "/admin/catalog/endpoints/" + ENDPOINT, admin, {"providerEndpointId": wire_model}, expect=204)
+        key = issue_model_key(control, admin, models, wait_for_gateway=False)
+
+        def sql(statement):
+            return docker("exec", container, "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres",
+                          "-d", "llm_gateway", "-c", statement).strip()
+
+        return control_connection(control, system), key, sql
+
+    def kill_during_creates(self, gateway, process, key, sql, seedance, bailian):
         with ThreadPoolExecutor(max_workers=2) as pool:
-            ark_job = pool.submit(call, gateway, "POST", PATH, None, prompt("unconfirmed"))
+            ark_job = pool.submit(call, gateway, "POST", PATH, key, prompt("unconfirmed"))
             video = {"model": VIDEO_MODEL, "input": {"prompt": "lost after headers"}}
-            bailian_job = pool.submit(call, gateway, "POST", VIDEO, None, video)
+            bailian_job = pool.submit(call, gateway, "POST", VIDEO, key, video)
             try:
                 self.assertTrue(seedance.accepted.wait(8))
                 self.assertTrue(bailian.accepted.wait(8))
-                wait_for(lambda: [json.loads(path.read_bytes())["task"].get("providerTrace") for path in journal.glob("*.json")],
-                         any, "provider ID saved before receiving the response body")
+                wait_for(lambda: sql("SELECT count(*) FROM async_task_resource WHERE kind='media' "
+                                     "AND task_status='pending_submission' AND submission_trace<>'{}'::jsonb"),
+                         lambda count: count == "1", "provider ID saved before receiving the response body")
                 process.kill()
                 process.wait(timeout=8)
             finally:
@@ -155,21 +171,28 @@ class SeedanceTasks(unittest.TestCase):
             root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             seedance = stack.enter_context(ark())
             bailian = stack.enter_context(upstream())
-            config = {**seedance.env, **bailian.env, "GATEWAY_TASKS_RECOVERY_INTERVAL": "250ms",
-                      "GATEWAY_BATCH_INDEX_DIRECTORY": str(root / "index")}
+            models = [MODEL, VIDEO_MODEL]
+            catalog, key, sql = self.task_control(stack, root, models)
+            config = {**catalog, **seedance.env, **bailian.env, "GATEWAY_TASKS_RECOVERY_INTERVAL": "250ms"}
             first, second = root / "first", root / "second"
             first.mkdir()
             second.mkdir()
             with service("gateway", config, first, controlled_shutdown=True) as (gateway, process):
-                self.kill_during_creates(gateway, process, root / "index" / "submissions", seedance, bailian)
-            for path in (root / "index" / "submissions").glob("*.json"):
-                make_local_submission_due(path)
+                wait_for_model_key(gateway, key, models)
+                self.kill_during_creates(gateway, process, key, sql, seedance, bailian)
+            # Advance only the recovery deadline in this disposable Control, keeping both real dispatch times.
+            pending = "kind='media' AND task_status='pending_submission'"
+            self.assertEqual(sql("SELECT count(*),bool_and(dispatch_started_at>timestamptz 'epoch' AND "
+                                 "next_recovery_at>=dispatch_started_at+interval '5 minutes') "
+                                 "FROM async_task_resource WHERE " + pending), "2|t")
+            self.assertEqual(sql("UPDATE async_task_resource SET next_recovery_at=now() WHERE " + pending), "UPDATE 2")
             with service("gateway", config, second) as gateway:
-                found = wait_for(lambda: call(gateway, "GET", TASKS)["data"], bool, "original Bailian task after restart", timeout=80)
+                wait_for_model_key(gateway, key, models)
+                found = wait_for(lambda: call(gateway, "GET", TASKS, key)["data"], bool, "original Bailian task after restart", timeout=80)
                 self.assertEqual(len(found), 1)
-                self.assertEqual(call(gateway, "GET", TASKS + "/" + found[0]["task_id"])["output"]["task_status"], "SUCCEEDED")
+                self.assertEqual(call(gateway, "GET", TASKS + "/" + found[0]["task_id"], key)["output"]["task_status"], "SUCCEEDED")
                 wait_for(lambda: seedance.calls, lambda calls: ("LIST", NATIVE_PATH) in calls, "Ark ran a private provider list lookup")
-                self.assertEqual(call(gateway, "GET", PATH), {"items": [], "total": 0})
+                self.assertEqual(call(gateway, "GET", PATH, key), {"items": [], "total": 0})
                 self.assertEqual(sum(method == "POST" for method, _ in seedance.calls), 1)
                 self.assertEqual(sum(method == "POST" for method, _, _, _ in bailian.calls), 1)
                 log = (second / "gateway.log").read_text(encoding="utf-8", errors="replace")
@@ -188,27 +211,30 @@ class SeedanceTasks(unittest.TestCase):
         with ExitStack() as stack:
             root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
             vendor = stack.enter_context(ark())
-            config = {"GATEWAY_PROTOCOL_MODE": mode, "GATEWAY_BATCH_INDEX_DIRECTORY": str(root / "index"),
-                      "ZOOWAY_LOG_DIR": str(root / "logs")}
             if mode == "remote":
                 vendor.wire_model = "ep-seedance-local-fixture"
-                mapped = json.dumps({ENDPOINT: vendor.wire_model})
-                port = launch(stack, root, "protocol", "protocol", {**vendor.env, "ZOOWAY_LOG_DIR": str(root / "logs"),
-                              "SPRING_JACKSON_SERIALIZATION_INDENT_OUTPUT": "true",
-                              "SMOKE_CATALOG_ENDPOINT_IDS": mapped})
+            catalog, key, _ = self.task_control(stack, root, [MODEL], vendor.wire_model if mode == "remote" else None)
+            base = {**catalog, "ZOOWAY_LOG_DIR": str(root / "logs")}
+            config = {**base, "GATEWAY_PROTOCOL_MODE": mode}
+            if mode == "remote":
+                port = launch(stack, root, "protocol", "protocol", {**vendor.env, **base,
+                              "SPRING_JACKSON_SERIALIZATION_INDENT_OUTPUT": "true"})
                 config["GATEWAY_PROTOCOL_BASE_URL"] = f"http://{HOST}:{port}"
             else:
                 config.update(vendor.env)
             gw = launch(stack, root, "gateway", mode, config)
+            wait_for_model_key(gw, key, [MODEL])
+            headers = {"Content-Type": "application/json", "Cookie": "local=private", "Authorization": "Bearer " + key}
+            call(gw, "POST", PATH, body=prompt(), expect=401)
             bad = prompt()
             bad["content"].append({"type": "image_url", "image_url": {"url": "asset://another-team-image"}})
             for payload in (bad, {**prompt(), "draft": True}, {**prompt(), "callback_url": "https://unscoped.invalid/events"},
                             {**prompt(), "service_tier": "flex"}, {**prompt(), "resolution": "1080p"}, {**prompt(), "duration": 31}):
                 with self.subTest(mode=mode, payload=payload):
-                    call(gw, "POST", PATH, body=payload, expect=400)
+                    call(gw, "POST", PATH, key, body=payload, expect=400)
             self.assertFalse(vendor.calls)
             with closing(http.client.HTTPConnection(HOST, gw, timeout=12)) as client:
-                client.request("POST", PATH, json.dumps(prompt(video=True)), {"Content-Type": "application/json", "Cookie": "local=private"})
+                client.request("POST", PATH, json.dumps(prompt(video=True)), headers)
                 with client.getresponse() as response:
                     self.assertEqual(response.status, 200)
                     self.assertIsNone(response.getheader("X-Gateway-Media-Acceptance"))
@@ -216,37 +242,37 @@ class SeedanceTasks(unittest.TestCase):
             native = next(iter(vendor.tasks))
             self.assertTrue(task.startswith("task_") and native != task)
             for method in ("GET", "DELETE"):
-                call(gw, method, PATH + "/" + native, expect=404)
+                call(gw, method, PATH + "/" + native, key, expect=404)
             self.assertEqual(vendor.calls, [("POST", native)])
-            result = call(gw, "GET", PATH + "/" + task)
+            result = call(gw, "GET", PATH + "/" + task, key)
             self.assertEqual((result["id"], result["status"], result["content"]["video_url"]), (task, "succeeded", SIGNED))
             self.assertEqual(result["usage"]["completion_tokens"], 200000)
             for unusable in (None, "", "asset://provider-internal-video"):
                 vendor.video_url = unusable
-                self.assertEqual(call(gw, "GET", PATH + "/" + task, expect=502)["error"]["code"], "ServiceUnavailable")
+                self.assertEqual(call(gw, "GET", PATH + "/" + task, key, expect=502)["error"]["code"], "ServiceUnavailable")
             vendor.video_url = SIGNED
             vendor.mismatch = True
-            self.assertNotIn(SIGNED, str(call(gw, "GET", PATH + "/" + task, expect=502)))
+            self.assertNotIn(SIGNED, str(call(gw, "GET", PATH + "/" + task, key, expect=502)))
             vendor.mismatch = False
-            queued = call(gw, "POST", PATH, body={**prompt("queued"), "duration": -1, "service_tier": "default"})["id"]
-            self.assertEqual(call(gw, "GET", PATH + "?page_size=1&page_num=2")["items"][0]["id"], task)
-            call(gw, "GET", PATH + "?filter.status=queued", expect=400)
+            queued = call(gw, "POST", PATH, key, body={**prompt("queued"), "duration": -1, "service_tier": "default"})["id"]
+            self.assertEqual(call(gw, "GET", PATH + "?page_size=1&page_num=2", key)["items"][0]["id"], task)
+            call(gw, "GET", PATH + "?filter.status=queued", key, expect=400)
             vendor.throttled = True
-            call(gw, "GET", PATH, expect=502)
+            call(gw, "GET", PATH, key, expect=502)
             vendor.throttled = False
-            call(gw, "GET", "/gateway/api/v1/tasks/" + task, expect=404)
-            self.assertEqual(call(gw, "GET", "/gateway/api/v1/tasks")["data"], [])
-            self.assertEqual(call(gw, "DELETE", PATH + "/" + queued), {})
-            self.assertEqual(call(gw, "GET", PATH + "/" + queued)["status"], "cancelled")
-            self.assertEqual(call(gw, "DELETE", PATH + "/" + queued), {})
-            call(gw, "GET", PATH + "/" + queued, expect=404)
-            failed = call(gw, "POST", PATH, body=prompt("failed"))["id"]
-            failure = call(gw, "GET", PATH + "/" + failed)
+            call(gw, "GET", "/gateway/api/v1/tasks/" + task, key, expect=404)
+            self.assertEqual(call(gw, "GET", "/gateway/api/v1/tasks", key)["data"], [])
+            self.assertEqual(call(gw, "DELETE", PATH + "/" + queued, key), {})
+            self.assertEqual(call(gw, "GET", PATH + "/" + queued, key)["status"], "cancelled")
+            self.assertEqual(call(gw, "DELETE", PATH + "/" + queued, key), {})
+            call(gw, "GET", PATH + "/" + queued, key, expect=404)
+            failed = call(gw, "POST", PATH, key, body=prompt("failed"))["id"]
+            failure = call(gw, "GET", PATH + "/" + failed, key)
             self.assertEqual((failure["id"], failure["status"], failure["error"]["code"]), (failed, "failed", "ContentRejected"))
-            running = call(gw, "POST", PATH, body=prompt("running"))["id"]
-            self.assertEqual(call(gw, "DELETE", PATH + "/" + running, expect=409)["error"]["code"], "TaskRunning")
-            self.check_delete_replay(vendor, gw, gw, task)
-            call(gw, "GET", PATH + "/" + task, expect=404)
+            running = call(gw, "POST", PATH, key, body=prompt("running"))["id"]
+            self.assertEqual(call(gw, "DELETE", PATH + "/" + running, key, expect=409)["error"]["code"], "TaskRunning")
+            self.check_delete_replay(vendor, gw, gw, task, key)
+            call(gw, "GET", PATH + "/" + task, key, expect=404)
             rows = wait_for(lambda: media_rows(root / "logs"),
                             lambda rs: any(row.get("usage", {}) and row["usage"].get("completion_tokens") == 200000 for row in rs),
                             "Ark token evidence")

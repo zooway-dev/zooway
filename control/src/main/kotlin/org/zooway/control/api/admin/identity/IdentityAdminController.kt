@@ -27,7 +27,8 @@ internal class IdentityAdminController(private val providers: IdentityProviderSe
                                       private val enterprise: EnterpriseLoginFacade) {
     @GetMapping("/identity-providers")
     fun list(request: HttpServletRequest, @RequestParam(defaultValue="1") page: Int,
-             @RequestParam(defaultValue="50") size: Int) = providers.list(request.operator(), page, size)
+             @RequestParam(defaultValue="50") size: Int, @RequestParam(defaultValue="") q: String = "") =
+        providers.list(request.operator(), page, size, q)
 
     @PutMapping("/identity-providers/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)

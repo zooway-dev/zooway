@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.preview
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.BusinessPoolGrants
 import org.zooway.control.routing.pools.businessPools
 import org.zooway.control.accounts.teams.poolPreferences
@@ -41,7 +42,7 @@ internal class PricingPreviewQuery(private val db: JdbcTemplate, tx: Transaction
             { row, _ ->
                 val models = (row.getArray(1).array as Array<*>).filterIsInstance<String>().toSet()
                 Subject(models, models, row.getBoolean(2), row.getBoolean(3), row.getString(4))
-            }, team).singleOrNull() ?: badInput("团队不存在或已删除，请重新选择。")
+            }, team).singleOrNull() ?: badInput(uiText("pricing.team"))
     }
 
     fun pools(team: UUID?) = BusinessPoolGrants(db.businessPools(), team?.let { db.poolPreferences(it) }.orEmpty())

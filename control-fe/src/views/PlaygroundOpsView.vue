@@ -1,4 +1,5 @@
 <script setup>
+import { editableDefault, locale, tr } from '../i18n/index.js'
 import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import {
   Activity,
@@ -10,17 +11,20 @@ import {
   Terminal,
   Wrench,
 } from 'lucide-vue-next'
-import { adminSession, controlApi, DEMO_MODE_ENABLED, uuid } from '../api/client.js'
+import { adminSession, controlApi, DEMO_MODE_ENABLED, hasPerm, uuid } from '../api/client.js'
 import { demoBuild } from '../api/http.js'
 import ContextTip from '../components/ContextTip.vue'
+import CatalogPicker from '../components/catalog/CatalogPicker.vue'
+import { endpointChoice, endpointPage, publicationPage } from '../components/catalog/routingChoices.js'
 import { parseOptionalPositiveInt } from '../utils/format.js'
 
 const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['toast', 'inspect-trace', 'navigate'])
 
-const endpoints = ref([])
-const publications = ref([])
+const selectedEndpoint = shallowRef(null)
+const loadingCatalog = ref(false)
 const probeReport = ref(null)
+const loadingProbe = ref(false)
 const running = ref(false)
 const resultTab = ref('response')
 const result = ref(null)
@@ -36,7 +40,7 @@ const form = reactive({
   stream: true,
   maxTokens: '',
   applyCompatTransform: false,
-  prompt: '请用 2 句话说明 Zooway 在上游中转站字段不兼容时应如何自动剥离或降级。',
+  prompt: editableDefault(() => tr('请用 2 句话说明 Zooway 在上游中转站字段不兼容时应如何自动剥离或降级。')),
   quirkyFields: {
     stream_options: true,
     tools: false,
@@ -48,23 +52,25 @@ const form = reactive({
 })
 
 const fieldDefs = [
-  { key: 'stream_options', probeField: 'stream_options.include_usage', label: 'stream_options.include_usage', desc: '流式末帧回传 usage（老中转常报 400）' },
-  { key: 'tools', probeField: 'tools / tool_choice', label: 'tools / tool_choice', desc: '函数调用工具定义与自动触发' },
-  { key: 'json_schema', probeField: 'response_format.json_schema', label: 'response_format (json_schema)', desc: '严格 JSON Schema 结构化输出' },
-  { key: 'max_completion_tokens', probeField: 'max_completion_tokens', label: 'max_completion_tokens', desc: 'OpenAI 新版上限字段（老接口仅认 max_tokens）' },
-  { key: 'role_developer', probeField: 'role: developer', label: 'role: developer', desc: 'OpenAI 新版系统角色（部分上游仅认 system）' },
-  { key: 'reasoning_effort', probeField: 'reasoning_effort', label: 'reasoning_effort', desc: '推理深度参数（可能报 400 或被静默忽略）' },
+  { key: 'stream_options', probeField: 'stream_options.include_usage', label: 'stream_options.include_usage', get desc() { return tr('流式末帧回传 usage（老中转常报 400）') } },
+  { key: 'tools', probeField: 'tools / tool_choice', label: 'tools / tool_choice', get desc() { return tr('函数调用工具定义与自动触发') } },
+  { key: 'json_schema', probeField: 'response_format.json_schema', label: 'response_format (json_schema)', get desc() { return tr('严格 JSON Schema 结构化输出') } },
+  { key: 'max_completion_tokens', probeField: 'max_completion_tokens', label: 'max_completion_tokens', get desc() { return tr('OpenAI 新版上限字段（老接口仅认 max_tokens）') } },
+  { key: 'role_developer', probeField: 'role: developer', label: 'role: developer', get desc() { return tr('OpenAI 新版系统角色（部分上游仅认 system）') } },
+  { key: 'reasoning_effort', probeField: 'reasoning_effort', label: 'reasoning_effort', get desc() { return tr('推理深度参数（可能报 400 或被静默忽略）') } },
 ]
 
-const activeEndpoint = computed(() => endpoints.value.find(e => e.id === form.endpointId) || null)
+const activeEndpoint = computed(() => form.targetMode === 'endpoint' && selectedEndpoint.value?.id === form.endpointId
+  ? selectedEndpoint.value : null)
+const target = computed(() => form.targetMode === 'endpoint' ? form.endpointId : form.publicModel)
 
 const appliedCompat = computed(() => probeReport.value?.appliedCompat || { stripFields: [], rewriteRules: [] })
 
 // Leave compatibility decisions to Protocol, including when an explicit limit requires a body.
 function requestBody(limit) {
-  const modelName = form.targetMode === 'endpoint'
-    ? (activeEndpoint.value?.upstreamModel || form.endpointId)
-    : form.publicModel
+  // Gateway resolves a unique publication when no override is set. A supplier's model ID
+  // in body.model would override that lookup and could point to a different publication.
+  const modelName = form.targetMode === 'endpoint' ? form.endpointPublicModel.trim() || undefined : form.publicModel
   const promptText = form.prompt.trim() || 'ping'
   if (form.protocol === 'google-gemini') {
     return { contents: [{ role: 'user', parts: [{ text: promptText }] }], generationConfig: { maxOutputTokens: limit } }
@@ -80,7 +86,7 @@ function requestBody(limit) {
   if (form.quirkyFields.role_developer) {
     messages.push({
       role: 'developer',
-      content: '你是严谨的网关架构师。',
+      content: tr('你是严谨的网关架构师。'),
     })
   }
   messages.push({ role: 'user', content: promptText })
@@ -132,68 +138,114 @@ const diagnosticRequest = computed(() => {
 const outboundHeadersPreview = computed(() => {
   const ep = activeEndpoint.value
   return {
-    'Authorization': `Bearer \${${ep?.apiKeyEnv || 'UPSTREAM_API_KEY'}} (由 Protocol 注入)`,
+    'Authorization': tr('Bearer ${{0}} (由 Protocol 注入)', ep?.apiKeyEnv || 'UPSTREAM_API_KEY'),
     'Content-Type': 'application/json',
     'User-Agent': 'Zooway/1.0',
-    'X-Gateway-Endpoint-Id': form.targetMode === 'endpoint' ? `${form.endpointId} (仅私网委派，发往上游前已剥离)` : '自动路由选站 (发往上游前已剥离)',
+    'X-Gateway-Endpoint-Id': form.targetMode === 'endpoint' ? tr('{0} (仅私网委派，发往上游前已剥离)', form.endpointId) : tr('自动路由选站 (发往上游前已剥离)'),
     'X-Request-Id': result.value?.requestId || 'req_smoke_preview',
   }
 })
 
 let catalogRevision = 0
+let probeRevision = 0
+let targetRevision = 0
+const overrides = new Map()
+
+function chooseEndpoint(item) {
+  if (item.id !== form.endpointId) {
+    if (form.endpointId) overrides.set(form.endpointId, form.endpointPublicModel)
+    form.endpointPublicModel = overrides.get(item.id) || ''
+  }
+  selectedEndpoint.value = endpointChoice(item)
+  form.endpointId = item.id
+}
+
+async function initialItem(kind, id) {
+  const result = await controlApi.listCatalog(kind, { page: 1, size: 1, q: id || '' })
+  const rows = Array.isArray(result) ? result : result.items
+  if (!id) return rows[0]
+  const key = kind === 'publications' ? 'publicModel' : 'id'
+  const exact = rows.find(row => row[key] === id)
+  // Substring ordering can put a different publication before a bookmarked alias.
+  if (!exact && result.total > rows.length) return controlApi.catalogChoice(kind, id)
+  return exact
+}
 
 async function loadCatalog() {
   const revision = ++catalogRevision
+  loadingCatalog.value = true
+  const { model, endpointId } = props.initialFilter || {}
+  const defaults = DEMO_MODE_ENABLED && adminSession.mode === 'demo' ? adminSession.demo.playgroundDefaults : null
+  overrides.clear()
+  form.targetMode = model && !endpointId ? 'publication' : 'endpoint'
+  form.publicModel = ''
+  form.endpointId = ''
+  form.endpointPublicModel = ''
+  selectedEndpoint.value = null
   try {
-    const [eps, pubs] = await Promise.all([
-      controlApi.listCatalog('endpoints'),
-      controlApi.listCatalog('publications'),
+    if (!hasPerm('catalog')) return
+    const [ep, pub] = await Promise.all([
+      initialItem('endpoints', endpointId || defaults?.endpointId),
+      initialItem('publications', model || defaults?.publicModel),
     ])
     if (revision !== catalogRevision) return
-    endpoints.value = eps || []
-    publications.value = pubs || []
-    const { model, endpointId } = props.initialFilter || {}
-    if (endpointId) {
-      form.targetMode = 'endpoint'
-      form.endpointId = endpoints.value.some(e => e.id === endpointId) ? endpointId : ''
-      form.endpointPublicModel = model || ''
-      if (!form.endpointId) emit('toast', '原接入点已不可用，请重新选择后再发起检测', 'warn')
-    } else if (model) {
-      form.targetMode = 'publication'
-      form.publicModel = publications.value.some(p => p.publicModel === model) ? model : ''
-      if (!form.publicModel) emit('toast', '原模型已不可用，请重新选择后再发起检测', 'warn')
+    // A trace can outlive its publication while the original endpoint is still usable.
+    if (model && (!pub || pub.active === false)) {
+      emit('toast', tr('原模型已不可用，请重新选择后再发起检测'), 'warn')
+      if (!endpointId) return
+    } else {
+      form.publicModel = pub?.publicModel || ''
     }
-    const defaults = DEMO_MODE_ENABLED && adminSession.mode === 'demo' ? adminSession.demo.playgroundDefaults : null
-    if (!endpointId) form.endpointId = endpoints.value.find(e => e.id === defaults?.endpointId)?.id || endpoints.value[0]?.id || ''
-    if (!model) form.publicModel = publications.value.find(p => p.publicModel === defaults?.publicModel)?.publicModel || publications.value[0]?.publicModel || ''
+    if (endpointId && (!ep || ep.enabled === false)) {
+      emit('toast', tr('原接入点已不可用，请重新选择后再发起检测'), 'warn')
+      return
+    }
+    if (ep) chooseEndpoint(ep)
+    if (endpointId && model) form.endpointPublicModel = form.publicModel
   } catch (e) {
     if (revision !== catalogRevision) return
-    emit('toast', `目录加载失败：${e.message}`, 'danger')
+    emit('toast', tr('加载模型和接入点失败：{0}', e.message), 'danger')
+  } finally {
+    if (revision === catalogRevision) loadingCatalog.value = false
   }
 }
 
-async function loadProbe(endpointId) {
-  if (!endpointId) {
-    probeReport.value = null
-    return
-  }
+async function loadProbe() {
+  if (!activeEndpoint.value) return
+  const revision = ++probeRevision
+  loadingProbe.value = true
   try {
-    const res = await controlApi.getEndpointProbe(endpointId)
-    if (form.endpointId === endpointId) probeReport.value = res.data
+    const res = await controlApi.getEndpointProbe(form.endpointId)
+    if (revision !== probeRevision) return
+    probeReport.value = res.data
+    if (!res.data?.appliedCompat && adminSession.mode !== 'demo') emit('toast', tr('未读取到兼容配置。请刷新接入点后查看。'), 'warn')
   } catch {
-    if (form.endpointId === endpointId) probeReport.value = null
+    if (revision === probeRevision) emit('toast', tr('未读取到兼容配置。请刷新接入点后查看。'), 'warn')
+  } finally {
+    if (revision === probeRevision) loadingProbe.value = false
   }
 }
 
-watch(() => form.endpointId, (next) => {
-  loadProbe(next)
+watch([activeEndpoint, locale], () => {
+  probeRevision++
+  probeReport.value = null
+  loadingProbe.value = false
+  // Demo reports are in-memory fixtures. Changing a live target never calls diagnostics.
+  if (demoBuild && adminSession.mode === 'demo') loadProbe()
 })
+
+watch([() => form.targetMode, target, () => form.endpointPublicModel, () => form.protocol], () => {
+  targetRevision++
+  result.value = null
+  resultModel.value = ''
+}, { flush: 'sync' })
 
 // Editing any input invalidates the retry, even if the original request is still in flight.
 watch(form, () => { retryRequest.value = null }, { flush: 'sync' })
 
 async function runSmokeTest(request = diagnosticRequest.value) {
   if (running.value) return
+  const revision = targetRevision
   running.value = true
   retryRequest.value = request.applyCompatTransform ? null : request
   result.value = null
@@ -201,20 +253,20 @@ async function runSmokeTest(request = diagnosticRequest.value) {
   resultTab.value = 'response'
   try {
     if (!demoBuild || adminSession.mode !== 'demo') {
-      result.value = await controlApi.invokePlayground(request)
+      const response = await controlApi.invokePlayground(request)
+      if (revision === targetRevision) result.value = response
       return
     }
     await new Promise(r => setTimeout(r, 320))
-    if (adminSession.mode !== 'demo') return
+    if (adminSession.mode !== 'demo' || revision !== targetRevision) return
     const reqId = uuid()
     const cases = probeReport.value?.cases || []
     const blockedCases = []
     const transforms = []
 
-    if (form.targetMode === 'endpoint' && cases.length) {
+    if (request.endpointId && cases.length) {
       for (const def of fieldDefs) {
-        if (!form.quirkyFields[def.key]) continue
-        if (def.key === 'stream_options' && !form.stream) continue
+        if (!request.features.includes(def.probeField)) continue
         const matched = cases.find(c => c.field === def.probeField)
         if (!matched || matched.status !== 'fail') continue
         const mitigated = request.applyCompatTransform && (
@@ -256,10 +308,10 @@ async function runSmokeTest(request = diagnosticRequest.value) {
         usage: null,
         transforms,
       }
-      emit('toast', `已复现上游中转 HTTP 400：字段 ${first.field} 不兼容`, 'warn')
+      emit('toast', tr('已复现上游中转 HTTP 400：字段 {0} 不兼容', first.field), 'warn')
     } else {
       const ttft = form.targetMode === 'endpoint' ? (probeReport.value?.latencyMs || 312) : 294
-      const totalMs = ttft + (form.stream ? 640 : 410)
+      const totalMs = ttft + (request.stream ? 640 : 410)
       result.value = {
         ok: true,
         httpStatus: 200,
@@ -274,8 +326,8 @@ async function runSmokeTest(request = diagnosticRequest.value) {
         suggestion: null,
         failedCount: 0,
         bodyText: transforms.length
-          ? `演示请求通过，已模拟处理 ${transforms.length} 个字段。`
-          : '冒烟通过！当前通道响应正常，Protocol 已剥离所有内部网关头并将响应 model 字段校准回公开模型名。',
+          ? tr('演示请求通过，已模拟处理 {0} 个字段。', transforms.length)
+          : tr('冒烟通过！当前通道响应正常，Protocol 已剥离所有内部网关头并将响应 model 字段校准回公开模型名。'),
         usage: {
           promptTokens: 64,
           cachedTokens: 32,
@@ -284,7 +336,7 @@ async function runSmokeTest(request = diagnosticRequest.value) {
         },
         transforms,
       }
-      emit('toast', `冒烟成功 (HTTP 200 · 首响 ${ttft}ms)`)
+      emit('toast', tr('冒烟成功 (HTTP 200 · 首响 {0}ms)', ttft))
     }
     // A demo result must open its own trace, never a different sample. Do not retain the prompt.
     adminSession.demo.traces.unshift({
@@ -294,7 +346,7 @@ async function runSmokeTest(request = diagnosticRequest.value) {
       durationMs: result.value.durationMs, streaming: request.stream,
     })
   } catch (error) {
-    emit('toast', error.message, 'danger')
+    if (revision === targetRevision) emit('toast', error.message, 'danger')
   } finally {
     running.value = false
   }
@@ -310,31 +362,23 @@ function retryWithSavedRules() {
 async function copyText(text, label) {
   try {
     await navigator.clipboard.writeText(text)
-    emit('toast', `已复制 ${label}`)
+    emit('toast', tr('已复制 {0}', label))
   } catch {
-    emit('toast', '复制失败', 'warn')
+    emit('toast', tr('复制失败'), 'warn')
   }
 }
 
 onMounted(loadCatalog)
-watch(() => adminSession.mode, () => {
-  form.endpointId = ''
-  form.publicModel = ''
-  endpoints.value = []
-  publications.value = []
-  probeReport.value = null
-  result.value = null
-  loadCatalog()
-})
+watch([() => adminSession.mode, () => props.initialFilter], loadCatalog)
 </script>
 
 <template>
   <div>
     <div class="page-head">
       <div>
-        <h1>运营调试与字段复现台</h1>
+        <h1>{{ tr('运营调试与字段复现台') }}</h1>
         <p>
-          绕过路由池指定单一 Endpoint 冒烟测试，勾选协议字段复现上游中转站 400 报错，并实时验证出站兼容层效果。
+            {{ tr('指定接入点或按公开模型选路，复现上游错误并验证兼容规则。切换目标不会发起调试。') }}
         </p>
       </div>
     </div>
@@ -345,40 +389,31 @@ watch(() => adminSession.mode, () => {
         <div class="card-header ops-pg-head">
           <h2 class="ops-pg-title">
             <Terminal :size="15" />
-            <span>调试目标与参数</span>
+            <span>{{ tr('调试目标与参数') }}</span>
           </h2>
           <div class="tabs ops-pg-tabs">
-            <button type="button" class="tab-btn" :class="{ active: form.targetMode === 'endpoint' }" @click="form.targetMode = 'endpoint'">指定 Endpoint</button>
-            <button type="button" class="tab-btn" :class="{ active: form.targetMode === 'publication' }" @click="form.targetMode = 'publication'">公开模型选路</button>
+            <button type="button" class="tab-btn" :class="{ active: form.targetMode === 'endpoint' }" @click="form.targetMode = 'endpoint'">{{ tr('指定接入点') }}</button>
+            <button type="button" class="tab-btn" :class="{ active: form.targetMode === 'publication' }" @click="form.targetMode = 'publication'">{{ tr('公开模型选路') }}</button>
           </div>
         </div>
 
         <div class="ops-pg-body">
           <div class="form-grid-2">
             <div v-if="form.targetMode === 'endpoint'" class="field" style="min-width: 0">
-              <label for="ops-ep" title="X-Gateway-Endpoint-Id" class="ep-label-row">
-                <span>目标接入点</span>
+              <label class="ep-label-row">
+                <span>{{ tr('目标接入点') }}</span>
                 <span v-if="activeEndpoint?.providerId" class="mono ep-provider-tag" :title="activeEndpoint.providerId">{{ activeEndpoint.providerId }}</span>
               </label>
-              <select id="ops-ep" v-model="form.endpointId" class="select mono single-select" :title="form.endpointId">
-                <option v-if="!endpoints.length" value="" disabled>暂无已登记 Endpoint</option>
-                <option v-for="ep in endpoints" :key="ep.id" :value="ep.id">
-                  {{ ep.id }}
-                </option>
-              </select>
+              <CatalogPicker :model-value="form.endpointId" :load-page="endpointPage" :label="tr('目标接入点')"
+                :disabled="loadingCatalog" @select="chooseEndpoint" />
             </div>
             <div v-else class="field" style="min-width: 0">
-              <label for="ops-pub">公开模型（按路由池顺序）</label>
-              <select id="ops-pub" v-model="form.publicModel" class="select mono single-select">
-                <option v-if="!publications.length" value="" disabled>暂无已发布公开模型</option>
-                <option v-for="p in publications" :key="p.publicModel" :value="p.publicModel">
-                  {{ p.publicModel }}
-                </option>
-              </select>
+              <label>{{ tr('公开模型（按路由池顺序）') }}</label>
+              <CatalogPicker v-model="form.publicModel" :load-page="publicationPage" :label="tr('公开模型（按路由池顺序）')" :disabled="loadingCatalog" />
             </div>
 
             <div class="field" style="min-width: 0">
-              <label for="ops-proto">协议入口</label>
+              <label for="ops-proto">{{ tr('协议入口') }}</label>
               <select id="ops-proto" v-model="form.protocol" class="select mono single-select">
                 <option value="openai-chat">openai-chat · Chat</option>
                 <option value="openai-responses">openai-responses · Responses</option>
@@ -388,12 +423,13 @@ watch(() => adminSession.mode, () => {
             </div>
 
             <div v-if="form.targetMode === 'endpoint'" class="field" style="min-width: 0">
-              <label for="ops-pub-override">覆盖公开模型名（可选）</label>
-              <input id="ops-pub-override" v-model="form.endpointPublicModel" class="input mono" placeholder="用于验证协议转换（留空沿用）" />
+              <label>{{ tr('覆盖公开模型名（可选）') }}</label>
+              <CatalogPicker :key="form.endpointId" v-model="form.endpointPublicModel" :load-page="publicationPage"
+                :label="tr('覆盖公开模型名（可选）')" :empty-label="tr('自动匹配发布名')" :disabled="loadingCatalog || !form.endpointId" />
             </div>
 
             <div class="field" :class="{ 'field-span-2': form.targetMode !== 'endpoint' }" style="min-width: 0">
-              <label for="ops-max-tokens">最大输出 Token (max_tokens)</label>
+              <label for="ops-max-tokens">{{ tr('最大输出 Token (max_tokens)') }}</label>
               <input
                 id="ops-max-tokens"
                 v-model="form.maxTokens"
@@ -401,7 +437,7 @@ watch(() => adminSession.mode, () => {
                 type="number"
                 min="1"
                 step="1"
-                placeholder="留空不传（避免误发无上限）"
+                :placeholder="tr('留空不传（避免误发无上限）')"
               />
             </div>
           </div>
@@ -410,26 +446,26 @@ watch(() => adminSession.mode, () => {
             <div class="compat-box-head">
               <div style="min-width: 0">
                 <div style="font-size: 13px; font-weight: 600; color: var(--text); display: inline-flex; align-items: center; gap: 5px">
-                  <span>上游中转站争议字段复现勾选器</span>
+                  <span>{{ tr('上游中转站争议字段复现勾选器') }}</span>
                   <ContextTip
-                    title="争议字段勾选说明"
-                    summary="勾选 role: developer 等字段用于验证兼容转换或剥离。"
+                    :title="tr('争议字段勾选说明')"
+                    :summary="tr('勾选 role: developer 等字段用于验证兼容转换或剥离。')"
                     :sections="[
                       {
-                        heading: '常见 400 触发说明',
+                        heading: tr('常见 400 触发说明'),
                         items: [
-                          '若所选上游不原生支持所勾字段（如 DeepSeek 不支持 role: developer），且未开启对应 Endpoint 兼容规则，本地 profile 校验会直接返回 400。',
-                          '日常连通冒烟保持默认勾选即可；需要复现兼容问题时再按需勾选对应争议字段。',
+                          tr('若所选上游不原生支持所勾字段（如 DeepSeek 不支持 role: developer），且未开启对应 Endpoint 兼容规则，本地 profile 校验会直接返回 400。'),
+                          tr('日常连通冒烟保持默认勾选即可；需要复现兼容问题时再按需勾选对应争议字段。'),
                         ],
                       },
                     ]"
                   />
                 </div>
-                <div style="font-size: 12px; color: var(--text-muted)">调试台会按原样提交勾选的字段。开启兼容后，网关按接入点已保存的规则处理。</div>
+                <div style="font-size: 12px; color: var(--text-muted)">{{ tr('调试台会按原样提交勾选的字段。开启兼容后，网关按接入点已保存的规则处理。') }}</div>
               </div>
               <label class="inline-check sse-toggle">
                 <input v-model="form.stream" class="switch" type="checkbox" role="switch" />
-                <span>流式 SSE</span>
+                <span>{{ tr('流式 SSE') }}</span>
               </label>
             </div>
 
@@ -448,26 +484,31 @@ watch(() => adminSession.mode, () => {
             <label class="inline-check" style="font-weight: 600; color: var(--text); min-width: 0">
               <input v-model="form.applyCompatTransform" class="switch" type="checkbox" role="switch" />
               <ShieldCheck :size="15" style="color: var(--accent); flex-shrink: 0" />
-              <span>本次调用使用已保存的兼容规则</span>
+              <span>{{ tr('本次调用使用已保存的兼容规则') }}</span>
             </label>
             <span v-if="form.targetMode === 'endpoint' && probeReport?.appliedCompat" class="badge" :class="(appliedCompat.stripFields.length + appliedCompat.rewriteRules.length) > 0 ? 'badge-info' : ''">
-              {{ appliedCompat.stripFields.length }} 剥离 · {{ appliedCompat.rewriteRules.length }} 改写
+              {{ tr('{0} 剥离 · {1} 改写', appliedCompat.stripFields.length, appliedCompat.rewriteRules.length) }}
             </span>
+            <button v-else-if="activeEndpoint && adminSession.mode !== 'demo'" type="button" class="btn btn-sm"
+              :disabled="loadingProbe" @click="loadProbe">{{ loadingProbe ? tr('加载中…') : tr('查看已保存的规则数量') }}</button>
           </div>
 
           <div class="field ops-prompt-field">
-            <label for="ops-prompt">测试提示词 (Prompt)</label>
+            <label for="ops-prompt">{{ tr('测试提示词 (Prompt)') }}</label>
             <textarea id="ops-prompt" v-model="form.prompt" class="textarea ops-prompt-textarea" rows="2" />
           </div>
         </div>
 
         <div class="ops-pg-footer">
-          <span class="sub mono ops-footer-target" :title="form.targetMode === 'endpoint' ? form.endpointId : form.publicModel">
-            {{ form.targetMode === 'endpoint' ? `Endpoint: ${form.endpointId || '未选择'}` : `Model: ${form.publicModel || '未选择'}` }}
-          </span>
-          <button class="btn btn-primary" type="button" :disabled="running || !(form.targetMode === 'endpoint' ? form.endpointId : form.publicModel)" @click="runSmokeTest()">
+          <div class="ops-target-summary">
+            <span class="sub mono ops-footer-target" :title="target">
+              {{ loadingCatalog ? tr('加载中…') : form.targetMode === 'endpoint' ? tr('接入点：{0}', target || tr('未选择')) : tr('模型：{0}', target || tr('未选择')) }}
+            </span>
+            <span v-if="adminSession.mode !== 'demo'" class="sub">{{ tr('调用费用由运营测试团队承担。') }}</span>
+          </div>
+          <button class="btn btn-primary" type="button" :disabled="running || loadingCatalog || !target" @click="runSmokeTest()">
             <Play :size="14" />
-            <span>{{ running ? '发送中…' : '立即发起冒烟测试' }}</span>
+            <span>{{ running ? tr('发送中…') : tr('立即发起冒烟测试') }}</span>
           </button>
         </div>
       </section>
@@ -475,11 +516,11 @@ watch(() => adminSession.mode, () => {
       <!-- Right: Live Result, Payload Diff & Trace Jump -->
       <section class="card ops-pg-panel">
         <div class="card-header ops-pg-head">
-          <h2 class="ops-pg-title">结果与出站报文</h2>
+          <h2 class="ops-pg-title">{{ tr('结果与出站报文') }}</h2>
           <div class="tabs ops-pg-tabs">
-            <button type="button" class="tab-btn" :class="{ active: resultTab === 'response' }" @click="resultTab = 'response'">响应与诊断</button>
-            <button type="button" class="tab-btn" :class="{ active: resultTab === 'payload' }" @click="resultTab = 'payload'">出站请求体</button>
-            <button type="button" class="tab-btn" :class="{ active: resultTab === 'headers' }" @click="resultTab = 'headers'">出站 Header</button>
+            <button type="button" class="tab-btn" :class="{ active: resultTab === 'response' }" @click="resultTab = 'response'">{{ tr('响应与诊断') }}</button>
+            <button type="button" class="tab-btn" :class="{ active: resultTab === 'payload' }" @click="resultTab = 'payload'">{{ tr('出站请求体') }}</button>
+            <button type="button" class="tab-btn" :class="{ active: resultTab === 'headers' }" @click="resultTab = 'headers'">{{ tr('出站请求头') }}</button>
           </div>
         </div>
 
@@ -487,12 +528,12 @@ watch(() => adminSession.mode, () => {
           <template v-if="resultTab === 'response'">
             <div v-if="!result" class="empty-panel">
               <Terminal :size="24" style="color: var(--text-muted); margin-bottom: 8px" />
-              <div style="font-weight: 600; color: var(--text)">尚未执行冒烟测试</div>
+              <div style="font-weight: 600; color: var(--text)">{{ tr('尚未执行冒烟测试') }}</div>
               <div v-if="DEMO_MODE_ENABLED && adminSession.mode === 'demo'" style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px; max-width: 380px">
                 {{ adminSession.demo.playgroundDefaults?.hint }}
               </div>
               <div v-else style="font-size: 12.5px; color: var(--text-muted); margin-top: 4px; max-width: 380px">
-                在左侧选择目标 <code class="mono">{{ form.endpointId || 'Endpoint' }}</code> 与协议入口后点击「立即发起冒烟测试」；调用将走真实模型入口并由运营测试团队结算。
+                {{ tr('选择目标与协议入口后，点击「立即发起冒烟测试」调用真实模型。') }}
               </div>
             </div>
 
@@ -505,52 +546,52 @@ watch(() => adminSession.mode, () => {
                   <span class="mono" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ result.endpointId }} ({{ result.providerId }})</span>
                 </div>
                 <div class="res-metrics num">
-                  <span>首响 <strong>{{ result.ttftMs == null || result.ttftMs < 0 ? '未知' : `${result.ttftMs}ms` }}</strong></span>
-                  <span>总耗时 <strong>{{ result.durationMs == null || result.durationMs < 0 ? '未知' : `${result.durationMs}ms` }}</strong></span>
+                  <span>{{ tr('首响') }} <strong>{{ result.ttftMs == null || result.ttftMs < 0 ? tr('未知') : `${result.ttftMs}ms` }}</strong></span>
+                  <span>{{ tr('总耗时') }} <strong>{{ result.durationMs == null || result.durationMs < 0 ? tr('未知') : `${result.durationMs}ms` }}</strong></span>
                   <button class="btn btn-sm" type="button" @click="copyText(result.requestId, 'Request ID')">
                     <Copy :size="12" />
                     <span class="mono">{{ result.requestId }}</span>
                   </button>
                   <button class="btn btn-sm btn-primary" type="button" @click="emit('inspect-trace', result.traceId || result.requestId, { teamId: result.teamId, model: result.publicModel || resultModel })">
                     <Activity :size="12" />
-                    <span>查看全链路 Trace</span>
+                    <span>{{ tr('查看全链路 Trace') }}</span>
                   </button>
                 </div>
               </div>
 
               <div v-if="!result.ok" class="alert alert-warn" style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap">
                 <div>
-                  <div v-if="result.errorField" style="font-weight: 600">首个报错字段 <span class="mono">{{ result.errorField }}</span></div>
+                  <div v-if="result.errorField" style="font-weight: 600">{{ tr('首个报错字段') }} <span class="mono">{{ result.errorField }}</span></div>
                   <div v-if="result.suggestion" style="font-size: 12px; margin-top: 2px">{{ result.suggestion.desc }}</div>
                   <div v-if="canRetry" style="font-size: 12px; margin-top: 2px">
-                    重测仅使用已保存的规则，不会修改接入点配置。<span v-if="adminSession.mode !== 'demo'">再次调用可能产生费用。</span>
+                    {{ tr('重测仅使用已保存的规则，不会修改接入点配置。') }}<span v-if="adminSession.mode !== 'demo'">{{ tr('再次调用可能产生费用。') }}</span>
                   </div>
-                  <div v-else>如需调整兼容规则，请前往模型目录。</div>
+                  <div v-else>{{ tr('可在「模型与渠道」中调整兼容规则。') }}</div>
                 </div>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap">
                   <button v-if="canRetry" class="btn btn-sm btn-primary" type="button" :disabled="running" @click="retryWithSavedRules">
                     <Wrench :size="13" />
-                    <span>使用已保存规则重测</span>
+                    <span>{{ tr('使用已保存规则重测') }}</span>
                   </button>
-                  <button class="btn btn-sm" type="button" @click="emit('navigate', 'catalog', { requestId: result.traceId || result.requestId, model: result.publicModel || resultModel, endpointId: result.endpointId })">去模型目录管理</button>
-                  <button class="btn btn-sm" type="button" @click="emit('navigate', 'outbound')">去出站策略</button>
+                  <button class="btn btn-sm" type="button" @click="emit('navigate', 'catalog', { requestId: result.traceId || result.requestId, model: result.publicModel || resultModel, endpointId: result.endpointId })">{{ tr('前往模型与渠道') }}</button>
+                  <button class="btn btn-sm" type="button" @click="emit('navigate', 'outbound')">{{ tr('去出站策略') }}</button>
                 </div>
               </div>
 
               <div v-if="result.transforms && result.transforms.length" class="alert alert-info">
-                <span><strong>模拟处理的字段</strong> {{ result.transforms.join(' · ') }}</span>
+                <span><strong>{{ tr('模拟处理的字段') }}</strong> {{ result.transforms.join(' · ') }}</span>
               </div>
 
               <div v-if="result.usage" class="usage-strip num">
-                <div><span class="u-k">输入 Token</span><strong>{{ result.usage.promptTokens }}</strong></div>
-                <div><span class="u-k">缓存命中</span><strong>{{ result.usage.cachedTokens }}</strong></div>
-                <div><span class="u-k">输出 Token</span><strong>{{ result.usage.completionTokens }}</strong></div>
-                <div><span class="u-k">估算成本</span><strong>{{ result.usage.estCost }}</strong></div>
+                <div><span class="u-k">{{ tr('输入 Token') }}</span><strong>{{ result.usage.promptTokens }}</strong></div>
+                <div><span class="u-k">{{ tr('缓存命中') }}</span><strong>{{ result.usage.cachedTokens }}</strong></div>
+                <div><span class="u-k">{{ tr('输出 Token') }}</span><strong>{{ result.usage.completionTokens }}</strong></div>
+                <div><span class="u-k">{{ tr('估算成本') }}</span><strong>{{ result.usage.estCost }}</strong></div>
               </div>
 
               <div class="ops-code-wrap">
                 <div class="ops-code-label">
-                  {{ result.ok ? '模型返回摘要' : '上游原生报错正文' }}
+                  {{ result.ok ? tr('模型返回摘要') : tr('上游原生报错正文') }}
                 </div>
                 <pre class="code-block ops-code-fill">{{ result.bodyText }}</pre>
               </div>
@@ -558,14 +599,14 @@ watch(() => adminSession.mode, () => {
           </template>
 
           <template v-else-if="resultTab === 'payload'">
-            <div v-if="result?.outboundBody" class="sub">上次调用实际发往上游的请求体，由网关返回。</div>
-            <div v-else class="sub">暂无实际出站报文。下方预览调试台将提交给网关的原始参数。</div>
+            <div v-if="result?.outboundBody" class="sub">{{ tr('上次调用实际发往上游的请求体，由网关返回。') }}</div>
+            <div v-else class="sub">{{ tr('暂无实际出站报文。下方预览调试台将提交给网关的原始参数。') }}</div>
             <pre class="code-block ops-code-fill">{{ JSON.stringify(result?.outboundBody ?? diagnosticRequest, null, 2) }}</pre>
           </template>
 
           <template v-else>
             <div class="sub">
-              Protocol 每次外发都会重建干净的出站 Header，彻底隔离内部网关头与客户端原始凭据：
+              {{ tr('Protocol 每次外发都会重建干净的出站 Header，彻底隔离内部网关头与客户端原始凭据：') }}
             </div>
             <pre class="code-block ops-code-fill">{{ JSON.stringify(result?.outboundHeaders ?? outboundHeadersPreview, null, 2) }}</pre>
           </template>
@@ -595,7 +636,7 @@ watch(() => adminSession.mode, () => {
   min-height: 54px;
   padding: 10px 16px;
   flex-shrink: 0;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   gap: 8px;
 }
 .ops-pg-title {
@@ -608,6 +649,7 @@ watch(() => adminSession.mode, () => {
 .ops-pg-tabs {
   margin: 0;
   flex-shrink: 1;
+  flex-wrap: wrap;
 }
 .ops-pg-tabs .tab-btn {
   padding: 0 10px;
@@ -633,7 +675,9 @@ watch(() => adminSession.mode, () => {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex-wrap: wrap;
 }
+.ops-target-summary { display: grid; min-width: 0; flex: 1 1 140px; gap: 3px; }
 .ops-footer-target {
   min-width: 0;
   overflow: hidden;
@@ -847,7 +891,6 @@ watch(() => adminSession.mode, () => {
 @media (max-width: 1080px) {
   .ops-pg-grid { grid-template-columns: 1fr; height: auto; }
   .ops-pg-panel { height: auto; }
-  .ops-pg-head { flex-wrap: wrap; }
   .form-grid-2, .quirk-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -1,5 +1,6 @@
 package org.zooway.control.dashboard.billing
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.store.ACTIVE_KEY
 import org.zooway.control.billing.reports.CUSTOMER_BILLING_ROW
 import org.zooway.control.billing.reports.historyWeeks
@@ -24,7 +25,7 @@ private data class Terms(val team: UUID, val mode: String, val credit: BigDecima
     val wallet: BigDecimal?, val walletCurrency: String?, val budget: BigDecimal?, val budgetCurrency: String,
     val budgetPeriod: String, val expires: Long, val diagnostic: Boolean) {
     val currency: String? get() = when {
-        mode == "PREPAID" -> walletCurrency ?: conflict("预付团队的钱包尚未配置。")
+        mode == "PREPAID" -> walletCurrency ?: conflict(uiText("dashboard.noWallet"))
         credit != null -> creditCurrency
         budget != null -> budgetCurrency
         else -> null
@@ -73,8 +74,8 @@ internal class KeyDashboardQuery(private val db: JdbcTemplate,
             WHERE k.id=? AND k.revision=? AND k.expires_at>now() AND $ACTIVE_KEY""", { r,_ ->
             Terms(r.getObject(1,UUID::class.java),r.getString(2),r.getBigDecimal(3),r.getString(4),r.getBigDecimal(5),
                 r.getString(6),r.getBigDecimal(7),r.getString(8),r.getString(9),r.getLong(10),r.getBoolean(11))
-        },key,revision).singleOrNull() ?: unauthorized("模型 Key 已失效，请更新后重试。")
-        if (terms.diagnostic) forbidden("诊断 Key 无权查询消费或余额，请使用普通模型 Key。")
+        },key,revision).singleOrNull() ?: unauthorized(uiText("dashboard.revoked"))
+        if (terms.diagnostic) forbidden(uiText("dashboard.diagnostic"))
         return terms
     }
 

@@ -54,6 +54,8 @@ internal class TaskSubmissionsTest {
         fun row() = queries.tasks(http(admin).asTestOperator(),team,null,10,Instant.now().minusSeconds(3600),Instant.now().plusSeconds(3600)).single()
         fun attempts() = queries.attempts(http(admin).asTestOperator(),requestId)
         fun body() = api.body(http(service),requestId)
+        fun metering() = pg.db.queryForObject("SELECT meter_status FROM async_task_resource WHERE submission_request_id=?",
+            String::class.java, requestId)
         fun age() = pg.db.update("""UPDATE async_task_resource SET next_recovery_at=now(),status_observed_at=now()-interval '5 minutes'
             WHERE submission_request_id=?""",requestId)
         fun bind(attempt: UUID, native: String): Int {
@@ -75,6 +77,34 @@ internal class TaskSubmissionsTest {
         }
         start.countDown()
         futures.map { it.get(10,TimeUnit.SECONDS) }
+    }
+
+    @Test
+    fun `a rejected media submission needs no usage unless a receipt later proves acceptance`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val task = Task(pg)
+            assertTrue(task.send(task.first, task.first))
+            task.result(task.first, "rejected", 400, "invalid input")
+            assertEquals("not_billable", task.metering())
+            assertEquals(1, task.bind(task.first, "late-receipt"))
+            assertEquals("pending", task.metering())
+        }
+    }
+
+    @Test
+    fun `a final rejection cannot dismiss an earlier ambiguous attempt`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val task = Task(pg)
+            assertTrue(task.send(task.first, task.first))
+            task.result(task.first, "retry_pending", 503, "no acknowledgement")
+            task.age()
+            val next = UUID.randomUUID()
+            assertTrue(task.send(task.first, next))
+            task.result(next, "rejected", 429, "quota exhausted")
+            assertEquals("acceptance_unknown", task.row()["task_status"])
+            assertEquals("pending", task.metering())
+            assertEquals(java.sql.Timestamp(0), task.row()["concurrency_released_at"])
+        }
     }
 
     @Test

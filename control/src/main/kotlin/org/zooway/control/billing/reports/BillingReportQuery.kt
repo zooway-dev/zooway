@@ -57,11 +57,15 @@ internal class BillingReportQuery(
     fun receipt(user: UUID, team: UUID, request: String): Map<String, Any?> = read.execute {
         requireMember(user, team)
         db.queryForList("""SELECT true AS ready,r.request_id AS "requestId",r.sale_status AS "saleStatus",
+            CASE WHEN r.public_model='' AND r.hold_key_id=k.id AND r.hold_team_id=k.team_id AND NOT r.hold_deleted
+                THEN r.hold_public_model ELSE r.public_model END AS "publicModel",
+            nullif(r.accepted_at,TIMESTAMPTZ 'epoch') AS "acceptedAt",$DELIVERED_TOKENS,
             CASE WHEN r.sale_status='priced' AND r.hold_state<>'review' THEN r.sale_amount::text ELSE '-1' END AS "saleAmount",
             coalesce(nullif(r.sale_currency,''),r.hold_currency) AS "saleCurrency",
             r.hold_state AS "holdState",r.hold_amount::text AS "holdAmount",r.hold_reason AS "holdReason",
             r.hold_currency AS "holdCurrency",r.hold_wallet_backed AS "holdWalletBacked"
             FROM billing_request r JOIN account_api_key k ON k.id=coalesce(nullif(r.key_id,'00000000-0000-0000-0000-000000000000'),r.hold_key_id)
+            LEFT JOIN billing_attempt a ON $DELIVERED_ATTEMPT
             WHERE ${ledgerRequest("r")} AND NOT r.deleted AND k.user_id=? AND k.team_id=? AND NOT k.diagnostic
             AND (r.team_id=k.team_id OR (r.hold_team_id=k.team_id AND NOT r.hold_deleted))""", request, user, team)
             .singleOrNull() ?: mapOf("ready" to false)
@@ -71,7 +75,7 @@ internal class BillingReportQuery(
 
     private fun billDetails(id: String): Map<String, Any?> {
         val request = db.queryForList("""SELECT first_seen_at,request_id,accepted_at,team_id,public_model,delivered_attempt_id,
-            sale_status,sale_currency,sale_amount,sale_quote,outcome_fact->'_review' AS outcome_conflict
+            sale_status,sale_currency,sale_amount,sale_quote,hold_state,outcome_fact->'_review' AS outcome_conflict
             FROM billing_request WHERE ${ledgerRequest()} AND NOT deleted""", id).singleOrNull() ?: missing()
         val attempts = db.queryForList("""SELECT request_id,attempt_id,started_at,provider_id,endpoint_id,public_model,usage_status,
             cache_hit,cache_miss,cache_write,cache_write_1h,output_tokens,

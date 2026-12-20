@@ -1,8 +1,9 @@
 # Capacity benchmarks
 
-English · [简体中文](benchmarks.zh-CN.md)
+English · [简体中文](benchmarks.zh-CN.md) · [Documentation](README.md)
 
-**At 3,400 requests/s, every stream arrived but billing fell behind.** The three-process deployment passed at **3,300 requests/s** with PostgreSQL billing and full diagnostics. The embedded deployment passed at **2,700 requests/s**.
+> [!NOTE]
+> **Headline result**: at 3,400 requests/s every stream arrived while background billing fell behind. The **three-process deployment passed at 3,300 requests/s** with PostgreSQL billing and full diagnostics, and the **embedded deployment passed at 2,700 requests/s** — reconciling **720,000 requests** across both peaks with zero deadlocks, zero Full GCs, and zero outstanding holds after shutdown.
 
 The 17 December 2026 measurements used a pre-release build and a local simulator returning a 501-byte Chat SSE body. They exclude model generation, internet latency, TLS and ingress. Test longer with your own traffic and storage before setting production limits.
 

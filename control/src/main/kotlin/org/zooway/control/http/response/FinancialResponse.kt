@@ -39,7 +39,7 @@ private val moneyFields = setOf(
     "adjustment", "saleAdjustment", "adjustments", "charges", "exact", "rounded", "baseAmount", "discountAmount",
     "amountBeforeDiscount", "baseRate", "multiplier", "appliedDiscount", "discount", "amountDelta", "knownCost",
     "revenue", "cost", "profit", "grossProfit", "purchaseCost", "cacheSavings", "walletAvailable", "dailyBurn",
-    "avgCostPer1k", "overdueAmount", "totalFrozen",
+    "avgCostPer1k", "overdueAmount", "totalFrozen", "oldestHoldAmount",
 )
 private val rateObjects = setOf("rates", "baseRates", "payableRates", "listRates", "unitRatesBeforeDiscount")
 private val cardColumns = setOf("cache_hit", "cacheHit", "cache_miss", "cacheMiss", "cache_write", "cacheWrite",

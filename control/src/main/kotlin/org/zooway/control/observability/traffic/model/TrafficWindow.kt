@@ -1,5 +1,6 @@
 package org.zooway.control.observability.traffic.model
 
+import org.zooway.common.i18n.uiText
 import java.time.Duration
 import java.time.Instant
 
@@ -30,7 +31,7 @@ internal class TrafficWindow(val from: Instant, val to: Instant) {
         }
         val breakdown = totals.toSortedMap().filterValues { it > 0 }.map { (status, count) ->
             mapOf("code" to if (status == 0) "未知" else status.toString(), "group" to if (status == 0) null else "${status / 100}xx",
-                "label" to if (status == 0) "未取得 HTTP 状态" else "HTTP $status", "count" to count, "share" to 100.0*count/total)
+                "label" to if (status == 0) uiText("traffic.noStatus") else "HTTP $status", "count" to count, "share" to 100.0*count/total)
         }
         return mapOf("source" to source, "from" to from, "to" to to, "summary" to summary, "timeSeries" to series, "statusBreakdown" to breakdown)
     }

@@ -1,11 +1,13 @@
 package org.zooway.control.accounts.management
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.state.usesDiagnosticTeam
 import org.zooway.control.accounts.store.DESCENDANT_RANGE
 import org.zooway.control.accounts.store.TeamNode
 import org.zooway.control.accounts.store.descendantBounds
 import org.zooway.control.http.badInput
+import org.zooway.control.http.importMessage
 import org.zooway.control.http.conflict
 import org.zooway.control.http.forbidden
 import org.zooway.control.http.label
@@ -15,7 +17,7 @@ import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
 import org.springframework.stereotype.Component
 
 private val rootTeam = UUID(0, 0)
-private const val protectedDiagnosticTeam = "系统诊断团队由平台维护，请选择其他团队或上级部门。"
+private val protectedDiagnosticTeam: String get() = uiText("team.diagnosticProtected")
 
 internal data class TeamUpdate(val index: Int, val id: UUID, val old: TeamNode?, val next: TeamNode)
 
@@ -41,17 +43,17 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
 
     private fun teamId(row: AccountImportRow, key: Department?): UUID? {
         val id = row.uuid("teamId")
-        if (id == rootTeam || id == null && key == null) badInput("Row ${row.index} requires a teamId or an external department")
+        if (id == rootTeam || id == null && key == null) badInput(importMessage("team", row.index))
         val bound = key?.let(::mapped)
-        if (bound != null && id != null && bound != id) conflict("Row ${row.index} identifies different teams")
+        if (bound != null && id != null && bound != id) conflict(importMessage("differentTeams", row.index))
         return id ?: bound
     }
 
     fun memberTeam(row: AccountImportRow, diagnostic: UUID): UUID {
         val key = department(row)
-        val id = teamId(row, key) ?: badInput("Row ${row.index} references an unknown department")
+        val id = teamId(row, key) ?: badInput(importMessage("unknownDepartment", row.index))
         if (id == diagnostic) forbidden(protectedDiagnosticTeam)
-        if (key != null && mapped(key) != id) conflict("Row ${row.index} references an unbound department")
+        if (key != null && mapped(key) != id) conflict(importMessage("unboundDepartment", row.index))
         return id
     }
 
@@ -69,7 +71,7 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
             val parent = change.row.text("parentExternalDeptId") ?: return@map change
             if (change.parent != null || change.department == null) badInput("Use one parent reference and specify its source")
             val key = Department(change.department.source, importIdentifier(parent, 256, "parentExternalDeptId"))
-            change.copy(parent = departments[key] ?: mapped(key) ?: badInput("Row ${change.row.index} references an unknown parent"))
+            change.copy(parent = departments[key] ?: mapped(key) ?: badInput(importMessage("parent", change.row.index)))
         }.associateByTo(linkedMapOf()) { it.id }
         if (pending.size != rows.size) conflict("A team appears twice in this batch")
         return pending
@@ -126,21 +128,21 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
 
     private fun planTeam(index: Int, id: UUID, key: Department?, target: UUID?, nameInput: String?, costInput: String?,
                          billing: String?, finance: Boolean, old: TeamNode? = team(id)): TeamUpdate {
-        if (billing != null && billing !in setOf("PREPAID", "POSTPAID")) badInput("Row $index has an invalid billingMode")
+        if (billing != null && billing !in setOf("PREPAID", "POSTPAID")) badInput(importMessage("billingMode", index))
         if (billing == "POSTPAID" && !finance) forbidden()
         if (old != null && billing != null && old.billingMode != billing) conflict("Organization import cannot change existing billing terms")
         if (key != null && old != null && old.source.isNotEmpty() && (old.source != key.source || old.department != key.id))
-            conflict("Row $index cannot replace an existing department binding")
+            conflict(importMessage("binding", index))
         val parent = target ?: old?.parent ?: rootTeam
-        val ancestor = if (parent == rootTeam) null else team(parent) ?: badInput("Row $index references an unknown parent")
+        val ancestor = if (parent == rootTeam) null else team(parent) ?: badInput(importMessage("parent", index))
         val path = if (ancestor == null) "/" else ancestor.path + parent + "/"
         val depth = (ancestor?.depth ?: -1) + 1
-        val name = nameInput?.let { label(it, 120) } ?: old?.name ?: badInput("Row $index requires a team name")
+        val name = nameInput?.let { label(it, 120) } ?: old?.name ?: badInput(importMessage("teamName", index))
         val cost = costInput?.let { if (it.isEmpty()) "" else label(it, 120) } ?: old?.cost.orEmpty()
         val next = TeamNode(parent, path, depth, name, cost, key?.source ?: old?.source.orEmpty(), key?.id ?: old?.department.orEmpty(),
             old?.billingMode ?: billing ?: "PREPAID")
         if (old != next) {
-            if (depth > 16) conflict("Row $index exceeds maximum department depth 16")
+            if (depth > 16) conflict(importMessage("depth", index))
             if (old != null) checkSubtree(id, old, next)
         }
         return TeamUpdate(index, id, old, next)

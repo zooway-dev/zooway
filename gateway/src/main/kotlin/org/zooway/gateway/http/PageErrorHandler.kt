@@ -1,6 +1,8 @@
 package org.zooway.gateway.http
 
 import org.zooway.common.http.PageResponse
+import org.zooway.common.i18n.UiLanguage
+import org.springframework.http.HttpHeaders
 import org.zooway.common.access.paymentCallbackPath
 import org.zooway.common.access.financialDownloadPath
 import org.zooway.common.access.SCIM_MEDIA
@@ -57,7 +59,7 @@ internal class PageErrorHandler(private val mapper: ObjectMapper) : WebException
         response.statusCode = HttpStatusCode.valueOf(if (scim || download) code else transport ?: 200)
         response.headers.contentType = if (scim) MediaType.parseMediaType(SCIM_MEDIA) else MediaType.APPLICATION_JSON
         val errorBody = if (scim) scimError(code, org.springframework.http.HttpStatus.resolve(code)?.reasonPhrase ?: "SCIM request failed")
-            else PageResponse.failure(code, detail, id)
+            else PageResponse.failure(code, detail, id, UiLanguage.from(exchange.request.headers.getFirst(HttpHeaders.ACCEPT_LANGUAGE)))
         val body = mapper.writeValueAsBytes(errorBody)
         response.headers.contentLength = body.size.toLong()
         if (exchange.request.method == HttpMethod.HEAD) return response.setComplete()

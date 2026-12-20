@@ -1,0 +1,8 @@
+# Optional. Edit the two public settings before applying in the app's namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: zooway-settings
+data:
+  ZOOWAY_SITE_NAME: "Acme AI"
+  CONTROL_INFERENCE_CAPTURE: "none"

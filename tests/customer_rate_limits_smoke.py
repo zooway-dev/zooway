@@ -71,7 +71,9 @@ class CustomerRateLimits(unittest.TestCase):
         call(c.a, "PUT", self.member_limits, session, {"rpmLimit":6}, expect=401)
         # The page envelope exposes the violated rule and field in message, with a numeric business code.
         invalid = call(c.b, "PUT", self.member_limits, c.admin, {"rpmLimit":0}, expect=400)
-        self.assertEqual("Use a positive limit per minute or -1 to remove it（rpmLimit）", invalid["message"])
+        self.assertEqual("每分钟限额须为正数，填 -1 可移除限制。（rpmLimit）", invalid["message"])
+        english = call(c.b, "PUT", self.member_limits, c.admin, {"rpmLimit":0}, headers={"Accept-Language":"en"}, expect=400)
+        self.assertEqual("Use a positive limit per minute or -1 to remove it (rpmLimit)", english["message"])
         self.assertEqual({"rpmLimit":-1, "tpmLimit":-1}, call(c.a, "GET", self.member_limits, c.admin))
         self.set_rule(self.team_limits, rpmLimit=12)
         self.set_rule(self.member_limits, rpmLimit=6)
@@ -188,9 +190,12 @@ class CustomerRateLimits(unittest.TestCase):
         self.rule("key/"+credentials["id"],"tpm",1704)
         self.fresh_bucket()
         # Each Pod owns one RPM and 142 tokens. A 144-token request is too large even at zero use.
+        rejected = {}
         for port in (c.a,c.b):
-            self.assertEqual(429,self.invoke(port,key,"too-large")[0])
-            self.assertEqual(429,self.invoke(port,key,"depleted-rpm")[0])
+            for tag, reason in (("too-large", "tpm_exhausted"), ("depleted-rpm", "rpm_exhausted")):
+                status, request = self.invoke(port,key,tag)
+                self.assertEqual(429,status)
+                rejected[request] = reason
         self.assertEqual([],c.seen("too-large"))
         self.assertEqual(200,self.invoke(c.a,self.outside,"no-key-limit")[0])
         key_id = str(uuid.UUID(credentials["id"]))
@@ -202,6 +207,12 @@ class CustomerRateLimits(unittest.TestCase):
         points = wait_for(history,lambda rows:sum(p["responses429"] for p in rows)==4,
                           "two TPM and two local RPM rejections attributed to the same Key",timeout=25)
         self.assertEqual(4,sum(p["requests"] for p in points))
+        self.assertEqual(4, len(rejected))
+        for request, reason in rejected.items():
+            stored = call(c.control, "GET", "/admin/observability/requests/" + request, c.admin)
+            error, = [event for event in stored["events"] if event["event"] == "gateway_request_error"]
+            self.assertEqual(("customer_rate", reason, 429),
+                             (error["failureStage"], error["failureCode"], error["httpStatus"]))
 
 
 if __name__ == "__main__":

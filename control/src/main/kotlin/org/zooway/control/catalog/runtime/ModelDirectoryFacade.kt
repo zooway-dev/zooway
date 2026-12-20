@@ -50,6 +50,7 @@ internal class ModelDirectoryFacade(private val query: ModelDirectoryQuery, priv
             }
             (row - listOf("vendorId", "vendorName", "vendorLogo", "guestMode", "names", "visibility")) + mapOf(
                 "aliases" to aliases,
+                "priceHidden" to (team == null && mode == "NONE"),
                 "vendor" to mapOf("id" to row["vendorId"], "name" to row["vendorName"], "logoUrl" to row["vendorLogo"]),
                 "protocolSupport" to cards.protocolSupport[id].orEmpty(), "price" to price, "batchPrice" to batchPrice)
         }

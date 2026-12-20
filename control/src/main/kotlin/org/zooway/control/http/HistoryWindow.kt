@@ -1,5 +1,6 @@
 package org.zooway.control.http
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.DeploymentTime
 import java.time.Instant
 import java.sql.Timestamp
@@ -27,11 +28,11 @@ internal data class HistoryWindow(val from: Instant, val to: Instant) {
 
         fun require(from: Instant?, to: Instant?, maxDays: Long = 93): HistoryWindow {
             if (from == null || to == null) throw ControlProblem(HttpStatus.BAD_REQUEST, "HISTORY_RANGE_REQUIRED",
-                if (from == null) FROM else TO, "请同时提供 from 和 to，时间须包含时区。")
+                if (from == null) FROM else TO, uiText("history.range"))
             if (from >= to || from < MIN_TIME || to > MAX_TIME)
-                throw ControlProblem(HttpStatus.BAD_REQUEST, "HISTORY_RANGE_INVALID", TO, "$FROM 必须早于 $TO，年份须在 0001 至 9999 之间。")
+                throw ControlProblem(HttpStatus.BAD_REQUEST, "HISTORY_RANGE_INVALID", TO, uiText("history.order", FROM, TO))
             if (to > from.atZone(DeploymentTime.zone).plusDays(maxDays).toInstant())
-                throw ControlProblem(HttpStatus.BAD_REQUEST, "HISTORY_RANGE_TOO_LONG", TO, "请缩小时间范围，最多可查询 ${maxDays} 天。")
+                throw ControlProblem(HttpStatus.BAD_REQUEST, "HISTORY_RANGE_TOO_LONG", TO, uiText("history.length", maxDays))
             return HistoryWindow(from, to)
         }
 

@@ -1,5 +1,6 @@
 package org.zooway.gateway.chat
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.gateway.api.paths.ChatEndpoints
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.billing.BillingMode
@@ -115,8 +116,8 @@ internal class ChatGateway(
     class Target(val api: ChatApi, baseUrl: URI) {
         val uri: URI = UriComponentsBuilder.fromUri(baseUrl)
             .pathSegment("internal").path("/${api.path}").build(true).toUri()
-        val forwardedHeaders = if (api == ChatApi.MESSAGES) listOf(HttpHeaders.ACCEPT, "anthropic-version", "anthropic-beta")
-            else listOf(HttpHeaders.ACCEPT)
+        val forwardedHeaders = if (api == ChatApi.MESSAGES) listOf(HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE, "anthropic-version", "anthropic-beta")
+            else listOf(HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE)
     }
 
     private val base = when (gateway.protocolMode.lowercase()) {
@@ -263,8 +264,7 @@ internal class ChatGateway(
         val client = access.client
         attempts.client = client
         val model = models.byName[name] ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown model")
-        val published = access.candidates(model, target.api.profile, nativeOnly = body.geminiAction == GeminiAction.COUNT)
-        if (published.isEmpty()) throw ResponseStatusException(HttpStatus.NOT_FOUND, "Model is unavailable on this API")
+        val published = access.requireChatCandidates(model, target.api.profile, nativeOnly = body.geminiAction == GeminiAction.COUNT)
         val diagnostic = exchange.getAttribute<DiagnosticDispatch>(DiagnosticDispatch.attribute)
         val prompts = if (target.api == ChatApi.SYSTEM_ONE) emptyMap() else model.systemPrompts(client, published)
         val candidates = published.filter { endpoint ->
@@ -461,7 +461,8 @@ internal class ChatGateway(
         val diagnostic = exchange.getAttribute<DiagnosticDispatch>(DiagnosticDispatch.attribute)
         if (diagnostic != null) {
             val call = diagnostic.call.copy(endpointId = endpoint, maxOutputTokens = maxOutputTokens, systemPromptVersions = prompts[endpoint]?.versions)
-            return diagnostics.execute(call, attempt, minOf(deadline, diagnostic.deadline, permit.deadline)).flatMap { result ->
+            val language = UiLanguage.from(exchange.request.headers.getFirst(HttpHeaders.ACCEPT_LANGUAGE))
+            return diagnostics.execute(call, attempt, minOf(deadline, diagnostic.deadline, permit.deadline), language).flatMap { result ->
                 if (result.path("notDispatched").asBoolean(false)) {
                     attempts.confirmNotDispatched()
                     if (call.probeField == null || !result.path("verdict").isObject) {

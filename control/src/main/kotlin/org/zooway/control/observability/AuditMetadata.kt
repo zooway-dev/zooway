@@ -24,6 +24,7 @@ internal fun ObjectNode.httpRoute(): Map<String, String> {
     return mapOf("httpMethod" to method, "requestPath" to path)
 }
 private val auditUsageStatuses = setOf("consistent", "inconsistent", "incomplete", "unknown")
+private val deliveryStatuses = setOf("delivered", "undelivered", "unknown")
 private val auditReasons = setOf("complete", "done", "eof", "missing_terminal", "non_sse", "incomplete",
     "cancelled", "queued", "in_progress", "shutdown", "deadline", "upstream_error", "http_error", "internal_error",
     "response_too_large", "unexpected_event_stream")
@@ -36,6 +37,10 @@ internal fun auditMetadata(event: ObjectNode): ObjectNode {
     if (event.textValue("service") == "gateway" &&
         (event.textValue("event") == "gateway_request_started" || event.textValue("event") == "gateway_request_finished")) {
         for ((name, value) in event.httpRoute()) audit.put(name, value)
+        if (event.textValue("event") == "gateway_request_finished") {
+            event.get("dispatched")?.takeIf { it.isBoolean }?.let { audit.set("dispatched", it) }
+            event.textValue("delivery")?.takeIf { it in deliveryStatuses }?.let { audit.put("delivery", it) }
+        }
     }
     event.get("ttftMs")?.takeIf { it.isNull || it.isIntegralNumber && it.canConvertToLong() && it.longValue() >= 0 }
         ?.let { audit.set("ttftMs", it) }

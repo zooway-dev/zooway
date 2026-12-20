@@ -1,4 +1,5 @@
 <script setup>
+import { locale, tr, useMessage } from '../i18n/index.js'
 import { computed, onMounted, ref, watch } from 'vue'
 import {
   Activity,
@@ -24,6 +25,7 @@ import TimeRangePicker from '../components/TimeRangePicker.vue'
 import { formatInt, formatTime, portalApi, session } from '../api/client.js'
 import { formatChargeMoney, formatDurationMs, formatExactDecimal, formatPctRatio, formatSummaryMoney, formatTokensCompact, resolveTimeRange } from '../utils/format.js'
 import { contextRange } from '../utils/routeContext.js'
+import { personalKey, validModelKey } from '../utils/modelKey.js'
 
 const props = defineProps({
   team: { type: Object, required: true },
@@ -36,9 +38,17 @@ const monitorPresets = ['15m', '1h', '6h', '24h', '7d', 'today', 'yesterday']
 const resolvedRange = computed(() => resolveTimeRange(timeRange.value, { timeZone: session.timeZone }))
 const loading = ref(false)
 const supported = ref(true)
-const readError = ref('')
+const readError = useMessage()
 let revision = 0
 const ownedKeys = ref([])
+const keyQuery = ref('')
+const filteredKeys = computed(() => {
+  const text = keyQuery.value.trim()
+  if (!text) return ownedKeys.value
+  if (validModelKey(text)) return []
+  const term = text.toLowerCase()
+  return ownedKeys.value.filter(k => [k.name, k.keyPrefix].some(s => s?.toLowerCase().includes(term)))
+})
 const selectedKeyIds = ref([]) // empty => all owned keys of current user in props.team
 const analytics = ref(null)
 
@@ -64,13 +74,10 @@ const series = computed(() => analytics.value?.timeSeries || [])
 const statusRows = computed(() => analytics.value?.statusBreakdown || [])
 const keyRows = computed(() => analytics.value?.byKey || [])
 
-const isAllKeysSelected = computed(() =>
-  ownedKeys.value.length > 0 && (!selectedKeyIds.value.length || selectedKeyIds.value.length === ownedKeys.value.length),
-)
+const isAllKeysSelected = computed(() => !selectedKeyIds.value.length)
 
-const effectiveKeyCount = computed(() =>
-  isAllKeysSelected.value ? ownedKeys.value.length : selectedKeyIds.value.length,
-)
+const effectiveKeyCount = computed(() => isAllKeysSelected.value
+  ? ownedKeys.value.length : ownedKeys.value.filter(k => selectedKeyIds.value.includes(k.id)).length)
 
 const timeLabels = computed(() => series.value.map(p => p.at ? formatTime(p.at) : p.label))
 
@@ -78,19 +85,19 @@ const activeChartConfig = computed(() => {
   const pts = series.value
   if (chartMode.value === 'traffic' || !Array.isArray(analytics.value?.byModel)) {
     return {
-      series: [{ key: 'total', label: '总调用量', color: '#0071e3', values: pts.map(p => (p.total == null || p.total < 0 ? null : Number(p.total))) }],
+      series: [{ key: 'total', label: tr('总调用量'), color: '#0071e3', values: pts.map(p => (p.total == null || p.total < 0 ? null : Number(p.total))) }],
       unit: '',
       areaSingle: true,
     }
   }
   if (chartMode.value === 'non200') {
-    return { series: analytics.value?.non200ByModelSeries || [], unit: '次', areaSingle: false }
+    return { series: analytics.value?.non200ByModelSeries || [], unit: tr('次'), areaSingle: false }
   }
   if (chartMode.value === 'ttft') {
     return { series: analytics.value?.modelTtftSeries || [], unit: 'ms', areaSingle: false }
   }
   return {
-    series: [{ key: 'tokensM', label: 'Token 消耗 (M)', color: '#5856d6', values: pts.map(p => (p.tokensM == null || Number(p.tokensM) < 0 ? null : Number(p.tokensM))) }],
+    series: [{ key: 'tokensM', label: tr('Token 消耗 (M)'), color: '#5856d6', values: pts.map(p => (p.tokensM == null || Number(p.tokensM) < 0 ? null : Number(p.tokensM))) }],
     unit: 'M',
     areaSingle: true,
   }
@@ -134,15 +141,15 @@ const pagedSlow = computed(() =>
 )
 
 function fmtTokens(n) {
-  return formatTokensCompact(n, '未知')
+  return formatTokensCompact(n, tr('未知'))
 }
 
 function fmtPct(ratio) {
-  return formatPctRatio(ratio, '未知', 2)
+  return formatPctRatio(ratio, tr('未知'), 2)
 }
 
 function fmtMs(ms) {
-  return formatDurationMs(ms, '未知')
+  return formatDurationMs(ms, tr('未知'))
 }
 
 function httpBadgeClass(code) {
@@ -157,37 +164,31 @@ function selectAllKeys() {
 }
 
 function toggleKey(keyId) {
-  if (isAllKeysSelected.value) {
-    selectedKeyIds.value = [keyId]
-    return
-  }
   const set = new Set(selectedKeyIds.value)
-  if (set.has(keyId)) {
-    set.delete(keyId)
-    selectedKeyIds.value = set.size ? Array.from(set) : []
-  } else {
-    set.add(keyId)
-    selectedKeyIds.value = set.size >= ownedKeys.value.length ? [] : Array.from(set)
-  }
+  if (set.has(keyId)) set.delete(keyId)
+  else set.add(keyId)
+  // Explicitly selecting every key should not silently include keys issued later.
+  selectedKeyIds.value = [...set]
 }
 
-function isKeyChecked(keyId) {
-  return isAllKeysSelected.value || selectedKeyIds.value.includes(keyId)
+function searchKey(event) {
+  if (event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Escape') keyQuery.value = ''
+  if (event.key === 'Enter' && filteredKeys.value.length === 1) toggleKey(filteredKeys.value[0].id)
 }
 
 async function copyRequestId(requestId) {
   try {
     await navigator.clipboard.writeText(requestId)
-    emit('toast', `已复制请求号 ${requestId}`, 'ok')
+    emit('toast', tr('已复制请求号 {0}', [requestId]), 'ok')
   } catch {
-    emit('toast', `请手动复制 ${requestId}`, 'info')
+    emit('toast', tr('请手动复制 {0}', [requestId]), 'info')
   }
 }
 
 async function load() {
   const current = ++revision
   readError.value = ''
-  ownedKeys.value = []
   analytics.value = null
   supported.value = true
   if (!props.team?.id) return
@@ -202,23 +203,28 @@ async function load() {
     })
     if (current !== revision) return
     supported.value = res.supported
-    ownedKeys.value = res.ownedKeys || []
+    ownedKeys.value = (res.ownedKeys || []).filter(k => personalKey(k, session.user?.id, props.team.id))
     analytics.value = res.data
   } catch (e) {
-    if (current === revision) readError.value = e.message || '加载监控数据失败'
+    if (current === revision) {
+      ownedKeys.value = []
+      readError.value = e.message || (() => tr('加载监控数据失败'))
+    }
   } finally {
     if (current === revision) loading.value = false
   }
 }
 
 onMounted(load)
-watch(() => props.team?.id, () => {
-  selectedKeyIds.value = []
+watch([() => props.team?.id, () => session.mode, () => session.user?.id], () => {
+  keyQuery.value = ''
+  ownedKeys.value = []
   modelPage.value = 1
   slowPage.value = 1
-  load()
+  if (selectedKeyIds.value.length) selectedKeyIds.value = []
+  else load()
 })
-watch(() => [session.mode, selectedKeyIds.value.join(',')], load)
+watch([selectedKeyIds, locale], load)
 watch(timeRange, load, { deep: true })
 watch(modelQuery, () => { modelPage.value = 1 })
 watch(slowOnlyError, () => { slowPage.value = 1 })
@@ -228,8 +234,8 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   <div>
     <div class="page-head">
       <div style="flex: 1; min-width: 280px">
-        <h1>监控与调用统计</h1>
-        <p>按您个人归属的 API Key 实时观测调用量、200/4xx/5xx 状态码、分模型首响 TTFT、Token 消耗与慢请求明细。</p>
+        <h1>{{ tr('监控与调用统计') }}</h1>
+        <p>{{ tr('按您个人归属的 API Key 实时观测调用量、200/4xx/5xx 状态码、分模型首响 TTFT、Token 消耗与慢请求明细。') }}</p>
       </div>
       <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex-shrink: 0">
         <TimeRangePicker
@@ -240,7 +246,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
         />
         <button class="btn" type="button" @click="load" :disabled="loading">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
-          <span>刷新</span>
+          <span>{{ tr('刷新') }}</span>
         </button>
       </div>
     </div>
@@ -250,58 +256,61 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <div class="scope-top">
         <div class="scope-badge">
           <ShieldCheck :size="15" style="color: var(--ok); flex-shrink: 0" />
-          <span>
-            数据权限范围：仅统计账号 <strong class="mono">{{ session.user?.login }}</strong> 在「<strong>{{ team.name }}</strong>」名下归属的
-            <strong>{{ ownedKeys.length }}</strong> 把 API Key（已选 <strong>{{ effectiveKeyCount }}</strong> 把）；服务端按 Key 归属强隔离，不包含其他成员 Key 及内部上游路由信息。
-          </span>
+          <span> {{ tr('数据权限范围：仅统计账号') }} <strong class="mono">{{ session.user?.login }}</strong> {{ tr('在「') }} <strong>{{ team.name }}</strong> {{ tr('」名下归属的') }} <strong>{{ ownedKeys.length }}</strong> {{ tr('把 API Key（已选') }} <strong>{{ effectiveKeyCount }}</strong> {{ tr('把）；服务端按 Key 归属强隔离，不包含其他成员 Key 及内部上游路由信息。') }} </span>
         </div>
       </div>
 
       <div v-if="ownedKeys.length" class="key-chips">
-        <button type="button" class="key-chip" :class="{ active: isAllKeysSelected }" @click="selectAllKeys">
+        <input id="monitor-key-search" v-model="keyQuery" type="search" class="input" autocomplete="off" spellcheck="false"
+          :aria-label="tr('搜索个人 Key 名称或脱敏前缀')" :placeholder="tr('搜索个人 Key 名称或脱敏前缀')" @keydown="searchKey" />
+        <button type="button" class="key-chip" :class="{ active: isAllKeysSelected }" :aria-pressed="isAllKeysSelected" @click="selectAllKeys">
           <Check v-if="isAllKeysSelected" :size="12" />
-          <span>全部我的 Key ({{ ownedKeys.length }})</span>
+          <span>{{ tr('全部我的 Key ({0})', [ownedKeys.length]) }}</span>
         </button>
         <button
-          v-for="k in ownedKeys"
+          v-for="k in filteredKeys"
           :key="k.id"
           type="button"
           class="key-chip"
-          :class="{ active: !isAllKeysSelected && isKeyChecked(k.id) }"
+          :class="{ active: selectedKeyIds.includes(k.id) }"
+          :aria-pressed="selectedKeyIds.includes(k.id)"
           @click="toggleKey(k.id)"
         >
-          <KeyRound :size="12" />
+          <Check v-if="selectedKeyIds.includes(k.id)" :size="12" aria-hidden="true" />
+          <KeyRound v-else :size="12" aria-hidden="true" />
           <span>{{ k.name }}</span>
           <span class="mono chip-prefix">{{ k.keyPrefix }}</span>
         </button>
+        <span v-if="!filteredKeys.length" class="sub" role="status">{{ tr('没有匹配项') }}</span>
       </div>
     </section>
 
     <p v-if="readError" class="alert alert-warn" role="alert">{{ readError }}</p>
     <div v-else-if="!supported" class="alert alert-warn" style="margin-bottom: 16px">
-      当前实时后端尚未开放租户侧监控接口 <code class="mono">GET /account/teams/{team}/analytics/overview</code>（须服务端校验 Key 归属当前用户，详见 <code class="mono">docs/frontend-api-gaps.md</code>）；可切至「演示」模式体验完整监控视图。
+      {{ tr('当前实时后端尚未开放租户侧监控接口') }}
+      <code class="mono">GET /account/teams/{team}/analytics/overview</code>
     </div>
 
     <!-- Empty State when User Owns 0 Keys in Active Team -->
+    <div v-else-if="loading" class="empty-state" role="status">{{ tr('读取中…') }}</div>
     <div v-else-if="!ownedKeys.length" class="card empty-state">
       <KeyRound :size="28" style="color: var(--text-muted); margin-bottom: 8px" />
-      <p style="margin: 0 0 6px; font-weight: 600">您在「{{ team.name }}」尚未创建归属本人的 API Key</p>
-      <p style="margin: 0 0 14px; font-size: 13px; color: var(--text-muted)">
-        基于数据权限隔离策略，您仅可查看归属自己名下 API Key 的调用统计与错误日志。
-      </p>
-      <button class="btn btn-primary" type="button" @click="emit('navigate', 'keys')">前往创建 API Key →</button>
+      <p style="margin: 0 0 6px; font-weight: 600">{{ tr('您在「{0}」尚未创建归属本人的 API Key', [team.name]) }}</p>
+      <p style="margin: 0 0 14px; font-size: 13px; color: var(--text-muted)"> {{ tr('基于数据权限隔离策略，您仅可查看归属自己名下 API Key 的调用统计与错误日志。') }} </p>
+      <button class="btn btn-primary" type="button" @click="emit('navigate', 'keys')">{{ tr('前往创建 API Key →') }}</button>
     </div>
 
+    <div v-else-if="!analytics" class="alert alert-warn" role="status">{{ tr('所选 Key 已不可用，请重新选择。') }}</div>
     <template v-else-if="analytics">
       <!-- 4 Customer KPIs -->
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label"><span>我的 Key 总调用 ({{ resolvedRange.label }})</span><Activity :size="15" style="color: var(--accent)" /></div>
+          <div class="kpi-label"><span>{{ tr('我的 Key 总调用 ({0})', [resolvedRange.label]) }}</span><Activity :size="15" style="color: var(--accent)" /></div>
           <div class="kpi-value num">{{ formatInt(summary.totalRequests) }}</div>
-          <div class="kpi-sub num">平均 {{ summary.qpsAvg != null && Number(summary.qpsAvg) >= 0 ? Number(summary.qpsAvg).toLocaleString('zh-CN', { maximumFractionDigits: 3 }) : '未知' }} QPS · 覆盖 {{ effectiveKeyCount }} 把 Key</div>
+          <div class="kpi-sub num">{{ tr('平均 {0} QPS · 覆盖 {1} 把 Key', [summary.qpsAvg != null && Number(summary.qpsAvg) >= 0 ? Number(summary.qpsAvg).toLocaleString(locale, { maximumFractionDigits: 3 }) : tr('未知'), effectiveKeyCount]) }}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label"><span>请求成功率 / 状态码</span><CheckCircle2 :size="15" style="color: var(--ok)" /></div>
+          <div class="kpi-label"><span>{{ tr('请求成功率 / 状态码') }}</span><CheckCircle2 :size="15" style="color: var(--ok)" /></div>
           <div class="kpi-value num" style="color: var(--ok)">{{ fmtPct(summary.successRate) }}</div>
           <div class="kpi-sub num">
             2xx {{ formatInt(summary.count2xx) }} ·
@@ -310,16 +319,14 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
           </div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label"><span>端到端 P95 / 首响 TTFT</span><Timer :size="15" style="color: var(--info)" /></div>
+          <div class="kpi-label"><span>{{ tr('端到端 P95 / 首响 TTFT') }}</span><Timer :size="15" style="color: var(--info)" /></div>
           <div class="kpi-value num">{{ fmtMs(summary.p95Ms) }}</div>
-          <div class="kpi-sub num">流式平均首响 {{ fmtMs(summary.avgTtftMs) }}</div>
+          <div class="kpi-sub num">{{ tr('流式平均首响 {0}', [fmtMs(summary.avgTtftMs)]) }}</div>
         </div>
         <div v-if="'totalTokens' in summary" class="kpi-card">
-          <div class="kpi-label"><span>Token 消耗{{ summary.estimatedCost != null ? ' / 期间估算' : '' }}</span><Zap :size="15" style="color: var(--warn)" /></div>
+          <div class="kpi-label"><span>{{ tr('Token 消耗{0}', [summary.estimatedCost != null ? tr(' / 期间估算') : '']) }}</span><Zap :size="15" style="color: var(--warn)" /></div>
           <div class="kpi-value num">{{ fmtTokens(summary.totalTokens) }}</div>
-          <div class="kpi-sub num">
-            缓存命中 {{ fmtPct(summary.cacheHitRate) }}
-            <span v-if="summary.estimatedCost != null" :title="formatExactDecimal(summary.estimatedCost, 'CNY')"> · 估算 {{ formatSummaryMoney(summary.estimatedCost) }}</span>
+          <div class="kpi-sub num"> {{ tr('缓存命中 {0}', [fmtPct(summary.cacheHitRate)]) }} <span v-if="summary.estimatedCost != null" :title="formatExactDecimal(summary.estimatedCost, 'CNY')"> {{ tr('· 估算 {0}', [formatSummaryMoney(summary.estimatedCost)]) }}</span>
           </div>
         </div>
       </div>
@@ -328,12 +335,12 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <div class="analytics-grid">
         <section class="card">
           <div class="card-header">
-            <h2><TrendingUp :size="15" style="color: var(--accent)" /> 调用与异常波动趋势</h2>
+            <h2><TrendingUp :size="15" style="color: var(--accent)" /> {{ tr('调用与异常波动趋势') }}</h2>
             <div v-if="Array.isArray(analytics.byModel)" class="tabs" style="margin: 0">
-              <button type="button" class="tab-btn" :class="{ active: chartMode === 'traffic' }" @click="chartMode = 'traffic'">调用量</button>
-              <button type="button" class="tab-btn" :class="{ active: chartMode === 'non200' }" @click="chartMode = 'non200'">模型 × 非 200</button>
-              <button type="button" class="tab-btn" :class="{ active: chartMode === 'ttft' }" @click="chartMode = 'ttft'">分模型 TTFT</button>
-              <button type="button" class="tab-btn" :class="{ active: chartMode === 'tokens' }" @click="chartMode = 'tokens'">Token 消耗</button>
+              <button type="button" class="tab-btn" :class="{ active: chartMode === 'traffic' }" @click="chartMode = 'traffic'">{{ tr('调用量') }}</button>
+              <button type="button" class="tab-btn" :class="{ active: chartMode === 'non200' }" @click="chartMode = 'non200'">{{ tr('模型 × 非 200') }}</button>
+              <button type="button" class="tab-btn" :class="{ active: chartMode === 'ttft' }" @click="chartMode = 'ttft'">{{ tr('分模型 TTFT') }}</button>
+              <button type="button" class="tab-btn" :class="{ active: chartMode === 'tokens' }" @click="chartMode = 'tokens'">{{ tr('Token 消耗') }}</button>
             </div>
           </div>
           <div class="card-body">
@@ -350,7 +357,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
 
         <section class="card">
           <div class="card-header">
-            <h2><BarChart3 :size="15" style="color: var(--info)" /> 响应状态分布</h2>
+            <h2><BarChart3 :size="15" style="color: var(--info)" /> {{ tr('响应状态分布') }}</h2>
           </div>
           <div class="card-body">
             <div class="status-bar-track">
@@ -361,7 +368,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
             <div class="status-list">
               <div v-for="s in statusRows" :key="s.code" class="status-row">
                 <div class="sr-left">
-                  <span class="badge mono" :class="s.group === '2xx' ? 'badge-ok' : s.group === '4xx' ? 'badge-warn' : s.group === '5xx' ? 'badge-danger' : ''">{{ s.code }}</span>
+                  <span class="badge mono" :class="s.group === '2xx' ? 'badge-ok' : s.group === '4xx' ? 'badge-warn' : s.group === '5xx' ? 'badge-danger' : ''">{{ s.group == null ? tr('未知') : s.code }}</span>
                   <span class="sr-label">{{ s.label }}</span>
                 </div>
                 <div class="sr-right num">
@@ -379,17 +386,17 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <div class="share-grid">
         <section class="card">
           <div class="card-header">
-            <h2><PieChart :size="15" style="color: var(--accent)" /> 模型消耗占比</h2>
+            <h2><PieChart :size="15" style="color: var(--accent)" /> {{ tr('模型消耗占比') }}</h2>
             <div class="tabs" style="margin: 0">
-              <button type="button" class="tab-btn" :class="{ active: shareMetric === 'tokens' }" @click="shareMetric = 'tokens'">按 Token</button>
-              <button type="button" class="tab-btn" :class="{ active: shareMetric === 'requests' }" @click="shareMetric = 'requests'">按调用量</button>
+              <button type="button" class="tab-btn" :class="{ active: shareMetric === 'tokens' }" @click="shareMetric = 'tokens'">{{ tr('按 Token') }}</button>
+              <button type="button" class="tab-btn" :class="{ active: shareMetric === 'requests' }" @click="shareMetric = 'requests'">{{ tr('按调用量') }}</button>
             </div>
           </div>
           <div class="card-body">
             <DonutChart
               :items="modelDonutItems"
               :center-value="shareMetric === 'tokens' ? fmtTokens(modelDonutTotal) : formatInt(modelDonutTotal)"
-              :center-label="shareMetric === 'tokens' ? 'Tokens' : '调用次数'"
+              :center-label="shareMetric === 'tokens' ? 'Tokens' : tr('调用次数')"
               :mono-labels="true"
             />
           </div>
@@ -397,16 +404,16 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
 
         <section class="card">
           <div class="card-header">
-            <h2><KeyRound :size="15" style="color: var(--warn)" /> 我的 API Key 调用对比</h2>
+            <h2><KeyRound :size="15" style="color: var(--warn)" /> {{ tr('我的 API Key 调用对比') }}</h2>
           </div>
           <div class="table-wrap">
             <table class="data-table key-cmp-table">
               <thead>
                 <tr>
                   <th>API Key</th>
-                  <th style="text-align: right">调用量</th>
-                  <th style="text-align: right">成功率 / 异常</th>
-                  <th style="text-align: right">Tokens / 估算</th>
+                  <th style="text-align: right">{{ tr('调用量') }}</th>
+                  <th style="text-align: right">{{ tr('成功率 / 异常') }}</th>
+                  <th style="text-align: right">{{ tr('Tokens / 估算') }}</th>
                 </tr>
               </thead>
               <tbody>
@@ -436,23 +443,23 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <!-- Row 4: Per-Model Detailed Breakdown -->
       <section class="card" style="margin-bottom: 16px">
         <div class="card-header">
-          <h2><Cpu :size="15" style="color: var(--accent)" /> 分模型调用与耗时明细</h2>
+          <h2><Cpu :size="15" style="color: var(--accent)" /> {{ tr('分模型调用与耗时明细') }}</h2>
           <div style="position: relative; width: 220px">
             <Search :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--text-muted); pointer-events: none" />
-            <input v-model="modelQuery" class="input" style="padding-left: 30px" placeholder="搜索公开模型…" />
+            <input v-model="modelQuery" class="input" style="padding-left: 30px" :placeholder="tr('搜索公开模型…')" />
           </div>
         </div>
         <div class="table-wrap">
           <table class="data-table">
             <thead>
               <tr>
-                <th>公开模型</th>
-                <th>调用量占比</th>
-                <th style="text-align: right">成功率</th>
+                <th>{{ tr('公开模型') }}</th>
+                <th>{{ tr('调用量占比') }}</th>
+                <th style="text-align: right">{{ tr('成功率') }}</th>
                 <th style="text-align: right">4xx / 5xx</th>
-                <th style="text-align: right">P95 / 首响</th>
+                <th style="text-align: right">{{ tr('P95 / 首响') }}</th>
                 <th style="text-align: right">Tokens</th>
-                <th style="text-align: right">估算消费</th>
+                <th style="text-align: right">{{ tr('估算消费') }}</th>
               </tr>
             </thead>
             <tbody>
@@ -473,7 +480,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
                 <td class="num" style="text-align: right; font-weight: 600" :title="formatExactDecimal(m.cost, 'CNY')">{{ formatChargeMoney(m.cost) }}</td>
               </tr>
               <tr v-if="!pagedModels.length">
-                <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 24px">无匹配模型调用记录</td>
+                <td colspan="7" style="text-align: center; color: var(--text-muted); padding: 24px">{{ tr('无匹配模型调用记录') }}</td>
               </tr>
             </tbody>
           </table>
@@ -484,10 +491,10 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <!-- Row 5: Customer Slow / Error Requests (with Request ID copy, zero internal upstream info) -->
       <section class="card">
         <div class="card-header">
-          <h2><AlertTriangle :size="15" style="color: var(--warn)" /> 慢请求与异常请求记录（可直接点 Request ID 排查推理详情）</h2>
+          <h2><AlertTriangle :size="15" style="color: var(--warn)" /> {{ tr('慢请求与异常请求') }}</h2>
           <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer">
             <input v-model="slowOnlyError" type="checkbox" />
-            <span>仅看非 200 异常</span>
+            <span>{{ tr('仅看非 200 异常') }}</span>
           </label>
         </div>
         <div class="table-wrap">
@@ -495,19 +502,19 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
             <thead>
               <tr>
                 <th>X-Request-Id</th>
-                <th>调用 API Key</th>
-                <th>公开模型</th>
-                <th>状态</th>
-                <th style="text-align: right">首响 TTFT</th>
-                <th style="text-align: right">总耗时</th>
-                <th style="text-align: right">发生时间</th>
-                <th style="text-align: right">操作</th>
+                <th>{{ tr('调用 API Key') }}</th>
+                <th>{{ tr('公开模型') }}</th>
+                <th>{{ tr('状态') }}</th>
+                <th style="text-align: right">{{ tr('首响 TTFT') }}</th>
+                <th style="text-align: right">{{ tr('总耗时') }}</th>
+                <th style="text-align: right">{{ tr('发生时间') }}</th>
+                <th style="text-align: right">{{ tr('操作') }}</th>
               </tr>
             </thead>
             <tbody>
               <tr v-for="r in pagedSlow" :key="r.requestId">
                 <td class="mono" style="font-weight: 600; font-size: 12px">
-                  <button class="link-btn mono" type="button" title="前往推理与归档查看完整事件详情" @click="emit('inspect-inference', r.requestId, { model: r.publicModel, from: resolvedRange.from, to: resolvedRange.to })">{{ r.requestId }}</button>
+                  <button class="link-btn mono" type="button" :title="tr('前往推理与归档查看完整事件详情')" @click="emit('inspect-inference', r.requestId, { model: r.publicModel, from: resolvedRange.from, to: resolvedRange.to })">{{ r.requestId }}</button>
                 </td>
                 <td>
                   <div style="font-weight: 550">{{ r.keyName }}</div>
@@ -517,19 +524,19 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
                   <span class="mono">{{ r.publicModel }}</span>
                   <span class="badge" style="margin-left: 6px">{{ r.stream == null ? '—' : r.stream ? 'SSE' : 'JSON' }}</span>
                 </td>
-                <td><span class="badge mono" :class="httpBadgeClass(r.httpStatus)">{{ r.httpStatus == null || r.httpStatus < 0 ? '未知' : r.httpStatus }}</span></td>
+                <td><span class="badge mono" :class="httpBadgeClass(r.httpStatus)">{{ r.httpStatus == null || r.httpStatus < 0 ? tr('未知') : r.httpStatus }}</span></td>
                 <td class="num" style="text-align: right">{{ fmtMs(r.ttftMs) }}</td>
                 <td class="num" style="text-align: right; font-weight: 650" :style="{ color: r.durationMs >= 8000 ? 'var(--danger)' : r.durationMs >= 0 ? 'var(--warn)' : 'var(--text-muted)' }">{{ fmtMs(r.durationMs) }}</td>
                 <td class="num" style="text-align: right; color: var(--text-muted)">{{ formatTime(r.occurredAt) }}</td>
                 <td style="text-align: right; white-space: nowrap">
-                  <button class="btn btn-sm" type="button" @click="emit('inspect-inference', r.requestId, { model: r.publicModel, from: resolvedRange.from, to: resolvedRange.to })">查看详情</button>
-                  <button class="btn btn-sm btn-ghost btn-icon" style="margin-left: 4px" type="button" @click="copyRequestId(r.requestId)" title="复制 X-Request-Id">
+                  <button class="btn btn-sm" type="button" @click="emit('inspect-inference', r.requestId, { model: r.publicModel, from: resolvedRange.from, to: resolvedRange.to })">{{ tr('查看详情') }}</button>
+                  <button class="btn btn-sm btn-ghost btn-icon" style="margin-left: 4px" type="button" @click="copyRequestId(r.requestId)" :title="tr('复制 X-Request-Id')">
                     <Copy :size="13" />
                   </button>
                 </td>
               </tr>
               <tr v-if="!pagedSlow.length">
-                <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px">当前筛选条件下暂无记录</td>
+                <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 24px">{{ tr('当前筛选条件下暂无记录') }}</td>
               </tr>
             </tbody>
           </table>
@@ -555,15 +562,20 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   gap: 8px;
   font-size: 12.5px;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
+#monitor-key-search { width: min(290px, 100%); }
 .key-chips {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
 }
 .key-chip {
   display: inline-flex;
   align-items: center;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   gap: 6px;
   padding: 6px 11px;
   border-radius: 999px;
@@ -582,7 +594,10 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   color: var(--accent);
   font-weight: 600;
 }
-.chip-prefix { font-size: 11px; opacity: 0.78; }
+.chip-prefix { font-size: 12px; }
+@media (max-width: 680px) {
+  #monitor-key-search, .key-chip { min-height: 44px; }
+}
 
 .analytics-grid {
   display: grid;
@@ -597,7 +612,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   margin-bottom: 16px;
 }
 @media (max-width: 1080px) {
-  .analytics-grid, .share-grid { grid-template-columns: 1fr; }
+  .analytics-grid, .share-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .chart-legend {

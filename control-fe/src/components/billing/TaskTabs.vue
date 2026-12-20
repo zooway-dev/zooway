@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { Copy, History, Layers, RotateCw, Unlock, X } from 'lucide-vue-next'
 import PaginationBar from '../PaginationBar.vue'
@@ -47,14 +48,35 @@ const batchId = computed(() => {
 const batchDetail = ref(null)
 const batchBusy = ref(false)
 
+const taskLabels = {
+  get pending_submission() { return tr('待提交') },
+  get retry_pending() { return tr('等待重试') },
+  get queued() { return tr('排队中') },
+  get running() { return tr('正在运行') },
+  get accepted() { return tr('已受理') },
+  get acceptance_unknown() { return tr('受理状态未知') },
+  get succeeded() { return tr('已成功') },
+  get failed() { return tr('已失败') },
+  get canceled() { return tr('已取消') },
+  get cancelled() { return tr('已取消') },
+  get review() { return tr('待复核') },
+  get rejected() { return tr('已拒绝') },
+}
+const taskStatuses = Object.keys(taskLabels).filter(status => status !== 'rejected')
+
 const meterLabels = {
-  pending: '待计量', collected: '已计量', metered: '已计量',
-  not_billable: '无需计量', skipped: '无需计量', review: '计量待核', failed: '计量待核',
+  get pending() { return tr('待计量') },
+  get collected() { return tr('已计量') },
+  get metered() { return tr('已计量') },
+  get not_billable() { return tr('无需计量') },
+  get skipped() { return tr('无需计量') },
+  get review() { return tr('计量待核') },
+  get failed() { return tr('计量待核') },
 }
 
 function meterLabel({ taskStatus, meterStatus }) {
   if (meterStatus) return meterLabels[meterStatus] || meterStatus
-  return ['rejected', 'failed', 'cancelled', 'canceled'].includes(taskStatus) ? '无计量' : '—'
+  return ['rejected', 'failed', 'cancelled', 'canceled'].includes(taskStatus) ? tr('无计量') : '—'
 }
 
 async function openTaskAttempts(task) {
@@ -77,12 +99,12 @@ async function openTaskAttempts(task) {
 
 async function releaseTaskSlot(requestId) {
   if (releasing.value || !hasPerm('operations')) return
-  const reason = window.prompt(`释放任务 ${requestId} 的持久并发占位，请输入审计原因：`, '运维核实上游任务已超时挂起，人工释放持久名额')
+  const reason = window.prompt(tr('释放任务 {0} 的持久并发占位，请输入审计原因：', requestId), tr('运维核实上游任务已超时挂起，人工释放持久名额'))
   if (reason === null) return
   releasing.value = true
   try {
     await controlApi.releaseTaskConcurrency(requestId, reason.trim() || 'manual release')
-    emit('toast', `已释放任务 ${requestId} 的持久并发占位`)
+    emit('toast', tr('已释放任务 {0} 的持久并发占位', requestId))
     await props.reload()
   } catch (e) {
     emit('toast', e.message, 'danger')
@@ -113,7 +135,7 @@ async function triggerBatchRecheck() {
   try {
     await controlApi.recheckBatch(id)
     if (!active || id !== batchId.value) return
-    emit('toast', `已触发 Batch ${id} 状态补查`)
+    emit('toast', tr('已触发 Batch {0} 状态补查', id))
     const data = await controlApi.getBatchDetail(id)
     if (id === batchId.value) batchDetail.value = data
   } catch (e) {
@@ -126,7 +148,7 @@ async function triggerBatchRecheck() {
 function applyTaskRange() {
   const win = resolveTimeRange(taskRange.value, { timeZone: adminSession.timeZone })
   if (win.durationMs <= 0 || win.days > 93) {
-    emit('toast', '任务列表查询窗口必须在 93 天以内', 'warn')
+    emit('toast', tr('任务列表查询窗口必须在 93 天以内'), 'warn')
     return
   }
   if (taskPage.value === 1) taskList.load()
@@ -143,7 +165,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
   <!-- 6. Async Tasks Tab -->
   <div v-if="tab === 'tasks'" class="card">
     <div class="card-header" style="flex-wrap: wrap; gap: 8px">
-      <h2>异步任务列表 (Batch / Media)</h2>
+      <h2>{{ tr('异步任务列表 (Batch / Media)') }}</h2>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
         <TimeRangePicker
           v-model="taskRange"
@@ -153,33 +175,25 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
           :max-days="93"
         />
         <select v-model="taskStatusFilter" class="select" style="width: auto">
-          <option value="">全部状态</option>
-          <option value="pending_submission">pending_submission</option>
-          <option value="retry_pending">retry_pending</option>
-          <option value="queued">queued</option>
-          <option value="running">running</option>
-          <option value="accepted">accepted</option>
-          <option value="acceptance_unknown">acceptance_unknown</option>
-          <option value="succeeded">succeeded</option>
-          <option value="failed">failed</option>
-          <option value="canceled">canceled</option>
-          <option value="cancelled">cancelled</option>
-          <option value="review">review</option>
+          <option value="">{{ tr('全部状态') }}</option>
+          <option v-for="status in taskStatuses" :key="status" :value="status">
+            {{ taskLabels[status] }}<template v-if="status === 'canceled' || status === 'cancelled'"> ({{ status }})</template>
+          </option>
         </select>
-        <button class="btn btn-primary btn-sm" type="button" @click="applyTaskRange">查询</button>
+        <button class="btn btn-primary btn-sm" type="button" @click="applyTaskRange">{{ tr('查询') }}</button>
       </div>
     </div>
     <div class="table-wrap">
       <table class="data-table tasks-table">
         <thead>
           <tr>
-            <th>任务 ID / Request ID</th>
-            <th>类型 / Endpoint</th>
-            <th>任务状态</th>
-            <th>计量 / 并发状态</th>
-            <th>重试次数</th>
-            <th>创建时间</th>
-            <th style="text-align: right">操作</th>
+            <th>{{ tr('任务 ID / Request ID') }}</th>
+            <th>{{ tr('类型 / Endpoint') }}</th>
+            <th>{{ tr('任务状态') }}</th>
+            <th>{{ tr('计量 / 并发状态') }}</th>
+            <th>{{ tr('重试次数') }}</th>
+            <th>{{ tr('创建时间') }}</th>
+            <th style="text-align: right">{{ tr('操作') }}</th>
           </tr>
         </thead>
         <tbody>
@@ -190,49 +204,49 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
                 <button
                   class="btn btn-ghost btn-sm btn-icon copy-inline-btn"
                   type="button"
-                  :title="`复制完整任务 ID：${t.id}`"
-                  @click="emit('copy', t.id, '已复制任务 ID')"
+                  :title="tr('复制完整任务 ID：{0}', t.id)"
+                  @click="emit('copy', t.id, tr('已复制任务 ID'))"
                 >
                   <Copy :size="11" />
                 </button>
               </div>
               <button
-                v-if="t.submissionRequestId"
+                v-if="t.submissionRequestId && hasPerm('audit')"
                 class="link-btn mono id-ellipsis task-id-ell id-sub"
                 type="button"
-                :title="`点击跳转到全链路诊断：${t.submissionRequestId}`"
+                :title="tr('点击跳转到全链路诊断：{0}', t.submissionRequestId)"
                 @click="emit('trace', t.submissionRequestId, t)"
               >
                 {{ t.submissionRequestId }}
               </button>
-              <div v-else class="mono id-sub">—</div>
+              <div v-else class="mono id-sub id-ellipsis task-id-ell" :title="t.submissionRequestId">{{ t.submissionRequestId || '—' }}</div>
             </td>
             <td>
               <div><span class="badge">{{ t.kind }}</span></div>
               <div class="mono id-ellipsis endpoint-ell id-sub" :title="t.endpointId">{{ t.endpointId }}</div>
             </td>
-            <td style="white-space: nowrap"><span class="badge" :class="t.taskStatus === 'succeeded' ? 'badge-ok' : t.taskStatus === 'failed' ? 'badge-danger' : 'badge-warn'">{{ t.taskStatus }}</span></td>
+            <td style="white-space: nowrap"><span class="badge" :class="t.taskStatus === 'succeeded' ? 'badge-ok' : t.taskStatus === 'failed' ? 'badge-danger' : 'badge-warn'">{{ taskLabels[t.taskStatus] || t.taskStatus }}</span></td>
             <td style="white-space: nowrap">
               <span class="badge">{{ meterLabel(t) }}</span>
-              <span v-if="t.concurrencyReleased" class="badge badge-ok" style="margin-left: 4px">名额已释放</span>
-              <span v-else-if="t.concurrencyHeld" class="badge badge-warn" style="margin-left: 4px">占位中</span>
+              <span v-if="t.concurrencyReleased" class="badge badge-ok" style="margin-left: 4px">{{ tr('名额已释放') }}</span>
+              <span v-else-if="t.concurrencyHeld" class="badge badge-warn" style="margin-left: 4px">{{ tr('占位中') }}</span>
             </td>
             <td class="num" style="white-space: nowrap">{{ t.submissionRetries ?? 0 }}</td>
             <td class="num" style="white-space: nowrap">{{ fmtTime(t.createdAtMs || t.createdAt) }}</td>
             <td style="text-align: right; white-space: nowrap">
               <div class="row-actions">
                 <button class="btn btn-sm" type="button" @click="openTaskAttempts(t)">
-                  <History :size="13" /> <span>尝试历史</span>
+                  <History :size="13" /> <span>{{ tr('尝试历史') }}</span>
                 </button>
                 <button v-if="t.submissionRequestId && hasPerm('operations')" :disabled="releasing" class="btn btn-sm btn-danger" type="button" @click="releaseTaskSlot(t.submissionRequestId)">
                   <Unlock :size="13" :stroke-width="1.8" />
-                  <span>释放并发</span>
+                  <span>{{ tr('释放并发') }}</span>
                 </button>
               </div>
             </td>
           </tr>
           <tr v-if="!tasks.length">
-            <td colspan="7" class="empty-state">暂无异步任务。</td>
+            <td colspan="7" class="empty-state">{{ tr('暂无异步任务。') }}</td>
           </tr>
         </tbody>
       </table>
@@ -243,21 +257,21 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
   <!-- 7. Batch Detail & Recheck Tab -->
   <div v-else-if="tab === 'batches'" class="card">
     <div class="card-header">
-      <h2 style="display: inline-flex; align-items: center; gap: 6px"><Layers :size="15" /><span>Batch 批处理任务详情与补查</span></h2>
+      <h2 style="display: inline-flex; align-items: center; gap: 6px"><Layers :size="15" /><span>{{ tr('批处理任务详情与补查') }}</span></h2>
     </div>
     <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-        <input v-model="batchIdInput" class="input mono" style="width: 300px" aria-label="Batch ID" placeholder="输入 Batch ID（如 batch_xxxx）" @keydown.enter="queryBatch" />
-        <button class="btn btn-primary" type="button" :disabled="batchBusy || !batchId" @click="queryBatch">查询详情</button>
+        <input v-model="batchIdInput" class="input mono" style="width: 300px" aria-label="Batch ID" :placeholder="tr('输入 Batch ID（如 batch_xxxx）')" @keydown.enter="queryBatch" />
+        <button class="btn btn-primary" type="button" :disabled="batchBusy || !batchId" @click="queryBatch">{{ tr('查询详情') }}</button>
         <button class="btn" type="button" :disabled="batchBusy || !hasPerm('finance') || !batchId" @click="triggerBatchRecheck">
-          <RotateCw :size="13" /> <span>触发上游补查</span>
+          <RotateCw :size="13" /> <span>{{ tr('触发上游补查') }}</span>
         </button>
       </div>
-      <div v-if="batchIdInput.trim() && !batchId" role="alert">Batch ID 最多 72 个字符，只能包含英文字母、数字、连字符或下划线。</div>
+      <div v-if="batchIdInput.trim() && !batchId" role="alert">{{ tr('Batch ID 最多 72 个字符，只能包含英文字母、数字、连字符或下划线。') }}</div>
       <div v-if="batchDetail" class="sub-box">
         <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px">
           <span class="mono" style="font-weight: 600">{{ batchDetail.id || batchIdInput }}</span>
-          <span v-if="batchDetail.status" class="badge badge-brand">{{ batchDetail.status }}</span>
+          <span v-if="batchDetail.status" class="badge badge-brand">{{ taskLabels[batchDetail.status] || batchDetail.status }}</span>
           <span v-if="batchDetail.endpointId" class="badge mono">{{ batchDetail.endpointId }}</span>
         </div>
         <pre class="code-block" style="margin: 0"><code>{{ JSON.stringify(batchDetail, null, 2) }}</code></pre>
@@ -270,16 +284,16 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
     <div class="modal-inner">
       <div class="modal-header">
         <div>
-          <h3>异步任务尝试历史</h3>
+          <h3>{{ tr('异步任务尝试历史') }}</h3>
           <div class="mono" style="font-size: 12px; color: var(--text-muted)">{{ attemptsTarget }}</div>
         </div>
         <button class="btn btn-ghost btn-sm btn-icon" type="button" @click="attemptsDialog?.close()"><X :size="16" /></button>
       </div>
       <div class="modal-body">
-        <div v-if="attemptsLoading" class="empty-state">加载中…</div>
+        <div v-if="attemptsLoading" class="empty-state">{{ tr('加载中…') }}</div>
         <div v-else class="table-wrap">
           <table class="data-table">
-            <thead><tr><th>序号</th><th>Attempt ID</th><th>开始时间</th><th>上游状态</th><th>结果</th><th>上游说明</th></tr></thead>
+            <thead><tr><th>{{ tr('序号') }}</th><th>Attempt ID</th><th>{{ tr('开始时间') }}</th><th>{{ tr('上游状态') }}</th><th>{{ tr('结果') }}</th><th>{{ tr('上游说明') }}</th></tr></thead>
             <tbody>
               <tr v-for="(a, idx) in attemptsRows" :key="idx">
                 <td class="num">{{ a.retry_number ?? a.retryNumber ?? idx }}</td>
@@ -289,7 +303,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
                 <td><span class="badge">{{ a.outcome || a.status || '—' }}</span></td>
                 <td style="font-size: 12px">{{ a.provider_message || a.providerMessage || '—' }}</td>
               </tr>
-              <tr v-if="!attemptsRows.length"><td colspan="6" class="empty-state">暂无尝试历史记录。</td></tr>
+              <tr v-if="!attemptsRows.length"><td colspan="6" class="empty-state">{{ tr('暂无尝试历史记录。') }}</td></tr>
             </tbody>
           </table>
         </div>

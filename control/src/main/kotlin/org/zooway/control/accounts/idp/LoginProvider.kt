@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.idp
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.normalizedEmail
 import org.zooway.control.credentials.ManagedCredentials
 import org.zooway.control.credentials.StoredCredential
@@ -10,7 +11,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import tools.jackson.databind.JsonNode
 
-internal const val LOGIN_METHOD_UNAVAILABLE = "当前企业登录方式不可用，请返回登录页重新选择或联系管理员。"
+internal val LOGIN_METHOD_UNAVAILABLE: String get() = uiText("auth.methodUnavailable")
 
 // These settings identify the owner of an external subject. A WeCom agent belongs to its corporation.
 internal val corporateIdentityFields = mapOf(
@@ -61,7 +62,7 @@ internal data class LoginProvider(
     fun secret(managed: ManagedCredentials): String = stored?.let { managed.open(IDENTITY_PROVIDER_CREDENTIAL, id, it) } ?: secret()
 
     fun secret(): String {
-        if (stored != null) throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "托管身份源凭据暂不可用，请核对主密钥配置。")
+        if (stored != null) throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, uiText("auth.credentialUnavailable"))
         if (secretEnv.isEmpty()) return ""
         checkSecretReference(secretEnv)
         return System.getenv(secretEnv)?.takeIf { it.isNotBlank() } ?: throw ResponseStatusException(

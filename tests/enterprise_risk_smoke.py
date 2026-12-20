@@ -308,7 +308,10 @@ class EnterpriseRisk(unittest.TestCase):
         call(c.a, "GET", history, self.session, expect=403)
         call(c.a, "PUT", f"/admin/accounts/teams/{self.team}/members/{self.user}", c.admin, {"teamAdmin": True}, expect=204)
         deep = call(c.a, "GET", history + "&page=10002&size=1", self.session, expect=400)
-        self.assertIn("time window", deep["message"])
+        self.assertIn("缩短时间范围", deep["message"])
+        english = call(c.a, "GET", history + "&page=10002&size=1", self.session,
+                       headers={"Accept-Language": "en"}, expect=400)
+        self.assertIn("time window", english["message"])
         another_team = call(c.b, "POST", "/admin/accounts/teams", c.admin, {"name": "other-team"}, expect=201)["id"]
         call(c.b, "GET", history_url(f"{path}/teams/{another_team}/audit-logs"), self.session, expect=403)
 

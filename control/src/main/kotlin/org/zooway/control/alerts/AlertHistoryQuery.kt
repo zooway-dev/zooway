@@ -1,5 +1,6 @@
 package org.zooway.control.alerts
 
+import org.zooway.common.i18n.uiText
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
 
@@ -16,7 +17,7 @@ internal class AlertHistoryQuery(private val db: JdbcTemplate) {
         AND NOT d.deleted AND d.create_time>=now()-interval '24 hours') END AS n FROM alert_rule r WHERE NOT deleted ORDER BY r.id""") { r,_ ->
         val id = r.getString("id")
         val metric = alertMetrics.getValue(id)
-        AlertRule(id,metric.first,metric.second,r.getString("severity"),r.getBoolean("enabled"),
+        AlertRule(id,uiText(metric.first),metric.second,r.getString("severity"),r.getBoolean("enabled"),
             (r.getArray("channel_ids").array as Array<*>).map { it as String },r.getBigDecimal("threshold"),
             r.getBigDecimal("secondary_threshold"),r.getLong("n"))
     }
@@ -25,15 +26,19 @@ internal class AlertHistoryQuery(private val db: JdbcTemplate) {
         d.summary,d.status AS delivery FROM alert_delivery d JOIN alert_channel c ON c.id=d.channel_id
         WHERE NOT d.deleted
         UNION ALL SELECT b.submission_request_id,b.timed_out_at,'rule-batch-timeout','warn','Control',
-        concat('Batch ',b.id,' 超过执行及补报期限，endpoint=',b.endpoint_id),'recorded'
+        format(?::text,b.id,b.endpoint_id),'recorded'
         FROM async_task_resource b WHERE b.kind='batch' AND b.timed_out_at>TIMESTAMPTZ 'epoch' AND NOT b.deleted
         AND NOT EXISTS (SELECT FROM alert_delivery d WHERE d.event_key='batch-timeout/'||b.submission_request_id::text AND NOT d.deleted)
         UNION ALL SELECT m.request_id,min(m.time),'rule-media-timeout','warn','Control',
-            concat('媒体结果待核，endpoint=',m.endpoint_id,' requestId=',m.request_id),'recorded' FROM ($mediaTimeoutHistory) m
+            format(?::text,m.endpoint_id,m.request_id),'recorded' FROM ($mediaTimeoutHistory) m
         WHERE NOT EXISTS (SELECT FROM alert_delivery d WHERE d.event_key='media-timeout/'||m.request_id::text AND NOT d.deleted)
         GROUP BY m.request_id,m.endpoint_id
-        ) events ORDER BY time DESC,id LIMIT 200""").map { row ->
-        row + ("ruleName" to (alertMetrics[row["ruleId"]]?.first ?: "测试通知"))
+        ) events ORDER BY time DESC,id LIMIT 200""", uiText("alert.batchHistory", "%s", "%s"),
+        uiText("alert.mediaHistory", "%s", "%s")).map { row ->
+        val rule = row["ruleId"].toString()
+        val label = alertMetrics[rule]?.first
+        row + mapOf("ruleName" to uiText(label ?: "alert.testLabel"),
+            "summary" to alertSummary(rule, row["summary"].toString()))
     }
 
     fun list(): List<Map<String,Any?>> = db.queryForList("""SELECT c.id,c.name,c.kind,c.display_target AS target,c.enabled,

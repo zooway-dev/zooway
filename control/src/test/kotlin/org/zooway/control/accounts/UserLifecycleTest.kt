@@ -6,6 +6,8 @@ import org.zooway.control.accounts.keys.KeyRequest
 import org.zooway.control.accounts.operator.OperatorAccountService
 import org.zooway.control.accounts.recovery.UserLifecycleService
 import org.zooway.control.accounts.state.lockOperatorChanges
+import org.zooway.control.config.bootstrap.ControlBootstrapConfiguration
+import org.zooway.control.config.bootstrap.ControlDatabaseSettings
 import org.zooway.control.http.pageFailure
 import java.sql.SQLException
 import java.time.Duration
@@ -66,6 +68,32 @@ internal class UserLifecycleTest {
         fun key(user: UUID, team: UUID) = pg.tx.execute { keys.issue(user, KeyRequest(team, "work")) }
         fun diagnostic(user: UUID): List<UUID> = pg.db.query("SELECT id FROM account_api_key WHERE user_id=? AND diagnostic AND NOT deleted",
             { row, _ -> row.getObject(1, UUID::class.java) }, user)
+    }
+
+    @Test fun `context refresh initializes both admin credentials once and respects subsequent changes`() {
+        PostgresFixture.open().use { pg ->
+            val fixture = AccountFixture(pg.db, pg.tx)
+            val credentials = fixture.credentials(MockEnvironment()
+                .withProperty("control.accounts.admin-token", UUID.randomUUID().toString())
+                .withProperty("control.accounts.service-token", UUID.randomUUID().toString()))
+            val initial = UUID.randomUUID().toString()
+            val portal = UUID.randomUUID().toString()
+            val changed = UUID.randomUUID().toString()
+            fun refresh(operatorPassword: String, portalPassword: String) {
+                val settings = ControlDatabaseSettings("", "", "", operatorPassword, portalPassword)
+                ControlBootstrapConfiguration().initializeOperator(settings, fixture.operatorAccounts).afterSingletonsInstantiated()
+            }
+            refresh("", "")
+            assertTrue(fixture.system.operatorInitializationPending())
+            refresh(initial, portal)
+            assertFalse(fixture.system.operatorInitializationPending())
+            assertNotNull(credentials.login("admin", portal))
+            credentials.changeOperatorPassword("admin", initial, changed, null, "/admin/auth/change-password")
+            refresh(initial, UUID.randomUUID().toString())
+            assertNotNull(credentials.loginOperator("admin", changed))
+            assertNotNull(credentials.login("admin", portal))
+            assertEquals(1, pg.db.queryForObject("SELECT count(*) FROM operator_audit WHERE action='operator.initialized'", Int::class.java))
+        }
     }
 
     @Test fun `operator password and sessions survive a rejected audit write`() {

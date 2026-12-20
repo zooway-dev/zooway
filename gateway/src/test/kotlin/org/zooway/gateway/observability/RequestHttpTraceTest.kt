@@ -4,6 +4,8 @@ import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
 import org.zooway.gateway.api.paths.TraceEndpoints
+import org.zooway.common.config.NodeSettings
+import org.zooway.common.lifecycle.InFlightCalls
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
@@ -22,7 +24,8 @@ import tools.jackson.databind.json.JsonMapper
 internal class RequestHttpTraceTest {
     @Test fun `both trace events expose the HTTP operation but not the query or path parameters`() {
         val mapper = JsonMapper.builder().build()
-        val lifecycle = GatewayRequestLifecycle(null, mapper)
+        val calls = InFlightCalls(NodeSettings("gateway", "gateway", "g1", "remote", false, "", Duration.ofSeconds(15), 4))
+        val lifecycle = GatewayRequestLifecycle(null, mapper, calls)
         val handler = lifecycle.apply { _, response -> response.setComplete() }
         val lines = LinkedBlockingQueue<String>()
         val listener = object : AppenderBase<ILoggingEvent>() {

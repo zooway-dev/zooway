@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.admin
 
+import org.zooway.control.http.validationMessage
 import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.id.UuidV7
 import org.zooway.control.audit.OperatorAuditRepo
@@ -58,8 +59,8 @@ internal class PricingAdminManager(
         if (ids.isEmpty()) return
         val found = prices.activeIds(table, ids)
         val missing = fields.entries.firstOrNull { it.value != null && it.value !in found } ?: return
-        val kind = if (table == "pricing_card") "price card" else "customer group"
-        throw ControlProblem(HttpStatus.CONFLICT, "UNKNOWN_PRICING_REFERENCE", missing.key, "Unknown $kind: ${missing.value}")
+        val key = if (table == "pricing_card") "field.card" else "field.group"
+        throw ControlProblem(HttpStatus.CONFLICT, "UNKNOWN_PRICING_REFERENCE", missing.key, validationMessage(key, missing.value))
     }
 
     private fun currency(value: String?) {
@@ -122,7 +123,7 @@ internal class PricingAdminManager(
         }
         v.rates.textRates().forEach(::validateRate)
         for ((key, rate) in v.rates.native) {
-            if (nativeRateUnit(key) == null) badInput("Unknown native rate key: $key")
+            if (nativeRateUnit(key) == null) badInput(validationMessage("field.rate", key))
             validateRate(rate)
         }
         return publish(v.effectiveAt,PriceChange.CARD,id,checkWindow,auditVersion) { version, start ->

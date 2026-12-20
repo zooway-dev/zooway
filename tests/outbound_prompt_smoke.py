@@ -20,7 +20,7 @@ from accounts_smoke import call, history_bounds, wait_for_model_key
 from answer_capture_pipeline import read_pages, request_id
 from chat_chain_smoke import DeepSeekHandler, HOST, PUBLIC_MODEL, ROOT, inference_bytes, post, service
 from conversation_conversion_smoke import PROFILES, PROMPT_VERSION, inputs, reply
-from local_mode_smoke import get_json, wait_for
+from local_mode_smoke import wait_for
 from runtime_catalog_fixture import CatalogHandler, FIXTURE_CREDENTIALS, runtime_snapshot
 
 
@@ -211,10 +211,8 @@ def verify_sink(mode, control, admin, session, team, user, key, submit, wait_for
         assert rid in search(word), (mode, word)
     assert rid not in search('"sourceAttemptId"'), mode
     portal = f"/portal/v1/api/account/teams/{team}/inference-logs/{rid}"
-    _, visible = wait_for(lambda: get_json(control, portal, {"Authorization": "Bearer " + session}),
-                          lambda response: response[0] == 200 and bool(response[1].get("events")),
-                          f"{mode} portal owner", timeout=150)
-    assert [row["event"] for row in visible["events"]] == ["chat_requesting"] and visible["events"][0]["payload"] == original
+    visible = wait_for(lambda: read_pages(control, portal, session), bool, f"{mode} portal owner", timeout=150)
+    assert [row["event"] for row in visible] == ["chat_requesting"] and visible[0]["payload"] == original
     return portal
 
 

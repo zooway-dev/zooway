@@ -1,5 +1,6 @@
+import { tr } from '../i18n/index.js'
 import { demoReadiness } from '../utils/storefront.js'
-import { demoBuild } from './http.js'
+import { demoBuild, uuid } from './http.js'
 import { validateStorageInventory, validateWeekCheck } from '../utils/storage.js'
 
 const weekUrl = (week, action) => `/operations/storage/weeks/${encodeURIComponent(week)}/${action}`
@@ -80,6 +81,8 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
           }
         }
 
+        // A historical or cross-team ID must not fall through to the whole demo dataset.
+        if (!matchedKeys.length && (filter.teamId || filter.userId || filter.keyId || filter.businessId)) scopeShare = 0
         const factor = rangeFactor * scopeShare
         if (factor !== 1) {
           const scaleInt = (n, min = 0) => Math.max(min, Math.round(n * factor))
@@ -125,8 +128,8 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
           base.byEndpoint = base.byEndpoint
             .filter(e => (!filter.endpointId || e.id === filter.endpointId) && (!matchedKeys.length || allowedEps.has(e.id)))
             .map(e => ({ ...e, requests: Math.max(1, Math.round(e.requests * factor)), s4xx: Math.round(e.s4xx * factor), s5xx: Math.round(e.s5xx * factor) }))
-          const keyNames = new Set(matchedKeys.map(k => k.name))
-          base.keyStatusMatrix = (base.keyStatusMatrix || []).filter(r => !matchedKeys.length || keyNames.has(r.keyName))
+          const keyIds = new Set(matchedKeys.map(k => k.id))
+          base.keyStatusMatrix = (base.keyStatusMatrix || []).filter(r => keyIds.has(r.keyId))
           base.slowRequests = (base.slowRequests || []).filter(r =>
             (!filter.teamId || r.teamId === filter.teamId) &&
             (!filter.userId || r.ownerUser === filter.userId) &&
@@ -149,6 +152,10 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
           }
         }
 
+        if (scopeShare === 0) return {
+          supported: true,
+          data: { ...base, byModel: [], byEndpoint: [], slowRequests: [], diagnosis: null, modelTtftSeries: [] },
+        }
         // Compute Blast-Radius Diagnosis (Single-Point vs Upstream Endpoint vs Global)
         let diagnosis
         if (filter.endpointId) {
@@ -156,48 +163,48 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
           const affectedTeams = new Set(allKeys.filter(k => (k.endpoints || []).includes(filter.endpointId)).map(k => k.team)).size
           diagnosis = {
             severity: ep && ep.successRate < 0.99 ? 'warn' : 'info',
-            scopeLabel: '单渠道 / 上游范围',
-            headline: `渠道 ${filter.endpointId} 当前影响 ${affectedTeams} 个团队（成功率 ${(Number(ep?.successRate ?? 0.99) * 100).toFixed(2)}% vs 全局 ${(globalSuccessRate * 100).toFixed(2)}%）`,
+            scopeLabel: tr('单渠道 / 上游范围'),
+            headline: tr('渠道 {0} 当前影响 {1} 个团队（成功率 {2}% vs 全局 {3}%）', filter.endpointId, affectedTeams, (Number(ep?.successRate ?? 0.99) * 100).toFixed(2), (globalSuccessRate * 100).toFixed(2)),
             detail: ep?.failoverOut > 0
-              ? `该渠道期间已触发 ${ep.failoverOut} 次故障换站，其余备用渠道健康；若持续抖动建议降权或临时下线该 Endpoint。`
-              : '该渠道整体指标与平台基线接近，无跨渠道扩散迹象。',
-            actionLabel: '前往路由池与容错',
+              ? tr('该渠道期间已触发 {0} 次故障换站，其余备用渠道健康；若持续抖动建议降权或临时下线该 Endpoint。', ep.failoverOut)
+              : tr('该渠道整体指标与平台基线接近，无跨渠道扩散迹象。'),
+            actionLabel: tr('前往路由池与容错'),
             actionRoute: 'routing',
           }
         } else if (filter.keyId || filter.userId || filter.teamId) {
           const targetLabel = filter.keyId
             ? (allKeys.find(k => k.id === filter.keyId)?.name || filter.keyId)
             : filter.userId
-              ? `用户 ${filter.userId}`
+              ? tr('用户 {0}', filter.userId)
               : (base.filterOptions.teams.find(t => t.id === filter.teamId)?.name || filter.teamId)
           const isSingle = Boolean(filter.keyId || filter.userId)
           diagnosis = {
             severity: base.summary.successRate < globalSuccessRate - 0.002 ? 'warn' : 'ok',
-            scopeLabel: isSingle ? '单点客户 / Key 排查' : '单团队范围排查',
-            headline: `${targetLabel} 成功率 ${(base.summary.successRate * 100).toFixed(2)}%（全平台基线 ${(globalSuccessRate * 100).toFixed(2)}%），占平台总流量 ${(scopeShare * 100).toFixed(1)}%`,
+            scopeLabel: isSingle ? tr('单点客户 / Key 排查') : tr('单团队范围排查'),
+            headline: tr('{0} 成功率 {1}%（全平台基线 {2}%），占平台总流量 {3}%', targetLabel, (base.summary.successRate * 100).toFixed(2), (globalSuccessRate * 100).toFixed(2), (scopeShare * 100).toFixed(1)),
             detail: isSingle
-              ? '同模型其他团队成功率正常（>99.4%），优先判断为单点客户侧并发限额（429）或入参校验（400）问题，可直接查看下方慢请求/异常链路。'
-              : '异常主要集中在该团队名下 1~2 把高频 Key，未向平台其他团队扩散；可继续细选具体 API Key 或前往并发调度核对限额。',
-            actionLabel: '检查客户并发限额',
+              ? tr('同模型其他团队成功率正常（>99.4%），优先判断为单点客户侧并发限额（429）或入参校验（400）问题，可直接查看下方慢请求/异常链路。')
+              : tr('异常主要集中在该团队名下 1~2 把高频 Key，未向平台其他团队扩散；可继续细选具体 API Key 或前往并发调度核对限额。'),
+            actionLabel: tr('检查客户并发限额'),
             actionRoute: 'concurrency',
           }
         } else if (filter.publicModel) {
           const m = adminSession.demo.analytics.byModel.find(x => x.id === filter.publicModel)
           diagnosis = {
             severity: m && m.successRate < 0.992 ? 'warn' : 'info',
-            scopeLabel: '单模型跨团队视角',
-            headline: `模型 ${filter.publicModel} 跨全部授权团队成功率 ${(Number(m?.successRate ?? 0.994) * 100).toFixed(2)}%（全局 ${(globalSuccessRate * 100).toFixed(2)}%）`,
-            detail: '建议在下方「按渠道 Endpoint」标签下确认异常集中在单个上游接入点，还是该模型全部候选均受影响。',
-            actionLabel: '核查节点与上游池',
+            scopeLabel: tr('单模型跨团队视角'),
+            headline: tr('模型 {0} 跨全部授权团队成功率 {1}%（全局 {2}%）', filter.publicModel, (Number(m?.successRate ?? 0.994) * 100).toFixed(2), (globalSuccessRate * 100).toFixed(2)),
+            detail: tr('建议在下方「按接入点」标签下确认异常集中在单个上游接入点，还是该模型全部候选均受影响。'),
+            actionLabel: tr('核查节点与上游池'),
             actionRoute: 'cluster',
           }
         } else {
           diagnosis = {
             severity: 'ok',
-            scopeLabel: '全局态势基线',
-            headline: `全平台成功率 ${(globalSuccessRate * 100).toFixed(2)}%，无全站性 5xx 故障；429/503 局部集中于 2 把 KA 高频 Key 与 kimi-k31-pro`,
-            detail: '收到用户报障时，可在上方快速选中「团队 / 用户 / API Key」或点击下表任意行，一键比对单点与全局基线并下钻至全链路诊断。',
-            actionLabel: '查看节点与 JVM 水位',
+            scopeLabel: tr('全局态势基线'),
+            headline: tr('全平台成功率 {0}%，无全站性 5xx 故障；429/503 局部集中于 2 把 KA 高频 Key 与 kimi-k31-pro', (globalSuccessRate * 100).toFixed(2)),
+            detail: tr('收到用户报障时，可在上方快速选中「团队 / 用户 / API Key」或点击下表任意行，一键比对单点与全局基线并下钻至全链路诊断。'),
+            actionLabel: tr('查看节点与 JVM 水位'),
             actionRoute: 'cluster',
           }
         }
@@ -392,13 +399,19 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
     async saveAlertChannel(ch) {
       if (demoBuild && adminSession.mode === 'demo') {
         const list = adminSession.demo.alertChannels
-        const idx = list.findIndex(x => x.id === ch.id)
-        if (idx >= 0) list.splice(idx, 1, { ...ch })
-        else list.unshift({ ...ch, id: `ch-${Date.now()}`, lastSentAt: null, lastStatus: 'idle' })
-        return { supported: true }
+        const id = ch.id || uuid()
+        const idx = list.findIndex(x => x.id === id)
+        const url = URL.canParse(ch.target) && new URL(ch.target)
+        if (!url || !['https:', 'http:'].includes(url.protocol) || url.username || url.password || url.hash) {
+          throw new Error(tr('请填写有效的 Webhook 地址。'))
+        }
+        const channel = { ...ch, id, target: url.origin + '/••••' }
+        if (idx >= 0) list.splice(idx, 1, { ...list[idx], ...channel })
+        else list.unshift({ ...channel, lastSentAt: null, lastStatus: 'idle' })
+        return { supported: true, id }
       }
-      await liveRequest('/alerts/channels', { scope: 'operations', method: 'PUT', body: ch })
-      return { supported: true }
+      const result = await liveRequest('/alerts/channels', { scope: 'operations', method: 'PUT', body: ch })
+      return { supported: true, id: result?.id }
     },
     async testAlertChannel(channelId) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -409,10 +422,10 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
           adminSession.demo.alertHistory.unshift({
             id: `ah-test-${Date.now()}`,
             time: ch.lastSentAt,
-            ruleName: '手动连通性测试',
+            ruleName: tr('手动连通性测试'),
             severity: 'info',
             channelName: ch.name,
-            summary: `测试消息已成功推送至 ${ch.name}`,
+            summary: tr('测试消息已成功推送至 {0}', ch.name),
             delivery: 'delivered',
           })
         }
@@ -434,13 +447,9 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
     // [EXISTING] Observability Traces, Events & Archives
     async listTraceEvents(filter = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const events = adminSession.demo.traces.filter(e =>
-          (!filter.publicModel || e.publicModel === filter.publicModel) &&
-          (!filter.endpointId || e.endpointId === filter.endpointId) &&
-          (!filter.httpStatus || String(e.httpStatus) === String(filter.httpStatus)) &&
-          (!filter.teamId || e.teamId === filter.teamId) &&
-          (!filter.keyword || JSON.stringify(e).toLowerCase().includes(String(filter.keyword).toLowerCase())))
-        return { truncated: false, events, items: [] }
+        // The demo view applies the filters after grouping. A route, key and response
+        // frequently belong to separate events for one request.
+        return { truncated: false, events: adminSession.demo.traces, items: [] }
       }
       const q = new URLSearchParams()
       for (const [k, v] of Object.entries(filter)) {
@@ -517,7 +526,7 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
     async downloadAdminArchive(archiveId) {
       if (demoBuild && adminSession.mode === 'demo') {
         const item = (adminSession.demo.archives || []).find(a => a.id === archiveId)
-        if (!item) throw Object.assign(new Error('归档记录不存在'), { status: 404 })
+        if (!item) throw Object.assign(new Error(tr('归档记录不存在')), { status: 404 })
         const blob = new Blob([item.demoContent || `Demo ${item.id}`], { type: item.mediaType || 'text/plain;charset=utf-8' })
         return { blob, contentType: item.mediaType || 'text/plain', filename: item.filename || `${item.id}.txt`, requestId: 'demo' }
       }

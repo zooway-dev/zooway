@@ -174,8 +174,9 @@ internal class NativeChatTransport(
                     val reportRejection = !successful && execution.publicModel != null &&
                         upstream.statusCode().value().toString() in execution.requestHeaders.getValuesAsList(FAILOVER_HEADER)
                     val hideError = endpoint.hideProviderInErrors && execution.publicModel != null
-                    val managed = execution.publicModel != null
-                    val result = if (eventStream && !reportRejection && (successful || !managed && !hideError)) {
+                    val result = if (eventStream && !reportRejection && (successful || !hideError)) {
+                        // An unmasked final refusal can itself be a stream. Do not wait for EOF to deliver its first frame.
+                        if (!successful) reportRefusal(downstream, upstream.statusCode().value(), null, record, endpoint.forbiddenRules)
                         val relay = sseRelay ?: newSseResponseRelay().also { sseRelay = it }
                         val conversion = execution.conversion?.takeIf { successful }?.let {
                             ConvertedStream(it, publicModel ?: endpoint.outboundModel, execution.attempt.attemptId(), record::observedTokens)
@@ -260,6 +261,13 @@ internal class NativeChatTransport(
         return sseRelay?.completeIndependently(exchange) ?: exchange
     }
 
+    private fun reportRefusal(downstream: ServerHttpResponse, status: Int, body: ObjectNode?, record: ChatUsageLog,
+                              rules: List<ForbiddenRule>) {
+        val cause = classifyProviderRefusal(status, body, rules)
+        record.refusal(cause, chatRejection(status, body, cause))
+        downstream.headers.set(org.zooway.common.routing.ChannelRouting.OUTCOME, cause.name)
+    }
+
     private fun ClientResponse.forwardJson(
         downstream: ServerHttpResponse,
         adapter: NativeChatClient,
@@ -296,9 +304,7 @@ internal class NativeChatTransport(
             }
             copyStatusAndTypeTo(downstream, MediaType.APPLICATION_JSON_VALUE)
             if (!statusCode().is2xxSuccessful) {
-                val cause = classifyProviderRefusal(statusCode().value(), reply, forbiddenRules)
-                record.refusal(cause, chatRejection(statusCode().value(), reply, cause))
-                downstream.headers.set(org.zooway.common.routing.ChannelRouting.OUTCOME, cause.name)
+                reportRefusal(downstream, statusCode().value(), reply, record, forbiddenRules)
             }
             if (masked) downstream.headers.contentType = MediaType.APPLICATION_JSON
             // A complete provider refusal is safe to hand back to the scheduler. A read failure never reaches here.

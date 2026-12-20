@@ -113,13 +113,14 @@ test('comparison names both teams and separates unpriced costs from exact zero, 
         { endpointId: 'free', purchaseCardId: 'free-card', priceSource: 'CARD', purchaseCurrency: 'CNY', purchaseAmount: '0',
           currency: 'CNY', saleAmount: '1.000000000000000001', grossProfit: '1.000000000000000001',
           admissionIssues: ['未填写模型上下文窗口'], reasons: [] },
-        { endpointId: 'unpriced', priceSource: 'DEFAULT_ZERO', reasons: ['缺少采购价卡'] },
+        { endpointId: 'unpriced', priceSource: 'DEFAULT_ZERO', purchaseAmount: '0', purchaseCurrency: 'CNY', reasons: ['缺少采购价卡'] },
       ] }],
     }],
   }
   const { html } = await render(preview, { teams }, { mode: 'compare' }, [result, { teamId: 'b', models: [] }])
   for (const label of ['销售一部','销售二部','未授权','合同净价','标签 priority','free-card','0 CNY','1.000000000000000001 CNY',
-    'DEFAULT_ZERO','缺少采购价卡','备选 1','无法预授权','未填写模型上下文窗口']) assert.ok(html.includes(label), label)
+    'DEFAULT_ZERO','成本未知','缺少采购价卡','备选 1','无法预授权','未填写模型上下文窗口']) assert.ok(html.includes(label), label)
+  assert.ok(!html.slice(html.indexOf('unpriced')).includes('>0 CNY<'))
   const pricing = (await vite.ssrLoadModule('/src/views/PricingView.vue')).default
   const restored = await render(pricing, { initialFilter: { model: 'qwen', teamId: 'a' } })
   assert.equal(restored.page.tab, 'models')

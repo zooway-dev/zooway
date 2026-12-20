@@ -1,18 +1,19 @@
+import { sampleLabel, tr as translate } from '../i18n/demo.js'
 // Demonstration amounts are split from the existing team examples. No live account or credential is used.
-export function demoCostKeys(base, filter, trafficKeys = []) {
+export function demoCostKeys(base, filter, trafficKeys = [], tr = translate) {
   const cents = n => Math.round(n * 100) / 100
   const teams = base.byTeam.filter(t => !filter.teamId || t.id === filter.teamId)
   const keys = []
   for (const team of teams) {
     const users = base.byUser.filter(u => u.teamId === team.id)
     const example = [
-      { keyId: 'a71f0901', keyName: '客服对话生产 Key', tag: 'support-chat', user: users[0]?.user, model: users[0]?.topModel },
-      { keyId: 'a71f0900', keyName: '客服对话生产 Key', tag: 'support-chat', user: users[0]?.user, model: users[0]?.topModel, deleted: true },
-      { keyId: 'playground-' + team.id, keyName: '在线体验', playground: true, user: users[1]?.user, model: 'qwen4-max' },
+      { keyId: 'a71f0901', keyName: tr('客服对话生产 Key'), tag: 'support-chat', user: users[0]?.user, model: users[0]?.topModel },
+      { keyId: 'a71f0900', keyName: tr('客服对话生产 Key'), tag: 'support-chat', user: users[0]?.user, model: users[0]?.topModel, deleted: true },
+      { keyId: 'playground-' + team.id, keyName: tr('在线体验'), playground: true, user: users[1]?.user, model: 'qwen4-max' },
     ]
     const items = users.length > 1 ? example : users.length ? [
-      { keyId: team.id + '-key', keyName: '生产服务', tag: 'userapi-prod', user: users[0].user, model: users[0].topModel },
-    ] : [{ keyName: '未归属 Key', model: 'deepseek-flash' }]
+      { keyId: team.id + '-key', keyName: tr('生产服务'), tag: 'userapi-prod', user: users[0].user, model: users[0].topModel },
+    ] : [{ keyName: tr('未归属 Key'), model: 'deepseek-flash' }]
     // Allocate by differences so rounding the split never leaves a cent behind.
     let start = 0
     for (const [index, item] of items.entries()) {
@@ -61,7 +62,7 @@ export function demoCostKeys(base, filter, trafficKeys = []) {
 export function demoTrafficOptions({ analytics, costAnalytics }) {
   const catalog = analytics.filterOptions
   const sample = { ...costAnalytics }
-  demoCostKeys(sample, {}, analytics.byKey)
+  demoCostKeys(sample, {}, analytics.byKey, sampleLabel)
   catalog.keys = [...analytics.byKey]
   for (const row of sample.byKey) {
     if (!catalog.teams.some(t => t.id === row.teamId)) catalog.teams.push(sample.byTeam.find(t => t.id === row.teamId))

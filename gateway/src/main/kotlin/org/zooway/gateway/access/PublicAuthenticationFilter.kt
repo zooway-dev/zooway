@@ -80,7 +80,7 @@ internal class PublicAuthenticationFilter(private val models: ManagedAccess, pri
         private val portalLoginAndSignup = setOf("/account/login", "/account/registration/email", "/account/registration/confirm")
         private val resetPaths = setOf("/account/password-reset/email","/account/password-reset/confirm")
         private val guestReads = setOf("/catalog/models", "/catalog/changelog", "/announcements/active", "/settings/model-api-base",
-            "/settings/public","/settings/site")
+            "/settings/public","/settings/site","/settings/site/support-channels")
         private val operatorLogin = setOf("/auth/login", "/auth/bootstrap", "/auth/change-password")
     }
 }

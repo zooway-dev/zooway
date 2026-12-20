@@ -2,6 +2,7 @@ package org.zooway.control.directory.connector
 
 import org.zooway.control.directory.MAX_DIRECTORY_ENTRIES
 import org.zooway.control.http.badInput
+import org.zooway.control.http.validationMessage
 import tools.jackson.databind.JsonNode
 
 internal val cloudDirectoryKinds = setOf("feishu","dingtalk","wecom")
@@ -15,7 +16,7 @@ internal fun cloudDirectoryConfig(kind: String, config: JsonNode): CloudDirector
     if (kind == "dingtalk") keys.add("readDismissions")
     if (!config.isObject || config.propertyNames().any { it !in keys }) badInput("Unknown cloud directory setting.")
     fun value(key: String): String? = config[key]?.let {
-        if (!it.isString || !cloudId(it.stringValue())) badInput("Invalid cloud directory identifier: " + key)
+        if (!it.isString || !cloudId(it.stringValue())) badInput(validationMessage("field.directoryId", key))
         it.stringValue()
     }
     val app = value(appField) ?: badInput("Configure the directory application or corporate ID.")

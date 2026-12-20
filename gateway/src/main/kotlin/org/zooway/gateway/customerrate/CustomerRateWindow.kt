@@ -3,6 +3,7 @@ package org.zooway.gateway.customerrate
 import org.zooway.common.access.AccessSnapshot
 import org.zooway.common.access.CustomerRates
 import org.zooway.common.billing.RealtimeFunding
+import org.zooway.gateway.http.CustomerRateDenied
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import java.math.BigInteger
@@ -75,7 +76,7 @@ internal class CustomerRateWindow {
             if (limits.isNotEmpty() || c.rpmLimit()!=null || c.customerRpmScopes()!=0) expired()
             return
         }
-        if (limits.any { (rpm[it.scope] ?: 0)>=it.limit }) limited("Customer request rate limit reached")
+        if (limits.any { (rpm[it.scope] ?: 0)>=it.limit }) throw CustomerRateDenied.requests()
         limits.forEach { rpm[it.scope]=(rpm[it.scope] ?: 0)+1 }
     }
 
@@ -107,11 +108,11 @@ internal class CustomerRateWindow {
         if (existing.isNotEmpty() && existing.any { it.scopes!=scopes(c) }) throw ResponseStatusException(HttpStatus.CONFLICT,"Different token reservation owner")
         if (existing.size==ids.size) return existing.first().estimate
         if (limits.isEmpty()) return -1
-        if (cost<0 && c.customerTpmScopes()!=0 && limits.any { it.limit==0L }) limited("Customer token limit reached")
+        if (cost<0 && c.customerTpmScopes()!=0 && limits.any { it.limit==0L }) throw CustomerRateDenied.tokens()
         if (cost<0) return -1
         val missing=ids.filterNot { it in holds.keys || it in olderRounds }
         val total=cost.toBigInteger()*missing.size.toBigInteger()
-        if (limits.any { (tpm[it.scope] ?: BigInteger.ZERO)+total>it.limit.toBigInteger() }) limited("Customer token limit reached")
+        if (limits.any { (tpm[it.scope] ?: BigInteger.ZERO)+total>it.limit.toBigInteger() }) throw CustomerRateDenied.tokens()
         val accountScopes=scopes(c)
         for (id in missing) {
             val hold=Hold(accountScopes,cost,bucket)
@@ -136,6 +137,5 @@ internal class CustomerRateWindow {
         }
     }
 
-    private fun limited(message: String): Nothing = throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,message)
     private fun expired(): Nothing = throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,"Customer rate allocation unavailable")
 }

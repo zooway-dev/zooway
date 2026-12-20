@@ -9,8 +9,8 @@ import org.zooway.control.providerconcurrency.noteTaskConcurrencyDemand
 import org.zooway.control.taskconcurrency.permit.acquireTaskConcurrency
 import org.zooway.control.taskconcurrency.releaseTaskConcurrency
 import org.zooway.control.tasks.store.claimSubmissionRecovery
+import org.zooway.control.tasks.store.confirmRejection
 import org.zooway.control.tasks.store.dispatchSubmission
-import org.zooway.control.tasks.store.hasUncertainAttempt
 import org.zooway.control.tasks.store.insertPendingSubmission
 import org.zooway.control.tasks.store.recordLookupMiss
 import org.zooway.control.tasks.store.recordSubmissionResult
@@ -59,6 +59,6 @@ internal class TaskSubmissionRepo(private val db: JdbcTemplate, private val mapp
     fun recordLookupMiss(id: UUID, attempt: UUID) = db.recordLookupMiss(id, attempt)
     fun recordSubmissionResult(id: UUID, attempt: UUID, state: String, status: Int?, message: String?) =
         db.recordSubmissionResult(id, attempt, state, status, message)
-    fun hasUncertainAttempt(id: UUID) = db.hasUncertainAttempt(id)
+    fun confirmRejection(id: UUID) = db.confirmRejection(id)
     fun retainUnknownSubmission(id: UUID) = db.retainUnknownSubmission(id)
 }

@@ -13,6 +13,11 @@
     <img src="https://img.shields.io/badge/Ledger-PostgreSQL_15-475569.svg" alt="PostgreSQL 15">
   </p>
   <p>
+    <a href="https://github.com/zooway-dev/zooway/actions/workflows/backend-boundaries.yml?query=branch%3Amain"><img src="https://github.com/zooway-dev/zooway/actions/workflows/backend-boundaries.yml/badge.svg?branch=main" alt="主分支后端 CI"></a>
+    <a href="https://github.com/zooway-dev/zooway/actions/workflows/frontend-ci.yml?query=branch%3Amain"><img src="https://github.com/zooway-dev/zooway/actions/workflows/frontend-ci.yml/badge.svg?branch=main" alt="主分支前端 CI"></a>
+    <a href="https://github.com/zooway-dev/zooway/releases/latest"><img src="https://img.shields.io/github/v/release/zooway-dev/zooway" alt="最新发布版本"></a>
+  </p>
+  <p>
     <a href="docs/README.zh-CN.md">文档</a> ·
     <a href="docs/deployment.zh-CN.md">快速部署</a> ·
     <a href="docs/configuration.zh-CN.md">环境变量</a> ·
@@ -33,7 +38,9 @@
 
 ### 使用 Docker 一键体验
 
-在已安装 Docker 25+ 的 Linux / macOS 终端运行，脚本会自动检测环境、拉起应用与 PostgreSQL 15：
+> **镜像架构** — Zooway 官方镜像目前仅提供 `linux/amd64`（x86-64）版本。使用 Apple Silicon Mac 或其他 ARM64 主机时，请先确认 Docker 能模拟运行 `linux/amd64` 容器，或改用 x86-64 主机。
+
+在装有 Docker Engine 25.0+ 和 Compose v2.20.2+ 的 Linux 或 macOS 终端运行以下命令。安装器会检查两者的版本，并启动 Zooway 与 PostgreSQL 15。
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash
@@ -77,8 +84,8 @@ curl http://127.0.0.1:8080/gateway/v1/chat/completions \
 ---
 
 <p align="center">
-  <a href="assets/portal-models.png">
-    <img src="assets/portal-models.png" alt="Zooway 租户门户模型广场：12 家厂商、多模态与实时语音目录、渠道起价" width="100%">
+  <a href="assets/portal-models-zh.png">
+    <img src="assets/portal-models-zh.png" alt="Zooway 租户门户模型广场：厂商筛选、协议标签与示例报价" width="100%">
   </a>
 </p>
 
@@ -134,22 +141,24 @@ curl http://127.0.0.1:8080/gateway/v1/chat/completions \
 
 ## 界面预览
 
+门户与后台首次打开时跟随浏览器语言，登录前后都可在右上角切换中英文。截图来自 v0.0.2 开发版，团队、价格与用量均为示例数据。
+
 <table>
   <tr>
     <th width="50%">模型详情 · 渠道别名与价目</th>
     <th width="50%">运营后台 · 营收、采购与毛利</th>
   </tr>
   <tr>
-    <td><a href="assets/portal-model-detail.png"><img src="assets/portal-model-detail.png" width="400" alt="Kimi K3 渠道别名与单价明细"></a></td>
-    <td><a href="assets/control-cost-analytics.png"><img src="assets/control-cost-analytics.png" width="400" alt="对客营收、采购成本与净毛利分析"></a></td>
+    <td><a href="assets/portal-model-detail-zh.png"><img src="assets/portal-model-detail-zh.png" width="400" alt="Kimi K3 渠道别名与单价明细"></a></td>
+    <td><a href="assets/control-cost-analytics-zh.png"><img src="assets/control-cost-analytics-zh.png" width="400" alt="对客营收、采购成本与毛利分析"></a></td>
   </tr>
   <tr>
     <th width="50%">账务中心 · 逐笔对账与充值</th>
     <th width="50%">存储运维 · 数据保留与分区清理</th>
   </tr>
   <tr>
-    <td><a href="assets/control-billing-requests.png"><img src="assets/control-billing-requests.png" width="400" alt="逐笔账单、待核账单、异步任务与充值运维"></a></td>
-    <td><a href="assets/control-cluster-storage.png"><img src="assets/control-cluster-storage.png" width="400" alt="PostgreSQL 日分区与历史数据清理"></a></td>
+    <td><a href="assets/control-billing-requests-zh.png"><img src="assets/control-billing-requests-zh.png" width="400" alt="逐笔账单、待核账单、异步任务与充值运维"></a></td>
+    <td><a href="assets/control-cluster-storage-zh.png"><img src="assets/control-cluster-storage-zh.png" width="400" alt="PostgreSQL 日分区与历史数据清理"></a></td>
   </tr>
 </table>
 

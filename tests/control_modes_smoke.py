@@ -99,6 +99,7 @@ class ControlModesSmoke(unittest.TestCase):
         private = unused_port()
         with fake_deepseek() as supplier, report_proxy(private) as proxy:
             settings = dict(self.settings, GATEWAY_CONTROL_EMBEDDED_PORT=str(private), ZOOWAY_INSTANCE_ID="drain",
+                            CONTROL_INFERENCE_CAPTURE="full",
                             ZOOWAY_LOG_REPORT_URL=f"http://{HOST}:{proxy.server_port}", ZOOWAY_LOG_REPORT_INTERVAL="1h",
                             ZOOWAY_LOG_REPORT_SHUTDOWN_TIMEOUT="15s", SPRING_LIFECYCLE_TIMEOUTPERSHUTDOWNPHASE="20s",
                             DEEPSEEK_BASE_URL=f"http://{HOST}:{supplier.server_port}", DEEPSEEK_API_KEY=secrets.token_urlsafe(24))
@@ -171,7 +172,8 @@ class ControlModesSmoke(unittest.TestCase):
                     self.assertEqual((offset, 204), (first.offset, first.status))
 
     def test_trace_covers_control_routes_and_unmatched_requests(self):
-        settings = dict(self.settings, LOGGING_LEVEL_ORG_ZOOWAY_CONTROL_OBSERVABILITY="DEBUG")
+        settings = dict(self.settings, LOGGING_LEVEL_ORG_ZOOWAY_CONTROL_OBSERVABILITY="DEBUG",
+                        LOGGING_LEVEL_ORG_ZOOWAY_GATEWAY_OBSERVABILITY="DEBUG")
         with service("gateway", settings, self.directory, real_catalog=True, controlled_shutdown=True) as (gateway, _):
             def send(index):
                 # Anonymous management traffic ends at the Gateway before any Control business handler.

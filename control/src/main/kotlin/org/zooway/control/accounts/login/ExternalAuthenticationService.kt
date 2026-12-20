@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.login
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.credentialDigest
 import org.zooway.control.accounts.idp.ExternalPrincipal
 import org.zooway.control.accounts.idp.LOGIN_METHOD_UNAVAILABLE
@@ -16,7 +17,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 import org.springframework.web.server.ResponseStatusException
 
-private const val INVALID_AUTHORIZATION = "企业登录验证未通过，请返回登录页重新发起授权或扫码。"
+private val INVALID_AUTHORIZATION: String get() = uiText("auth.verification")
 
 internal class AuthorizationStart(val authorizationUrl: String, val binding: String)
 
@@ -31,7 +32,7 @@ internal class ExternalAuthenticationService(
     fun start(provider: LoginProvider, audience: String, redirectUri: String, existingBinding: String?,
               inviteCode: String?, authorize: (state: String, nonce: String, challenge: String) -> String): AuthorizationStart {
         if (inviteCode != null && (!provider.social || audience != "portal" || inviteCode.length !in 1..64 ||
-                inviteCode.any { it.isWhitespace() || it.isISOControl() })) badInput("请在门户社交注册时使用有效的邀请码。")
+                inviteCode.any { it.isWhitespace() || it.isISOControl() })) badInput(uiText("auth.invite"))
         if (!provider.allows(audience)) unauthorized(LOGIN_METHOD_UNAVAILABLE)
         val redirects = provider.config.path(if (audience == "portal") "portalRedirectUris" else "adminRedirectUris")
         if (!redirects.isArray || redirects.none { it.isString && it.stringValue() == redirectUri })

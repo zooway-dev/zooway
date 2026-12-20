@@ -1,3 +1,6 @@
+import { reactive, watch } from 'vue'
+import { tr } from '../i18n/index.js'
+import { loadSupportImage, supportLink } from '../utils/supportMedia.js'
 import { browserTimeZone, sanitizeSiteSettings } from '../utils/format.js'
 import { keyPrefix, validKeyTag } from '../utils/modelKey.js'
 import { demoBuild, filterByWindow, uuid } from './http.js'
@@ -6,6 +9,33 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
   let siteRevision = 0
   let publicSettingsRevision = 0
   let modelBaseRevision = 0
+  let supportRequest = null
+
+  // Clear the in-memory cards synchronously, including pending private images, on every identity change.
+  watch([() => session.mode, () => session.token, () => session.mode === 'demo' && session.user?.id], ([mode], [previous]) => {
+    supportRequest?.controller.abort()
+    supportRequest = null
+    ++siteRevision
+    session.siteSettings = sanitizeSiteSettings(mode === previous
+      ? { ...session.siteSettings, hasSupportChannels: false } : { hideTenantGuide: true })
+  }, { flush: 'sync' })
+
+  async function loadCards(signal) {
+    const rows = demoBuild && session.mode === 'demo'
+      ? session.demo.supportChannels.filter(item => session.user || item.guestVisible)
+      : await liveFetch('/settings/site/support-channels', { signal })
+    if (signal.aborted) return []
+    if (!rows.length) session.siteSettings.hasSupportChannels = false
+    return rows.map(info => {
+      const card = reactive({ info, link: supportLink(info.linkUrl), image: '', failed: false })
+      if (info.imageUrl) {
+        loadSupportImage(info.imageUrl, signal).then(src => {
+          if (!signal.aborted) card.image = src
+        }).catch(() => { card.failed = true })
+      }
+      return card
+    })
+  }
 
   function acceptUser(user) {
     session.user = user
@@ -21,7 +51,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
     const revision = ++session.authRevision
     const res = await liveFetch(path, { method: 'POST', body: JSON.stringify(body) })
     if (revision !== session.authRevision) return null
-    if (!res?.sessionToken) throw new Error('登录未返回会话令牌')
+    if (!res?.sessionToken) throw new Error(tr('登录未返回会话令牌'))
     const user = await liveFetch('/account/me', {}, res.sessionToken)
     if (revision !== session.authRevision) return null
     setToken(res.sessionToken)
@@ -62,7 +92,8 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
     // [EXISTING] Enterprise Unified Login (OIDC / OAuth2 QR / LDAPS)
     async discoverIdentityProviders() {
       if (demoBuild && session.mode === 'demo') {
-        return JSON.parse(JSON.stringify(session.demo.identityProviders || []))
+        // Keep the localized fields live while the sign-in dialog is open.
+        return (session.demo.identityProviders || []).slice()
       }
       return liveFetch('/account/identity/providers')
     },
@@ -103,12 +134,12 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
     async listTeamAuditLogs(teamId, { from, to, userId, action, page = 1, size = 50 } = {}) {
       const offset = (Number(page) - 1) * Number(size)
       if (offset > 10000) {
-        throw Object.assign(new Error('翻页偏移超过 10,000 条上限，请缩小时间范围或增加筛选条件后查询。'), { status: 400 })
+        throw Object.assign(new Error(tr('翻页偏移超过 10,000 条上限，请缩小时间范围或增加筛选条件后查询。')), { status: 400 })
       }
       if (demoBuild && session.mode === 'demo') {
         const team = session.demo.me.teams.find(t => t.id === teamId)
         if (!team?.teamAdmin) {
-          throw Object.assign(new Error('仅团队管理员可查阅本团队的操作审计日志。'), { status: 403 })
+          throw Object.assign(new Error(tr('仅团队管理员可查阅本团队的操作审计日志。')), { status: 403 })
         }
         let rows = [...(session.demo.teamAuditLogs?.[teamId] || [])]
         rows = filterByWindow(rows, from, to, r => r.createdAt)
@@ -117,7 +148,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
         const p = Math.max(1, Number(page) || 1)
         const s = Math.max(1, Math.min(200, Number(size) || 50))
         return {
-          items: JSON.parse(JSON.stringify(rows.slice((p - 1) * s, p * s))),
+          items: rows.slice((p - 1) * s, p * s),
           total: rows.length,
           page: p,
           size: s,
@@ -131,11 +162,12 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
       return liveFetch(`/account/teams/${encodeURIComponent(teamId)}/audit-logs?${q}`)
     },
 
-    // [EXISTING] GET /settings/site (anonymous branding)
+    // Branding and visibility only. Channel details stay out of initial navigation and browser storage.
     async getSiteSettings() {
       const revision = ++siteRevision
       if (demoBuild && session.mode === 'demo') {
         const sanitized = sanitizeSiteSettings(session.demo?.siteSettings || {})
+        sanitized.hasSupportChannels = session.demo.supportChannels.some(item => session.user || item.guestVisible)
         session.siteSettings = sanitized
         return JSON.parse(JSON.stringify(sanitized))
       }
@@ -143,6 +175,20 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
       const sanitized = sanitizeSiteSettings(data || {})
       if (revision === siteRevision && session.mode === 'live') session.siteSettings = sanitized
       return sanitized
+    },
+
+    getSupportChannels() {
+      if (!session.siteSettings?.hasSupportChannels) return Promise.resolve([])
+      if (!supportRequest) {
+        const controller = new AbortController()
+        const pending = loadCards(controller.signal).catch(error => {
+          if (controller.signal.aborted) return []
+          supportRequest = null
+          throw error
+        })
+        supportRequest = { controller, pending }
+      }
+      return supportRequest.pending
     },
 
     // [EXISTING] GET /settings/public (anonymous Turnstile public settings)
@@ -199,7 +245,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
     async confirmPasswordReset({ email, code, newPassword }) {
       if (demoBuild && session.mode === 'demo') {
         if (String(code || '').trim() !== (session.demo._resetCode || '654321')) {
-          throw Object.assign(new Error('验证码无效（演示模式请输入 654321）'), { status: 400 })
+          throw Object.assign(new Error(tr('验证码无效（演示模式请输入 654321）')), { status: 400 })
         }
         return null
       }
@@ -227,7 +273,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
       const trimmedInvite = String(inviteCode || '').trim()
       if (demoBuild && session.mode === 'demo') {
         if (String(code || '').trim() !== (session.demo._regCode || '123456')) {
-          throw Object.assign(new Error('验证码无效（演示模式请输入 123456）'), { status: 400 })
+          throw Object.assign(new Error(tr('验证码无效（演示模式请输入 123456）')), { status: 400 })
         }
         return { userId: session.demo.me.id, teamId: session.demo.me.teams[0]?.id || '', inviteCode: trimmedInvite || null }
       }
@@ -289,7 +335,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
       if (demoBuild && session.mode === 'demo') {
         if (payload.email && payload.email !== (session.demo.me.email || '')) {
           if (payload.code !== (session.demo._contactCode || '888888')) {
-            throw Object.assign(new Error('新邮箱验证码无效（演示模式请输入 888888）'), { status: 400 })
+            throw Object.assign(new Error(tr('新邮箱验证码无效（演示模式请输入 888888）')), { status: 400 })
           }
         }
         if (payload.email !== undefined && payload.email !== null) session.demo.me.email = payload.email || null
@@ -335,7 +381,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
     async listTeamBusinessPools(teamId) {
       if (demoBuild && session.mode === 'demo') {
         const team = session.demo.me.teams.find(t => t.id === teamId)
-        if (!team?.teamAdmin) throw Object.assign(new Error('仅团队管理员可查看业务池选路配置。'), { status: 403 })
+        if (!team?.teamAdmin) throw Object.assign(new Error(tr('仅团队管理员可查看业务池选路配置。')), { status: 403 })
         return (session.demo.businessPools?.[teamId] || []).map(p => ({
           ...p,
           members: JSON.parse(JSON.stringify(p.members || {})),
@@ -371,7 +417,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
     async createKey(input) {
       if (demoBuild && session.mode === 'demo') {
         const id = uuid()
-        if (input.keyTag && !validKeyTag(input.keyTag)) throw new Error('请检查业务标签格式')
+        if (input.keyTag && !validKeyTag(input.keyTag)) throw new Error(tr('请检查业务标签格式'))
         const prefix = keyPrefix(input.keyTag)
         const random = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32))))
           .slice(0, 43).replaceAll('+', '-').replaceAll('/', '_')
@@ -466,7 +512,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
 
     async listInbox() {
       if (demoBuild && session.mode === 'demo') {
-        return (session.demo.inboxMessages || []).map(m => ({ ...m }))
+        return (session.demo.inboxMessages || []).slice()
       }
       return publishedItems('/account/inbox')
     },
@@ -495,7 +541,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
 
     async listChangelog() {
       if (demoBuild && session.mode === 'demo') {
-        return (session.demo.changelog || []).map(c => ({ ...c, models: [...(c.models || [])], highlights: [...(c.highlights || [])] }))
+        return (session.demo.changelog || []).slice()
       }
       return publishedItems('/catalog/changelog')
     },

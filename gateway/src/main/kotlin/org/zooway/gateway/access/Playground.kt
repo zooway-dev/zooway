@@ -42,7 +42,7 @@ internal class Playground(
             throw ResponseStatusException(HttpStatus.UNSUPPORTED_MEDIA_TYPE)
         val port = request.localAddress?.port ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE)
         val uri = URI.create("http://127.0.0.1:$port$path" + if (query == null) "" else "?alt=sse")
-        return access.playground(session, team).flatMap { identity ->
+        return access.playground(session, team, request.headers.getFirst(HttpHeaders.ACCEPT_LANGUAGE)).flatMap { identity ->
             val dispatch = ModelDispatch(identity, path, System.currentTimeMillis() + ticketTtl)
             tickets.withTicket(dispatch) { ticket ->
                 local.post().uri(uri).contentType(MediaType.APPLICATION_JSON)
@@ -56,7 +56,7 @@ internal class Playground(
     private fun copyHeaders(source: HttpHeaders, target: HttpHeaders, ticket: String) {
         target.setBearerAuth(ticket)
         // Never forward portal credentials, cookies or caller-selected internal headers.
-        for (name in listOf(HttpHeaders.ACCEPT, "anthropic-version", "anthropic-beta", BusinessPool.HEADER)) {
+        for (name in listOf(HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE, "anthropic-version", "anthropic-beta", BusinessPool.HEADER)) {
             source[name]?.let { target.addAll(name, it) }
         }
     }

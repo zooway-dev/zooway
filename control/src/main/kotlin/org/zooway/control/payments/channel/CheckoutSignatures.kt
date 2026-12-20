@@ -1,5 +1,6 @@
 package org.zooway.control.payments.channel
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.badInput
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -13,7 +14,7 @@ internal fun paymentForm(fields: Map<String,String>) = fields.entries.joinToStri
     URLEncoder.encode(k, UTF_8) + "=" + URLEncoder.encode(v, UTF_8)
 }
 
-internal fun invalidNotify(): Nothing = badInput("支付通知校验失败。")
+internal fun invalidNotify(): Nothing = badInput(uiText("payment.notification"))
 
 internal fun epayFields(encoded: String): Map<String,String> {
     if (encoded.length !in 1..16384) invalidNotify()

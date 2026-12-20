@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../i18n/index.js'
 import { computed, ref } from 'vue'
 import { CheckCircle2, ChevronDown, CircleAlert, RefreshCw } from 'lucide-vue-next'
 import { controlApi, hasPerm } from '../api/client.js'
@@ -7,7 +8,8 @@ import { readinessRows } from '../utils/storefront.js'
 const emit = defineEmits(['navigate'])
 const open = ref(false)
 const busy = ref(false)
-const rows = ref([])
+const checks = ref(null)
+const rows = computed(() => checks.value ? readinessRows(checks.value.site, checks.value.preview) : [])
 const ready = computed(() => rows.value.filter(r => r.ok).length)
 
 async function check() {
@@ -18,7 +20,7 @@ async function check() {
       controlApi.getStorefrontReadiness(),
       controlApi.pricingPreview({ targetMode: 'new_personal_user' }),
     ])
-    rows.value = readinessRows(site.value, preview.value)
+    checks.value = { site: site.value, preview: preview.value }
   } finally {
     busy.value = false
   }
@@ -34,16 +36,16 @@ function toggle() {
   <section class="card readiness">
     <button class="summary" :aria-expanded="open" aria-controls="storefront-checks" type="button" @click="toggle">
       <ChevronDown :size="16" :class="{ folded: !open }" />
-      <strong>站点开售就绪检查</strong>
+      <strong>{{ tr('站点开售就绪检查') }}</strong>
       <span class="badge" :class="{ 'badge-warn': rows.length && ready < 4 }" aria-live="polite">
-        {{ busy ? '读取中…' : rows.length ? `${ready} / 4 项配置满足` : '展开检查 4 项' }}
+        {{ busy ? tr('读取中…') : rows.length ? tr('{0} / 4 项配置满足', ready) : tr('展开检查 4 项') }}
       </span>
     </button>
     <div v-show="open" id="storefront-checks">
       <div class="hint">
-        <span>仅核对现有配置和记录，不发邮件、不调用模型、不扣款。已保存的登录和支付配置仍需自行验证。</span>
+        <span>{{ tr('仅核对现有配置和记录，不发邮件、不调用模型、不扣款。已保存的登录和支付配置仍需自行验证。') }}</span>
         <button type="button" class="btn btn-sm" :disabled="busy" @click="check">
-          <RefreshCw :size="13" :class="{ spin: busy }" /> 重新检查
+          <RefreshCw :size="13" :class="{ spin: busy }" /> {{ tr('重新检查') }}
         </button>
       </div>
       <div class="items">
@@ -59,7 +61,7 @@ function toggle() {
             <template v-for="[label, page, filter, scope] in row.links" :key="label">
               <button v-if="hasPerm(scope) || scope === 'pricing' || scope === 'catalog'" type="button" class="link-btn"
                 @click="emit('navigate', page, filter)">{{ label }}</button>
-              <span v-else>{{ label }}需相应权限</span>
+              <span v-else>{{ tr('{0}需相应权限', label) }}</span>
             </template>
           </div>
         </div>

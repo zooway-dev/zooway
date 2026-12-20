@@ -1,5 +1,6 @@
 package org.zooway.control.walletalerts
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.credentials.StoredCredential
 import org.zooway.control.http.badInput
 import org.zooway.control.registration.signupMailbox
@@ -17,13 +18,13 @@ internal class LowBalanceInput(
         val node = threshold?.takeUnless { it.isNull } ?: return null
         val text = node.takeIf { it.isString }?.stringValue().orEmpty()
         if (text.length !in 1..67 || text.any { it !in '0'..'9' && it != '.' })
-            badInput("threshold 须为非负十进制金额字符串。")
+            badInput(uiText("balance.threshold"))
         return text.toBigDecimalOrNull()?.takeIf { it.scale() <= 36 && it.precision() - it.scale() <= 30 }
-            ?: badInput("threshold 的整数部分最多 30 位，小数部分最多 36 位。")
+            ?: badInput(uiText("balance.precision"))
     }
 
     fun recipients(): List<String>? = emailRecipients?.let {
-        if (it.size > 16) badInput("最多可设置 16 个收件邮箱。")
+        if (it.size > 16) badInput(uiText("balance.recipients"))
         it.map(::signupMailbox).distinct()
     }
 }

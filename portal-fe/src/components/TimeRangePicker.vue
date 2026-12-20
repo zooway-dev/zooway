@@ -1,4 +1,5 @@
 <script setup>
+import { locale, tr } from '../i18n/index.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Calendar, Check, ChevronDown, ChevronLeft, ChevronRight, Clock } from 'lucide-vue-next'
 import {
@@ -41,7 +42,7 @@ const props = defineProps({
   },
   unsupportedNote: {
     type: String,
-    default: '实时后端该接口暂仅支持相对预设（range），绝对时间段 from/to 已登记在 API 差异清单 B10。',
+    default: '',
   },
   align: {
     type: String,
@@ -71,6 +72,7 @@ const resolved = computed(() =>
   }),
 )
 
+const defaultNote = computed(() => props.unsupportedNote || tr('该接口暂仅支持相对时间范围。'))
 const displayLabel = computed(() => resolved.value.label)
 const isAbsolute = computed(() => props.modelValue?.mode === 'absolute')
 
@@ -87,13 +89,13 @@ const draftResolved = computed(() => {
 
 const validationError = computed(() => {
   const r = draftResolved.value
-  if (!r || !Number.isFinite(r.fromMs) || !Number.isFinite(r.toMs)) return '请填写完整的开始与结束时间'
-  if (r.fromMs >= r.toMs) return '开始时间必须早于结束时间'
+  if (!r || !Number.isFinite(r.fromMs) || !Number.isFinite(r.toMs)) return tr('请填写完整的开始与结束时间')
+  if (r.fromMs >= r.toMs) return tr('开始时间必须早于结束时间')
   if (props.maxHours > 0 && r.hours > props.maxHours + 0.001) {
-    return `时间跨度不能超过 ${props.maxHours} 小时（当前 ${r.hours.toFixed(1)} 小时）`
+    return tr('时间跨度不能超过 {0} 小时（当前 {1} 小时）', [props.maxHours, r.hours.toFixed(1)])
   }
   if (props.maxHours <= 0 && props.maxDays > 0 && r.days > props.maxDays + 0.001) {
-    return `时间跨度不能超过 ${props.maxDays} 天（当前 ${r.days.toFixed(1)} 天）`
+    return tr('时间跨度不能超过 {0} 天（当前 {1} 天）', [props.maxDays, r.days.toFixed(1)])
   }
   return ''
 })
@@ -101,9 +103,9 @@ const validationError = computed(() => {
 const spanSummary = computed(() => {
   const r = draftResolved.value
   if (!r || r.durationMs <= 0) return ''
-  const limit = props.maxHours > 0 ? `上限 ${props.maxHours} 小时` : `上限 ${props.maxDays} 天`
-  if (r.hours < 48) return `跨度 ${r.hours.toFixed(1)} 小时 · ${limit}`
-  return `跨度 ${r.days.toFixed(1)} 天 · ${limit}`
+  const limit = props.maxHours > 0 ? tr('上限 {0} 小时', [props.maxHours]) : tr('上限 {0} 天', [props.maxDays])
+  if (r.hours < 48) return tr('跨度 {0} 小时 · {1}', [r.hours.toFixed(1), limit])
+  return tr('跨度 {0} 天 · {1}', [r.days.toFixed(1), limit])
 })
 
 const canStepForward = computed(() => {
@@ -243,6 +245,7 @@ function onViewportChange() {
 watch(() => props.modelValue, () => {
   if (open.value) syncDraftFromModel()
 }, { deep: true })
+watch(locale, onViewportChange, { flush: 'post' })
 
 onMounted(() => {
   document.addEventListener('mousedown', onDocClick)
@@ -266,8 +269,8 @@ onBeforeUnmount(() => {
         type="button"
         class="trp-step"
         :disabled="disabled || !absoluteSupported"
-        :title="absoluteSupported ? '向前平移一个时间窗口' : unsupportedNote"
-        aria-label="上一时间段"
+        :title="absoluteSupported ? tr('向前平移一个时间窗口') : defaultNote"
+        :aria-label="tr('上一时间段')"
         @click="stepWindow(-1)"
       >
         <ChevronLeft :size="14" :stroke-width="2" />
@@ -283,7 +286,7 @@ onBeforeUnmount(() => {
       >
         <Calendar v-if="isAbsolute" :size="13.5" :stroke-width="1.9" class="trp-ic" />
         <Clock v-else :size="13.5" :stroke-width="1.9" class="trp-ic" />
-        <span class="trp-label num">{{ displayLabel }}</span>
+        <span class="trp-label num" :title="displayLabel">{{ displayLabel }}</span>
         <span v-if="isAbsolute" class="trp-tz mono">{{ timeZone.split('/').pop() }}</span>
         <ChevronDown :size="13" :stroke-width="2" class="trp-caret" :class="{ rotated: open }" />
       </button>
@@ -292,8 +295,8 @@ onBeforeUnmount(() => {
         type="button"
         class="trp-step"
         :disabled="disabled || !canStepForward"
-        title="向后平移一个时间窗口"
-        aria-label="下一时间段"
+        :title="tr('向后平移一个时间窗口')"
+        :aria-label="tr('下一时间段')"
         @click="stepWindow(1)"
       >
         <ChevronRight :size="14" :stroke-width="2" />
@@ -309,12 +312,12 @@ onBeforeUnmount(() => {
     >
       <div class="trp-abs">
         <div class="trp-col-head">
-          <span>绝对时间范围</span>
+          <span>{{ tr('绝对时间范围') }}</span>
           <span class="badge mono" style="font-size: 10.5px">{{ timeZone }}</span>
         </div>
 
         <div class="trp-field">
-          <label>开始时间 (From)</label>
+          <label>{{ tr('开始时间 (From)') }}</label>
           <input
             v-model="draftStart"
             type="datetime-local"
@@ -325,7 +328,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="trp-field">
-          <label>结束时间 (To)</label>
+          <label>{{ tr('结束时间 (To)') }}</label>
           <input
             v-model="draftEnd"
             type="datetime-local"
@@ -350,7 +353,7 @@ onBeforeUnmount(() => {
         </div>
 
         <div v-if="!absoluteSupported" class="trp-note">
-          {{ unsupportedNote }}
+          {{ defaultNote }}
         </div>
         <div v-else-if="validationError" class="trp-err">
           {{ validationError }}
@@ -366,14 +369,12 @@ onBeforeUnmount(() => {
             style="width: 100%; justify-content: center"
             :disabled="!absoluteSupported || Boolean(validationError)"
             @click="applyAbsolute"
-          >
-            应用时间范围
-          </button>
+          > {{ tr('应用时间范围') }} </button>
         </div>
       </div>
 
       <div class="trp-quick">
-        <div class="trp-col-head"><span>快速相对区间</span></div>
+        <div class="trp-col-head"><span>{{ tr('快速相对区间') }}</span></div>
         <div class="trp-preset-list">
           <button
             v-for="p in relativePresets"
@@ -395,6 +396,8 @@ onBeforeUnmount(() => {
 <style scoped>
 .trp-root {
   position: relative;
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   height: 34px;
@@ -412,6 +415,7 @@ onBeforeUnmount(() => {
 }
 .trp-step {
   display: inline-flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: center;
   width: 28px;
@@ -426,6 +430,7 @@ onBeforeUnmount(() => {
 .trp-step:disabled { opacity: 0.35; cursor: not-allowed; }
 .trp-trigger {
   display: inline-flex;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   height: 100%;

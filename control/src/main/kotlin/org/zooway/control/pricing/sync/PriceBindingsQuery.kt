@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.sync
 
+import org.zooway.common.i18n.uiText
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Component
 
@@ -18,7 +19,7 @@ internal class PriceBindingsQuery(private val db: JdbcTemplate) {
                 AND (?::text IS NULL OR b.purpose=?) ORDER BY e.id,b.purpose LIMIT 2001""", { row,_ ->
             BoundCard(row.getString(1),row.getString(2),row.getString(3),row.getString(4),row.getString(5))
         },models.toTypedArray(),purpose,purpose)
-        if (rows.size > 2000) org.zooway.control.http.badInput("匹配的端点过多。请减少预览的目标或分页大小。")
+        if (rows.size > 2000) org.zooway.control.http.badInput(uiText("pricing.targets"))
         return rows.groupBy { it.modelId }
     }
 }

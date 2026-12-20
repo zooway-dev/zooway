@@ -3,6 +3,7 @@ package org.zooway.control.catalog
 import org.zooway.common.catalog.RuntimeCatalog
 import tools.jackson.databind.JsonNode
 import java.time.LocalDate
+import java.util.PropertyResourceBundle
 
 /** Rows in the packaged factory catalog, in their declared model and endpoint order. */
 internal class FactoryCatalog private constructor(private val seed: JsonNode) {
@@ -34,7 +35,7 @@ internal class FactoryCatalog private constructor(private val seed: JsonNode) {
         val category = when {
             apis.any { it in setOf("ark-images", "openai-images", "dashscope-image-sync", "dashscope-image-async") } -> "image"
             apis.any { it in setOf("dashscope-video", "ark-video") } -> "video"
-            "dashscope-realtime" in apis -> "audio"
+            "dashscope-realtime" in apis -> "realtime"
             else -> "chat"
         }
         fun labels(field: String) = model.path(field).values().map(::text).toTypedArray()
@@ -68,8 +69,30 @@ internal class FactoryCatalog private constructor(private val seed: JsonNode) {
     }
 
     companion object {
-        fun load(): FactoryCatalog = requireNotNull(FactoryCatalog::class.java.getResourceAsStream("/db/catalog/factory-2026-11.json")).use {
-            FactoryCatalog(catalogJson.readTree(it))
+        private const val SOURCE = "/db/catalog/factory-2026-11"
+
+        private fun source(): JsonNode = requireNotNull(FactoryCatalog::class.java.getResourceAsStream("$SOURCE.json")).use {
+            catalogJson.readTree(it)
+        }
+
+        fun load(): FactoryCatalog = FactoryCatalog(source())
+
+        // Key every translation by field, immutable catalog ID and exact seed value. A changed
+        // field falls back to the stored text without suppressing translations of sibling fields.
+        val englishLabels: String by lazy {
+            val seed = source()
+            val translations = requireNotNull(FactoryCatalog::class.java.getResourceAsStream("${SOURCE}_en.properties"))
+                .bufferedReader(Charsets.UTF_8).use { PropertyResourceBundle(it) }
+            fun names(kind: String) = seed["${kind}s"].properties().associate { (id, name) ->
+                id to mapOf(text(name) to translations.getString("$kind.$id"))
+            }
+            fun models(field: String) = seed["models"].values().associate { model ->
+                val id = text(model["id"])
+                id to mapOf(text(model[field]) to translations.getString("model.$id.$field"))
+            }
+            catalogJson.writeValueAsString(mapOf("vendor" to names("vendor"), "provider" to names("provider"),
+                "displayName" to models("displayName"),
+                "description" to models("description")))
         }
 
         private fun text(node: JsonNode?): String = node?.takeIf { it.isString }?.stringValue()

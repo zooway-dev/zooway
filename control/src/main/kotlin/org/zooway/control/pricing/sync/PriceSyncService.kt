@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.sync
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.badInput
 import org.zooway.control.http.outbound.PublicHttpsClient
 import org.zooway.control.pricing.CardVersion
@@ -33,22 +34,22 @@ internal class PriceSyncService(env: Environment, private val cards: PriceRepo, 
     fun apply(input: PriceUpdates) = publication.apply(input.items, publish)
 
     fun preview(input: PricePreview): Map<String,Any?> {
-        if (!previews.tryAcquire()) throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"其他报价预览正在进行，请稍后重试。")
+        if (!previews.tryAcquire()) throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,uiText("sync.busy"))
         try { return quoted(input) } finally { previews.release() }
     }
 
     private fun quoted(input: PricePreview): Map<String,Any?> {
-        if (input.purpose != null && input.purpose !in setOf("PURCHASE","SALE")) badInput("请选择 PURCHASE 或 SALE。")
-        if (input.currency != null && !sourceCurrency(input.currency)) badInput("目标币种需要三位大写字母。")
+        if (input.purpose != null && input.purpose !in setOf("PURCHASE","SALE")) badInput(uiText("sync.purpose"))
+        if (input.currency != null && !sourceCurrency(input.currency)) badInput(uiText("sync.targetCurrency"))
         input.fxRate?.let(::positive)
         val multiplier = input.multiplier?.let(::positive)
         if (input.page !in 1..301 || input.size !in 1..500 || input.targets.size > 200 ||
-            input.targets.distinctBy { it.cardId }.size != input.targets.size) badInput("请缩小预览范围并指定不同的目标价卡。")
+            input.targets.distinctBy { it.cardId }.size != input.targets.size) badInput(uiText("sync.distinct"))
         val url = when (input.source) {
             "openrouter" -> input.sourceUrl ?: "https://openrouter.ai/api/v1/models"
             "models_dev" -> input.sourceUrl ?: MODELS_DEV
-            "oneapi" -> input.sourceUrl ?: badInput("请提供 New API 兼容的 /api/pricing 完整 HTTPS 地址。")
-            else -> badInput("请选择 openrouter、models_dev 或 oneapi。")
+            "oneapi" -> input.sourceUrl ?: badInput(uiText("sync.apiUrl"))
+            else -> badInput(uiText("sync.source"))
         }
         val decoded = if (input.source == "models_dev" && url == MODELS_DEV) 16 * MIB else 4 * MIB
         val prices = SourcePrices.read(input.source,client.fetch(url,4 * MIB,decoded))
@@ -56,12 +57,12 @@ internal class PriceSyncService(env: Environment, private val cards: PriceRepo, 
         val current = cards.cards(input.targets.map { it.cardId })
         val hints = bindings.forModels(selected.map { it.first.modelId }.toSet(),input.purpose)
         val items = selected.map { (source,id) ->
-            val card = id?.let { current[it] ?: badInput("目标价卡尚无生效版本，请先创建价卡。") }
+            val card = id?.let { current[it] ?: badInput(uiText("sync.missing")) }
             if (card != null && input.currency != null && input.currency != card.currency)
-                badInput("预览币种须与目标价卡币种一致。")
+                badInput(uiText("sync.previewCurrency"))
             val currency = input.currency ?: card?.currency ?: "USD"
-            val fx = input.fxRate ?: if (currency == "USD") BigDecimal.ONE else badInput("跨币种预览须明确提供 USD 到目标币种的 fxRate。")
-            if (currency == "USD" && fx.compareTo(BigDecimal.ONE) != 0) badInput("USD 到 USD 的汇率须为 1。")
+            val fx = input.fxRate ?: if (currency == "USD") BigDecimal.ONE else badInput(uiText("sync.rateRequired"))
+            if (currency == "USD" && fx.compareTo(BigDecimal.ONE) != 0) badInput(uiText("sync.usd"))
             compare(source,id,card,currency,fx,multiplier ?: card?.multiplier ?: BigDecimal.ONE,hints[source.modelId].orEmpty())
         }
         return mapOf("source" to input.source,"sourceCurrency" to "USD","unit" to "PER_MILLION_TOKENS",
@@ -71,10 +72,10 @@ internal class PriceSyncService(env: Environment, private val cards: PriceRepo, 
 
     private fun select(prices: List<SourcePrice>,input: PricePreview): List<Pair<SourcePrice,String?>> {
         if (input.targets.isEmpty()) return prices.drop((input.page-1)*input.size).take(input.size).map { it to null }
-        if (input.page != 1) badInput("显式选择目标卡时只支持第一页。")
+        if (input.page != 1) badInput(uiText("sync.page"))
         val byId = prices.associateBy { it.provider to it.modelId }
         return input.targets.map { target ->
-            val row = byId[target.provider to target.modelId] ?: badInput("未找到上游模型；models_dev 还须提供 provider。")
+            val row = byId[target.provider to target.modelId] ?: badInput(uiText("sync.model"))
             row to target.cardId
         }
     }
@@ -85,8 +86,8 @@ internal class PriceSyncService(env: Environment, private val cards: PriceRepo, 
         val reason = when {
             source.reason.isNotEmpty() -> source.reason
             rates != null && card != null && changesUnmappedRate(card,rates,multiplier) ->
-                "调整整卡倍率会影响未同步费项，请保留原倍率，或在手工价卡发布中核实。"
-            rates != null && rates.textRates().any { !validAmount(it) } -> "精确换汇结果超出本地价卡精度，请人工核价。"
+                uiText("sync.multiplier")
+            rates != null && rates.textRates().any { !validAmount(it) } -> uiText("sync.precision")
             else -> ""
         }
         val converted = rates?.takeIf { reason.isEmpty() }

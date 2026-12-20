@@ -28,20 +28,22 @@ private val eventWriter = JsonMapper.shared().writer()
 
 private fun recordLocalFailure(api: ChatApi, attempt: AttemptRef, failure: ResponseStatusException) {
     val known = failure as? GatewayAdmissionFailure
+    val rate = failure as? CustomerRateDenied
     val cause = failure.cause
     val event = RuntimeEvent("gateway", "gateway_request_error", Instant.now(), attempt.requestId(), attempt.attemptId())
     event["api"] = api.path
     event["httpStatus"] = failure.statusCode.value()
-    event["failureStage"] = known?.stage ?: "gateway"
-    event["failureCode"] = known?.failureCode ?: "local_error"
+    event["failureStage"] = if (rate != null) "customer_rate" else known?.stage ?: "gateway"
+    event["failureCode"] = rate?.failureCode ?: known?.failureCode ?: "local_error"
     if (cause != null) event["causeType"] = cause.javaClass.simpleName
     if (cause is WebClientResponseException) event["controlHttpStatus"] = cause.statusCode.value()
-    val line = eventWriter.writeValueAsString(event)
+    val warn = failure.statusCode.is5xxServerError
+    val mq = BillingMqNode.active
+    val line = if (warn || mq == null) eventWriter.writeValueAsString(event) else null
     if (TraceCapture.current.records(event)) {
-        val mq = BillingMqNode.active
         if (mq == null) traceLog.info("{}", line) else mq.observations.offer("trace", event, eventWriter)
     }
-    errorLog.warn("{}", line)
+    if (warn) errorLog.warn("{}", line)
 }
 
 internal fun writeChatError(
@@ -54,7 +56,11 @@ internal fun writeChatError(
     param: String? = null,
 ): Mono<Void> {
     val status = failure.statusCode
-    if (status.is5xxServerError) recordLocalFailure(api, attempt, failure)
+    // Preserve a structured reason for local limits only. Upstream 429s have their own attempt events.
+    if (status.is5xxServerError || (status == HttpStatus.TOO_MANY_REQUESTS && TraceCapture.current != TraceCapture.NONE &&
+            (failure is CustomerRateDenied || failure is GatewayAdmissionFailure))) {
+        recordLocalFailure(api, attempt, failure)
+    }
     response.headers.clear()
     response.statusCode = status
     val walletCode = (failure as? GatewayAdmissionFailure)?.failureCode

@@ -1,5 +1,6 @@
 package org.zooway.control.billing.reports
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.ModelKeyFormat
 import org.zooway.control.accounts.auth.PORTAL_MEMBERS
 import org.zooway.control.config.DeploymentTime
@@ -70,7 +71,7 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
         selection.teamId?.let { args["teamId"] = it; filters += "team_id=:teamId" }
         selection.publicModel?.let { args["model"] = it; filters += "model=:model" }
         selection.keyTag?.let {
-            if (!ModelKeyFormat.validTag(it)) badInput("业务标签限 1 至 16 个小写字母、数字或内部连字符。")
+            if (!ModelKeyFormat.validTag(it)) badInput(uiText("cost.tag"))
             args["keyPrefix"] = ModelKeyFormat.PREFIX + it + "-"
             // ModelKeyFormat.masked keeps four random characters on each side of the mask. Match the whole tag,
             // including internal hyphens, without interpreting a random hyphen as a tag delimiter.
@@ -92,9 +93,9 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
             val id = row["key_id"]?.takeUnless { it.toString() == UNASSIGNED_UUID }
             val playground = row["playground"] == true
             val name = when {
-                playground -> "在线体验"
-                id == null -> "未归属 Key"
-                else -> row["key_name"] ?: "缺少 Key 档案"
+                playground -> uiText("cost.playground")
+                id == null -> uiText("cost.unassigned")
+                else -> row["key_name"] ?: uiText("cost.missing")
             }
             metrics(row) + organization(row) + mapOf("teamId" to row["team_id"], "teamName" to row["team_name"], "user" to row["login"],
                 "keyId" to id, "keyName" to name, "keyPrefix" to if (playground) null else row["key_prefix"],
@@ -106,7 +107,7 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
             val profit = amounts["profit"] as? BigDecimal
             amounts + mapOf("publicModel" to row["model"], "pricingMode" to row["price_mode"],
                 "inverted" to profit?.let { it.signum() < 0 },
-                "alert" to profit?.takeIf { it.signum() < 0 }?.let { "采购超出应收 ${it.abs().stripTrailingZeros().toPlainString()} $currency" })
+                "alert" to profit?.takeIf { it.signum() < 0 }?.let { uiText("cost.over", it.abs().stripTrailingZeros().toPlainString(), currency) })
         }.sortedByDescending { it.money("revenue") }
         val total = rows("total").singleOrNull().orEmpty()
         val summary = metrics(total)

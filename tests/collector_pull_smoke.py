@@ -47,8 +47,9 @@ class PullProducer(unittest.TestCase):
                 names = [t["name"] for c in containers for t in c["threads"]]
                 self.assertCountEqual([n for n in names if n.startswith("log-report-")],
                                       ["log-report-gateway-usage", *[f"log-report-gateway-billing-{i}" for i in range(4)]])
-                self.assertCountEqual([n for n in names if n.startswith("AsyncAppender-Worker-")],
-                                      ["AsyncAppender-Worker-" + stream for stream in ("BILLING", "USAGE", "TRACE", "INFERENCE")])
+                self.assertCountEqual([n for n in names if n.startswith(("AsyncAppender-Worker-", "billing-spool-writer"))],
+                                      ["billing-spool-writer", "AsyncAppender-Worker-USAGE",
+                                       "AsyncAppender-Worker-TRACE", "AsyncAppender-Worker-INFERENCE"])
                 with post(port, "/gateway/v1/chat/completions", {"model": PUBLIC_MODEL, "messages": [{"role": "user", "content": "local"}]}) as res:
                     self.assertEqual(200, res.status)
                     request = res.getheader("X-Request-Id")
@@ -251,17 +252,19 @@ class PullCollector(unittest.TestCase):
             producer = {"ZOOWAY_LOG_REPORT_MODE": "pull", "ZOOWAY_LOG_DIR": str(volume), "JAVA_TOOL_OPTIONS":"-Xms64m -Xmx320m",
                         "ZOOWAY_LOG_REPORT_URL": f"http://{HOST}:{port}", "ZOOWAY_LOG_REPORT_TOKEN": token,
                         "ZOOWAY_LOG_REPORT_INTERVAL": "100ms"}
-            protocol_port = stack.enter_context(service("protocol", producer, work))
-            stack.enter_context(service("gateway", {**producer, "GATEWAY_PROTOCOL_MODE": "remote",
+            protocol_port = stack.enter_context(service("protocol", {**producer, "ZOOWAY_INSTANCE_ID": "protocol-pod"}, work))
+            stack.enter_context(service("gateway", {**producer, "ZOOWAY_INSTANCE_ID": "gateway-pod", "GATEWAY_PROTOCOL_MODE": "remote",
                 "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol_port}"}, work))
 
             first = dict(schemaVersion=2, service="gateway", attemptId="first", timestamp=datetime.now(timezone.utc).isoformat())
             cold = [dict(first, requestId=f"offline-bill-{i}", event="request_outcome", delivery="undelivered",
                          httpStatus=400, dispatched=False) for i in range(144)]
-            billing_file = volume / "gateway/collector-first/billing.jsonl"
+            # The live reporter scans its own instance. Use a separate recoverable lane
+            # so appending the next 16 receipts cannot collide with the later billing.jsonl.
+            billing_file = volume / "gateway/gateway-pod/billing-4.jsonl"
             write_segment(billing_file, cold[:128])
             wait_for(lambda: (work / "gateway.log").read_text(encoding="utf-8", errors="replace"),
-                     lambda log: "instance=collector-first stream=billing" in log, "billing retry while Control is offline")
+                     lambda log: "instance=gateway-pod stream=billing" in log, "billing retry while Control is offline")
             traces = [dict(first, requestId=f"before-control-{i}", event="gateway_request_finished", httpStatus=400,
                            api="chat/completions") for i in range(16)]
             bodies = [dict(first, requestId=row["requestId"], event="chat_requesting", eventIndex=0,

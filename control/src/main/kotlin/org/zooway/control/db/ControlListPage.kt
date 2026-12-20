@@ -1,5 +1,6 @@
 package org.zooway.control.db
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.badInput
 import java.time.Instant
 
@@ -14,7 +15,7 @@ internal fun billingPageOffset(page: Int,size: Int): Int {
 internal const val UNPAGED_ACCOUNT_LIMIT = 1_000
 
 internal fun <T> List<T>.checkedAccountList(): List<T> {
-    if (size > UNPAGED_ACCOUNT_LIMIT) badInput("列表超过 $UNPAGED_ACCOUNT_LIMIT 条，请传 page 和 size 分页查询，例如 ?page=1&size=50。")
+    if (size > UNPAGED_ACCOUNT_LIMIT) badInput(uiText("page.unpaged", UNPAGED_ACCOUNT_LIMIT))
     return this
 }
 

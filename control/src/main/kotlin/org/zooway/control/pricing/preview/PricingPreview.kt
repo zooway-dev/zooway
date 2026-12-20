@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.preview
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.BusinessPool
 import org.zooway.common.billing.RealtimeFunding
 import org.zooway.common.catalog.ChatApi
@@ -40,17 +41,17 @@ internal data class PricingPreviewInput(
 
     fun sample(): SampleUsage {
         if (teamId == null && targetMode != "new_personal_user" || teamId != null && targetMode !in listOf(null,"team"))
-            badInput("请选择一个团队或新注册个人用户。")
-        if (businessId != null && !BusinessPool.validBusinessId(businessId)) badInput("业务 ID 无效。")
+            badInput(uiText("pricing.subject"))
+        if (businessId != null && !BusinessPool.validBusinessId(businessId)) badInput(uiText("pricing.businessId"))
         if (publicModel != null && label(publicModel, 256) != publicModel || api != null && label(api, 128) != api)
-            badInput("请去掉模型或协议前后的空格。")
+            badInput(uiText("pricing.whitespace"))
         val text = inputTokens != null || cacheHitTokens != null || outputTokens != null
         if (unit != null || quantity != null) {
-            if (text || unit == null || quantity == null || unit.length > 96) badInput("请选择文本用量或填写一项原生费项和数量。")
-            val meter = nativeRateUnit(unit) ?: badInput("未知原生费项，请使用价目卡上的费项名称。")
+            if (text || unit == null || quantity == null || unit.length > 96) badInput(uiText("pricing.sample"))
+            val meter = nativeRateUnit(unit) ?: badInput(uiText("pricing.nativeUnit"))
             if (quantity.signum() < 0 || quantity.scale() !in 0..18 || quantity.precision() > 36 ||
                 quantity > BigDecimal.valueOf(Long.MAX_VALUE) || meter != "PER_SECOND" && quantity.stripTrailingZeros().scale() > 0)
-                badInput("用量须为非负数，只有秒数可填写小数。")
+                badInput(uiText("pricing.quantity"))
             val keys = if (unit.startsWith("videoSecond.")) listOf(unit, "videoSecond") else listOf(unit)
             return SampleUsage(native = NativeQuantity(unit, quantity, keys))
         }
@@ -59,7 +60,7 @@ internal data class PricingPreviewInput(
         val hit = cacheHitTokens ?: 0L
         val output = outputTokens ?: 0L
         if (input < 0 || output < 0 || hit !in 0..input || output > Long.MAX_VALUE - input)
-            badInput("Token 须为非负整数，缓存命中不得超过输入量，总量不得溢出。")
+            badInput(uiText("pricing.tokens"))
         return SampleUsage(tokens = mediaLimitJson.createObjectNode().apply {
             put("status", "consistent")
             put("inputTokens", input)

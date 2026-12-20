@@ -1,50 +1,12 @@
-"""Exercise actual private HTTP flow control and retain both loopback hops on a failed soak."""
-import asyncio
+"""Capture the isolated Gateway and Protocol loopback hops during an SSE run."""
 import os
 import signal
 import subprocess
 import threading
 import time
 from contextlib import contextmanager
-from decimal import Decimal
 
-from benchmarks.sustained_pg_stats import exact, save
-from gateway_burst_io import close_streams, summarize, wave
-
-
-def check_simultaneous_ends(case, mock, port, key, sql, team, heavy):
-    count = 512
-    label = "release512"
-    folder = case / label
-    folder.mkdir()
-    before = Decimal(sql(f"SELECT balance FROM billing_wallet WHERE team_id='{team}'"))
-    mock.command("arm", label, count)
-
-    async def release():
-        sockets, rows, duration = await wave(port, key, count, label, on_failure=lambda n: mock.command("rejected",label,n))
-        try:
-            return rows, summarize(rows,duration)
-        finally:
-            await close_streams(sockets)
-
-    rows, summary = asyncio.run(release())
-    save(folder/"responses.json",rows)
-    summary["upstream"] = mock.command("stats",label)
-    save(folder/"result.json",summary)
-    assert summary["successes"] == count and summary["upstream"]["livePeak"] == count, summary
-    assert not summary["upstream"]["barrierTimedOut"] and summary["upstream"]["duplicateOrdinals"] == 0, summary
-    expected = before - count * Decimal(".000168")
-    deadline = time.monotonic() + 90
-    while Decimal(sql(f"SELECT balance FROM billing_wallet WHERE team_id='{team}'")) != expected:
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"{label}: waiting for wallet settlement")
-        time.sleep(.3)
-    ids = [dict(id=r["requestId"],ok=True) for r in rows]
-    _, money = exact(sql,team,ids,label,heavy,folder,require_diagnostics=False)
-    summary["accounts"] = money
-    save(folder/"result.json",summary)
-    print("synchronized ends",summary["successes"],"upstream concurrency",summary["upstream"]["livePeak"],flush=True)
-    return summary
+from benchmarks.sustained_pg_stats import save
 
 
 @contextmanager

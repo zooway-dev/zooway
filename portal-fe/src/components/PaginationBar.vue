@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../i18n/index.js'
 import { computed } from 'vue'
 import { ChevronLeft, ChevronRight } from 'lucide-vue-next'
 
@@ -45,17 +46,15 @@ function changeSize(e) {
 <template>
   <div class="pg-bar" :class="{ 'pg-compact': compact }">
     <div class="pg-info num">
-      <template v-if="total > 0">
-        第 {{ startItem }}–{{ endItem }} 条，共 <strong>{{ total }}</strong> 条
-      </template>
-      <template v-else>共 0 条</template>
+      <template v-if="total > 0"> {{ tr('第 {0}–{1} 条，共', [startItem, endItem]) }} <strong>{{ total }}</strong> {{ tr('条') }} </template>
+      <template v-else>{{ tr('共 0 条') }}</template>
     </div>
 
     <div class="pg-controls">
       <label v-if="!compact && pageSizeOptions.length" class="pg-size">
-        <span>每页</span>
-        <select class="select pg-select" :value="pageSize" @change="changeSize" aria-label="每页显示条数">
-          <option v-for="opt in pageSizeOptions" :key="opt" :value="opt">{{ opt }} 条</option>
+        <span>{{ tr('每页') }}</span>
+        <select class="select pg-select" :value="pageSize" @change="changeSize" :aria-label="tr('每页显示条数')">
+          <option v-for="opt in pageSizeOptions" :key="opt" :value="opt">{{ tr('{0} 条', [opt]) }}</option>
         </select>
       </label>
 
@@ -64,7 +63,7 @@ function changeSize(e) {
           class="btn btn-sm pg-btn"
           type="button"
           :disabled="page <= 1"
-          aria-label="上一页"
+          :aria-label="tr('上一页')"
           @click="go(page - 1)"
         >
           <ChevronLeft :size="14" :stroke-width="2" />
@@ -90,7 +89,7 @@ function changeSize(e) {
           class="btn btn-sm pg-btn"
           type="button"
           :disabled="page >= totalPages"
-          aria-label="下一页"
+          :aria-label="tr('下一页')"
           @click="go(page + 1)"
         >
           <ChevronRight :size="14" :stroke-width="2" />

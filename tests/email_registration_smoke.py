@@ -17,13 +17,20 @@ from page_api import page_reply
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
-from email import message_from_bytes
+from email import message_from_bytes, policy
 from pathlib import Path
 from queue import Queue
 
 from accounts_smoke import call, postgres, wait_for_model_key
 from chat_chain_smoke import HOST, ROOT, service
 from local_mode_smoke import wait_for
+
+
+def verification_mail(lines):
+    message = message_from_bytes(b"".join(lines), policy=policy.default)
+    # Header objects normalize <address> to address. Check the original SMTP header verbatim.
+    recipient = next(value for name, value in message.raw_items() if name.lower() == "to")
+    return recipient, message["Subject"], message.get_content().splitlines()
 
 
 class MailHandler(socketserver.StreamRequestHandler):
@@ -63,10 +70,7 @@ class MailHandler(socketserver.StreamRequestHandler):
                     lines.append(line)
                 if not line:
                     return
-                message = message_from_bytes(b"".join(lines))
-                lines = message.get_payload().splitlines()
-                code = lines[lines.index("Your registration code (valid for 10 minutes):") + 1]
-                self.server.mailbox.put((message["To"], code))
+                self.server.mailbox.put(verification_mail(lines))
                 self.wfile.write(b"451 unavailable\r\n" if self.server.unavailable else b"250 accepted\r\n")
             else:
                 self.wfile.write(b"502 unsupported\r\n")
@@ -143,12 +147,22 @@ class RegistrationSmoke(unittest.TestCase):
                 data = log.read_bytes()
                 self.assertFalse(any(secret.encode() in data for secret in self.sensitive), f"Credential found in {log}")
 
-    def request_code(self, port, address, status=202):
-        return call(port, "POST", self.base + "/registration/email", body={"email": address}, expect=status)
+    def request_code(self, port, address, status=202, language=None):
+        headers = {"Accept-Language": language} if language else {}
+        return call(port, "POST", self.base + "/registration/email", body={"email": address}, headers=headers, expect=status)
 
-    def delivered(self, address):
-        recipient, token = self.relay.mailbox.get(timeout=3)
+    def delivered(self, address, language="zh-CN"):
+        recipient, subject, lines = self.relay.mailbox.get(timeout=3)
         self.assertEqual("<" + address + ">", recipient)
+        if language == "en":
+            self.assertEqual("Portal registration verification code", subject)
+            self.assertEqual("Your registration code (valid for 10 minutes):", lines[0])
+            self.assertEqual(["", "If you did not request registration, you can ignore this message."], lines[2:])
+        else:
+            self.assertEqual("门户注册验证码", subject)
+            self.assertEqual("你的注册验证码（10 分钟内有效）", lines[0])
+            self.assertEqual(["", "如果不是你本人申请注册，请忽略此邮件。"], lines[2:])
+        token = lines[1]
         self.assertEqual(43, len(token))
         return token
 
@@ -193,8 +207,8 @@ class RegistrationSmoke(unittest.TestCase):
         wait_for_model_key(self.b, key["apiKey"], team["models"])
         self.sensitive = (code, password, session, key["apiKey"])
         self.sql("UPDATE account_email_verification SET next_send_at='epoch' WHERE email='signup@example.test'")
-        self.request_code(self.b, email)
-        existing_code = self.delivered(email)
+        self.request_code(self.b, email, language="en")
+        existing_code = self.delivered(email, language="en")
         status, error = self.confirm(self.a, email, existing_code, secrets.token_urlsafe(24))
         self.assertEqual(409, status)
         self.assertIn("email", error["message"])

@@ -4,6 +4,7 @@ import org.zooway.control.http.response.FinancialResponse
 import org.zooway.control.accounts.auth.AccountCredentialsService
 import org.zooway.control.accounts.management.AccountAdministrationService
 import org.zooway.control.accounts.management.AccountAdministrationService.CreatedTeam
+import org.zooway.control.accounts.management.AccountAdministrationService.KeyOptions
 import org.zooway.control.accounts.management.AccountAdministrationService.MemberRole
 import org.zooway.control.accounts.management.AccountAdministrationService.Models
 import org.zooway.control.accounts.management.AccountAdministrationService.NewTeam
@@ -41,9 +42,11 @@ internal class AccountAdminController(
     }
 
     @GetMapping("/users", params=["page"])
-    fun usersPage(request: HttpServletRequest, @RequestParam page: Int, @RequestParam(defaultValue="50") size: Int): Map<String, Any> {
+    fun usersPage(request: HttpServletRequest, @RequestParam page: Int, @RequestParam(defaultValue="50") size: Int,
+                  @RequestParam(required=false) q: String? = null,
+                  @RequestParam(required=false) availableForTeam: UUID? = null): Map<String, Any> {
         credentials.admin(request)
-        return directory.usersPage(page, size)
+        return directory.usersPage(page, size, q, availableForTeam)
     }
 
     @FinancialResponse
@@ -55,15 +58,22 @@ internal class AccountAdminController(
 
     @FinancialResponse
     @GetMapping("/teams", params=["page"])
-    fun teamsPage(request: HttpServletRequest, @RequestParam page: Int, @RequestParam(defaultValue="50") size: Int): Map<String, Any> {
+    fun teamsPage(request: HttpServletRequest, @RequestParam page: Int, @RequestParam(defaultValue="50") size: Int,
+                  @RequestParam(required=false) q: String? = null): Map<String, Any> {
         credentials.admin(request)
-        return directory.teamsPage(page, size)
+        return directory.teamsPage(page, size, q)
     }
 
     @GetMapping("/teams/{team}")
     fun team(request: HttpServletRequest, @PathVariable team: UUID): Map<String, Any?> {
         credentials.admin(request)
         return directory.team(team)
+    }
+
+    @PostMapping("/teams/{team}/key-options")
+    fun keyOptions(request: HttpServletRequest, @PathVariable team: UUID, @RequestBody options: KeyOptions): Map<String, Any> {
+        credentials.admin(request)
+        return directory.keyOptions(team, options)
     }
 
     @PutMapping("/teams/{team}")

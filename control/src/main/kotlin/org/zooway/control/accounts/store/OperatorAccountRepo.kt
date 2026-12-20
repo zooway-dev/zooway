@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.store
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.http.ControlProblem
 import org.zooway.control.http.forbidden
@@ -65,10 +66,10 @@ internal class OperatorAccountRepo(private val db: JdbcTemplate) {
 
     fun lockExternalOperator(user: UUID): OperatorIdentity = db.query("""SELECT login,permissions,session_epoch,enabled,must_change_password FROM operator_account
             WHERE user_id=? AND NOT deleted FOR SHARE""", { row,_ ->
-            if (!row.getBoolean("enabled")) forbidden("你的运营资格已停用，请联系管理员重新启用。")
-            if (row.getBoolean("must_change_password")) forbidden("运营账号需要先更新密码，请联系管理员确认密码修改方式。")
+            if (!row.getBoolean("enabled")) forbidden(uiText("auth.operatorDisabled"))
+            if (row.getBoolean("must_change_password")) forbidden(uiText("auth.operatorPassword"))
             val permissions = (row.getArray("permissions").array as Array<*>).filterIsInstance<String>().toSet()
-            if (permissions.isEmpty()) forbidden("你的运营账号尚未分配权限，请联系管理员授权。")
+            if (permissions.isEmpty()) forbidden(uiText("auth.operatorPermissions"))
             OperatorIdentity(user,row.getString("login"),permissions,row.getLong("session_epoch"))
-        },user).singleOrNull() ?: forbidden("你的账号尚无有效运营资格，请联系管理员开通。")
+        },user).singleOrNull() ?: forbidden(uiText("auth.operatorInactive"))
 }

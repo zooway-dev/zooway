@@ -493,7 +493,10 @@ class ProviderRuntime(unittest.TestCase):
             call(self.remote, "PUT", path, self.admin, value, expect=204)
         conflict = call(self.remote, "PUT", "/admin/catalog/endpoints/physical", self.admin,
                         {"modelId": "another-model"}, expect=409)
-        self.assertIn("new endpoint ID", conflict["message"])
+        self.assertIn("新接入点 ID", conflict["message"])
+        english = call(self.remote, "PUT", "/admin/catalog/endpoints/physical", self.admin,
+                       {"modelId": "another-model"}, headers={"Accept-Language": "en"}, expect=409)
+        self.assertIn("new endpoint ID", english["message"])
         configure("/admin/outbound/providers/fixture", {"upstreamHeaders": {"X-Probe": "provider","X-Custom-Secret":"${FIXTURE_HEADER}"},
                   "upstreamHeaderGenerators": {"X-Time":"unix-millis"}})
         configure("/admin/outbound/endpoints/physical", {"upstreamHeaders":{"x-probe":"endpoint","X-Private":"drop"}, "proxy":{"type":"direct"}})

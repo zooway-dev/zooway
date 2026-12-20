@@ -1,5 +1,6 @@
 package org.zooway.control.billing.ledger
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.billing.RealtimeFunding
 import org.zooway.common.billing.WalletReservation
 import org.zooway.common.observability.GatewayRequestId
@@ -513,9 +514,9 @@ internal fun JdbcTemplate.billingWeek(kind: String, reference: String, firstSeen
 private fun weekUnavailable(week: LocalDate, archived: Boolean?): Nothing {
     val period = week.toString()
     if (archived == true) throw ControlProblem(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_WEEK_ARCHIVED", "ledgerWeek",
-        "账务周（UTC 周一） $period 已冷归档。请先挂回该周的账务分区，再重试。")
+        uiText("ledger.archived", period))
     throw ControlProblem(HttpStatus.SERVICE_UNAVAILABLE, "BILLING_WEEK_UNPREPARED", "ledgerWeek",
-        "账务周（UTC 周一） $period 尚未建区。请先准备该周的账务分区，再重试。")
+        uiText("ledger.noPartition", period))
 }
 
 internal fun JdbcTemplate.requireOpenBillingWeek(week: LocalDate) {
@@ -557,7 +558,7 @@ internal fun JdbcTemplate.bindNativeHold(billingId: String, request: String) {
     if (queryForList("SELECT bound_hold_request FROM billing_native_usage WHERE billing_id=? AND NOT deleted",
             String::class.java, billingId).singleOrNull() != request)
         throw ControlProblem(HttpStatus.CONFLICT, "NATIVE_BILL_ALREADY_BOUND", "requestId",
-            "同一笔原生账单已经绑定其他冻结，无法重复核销。")
+            uiText("ledger.duplicateHold"))
 }
 
 internal fun JdbcTemplate.openChatRows(events: List<ReportedEvent>): Map<String,OpenChatRow> {

@@ -1,5 +1,6 @@
 package org.zooway.control.accounts
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.control.PostgresFixture
 import org.zooway.control.accounts.idp.IdentityProviderService
 import org.zooway.control.accounts.management.AccountImportInput
@@ -46,6 +47,26 @@ internal class OperatorImportTest {
         fun local(login: String): Map<String,Any> = mapOf("login" to login,"permissions" to listOf("audit"),
             "password" to "initial-operator-password","portalPassword" to "separate-portal-password")
         fun count(sql: String, vararg args: Any) = pg.db.queryForObject(sql,Int::class.java,*args)!!
+    }
+
+    @Test fun `identity source search finds names and IDs beyond the first hundred without returning credentials`() {
+        PostgresFixture.dml().use { pg ->
+            val f = Fixture(pg)
+            pg.db.update("""INSERT INTO external_identity_provider(id,name,kind,portal_enabled)
+                SELECT 'source-'||n,'Office '||n,'oidc',true FROM generate_series(100,200) n""")
+            val service = f.fixture.providerService
+            val firstPage = service.list(f.actor, 1, 100)
+            assertEquals(102L, firstPage["total"])
+            assertFalse((firstPage["items"] as List<*>).any { (it as Map<*, *>)["id"] == "source-200" })
+            for (term in listOf(" OFFiCE 200 ", "SOURCE-200")) {
+                val result = service.list(f.actor, 1, 100, term)
+                assertEquals(1L, result["total"])
+                val match = (result["items"] as List<*>).single() as Map<*, *>
+                assertEquals("source-200", match["id"])
+                assertEquals(setOf("id","name","kind","preset","enabled","portalEnabled","adminEnabled"), match.keys)
+            }
+            assertEquals(0L, service.list(f.actor, 1, 100, "%")["total"])
+        }
     }
 
     @Test fun `SSO-only preview and concurrent repeat issue one diagnostic credential and cannot replace the last local admin`() {
@@ -150,7 +171,13 @@ internal class OperatorImportTest {
             val row = f.local("member")
             val wrong = f.sso("invalid","missing") + ("providerId" to "absent")
             val exception = assertThrows(ResponseStatusException::class.java) { f.importer.apply(f.actor,f.rows(row,wrong),false) }
-            assertTrue(exception.reason!!.startsWith("Row 1"))
+            assertTrue(exception.reason!!.startsWith("第 1 行："))
+            assertEquals(0,f.count("SELECT count(*) FROM account_user WHERE login='member'"))
+            val english = UiLanguage.EN.inContext {
+                assertThrows(ResponseStatusException::class.java) { f.importer.apply(f.actor,f.rows(row,wrong),false) }
+            }
+            assertEquals(exception.statusCode, english.statusCode)
+            assertTrue(english.reason!!.startsWith("Row 1: "))
             assertEquals(0,f.count("SELECT count(*) FROM account_user WHERE login='member'"))
             val equal = row + ("portalPassword" to row.getValue("password"))
             assertThrows(ResponseStatusException::class.java) { f.importer.apply(f.actor,f.rows(equal),false) }

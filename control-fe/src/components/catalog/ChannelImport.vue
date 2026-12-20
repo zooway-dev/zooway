@@ -1,27 +1,27 @@
 <script setup>
+import { tr } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Compass, Layers, RefreshCw, Search, X } from 'lucide-vue-next'
 import { controlApi, hasPerm } from '../../api/client.js'
 import { buildDiscoveredModelsImportDraft, buildMultiKeyChannelImportItems } from '../../utils/format.js'
 import { allProtocols, toggleArrayItem } from './catalogOptions.js'
+import CatalogPicker from './CatalogPicker.vue'
 
-const { active, data, loadCounts } = defineProps({ active: Boolean, data: Object, loadCounts: Function })
-const emit = defineEmits(['toast', 'show-import'])
-
-// Bulk Import tab
+const { active, loadCounts } = defineProps({ active: Boolean, loadCounts: Function })
+const emit = defineEmits(['toast', 'show-import', 'create'])
+const canManage = computed(() => hasPerm('catalog'))
 const importBusy = ref(false)
 const importJsonText = ref('')
-const importDisabled = computed(() => importBusy.value || !hasPerm('catalog') || !importJsonText.value.trim())
-// 手工粘贴的托管凭据草稿与多 Key 生成的草稿采用相同清理规则。
+const importDisabled = computed(() => importBusy.value || !canManage.value || !importJsonText.value.trim())
+// Include incomplete and escaped pasted credentials, even when JSON parsing fails.
 const importJsonHasSecrets = computed(() => {
   const text = importJsonText.value
-  if (!text.includes('managedApiKey') && !text.includes('\\u')) return false
+  if (text.includes('managedApiKey')) return true
+  if (!text.includes('\\u')) return false
   try {
-    const parsed = JSON.parse(text)
-    const items = Array.isArray(parsed) ? parsed : parsed?.items
-    return Array.isArray(items) && items.some(item => item?.config?.managedApiKey)
+    return JSON.stringify(JSON.parse(text)).includes('managedApiKey')
   } catch {
-    return text.includes('managedApiKey')
+    return true
   }
 })
 let choicesRevision = 0
@@ -29,8 +29,16 @@ let discoveryRevision = 0
 let disposed = false
 let draftRevision = 0
 const importResult = ref(null)
+const importSummary = computed(() => {
+  const report = importResult.value
+  if (!report) return ''
+  if (report.state === 'unconfirmed') return tr('结果不完整或不一致，请核实后再试。')
+  if (report.state === 'failed') return report.dryRun ? tr('预检未通过，整批未生效。') : tr('导入失败，整批未生效。')
+  return report.dryRun
+    ? tr('预检通过，共 {0} 条。尚未导入。', report.items.length)
+    : tr('已成功导入 {0} 条。', report.items.length)
+})
 
-// Multi-Key Bulk Endpoint Generator (pure frontend helper feeding channel-import)
 const multiKeyOpen = ref(true)
 const multiKeyForm = reactive({
   providerId: '',
@@ -79,103 +87,178 @@ function clearImportSecrets() {
   }
 }
 
+const selectedProviders = ref([])
+const selectedModels = ref([])
+const fallbackModels = ref([])
+const findProviders = filters => controlApi.listCatalog('providers', filters)
+const findModels = filters => controlApi.listCatalog('models', filters)
+
+// Refresh just the selected labels. Opening a picker uses server-side search and paging.
 async function loadImportChoices() {
+  if (!canManage.value) return
   const current = ++choicesRevision
-  const [provs, mods] = await Promise.all([
-    controlApi.listCatalog('providers').catch(() => []),
-    controlApi.listCatalog('models').catch(() => []),
-  ])
-  if (current !== choicesRevision) return
-  data.providers = Array.isArray(provs) ? provs : (provs?.items || [])
-  data.models = Array.isArray(mods) ? mods : (mods?.items || [])
-  if (!multiKeyForm.providerId && data.providers.length) multiKeyForm.providerId = data.providers[0].id
-  if (!multiKeyForm.modelId && data.models.length) multiKeyForm.modelId = data.models[0].id
+  async function refresh(kind, id, target) {
+    if (!id) return
+    const choice = await controlApi.catalogChoice(kind, id)
+    if (current === choicesRevision) target.value = choice ? [choice] : []
+  }
+  try {
+    await Promise.all([
+      refresh('providers', multiKeyForm.providerId, selectedProviders),
+      refresh('models', multiKeyForm.modelId, selectedModels),
+    ])
+  } catch {
+    if (current === choicesRevision) emit('toast', tr('选项刷新失败，已保留所选 ID。'), 'warn')
+  }
+}
+
+function createChoice(kind, fallback = false) {
+  if (!canManage.value || importBusy.value) return
+  const current = discoveryRevision
+  emit('create', kind, choice => {
+    if (disposed || !canManage.value) return
+    if (fallback) {
+      if (current !== discoveryRevision || !discoverDialog.value?.open) return
+      fallbackModels.value = [choice]
+      discoverFallbackModelId.value = choice.id
+      return
+    }
+    if (!active) return
+    choicesRevision++
+    if (kind === 'providers') {
+      selectedProviders.value = [choice]
+      multiKeyForm.providerId = choice.id
+    } else {
+      selectedModels.value = [choice]
+      multiKeyForm.modelId = choice.id
+    }
+  })
 }
 
 function generateMultiKeyImportJson() {
+  if (importBusy.value || !canManage.value) return
   try {
     const items = buildMultiKeyChannelImportItems(multiKeyForm)
     importJsonText.value = JSON.stringify(items, null, 2)
     multiKeyForm.keysText = ''
-    importResult.value = null
-    emit('toast', `已拼装 ${items.length} 条托管凭据 Endpoint 草稿，原始 Key 输入框已清空；请先点击「仅预检」再正式提交`, 'ok')
+    emit('toast', tr('已生成 {0} 条草稿。草稿仍含密钥，请勿分享。', items.length), 'warn')
   } catch (e) {
     emit('toast', e.message, 'warn')
   }
 }
 
-async function runMultiKeyDirectImport(dryRun) {
-  if (importBusy.value || !hasPerm('catalog')) return
-  let items
-  try {
-    items = buildMultiKeyChannelImportItems(multiKeyForm)
-  } catch (e) {
-    emit('toast', e.message, 'warn')
+// A 200 response covers success, dry runs, and a rollback. Only trust corresponding
+// rows in request order, never copy arbitrary server fields into the result table.
+function importReport(dryRun, items, result) {
+  const unknown = { state: 'unconfirmed', dryRun, items: [] }
+  if (!Array.isArray(result?.items) || result.items.length !== items.length) return unknown
+  const rows = []
+  for (const [index, item] of items.entries()) {
+    const row = result.items[index]
+    const kind = typeof item?.kind === 'string' ? item.kind : null
+    const id = typeof item?.id === 'string' ? item.id.trim() : null
+    if (row?.index !== index || (row.kind ?? null) !== kind || (row.id ?? null) !== id) return unknown
+    if (typeof row.valid !== 'boolean') return unknown
+    if (row.valid && (!id || !['provider', 'endpoint'].includes(kind) || row.error != null)) return unknown
+    if (!row.valid && (typeof row.error !== 'string' || !row.error.trim())) return unknown
+    rows.push({ index, kind, id, valid: row.valid, error: row.error })
+  }
+  const valid = rows.every(row => row.valid)
+  if (result.dryRun !== dryRun || result.applied !== (!dryRun && valid)) return { ...unknown, items: rows }
+  return { state: valid ? (dryRun ? 'prechecked' : 'applied') : 'failed', dryRun, items: rows }
+}
+
+async function submitImport(items, dryRun, clearSubmitted) {
+  if (items.length < 1 || items.length > 200) {
+    emit('toast', tr('每次请导入 1 到 200 条。'), 'warn')
     return
   }
   importBusy.value = true
+  importResult.value = null
+  if (!dryRun) clearSubmitted()
+  const current = draftRevision
   try {
-    if (!dryRun) multiKeyForm.keysText = ''
-    const current = draftRevision
     const result = await controlApi.importChannels({ dryRun, items })
-    if (disposed) return
-    if (current === draftRevision) importResult.value = result
-    if (!dryRun) {
-      if (result?.valid !== false) {
-        await loadCounts()
-        emit('toast', `已通过 channel-import 批量导入 ${items.length} 条 Endpoint，明文 Key 已从内存清空`, 'ok')
-      } else {
-        emit('toast', '导入返回校验失败项，整批已回滚，明文 Key 已清空', 'warn')
-      }
-    } else if (current === draftRevision) {
-      emit('toast', result?.valid === false ? '预检发现异常条目，请核对下方明细' : `预检全部通过（${items.length} 条），可点击「正式提交」`, result?.valid === false ? 'warn' : 'ok')
+    if (disposed || !canManage.value || current !== draftRevision) return
+    const report = importReport(dryRun, items, result)
+    importResult.value = report
+    emit('toast', importSummary.value, report.state === 'applied' || report.state === 'prechecked' ? 'ok' : 'warn')
+    if (report.state !== 'applied') return
+    try {
+      if (await loadCounts(['providers', 'endpoints']) !== false) return
+    } catch {
+      // Refresh cannot change the outcome of an already committed import.
     }
-  } catch (e) {
-    emit('toast', e.message, 'danger')
+    if (!disposed && canManage.value && current === draftRevision) {
+      emit('toast', tr('已保存，但列表刷新失败，请稍后手动刷新。'), 'warn')
+    }
+  } catch {
+    if (disposed || !canManage.value || current !== draftRevision) return
+    emit('toast', dryRun ? tr('预检请求失败，请重试。') : tr('无法确认导入结果，请先核实接入点和供应商再重试。'), 'danger')
   } finally {
     importBusy.value = false
   }
 }
 
-async function openDiscoverModels(provider) {
-  if (!provider?.id || !hasPerm('catalog')) return
-  const current = ++discoveryRevision
+function runMultiKeyDirectImport(dryRun) {
+  if (importBusy.value || !canManage.value) return
+  try {
+    return submitImport(buildMultiKeyChannelImportItems(multiKeyForm), dryRun, () => { multiKeyForm.keysText = '' })
+  } catch (e) {
+    emit('toast', e.message, 'warn')
+  }
+}
+
+function runImport(dryRun) {
+  if (importDisabled.value) return
+  let parsed
+  try {
+    parsed = JSON.parse(importJsonText.value)
+  } catch {
+    // JSON.parse error messages can include fragments of the pasted key.
+    emit('toast', tr('导入 JSON 格式无效，请检查后重试。'), 'warn')
+    return
+  }
+  const items = Array.isArray(parsed) ? parsed : parsed?.items
+  if (!Array.isArray(items)) {
+    emit('toast', tr('导入 JSON 必须是条目数组或包含 items 数组的对象'), 'warn')
+    return
+  }
+  return submitImport(items, dryRun, () => {
+    if (importJsonHasSecrets.value) importJsonText.value = ''
+  })
+}
+
+function openDiscoverModels(provider) {
+  if (!provider?.id || !canManage.value) return
   discoverLoading.value = false
-  discoverProvider.value = provider
+  discoverProvider.value = { id: provider.id }
   discoverResult.value = null
   discoverSearch.value = ''
   discoverSelectedIds.value = []
   discoverProtocols.value = ['openai-chat']
+  discoverFallbackModelId.value = ''
+  fallbackModels.value = []
   discoverDialog.value?.showModal()
-  if (!data.models.length) {
-    discoverLoading.value = true
-    const models = await controlApi.listCatalog('models').catch(() => [])
-    if (current !== discoveryRevision || !discoverDialog.value?.open) return
-    data.models = models
-    discoverLoading.value = false
-  }
-  if (!discoverFallbackModelId.value && data.models.length) {
-    discoverFallbackModelId.value = data.models[0].id
-  }
-  await executeDiscoverModels()
+  return executeDiscoverModels()
 }
 
 async function executeDiscoverModels() {
   if (!discoverProvider.value?.id || discoverLoading.value || !hasPerm('catalog')) return
   const current = ++discoveryRevision
   discoverLoading.value = true
+  discoverSelectedIds.value = []
   try {
     const result = await controlApi.discoverProviderModels(discoverProvider.value.id)
     if (current !== discoveryRevision) return
     discoverResult.value = result
-    discoverSelectedIds.value = []
   } catch (e) {
     if (current !== discoveryRevision) return
     discoverResult.value = {
       providerId: discoverProvider.value.id,
       ok: false,
       httpStatus: e.httpStatus || e.status || null,
-      message: e.message || '上游模型发现调用失败',
+      message: e.message || tr('上游模型发现调用失败'),
       models: [],
     }
   } finally {
@@ -189,6 +272,10 @@ function resetDiscovery() {
   discoverLoading.value = false
   discoverResult.value = null
   discoverProvider.value = null
+  discoverSelectedIds.value = []
+  discoverSearch.value = ''
+  fallbackModels.value = []
+  discoverFallbackModelId.value = ''
 }
 
 function toggleDiscoverModel(id) {
@@ -211,55 +298,41 @@ function formatUnixCreated(sec) {
   return d.toISOString().slice(0, 10)
 }
 
-function exportDiscoveredToImport() {
-  if (!discoverProvider.value?.id) return
+const exporting = ref(false)
+async function exportDiscoveredToImport() {
+  if (!discoverProvider.value?.id || !canManage.value || discoverLoading.value || exporting.value) return
+  const current = discoveryRevision
+  exporting.value = true
   try {
-    const selected = (discoverResult.value?.models || []).filter(m => discoverSelectedIds.value.includes(m.id))
+    // Only drafting needs a complete ID/code match. A page of options could replace a real match with the fallback.
+    const models = await controlApi.listCatalog('models')
+    if (current !== discoveryRevision || !canManage.value || !discoverDialog.value?.open) return
+    if (!Array.isArray(models)) throw new Error(tr('无法核对本地型号，请重试。'))
+    const selected = discoverResult.value.models.filter(m => discoverSelectedIds.value.includes(m.id))
     const items = buildDiscoveredModelsImportDraft({
       providerId: discoverProvider.value.id,
       selectedModels: selected,
-      existingModels: data.models,
+      existingModels: models,
       fallbackModelId: discoverFallbackModelId.value,
       protocols: discoverProtocols.value,
     })
     importJsonText.value = JSON.stringify(items, null, 2)
     importResult.value = null
-    discoverDialog.value?.close()
+    discoverDialog.value.close()
     emit('show-import')
-    emit('toast', `已生成 ${items.length} 条 Endpoint 导入草稿，请在「批量导入」先执行 dryRun 预检`, 'ok')
+    emit('toast', tr('已生成 {0} 条草稿，请在「批量导入」中预检后确认。', items.length), 'ok')
   } catch (e) {
-    emit('toast', e.message, 'warn')
-  }
-}
-
-async function runImport(dryRun) {
-  if (importDisabled.value) return
-  importBusy.value = true
-  try {
-    const parsed = JSON.parse(importJsonText.value)
-    const items = Array.isArray(parsed) ? parsed : (Array.isArray(parsed?.items) ? parsed.items : null)
-    if (!items) throw new Error('导入 JSON 必须是条目数组或包含 items 数组的对象')
-    if (!dryRun && importJsonHasSecrets.value) importJsonText.value = ''
-    const current = draftRevision
-    const result = await controlApi.importChannels({ dryRun, items })
-    if (disposed) return
-    if (current === draftRevision) importResult.value = result
-    if (!dryRun) {
-      await loadCounts()
-      emit('toast', result?.valid === false ? '导入已返回校验失败项，整批已回滚' : '批量导入提交成功')
-    } else if (current === draftRevision) {
-      emit('toast', result?.valid === false ? '预检发现异常条目，请查看明细' : '预检全部通过，可点击正式导入', result?.valid === false ? 'warn' : 'ok')
-    }
-  } catch (e) {
-    emit('toast', e.message, 'danger')
+    if (current === discoveryRevision) emit('toast', e.message, 'warn')
   } finally {
-    importBusy.value = false
+    exporting.value = false
   }
 }
 
 watch(() => active, shown => {
   if (!shown) {
     choicesRevision++
+    draftRevision++
+    importResult.value = null
     clearImportSecrets()
   }
 })
@@ -276,56 +349,54 @@ defineExpose({ openDiscoverModels, loadImportChoices })
   <div v-if="active" style="display: flex; flex-direction: column; gap: 16px">
     <!-- Multi-Key Bulk Endpoint Generator -->
     <div v-if="hasPerm('catalog')" class="card">
-      <div class="card-header">
+      <div class="card-header import-header">
         <div>
           <h3 style="display: inline-flex; align-items: center; gap: 6px">
             <Layers :size="15" style="color: var(--accent)" />
-            <span>多 Key 批量生成同级 Endpoint（复用 channel-import）</span>
+            <span>{{ tr('按 API Key 批量创建接入点') }}</span>
           </h3>
           <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
-            将多把同供应商 API Key 拼装为合法的托管凭据 Endpoint 列表并直接走预检/原子提交；粘贴的明文 Key 在生成、提交、切页或关闭后立即清空内存。
+            {{ tr('选择供应商和底层型号，然后每行粘贴一把 API Key。每把密钥创建一个接入点。') }}
           </div>
         </div>
         <button class="btn btn-sm btn-ghost" type="button" @click="multiKeyOpen = !multiKeyOpen">
-          {{ multiKeyOpen ? '收起生成器' : '展开生成器' }}
+          {{ multiKeyOpen ? tr('收起生成器') : tr('展开生成器') }}
         </button>
       </div>
       <div v-if="multiKeyOpen" class="card-body" style="display: flex; flex-direction: column; gap: 12px">
-        <div class="form-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+        <div class="form-grid import-fields">
           <div class="field">
-            <label>目标供应商 (providerId)</label>
-            <select v-model="multiKeyForm.providerId" class="select mono">
-              <option v-for="p in data.providers" :key="p.id" :value="p.id">{{ p.id }} · {{ p.name }}</option>
-            </select>
+            <label>{{ tr('目标供应商') }}</label>
+            <CatalogPicker v-model="multiKeyForm.providerId" :items="selectedProviders" :load-page="findProviders"
+              :label="tr('目标供应商')" create-kind="providers" :disabled="importBusy" @create="createChoice" />
           </div>
           <div class="field">
-            <label>底层型号 (modelId)</label>
-            <select v-model="multiKeyForm.modelId" class="select mono">
-              <option v-for="m in data.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.displayName }}</option>
-            </select>
+            <label>{{ tr('底层型号') }}</label>
+            <CatalogPicker v-model="multiKeyForm.modelId" :items="selectedModels" :load-page="findModels"
+              :label="tr('底层型号')" create-kind="models" :disabled="importBusy" @create="createChoice" />
           </div>
           <div class="field">
-            <label>上游模型名 (upstreamModel，留空同 modelId)</label>
-            <input v-model="multiKeyForm.upstreamModel" class="input mono" :placeholder="multiKeyForm.modelId || '例如 deepseek-chat'" />
+            <label>{{ tr('上游模型名 (upstreamModel，留空同 modelId)') }}</label>
+            <input v-model="multiKeyForm.upstreamModel" :readonly="importBusy" class="input mono" :placeholder="multiKeyForm.modelId || tr('例如 deepseek-chat')" />
           </div>
           <div class="field">
-            <label>Endpoint ID 命名模板（支持 {index}）</label>
-            <input v-model="multiKeyForm.nameTemplate" class="input mono" placeholder="如 primary-pool-{index}（默认自动拼接）" />
+            <label>{{ tr('Endpoint ID 命名模板（支持 {index}）') }}</label>
+            <input v-model="multiKeyForm.nameTemplate" :readonly="importBusy" class="input mono" :placeholder="tr('如 primary-pool-{index}（默认自动拼接）')" />
           </div>
           <div class="field">
-            <label>起始序号</label>
-            <input v-model.number="multiKeyForm.startIndex" class="input num" type="number" min="1" />
+            <label>{{ tr('起始序号') }}</label>
+            <input v-model.number="multiKeyForm.startIndex" :readonly="importBusy" class="input num" type="number" min="1" />
           </div>
           <div class="field" style="justify-content: flex-end">
             <label class="inline-check" style="padding-bottom: 6px">
-              <input v-model="multiKeyForm.enabled" class="switch" type="checkbox" role="switch" />
-              <span>导入后立即启用 Endpoint</span>
+              <input v-model="multiKeyForm.enabled" :disabled="importBusy" class="switch" type="checkbox" role="switch" />
+              <span>{{ tr('导入后立即启用 Endpoint') }}</span>
             </label>
           </div>
         </div>
 
         <div class="field">
-          <label>开放协议（至少选 1 项）</label>
+          <label>{{ tr('开放协议（至少选 1 项）') }}</label>
           <div class="chip-grid">
             <button
               v-for="pr in allProtocols.slice(0, 10)"
@@ -333,6 +404,7 @@ defineExpose({ openDiscoverModels, loadImportChoices })
               type="button"
               class="chip-toggle mono"
               :class="{ active: multiKeyForm.protocols.includes(pr) }"
+              :disabled="importBusy"
               @click="toggleArrayItem(multiKeyForm.protocols, pr)"
             >
               {{ pr }}
@@ -342,8 +414,8 @@ defineExpose({ openDiscoverModels, loadImportChoices })
 
         <div class="field">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-            <label for="mk-keys-textarea">上游 API Keys（每行一把，写专用，提交/生成后立即清空）</label>
-            <span class="badge num">已识别 {{ multiKeyCount }} 把 Key</span>
+            <label for="mk-keys-textarea">{{ tr('上游 API Key（每行一把）') }}</label>
+            <span class="badge num">{{ tr('已识别 {0} 把 Key', multiKeyCount) }}</span>
           </div>
           <textarea
             id="mk-keys-textarea"
@@ -357,62 +429,61 @@ defineExpose({ openDiscoverModels, loadImportChoices })
           />
         </div>
 
+        <div class="input-hint">
+          {{ tr('生成草稿只清空上方输入框。草稿仍含密钥，请勿分享。预检保留输入，确认导入时清空本次提交的密钥。') }}
+        </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
           <button class="btn" type="button" :disabled="importBusy || !multiKeyCount" @click="generateMultiKeyImportJson">
-            生成 channel-import JSON
+            {{ tr('生成导入草稿') }}
           </button>
           <button class="btn btn-soft" type="button" :disabled="importBusy || !multiKeyCount" @click="runMultiKeyDirectImport(true)">
-            直接预检 (dryRun)
+            {{ tr('预检') }}
           </button>
           <button class="btn btn-primary" type="button" :disabled="importBusy || !multiKeyCount" @click="runMultiKeyDirectImport(false)">
-            直接原子提交导入
+            {{ tr('确认导入') }}
           </button>
           <button class="btn btn-ghost btn-sm" type="button" :disabled="!multiKeyForm.keysText && !importJsonHasSecrets" @click="clearImportSecrets()">
-            清空明文
+            {{ tr('清空明文') }}
           </button>
         </div>
       </div>
     </div>
 
     <div class="card">
-      <div class="card-header">
+      <div class="card-header import-header">
         <div>
-          <h3>渠道批量导入（支持预检与整批原子回滚）</h3>
+          <h3>{{ tr('批量导入渠道') }}</h3>
           <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
-            粘贴 JSON 条目数组（支持 <code class="mono">provider</code> 与 <code class="mono">endpoint</code>，可使用 <code class="mono">config.managedApiKey</code>），建议先执行 <code class="mono">dryRun</code> 预检。
+            {{ tr('粘贴 JSON 条目数组，支持 provider 与 endpoint。可用 config.managedApiKey 指定托管密钥。建议先执行预检（dryRun）。正式导入时，任一条失败则整批都不会生效。') }}
           </div>
         </div>
         <div style="display: flex; gap: 8px; flex-wrap: wrap">
-          <button v-if="importJsonHasSecrets" class="btn btn-sm btn-ghost" type="button" @click="clearImportSecrets()">清空含密钥草稿</button>
-          <button class="btn" type="button" :disabled="importDisabled" @click="runImport(true)">仅预检 (dryRun)</button>
-          <button class="btn btn-primary" type="button" :disabled="importDisabled" @click="runImport(false)">正式提交导入</button>
+          <button v-if="importJsonHasSecrets" class="btn btn-sm btn-ghost" type="button" @click="clearImportSecrets()">{{ tr('清空含密钥草稿') }}</button>
+          <button class="btn" type="button" :disabled="importDisabled" @click="runImport(true)">{{ tr('预检') }}</button>
+          <button class="btn btn-primary" type="button" :disabled="importDisabled" @click="runImport(false)">{{ tr('确认导入') }}</button>
         </div>
       </div>
       <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
         <div v-if="importJsonHasSecrets" class="alert alert-warn" style="margin: 0">
-          当前草稿包含托管明文 Key（<code class="mono">managedApiKey</code>），正式提交或离开本页签后将自动清空。
+          {{ tr('草稿含有明文密钥，请勿分享。预检保留草稿，确认导入或离开本页签时清空含密钥的草稿。') }}
         </div>
-        <textarea v-model="importJsonText" aria-label="渠道导入 JSON" :readonly="importBusy" class="textarea mono" rows="10" placeholder='[{ "kind": "endpoint", "id": "ep-1", "config": { "providerId": "...", "modelId": "...", "protocols": ["openai-chat"] } }]'></textarea>
-        <div v-if="importResult" class="sub-box">
-          <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 8px">
-            <span class="badge" :class="importResult.valid === false ? 'badge-danger' : 'badge-ok'">{{ importResult.dryRun ? '预检结果' : '导入结果' }}：{{ importResult.valid === false ? '存在失败项' : '全部通过' }}</span>
-            <span style="font-size: 12px; color: var(--text-muted)">共 {{ (importResult.results || []).length }} 条</span>
-          </div>
-          <div v-if="(importResult.results || []).length" class="table-wrap">
+        <textarea v-model="importJsonText" autocomplete="off" spellcheck="false" :aria-label="tr('渠道导入 JSON')" :readonly="importBusy" class="textarea mono" rows="10" placeholder='[{ "kind": "endpoint", "id": "ep-1", "config": { "providerId": "...", "modelId": "...", "protocols": ["openai-chat"] } }]'></textarea>
+        <div v-if="importResult" class="sub-box import-report" role="status">
+          <strong :class="['badge', importResult.state === 'unconfirmed' ? 'badge-warn' : importResult.state === 'failed' ? 'badge-danger' : 'badge-ok']">{{ importSummary }}</strong>
+          <div v-if="importResult.items.length" class="table-wrap">
             <table class="data-table">
-              <thead><tr><th>#</th><th>类型</th><th>ID</th><th>结果</th><th>说明</th></tr></thead>
+              <thead><tr><th>#</th><th>{{ tr('类型') }}</th><th>ID</th><th>{{ tr('校验结果') }}</th><th>{{ tr('说明') }}</th></tr></thead>
               <tbody>
-                <tr v-for="(r, idx) in importResult.results" :key="idx">
-                  <td class="num">{{ r.index ?? idx }}</td>
-                  <td class="mono">{{ r.kind }}</td>
-                  <td class="mono">{{ r.id }}</td>
-                  <td><span class="badge" :class="r.valid === false || r.error ? 'badge-danger' : 'badge-ok'">{{ r.valid === false || r.error ? '失败' : '通过' }}</span></td>
-                  <td style="font-size: 12px">{{ r.error || r.message || 'OK' }}</td>
+                <tr v-for="row in importResult.items" :key="row.index">
+                  <td class="num">{{ row.index + 1 }}</td>
+                  <td class="mono">{{ row.kind || '—' }}</td>
+                  <td class="mono">{{ row.id || '—' }}</td>
+                  <td><span class="badge" :class="row.valid ? 'badge-ok' : 'badge-danger'">{{ row.valid ? tr('通过') : tr('失败') }}</span></td>
+                  <td>{{ row.error || '—' }}</td>
                 </tr>
               </tbody>
             </table>
           </div>
-          <pre v-else class="mono" style="margin: 0; font-size: 12px; white-space: pre-wrap">{{ JSON.stringify(importResult, null, 2) }}</pre>
         </div>
       </div>
     </div>
@@ -425,40 +496,40 @@ defineExpose({ openDiscoverModels, loadImportChoices })
         <div>
           <h3 style="margin: 0; font-size: 15.5px">
             <Compass :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />
-            发现上游模型清单 · <span class="mono">{{ discoverProvider.id }}</span>
+            {{ tr('发现上游模型清单 ·') }} <span class="mono">{{ discoverProvider.id }}</span>
           </h3>
           <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px">
-            直接按当前供应商快照（含 0 Endpoint 供应商）查询上游 <code class="mono">/models</code>，勾选后可一键生成 <code class="mono">channel-import</code> 草稿。
+            {{ tr('即使供应商还没有接入点，也可查询上游模型。勾选模型后可以生成导入草稿。') }}
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" aria-label="关闭" @click="discoverDialog?.close()"><X :size="16" /></button>
+        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="discoverDialog?.close()"><X :size="16" /></button>
       </div>
       <div class="modal-body" style="max-height: 70vh; overflow-y: auto">
         <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
-          <div class="search-field" style="flex: 1; min-width: 220px">
+          <div class="search-field" style="flex: 1 1 220px; min-width: 0">
             <Search :size="14" class="search-icon" />
-            <input v-model="discoverSearch" class="input search-input" placeholder="按模型 ID 或 owned_by 搜索…" />
+            <input v-model="discoverSearch" :aria-label="tr('按模型 ID 或 owned_by 搜索…')" class="input search-input" :placeholder="tr('按模型 ID 或 owned_by 搜索…')" />
           </div>
           <div style="display: flex; gap: 6px; flex-wrap: wrap">
-            <button class="btn btn-sm" type="button" :disabled="discoverLoading" @click="executeDiscoverModels">
+            <button class="btn btn-sm" type="button" :disabled="!canManage || discoverLoading || exporting" @click="executeDiscoverModels">
               <RefreshCw :size="13" :class="{ spin: discoverLoading }" />
-              <span>{{ discoverLoading ? '拉取中…' : '重新发现' }}</span>
+              <span>{{ discoverLoading ? tr('拉取中…') : tr('重新发现') }}</span>
             </button>
-            <button v-if="filteredDiscoveredModels.length" class="btn btn-sm" type="button" @click="selectAllFilteredDiscovered">全选当前</button>
-            <button v-if="discoverSelectedIds.length" class="btn btn-sm btn-ghost" type="button" @click="discoverSelectedIds = []">清空勾选 ({{ discoverSelectedIds.length }})</button>
+            <button v-if="!discoverLoading && filteredDiscoveredModels.length" class="btn btn-sm" type="button" @click="selectAllFilteredDiscovered">{{ tr('全选筛选结果（{0}）', filteredDiscoveredModels.length) }}</button>
+            <button v-if="discoverSelectedIds.length" class="btn btn-sm btn-ghost" type="button" @click="discoverSelectedIds = []">{{ tr('清空勾选 ({0})', discoverSelectedIds.length) }}</button>
           </div>
         </div>
 
-        <div v-if="discoverLoading" class="empty-state">正在从上游供应商拉取模型清单…</div>
+        <div v-if="discoverLoading" class="empty-state">{{ tr('正在从上游供应商拉取模型清单…') }}</div>
         <template v-else-if="discoverResult">
           <div v-if="!discoverResult.ok" class="alert alert-danger" role="alert" style="margin: 0">
-            <strong>发现失败</strong>
-            <span v-if="discoverResult.httpStatus">（HTTP {{ discoverResult.httpStatus }}）</span>：{{ discoverResult.message || '上游未返回有效的模型清单' }}
+            <strong>{{ tr('发现失败') }}</strong>
+            <span v-if="discoverResult.httpStatus">{{ tr('（HTTP {0}）', discoverResult.httpStatus) }}</span>{{ tr('：{0}', discoverResult.message || tr('上游未返回有效的模型清单')) }}
           </div>
           <template v-else>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary)">
               <span class="badge badge-ok">HTTP {{ discoverResult.httpStatus || 200 }}</span>
-              <span>共发现 <strong>{{ (discoverResult.models || []).length }}</strong> 个模型，当前筛选 {{ filteredDiscoveredModels.length }} 个，已勾选 <strong>{{ discoverSelectedIds.length }}</strong> 个</span>
+              <span>{{ tr('共发现') }} <strong>{{ (discoverResult.models || []).length }}</strong> {{ tr('个模型，当前筛选 {0} 个，已勾选', filteredDiscoveredModels.length) }} <strong>{{ discoverSelectedIds.length }}</strong> {{ tr('个') }}</span>
             </div>
 
             <div class="table-wrap" style="border: 1px solid var(--border); border-radius: 10px; max-height: 280px; overflow-y: auto">
@@ -466,39 +537,39 @@ defineExpose({ openDiscoverModels, loadImportChoices })
                 <thead>
                   <tr>
                     <th style="width: 36px"></th>
-                    <th>模型 ID</th>
+                    <th>{{ tr('模型 ID') }}</th>
                     <th>owned_by</th>
-                    <th>发布日期 (created)</th>
+                    <th>{{ tr('发布日期 (created)') }}</th>
                   </tr>
                 </thead>
                 <tbody>
                   <tr v-for="m in filteredDiscoveredModels" :key="m.id" style="cursor: pointer" @click="toggleDiscoverModel(m.id)">
                     <td @click.stop>
-                      <input type="checkbox" :checked="discoverSelectedIds.includes(m.id)" @change="toggleDiscoverModel(m.id)" />
+                      <input type="checkbox" :aria-label="m.id" :checked="discoverSelectedIds.includes(m.id)" @change="toggleDiscoverModel(m.id)" />
                     </td>
                     <td class="mono" style="font-weight: 600">{{ m.id }}</td>
                     <td class="mono" style="font-size: 12px; color: var(--text-secondary)">{{ m.owned_by || '—' }}</td>
                     <td class="num" style="font-size: 12px; color: var(--text-muted)">{{ formatUnixCreated(m.created) }}</td>
                   </tr>
                   <tr v-if="!filteredDiscoveredModels.length">
-                    <td colspan="4" class="empty-state">无匹配的发现模型。</td>
+                    <td colspan="4" class="empty-state">{{ tr('无匹配的发现模型。') }}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
 
             <div class="sub-box" style="display: flex; flex-direction: column; gap: 10px">
-              <div class="sub-box-title" style="margin: 0">生成导入草稿默认参数（精确匹配的 modelId 自动关联）</div>
+              <div class="sub-box-title" style="margin: 0">{{ tr('导入草稿默认设置') }}</div>
               <div class="form-grid">
                 <div class="field">
-                  <label>未精确匹配时的默认 modelId</label>
-                  <select v-model="discoverFallbackModelId" class="select mono">
-                    <option value="">保留上游模型名（需先在模型库登记）</option>
-                    <option v-for="m in data.models" :key="m.id" :value="m.id">{{ m.id }} · {{ m.displayName }}</option>
-                  </select>
+                  <label>{{ tr('默认底层型号') }}</label>
+                  <CatalogPicker v-model="discoverFallbackModelId" :items="fallbackModels" :load-page="findModels"
+                    :label="tr('默认底层型号')" :empty-label="tr('保留上游模型名（需先在模型库登记）')"
+                    :create-kind="canManage ? 'models' : undefined" :disabled="exporting || !canManage" @create="createChoice($event, true)" />
+                  <div class="input-hint">{{ tr('上游模型名与本地型号 ID 或编码匹配时自动关联。只有未匹配的模型才使用默认值。') }}</div>
                 </div>
                 <div class="field">
-                  <label>默认开放协议</label>
+                  <label>{{ tr('默认开放协议') }}</label>
                   <div class="chip-grid">
                     <button
                       v-for="pr in ['openai-chat', 'openai-responses', 'anthropic-messages', 'openai-embeddings']"
@@ -517,17 +588,17 @@ defineExpose({ openDiscoverModels, loadImportChoices })
           </template>
         </template>
       </div>
-      <div class="modal-footer" style="justify-content: space-between">
-        <span style="font-size: 12px; color: var(--text-muted)">已勾选 {{ discoverSelectedIds.length }} 个模型</span>
+      <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
+        <span style="font-size: 12px; color: var(--text-muted)">{{ tr('已勾选 {0} 个模型', discoverSelectedIds.length) }}</span>
         <div style="display: flex; gap: 8px">
-          <button class="btn" type="button" @click="discoverDialog?.close()">关闭</button>
+          <button class="btn" type="button" @click="discoverDialog?.close()">{{ tr('关闭') }}</button>
           <button
             class="btn btn-primary"
             type="button"
-            :disabled="!discoverSelectedIds.length"
+            :disabled="!canManage || discoverLoading || exporting || !discoverSelectedIds.length || !discoverProtocols.length"
             @click="exportDiscoveredToImport"
           >
-            生成草稿并进入批量导入
+            {{ tr('生成草稿并进入批量导入') }}
           </button>
         </div>
       </div>
@@ -536,3 +607,13 @@ defineExpose({ openDiscoverModels, loadImportChoices })
 </template>
 
 <style scoped src="./catalog.css"></style>
+<style scoped>
+.import-header { flex-wrap: wrap; gap: 12px; }
+.import-header > :first-child { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
+.import-header .btn { white-space: nowrap; }
+.import-fields { grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); }
+.input-hint { color: var(--text-secondary); font-size: 12px; line-height: 1.55; }
+.import-report { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.import-report > .badge { justify-self: start; white-space: normal; height: auto; }
+.import-report td { overflow-wrap: anywhere; }
+</style>

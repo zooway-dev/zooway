@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 import { shiftDateString } from './format.js'
 
 function promotions(model) {
@@ -19,12 +20,12 @@ function releaseDay({ releaseDate }) {
 // 卡面优先展示上新。自动判新按会话时区的自然日计算，只有月份时不推测具体日期。
 export function modelBadge(model, today) {
   const tags = promotions(model)
-  if (tags.recommended) return { label: '推荐', shortLabel: '荐', tone: 'badge-brand' }
+  if (tags.recommended) return { label: tr('推荐'), shortLabel: tr('荐'), tone: 'badge-brand' }
   const day = releaseDay(model)
   if (tags.fresh || (day && day <= today && day >= shiftDateString(today, -30))) {
-    return { label: '新', shortLabel: '新', tone: 'badge-ok' }
+    return { label: tr('新'), shortLabel: tr('新'), tone: 'badge-ok' }
   }
-  return tags.hot ? { label: '热门', shortLabel: '热', tone: 'badge-warn' } : null
+  return tags.hot ? { label: tr('热门'), shortLabel: tr('热'), tone: 'badge-warn' } : null
 }
 
 // 综合推荐只按运营标签分档，热门在上新之前。与实机一样在分页前排好整批可见模型。

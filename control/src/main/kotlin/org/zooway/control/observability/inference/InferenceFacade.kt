@@ -1,5 +1,6 @@
 package org.zooway.control.observability.inference
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.CAPTURE_DISABLED_DETAIL
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.config.INFERENCE_CAPTURE_DISABLED
@@ -148,7 +149,7 @@ internal class InferenceFacade(
     private fun checkKeyword(word: String) {
         if (!captureEnabled) throw ControlProblem(HttpStatus.CONFLICT, INFERENCE_CAPTURE_DISABLED, "keyword", CAPTURE_DISABLED_DETAIL)
         if (!keywordSearch) throw ControlProblem(HttpStatus.CONFLICT, "INFERENCE_KEYWORD_SEARCH_DISABLED", "keyword",
-            "未启用推理正文全文索引。运营方可设置 CONTROL_INFERENCE_KEYWORD_SEARCH=true。")
+            uiText("inference.disabled"))
         if (word.codePointCount(0,word.length) > 256) badInput("Search text exceeds 256 characters")
     }
 
@@ -173,7 +174,7 @@ internal class InferenceFacade(
             matches.addAll(archive.mixedKeywordMatches(frames,word,since,window.to,candidates?.minus(matches)))
         }
         referencedKeywordMatches(pageQuery, archive, records, word, since, window.to, where, args, matches)
-        if (archive != null && matches.size > MAX_SEARCH_REQUESTS) searchTooBroad("正文命中超过 $MAX_SEARCH_REQUESTS 个请求。")
+        if (archive != null && matches.size > MAX_SEARCH_REQUESTS) searchTooBroad(uiText("inference.matches", MAX_SEARCH_REQUESTS))
         conditions.keyword(matches)
     }
 }
@@ -183,7 +184,7 @@ private fun ElasticLogs.mixedKeywordMatches(postgres: InferenceFrameQuery, word:
                                             requests: Set<String>? = null): Set<String> {
     if (word.isEmpty() || from >= to || requests?.isEmpty() == true) return emptySet()
     val partial = postgres.partial(from, to, requests)
-    if (partial.size > LEGACY_SEARCH_EVENTS) searchTooBroad("此时间段有过多横跨旧存储的未合齐正文。")
+    if (partial.size > LEGACY_SEARCH_EVENTS) searchTooBroad(uiText("inference.mixed"))
     val matches = mutableSetOf<String>()
     var remaining = LEGACY_SEARCH_BYTES
     for ((request,key) in partial) {
@@ -192,7 +193,7 @@ private fun ElasticLogs.mixedKeywordMatches(postgres: InferenceFrameQuery, word:
         val local = InferenceReadBudget.local { postgres.parts(request,keys,false,from) }
         val remote = frameParts(request,keys,false,from)
         remaining -= (local + remote).sumOf { it.size }
-        if (remaining < 0) searchTooBroad("跨存储的精确补查超过 8 MiB。")
+        if (remaining < 0) searchTooBroad(uiText("inference.size"))
         if (containsAcrossPieces(InferenceReadBudget.local { postgres.parts(request,keys,true,from) },frameParts(request,keys,true,from),word)) matches += request
     }
     return matches
@@ -208,7 +209,7 @@ private fun referencedKeywordMatches(pages: InferencePageQuery, archive: Elastic
     if (archive == null) return
     fun check(request: String, attempt: String) {
         if (request !in matches && bodies.referencedOutboundContains(request, attempt, word, bodies.captureSince())) matches += request
-        if (matches.size > MAX_SEARCH_REQUESTS) searchTooBroad("正文命中超过 $MAX_SEARCH_REQUESTS 个请求。")
+        if (matches.size > MAX_SEARCH_REQUESTS) searchTooBroad(uiText("inference.matches", MAX_SEARCH_REQUESTS))
     }
     for ((request, attempt) in refs) check(request, attempt)
     var inspected = refs.size
@@ -217,7 +218,7 @@ private fun referencedKeywordMatches(pages: InferencePageQuery, archive: Elastic
         val eligible = pages.eligibleReferences(scope, args, ids)
         for ((request,attempt) in candidates) {
             if (request !in eligible || request in matches || (request to attempt) in refs) continue
-            if (++inspected > LEGACY_SEARCH_EVENTS) searchTooBroad("此范围有过多未建立全文索引的旧版出站引用。")
+            if (++inspected > LEGACY_SEARCH_EVENTS) searchTooBroad(uiText("inference.unindexed"))
             check(request,attempt)
         }
     }

@@ -1,4 +1,5 @@
 <script setup>
+import { locale, tr } from '../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Search } from 'lucide-vue-next'
 
@@ -158,7 +159,7 @@ const spec = computed(() => {
       const decimals = abs < 0.2 ? 2 : 1
       return `${sign}${props.unitPrefix}${Number(abs.toFixed(decimals))}`
     }
-    return `${sign}${props.unitPrefix}${Math.round(abs).toLocaleString('zh-CN')}`
+    return `${sign}${props.unitPrefix}${Math.round(abs).toLocaleString(locale.value)}`
   }
 
   const tickVals = yMin < 0 ? [yMin, 0, yMax] : [0, yMax * 0.5, yMax]
@@ -185,11 +186,11 @@ function toggleSolo(key) {
 }
 
 function fmtVal(v) {
-  if (v === null || v === undefined) return '未知'
+  if (v === null || v === undefined) return tr('未知')
   const sign = v < 0 ? '-' : ''
   const abs = Math.abs(v)
   if (props.unit === 'M') return `${sign}${props.unitPrefix}${abs.toFixed(1)}M`
-  return `${sign}${props.unitPrefix}${Math.round(abs).toLocaleString('zh-CN')}${props.unit}`
+  return `${sign}${props.unitPrefix}${Math.round(abs).toLocaleString(locale.value)}${props.unit}`
 }
 
 onMounted(() => {
@@ -226,7 +227,7 @@ onBeforeUnmount(() => {
         <span class="dot" :style="{ background: s.color }" />
         <span>{{ s.label }}</span>
       </button>
-      <span class="ms-top-hint">悬停节点查看精确读数（空档代表缺失/未知）</span>
+      <span class="ms-top-hint">{{ tr('悬停节点查看精确读数（空档代表缺失/未知）') }}</span>
     </div>
 
     <div class="ms-layout" :class="{ 'ms-single': !showSideLegend }">
@@ -309,10 +310,10 @@ onBeforeUnmount(() => {
           <div class="lg-tools">
             <div v-if="series.length > 5" class="lg-search">
               <Search :size="12" class="lg-s-icon" />
-              <input v-model="legendQuery" class="lg-input" :placeholder="`筛 ${series.length} 条曲线…`" />
+              <input v-model="legendQuery" class="lg-input" :placeholder="tr('筛 {0} 条曲线…', [series.length])" />
             </div>
-            <span v-else class="lg-caption">共 {{ series.length }} 条曲线（点击独显）</span>
-            <button v-if="soloKey" type="button" class="lg-reset" @click="soloKey = ''">全部</button>
+            <span v-else class="lg-caption">{{ tr('共 {0} 条曲线（点击独显）', [series.length]) }}</span>
+            <button v-if="soloKey" type="button" class="lg-reset" @click="soloKey = ''">{{ tr('全部') }}</button>
           </div>
           <div class="lg-scroll">
             <button v-for="r in legendRows" :key="r.key" type="button" class="lg-row" :class="{ active: soloKey === r.key, dimmed: soloKey && soloKey !== r.key }" :aria-pressed="soloKey === r.key" @click="toggleSolo(r.key)">

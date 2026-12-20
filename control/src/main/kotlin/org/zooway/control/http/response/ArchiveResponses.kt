@@ -19,14 +19,14 @@ import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.mvc.method.annotation.StreamingResponseBody
 
 internal fun RequestArchiveService.archivePage(scope: ArchiveScope?, request: String?, key: UUID?, after: String, limit: Int,
-                                        from: Instant?, to: Instant?): ResponseEntity<*> {
+                                        from: Instant?, to: Instant?, teamId: UUID? = null): ResponseEntity<*> {
     if (limit !in 1..100) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
     val window = if (request.isNullOrBlank() || from != null || to != null)
         HistoryWindow.require(from,to,HistoryWindow.OBSERVATION_DAYS) else null
     if (!captureEnabled) return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(mapOf(
         "capture" to "none", "code" to INFERENCE_CAPTURE_DISABLED, "detail" to CAPTURE_DISABLED_DETAIL,
         "captureKinds" to emptyList<String>(), "retentionSeconds" to 0, "items" to emptyList<Any>(), "nextCursor" to null))
-    val rows = list(scope, request, key, after, limit + 1, window = window)
+    val rows = list(scope, request, key, after, limit + 1, window = window, teamId = teamId)
     val items = rows.take(limit)
     return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(mapOf(
         "retentionSeconds" to retention.seconds, "captureKinds" to archiveKinds,

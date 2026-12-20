@@ -1,5 +1,6 @@
 package org.zooway.control.reporting.export
 
+import org.zooway.common.i18n.uiText
 import jakarta.servlet.http.HttpServletResponse
 import java.io.Writer
 import java.nio.channels.Channels
@@ -18,7 +19,7 @@ internal class CsvDownloadClient {
     /** A slow client never holds a PG connection. The four slots bound database cursors and live temp files per replica. */
     fun stream(name: String, response: HttpServletResponse, authorized: () -> Unit, write: (Writer) -> Unit) {
         if (running.getAndUpdate { if (it < 4) it + 1 else it } >= 4)
-            throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, "当前并发导出已满，请稍后重试。")
+            throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, uiText("export.busy"))
         try {
             snapshotFile(name, response, authorized, write)
         } finally {

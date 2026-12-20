@@ -8,7 +8,8 @@ internal class TenantInboxService(private val query: InboxQuery, private val man
     private val resolve: InboxDestination = query::destination
     private val notify = manager.systemSender(resolve)
 
-    fun destinations(page: Int, size: Int) = query.destinations(page, size)
+    fun destinations(page: Int, size: Int, kind: String = "", q: String = "") =
+        query.destinations(page, size, kind, q)
     fun campaigns(page: Int, size: Int) = query.campaigns(page, size)
     fun send(input: InboxMessage) = manager.send(input, resolve, query::campaign)
 

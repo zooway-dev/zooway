@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.sync
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.badInput
 import org.zooway.control.pricing.PublishedCard
 import org.zooway.control.pricing.Rates
@@ -25,7 +26,7 @@ internal fun validAmount(value: BigDecimal): Boolean {
     return n.signum() >= 0 && n.scale() <= 18 && n.precision().toLong() - n.scale() <= 24
 }
 internal fun positive(value: BigDecimal): BigDecimal {
-    if (value.signum() <= 0 || !validAmount(value)) badInput("汇率和倍率须为精确正数，最多 24 位整数和 18 位小数。")
+    if (value.signum() <= 0 || !validAmount(value)) badInput(uiText("sync.rate"))
     return value
 }
 internal fun Rates.tokenFields() = linkedMapOf("cacheMiss" to cacheMiss, "output" to output,

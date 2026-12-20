@@ -5,7 +5,6 @@ import org.zooway.control.billing.wallet.WalletReserveGate
 import org.zooway.control.config.SystemConfigRepo
 import java.time.Duration
 import org.springframework.beans.factory.SmartInitializingSingleton
-import org.springframework.boot.ApplicationRunner
 import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.boot.tomcat.autoconfigure.TomcatServerProperties
 import org.springframework.context.annotation.Bean
@@ -51,7 +50,7 @@ internal class ControlBootstrapConfiguration {
         return WalletReserveGate(limit, minOf(requested, admissionThreads - limit), settings.walletReserveAcquireTimeout)
     }
 
-    @Bean fun initializeOperator(settings: ControlDatabaseSettings, operators: OperatorAccountService) = ApplicationRunner {
+    @Bean fun initializeOperator(settings: ControlDatabaseSettings, operators: OperatorAccountService) = SmartInitializingSingleton {
         if (settings.initialAdminPassword.isNotEmpty() || settings.initialPortalPassword.isNotEmpty())
             operators.initialize("admin", settings.initialAdminPassword, settings.initialPortalPassword, null, "installation")
     }

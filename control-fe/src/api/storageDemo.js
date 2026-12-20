@@ -1,3 +1,4 @@
+import { tr } from '../i18n/demo.js'
 import { cleanupCandidates, closedOnlineWeek } from '../utils/storage.js'
 import { shiftDateString } from '../utils/format.js'
 import { uuid } from './http.js'
@@ -43,9 +44,9 @@ export function storageInventory() {
 
 export function cleanStorage(inventory, payload) {
   const { backend, day, before, confirm } = payload
-  if (!confirm || !['pg', 'es'].includes(backend) || !!day === !!before) throw new Error('请选择清理范围并确认')
+  if (!confirm || !['pg', 'es'].includes(backend) || !!day === !!before) throw new Error(tr('请选择清理范围并确认'))
   const selected = cleanupCandidates(inventory, payload)
-  if (selected.some(row => !row.canClean)) throw new Error('所选范围含受保护的数据')
+  if (selected.some(row => !row.canClean)) throw new Error(tr('所选范围含受保护的数据'))
   const objects = selected.map(row => {
     const { name, day } = row
     if (backend === 'es') return { name, day, bytes: row.totalBytes }
@@ -61,13 +62,13 @@ export function checkWeek(inventory, week) {
   const row = inventory.weeks.find(item => item.week === week)
   const eligible = closedOnlineWeek(row)
   row.lastCheck = { eligible, checkedAt: new Date().toISOString(),
-    reasons: eligible ? [] : [{ code: 'current_week', detail: '请选择已结束且在线的财务周' }] }
+    reasons: eligible ? [] : [{ code: 'current_week', detail: tr('请选择已结束且在线的财务周') }] }
   return { week, check: row.lastCheck }
 }
 
 export function detachWeek(inventory, week, confirm) {
   const row = inventory.weeks.find(item => item.week === week)
-  if (!confirm || !closedOnlineWeek(row)) throw new Error('请确认归档已结束的在线周')
+  if (!confirm || !closedOnlineWeek(row)) throw new Error(tr('请确认归档已结束的在线周'))
   row.state = 'detached'
   for (const leaf of row.leaves) leaf.attached = false
   return { week, state: row.state, releasedBytes: 0 }
@@ -75,7 +76,7 @@ export function detachWeek(inventory, week, confirm) {
 
 export function dropWeek(inventory, week, backupConfirmed) {
   const row = inventory.weeks.find(item => item.week === week)
-  if (!backupConfirmed || row.state !== 'detached') throw new Error('请先确认已卸挂并完成外部备份')
+  if (!backupConfirmed || row.state !== 'detached') throw new Error(tr('请先确认已卸挂并完成外部备份'))
   const removed = row.leaves.filter(leaf => leaf.present).map(leaf => ({ name: leaf.name, bytes: leaf.tableBytes + leaf.indexBytes }))
   const releasedBytes = row.totalBytes
   for (const leaf of row.leaves) Object.assign(leaf, { present: false, tableBytes: 0, indexBytes: 0, estimatedRows: -1 })
@@ -88,7 +89,7 @@ export function repackWeek(state, week, acknowledge) {
   const row = weeks.find(item => item.week === week)
   const free = preflight.availableDiskBytes
   if (!closedOnlineWeek(row) || !preflight.repackSupported || preflight.activeJobId ||
-      (free < 0 ? !acknowledge : free < row.requiredExtraBytes)) throw new Error('未满足重组条件')
+      (free < 0 ? !acknowledge : free < row.requiredExtraBytes)) throw new Error(tr('未满足重组条件'))
   const tables = row.leaves.map(leaf => {
     const bytes = leaf.tableBytes + leaf.indexBytes
     return { table: leaf.name, status: 'completed', beforeBytes: bytes, afterBytes: bytes }
@@ -101,13 +102,13 @@ export function repackWeek(state, week, acknowledge) {
 }
 
 export function getRepackJob(state, id) {
-  if (!Object.hasOwn(state.repackJobs, id)) throw new Error('未找到重组任务')
+  if (!Object.hasOwn(state.repackJobs, id)) throw new Error(tr('未找到重组任务'))
   return state.repackJobs[id]
 }
 
 export function acknowledgeStop(state, id, confirm) {
   const job = getRepackJob(state, id)
-  if (!confirm || job.status !== 'interrupted') throw new Error('请先确认中断进程已停止')
+  if (!confirm || job.status !== 'interrupted') throw new Error(tr('请先确认中断进程已停止'))
   job.status = 'failed'
   job.finishedAt = new Date().toISOString()
   state.storageInventory.preflight.activeJobId = ''

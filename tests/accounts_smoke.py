@@ -26,7 +26,7 @@ from chat_chain_smoke import (HOST, fake_deepseek, gateway_pair, jsonl_rows, nat
                               service, service_directory, sse_frame, start_node)
 from http_report_smoke import report_proxy
 from local_mode_smoke import wait_for
-from page_api import page_path, page_reply
+from page_api import bootstrap_session, page_path, page_reply
 from runtime_catalog_fixture import CatalogHandler, control_connection
 
 
@@ -158,25 +158,7 @@ _operator_sessions = {}
 
 
 def fixture_operator(port, bootstrap):
-    # A restarted Control uses the same named fixture administrator. Password and sessions stay in test memory.
-    password = hashlib.sha256(("fixture-operator/" + bootstrap).encode()).hexdigest()
-    temporary = hashlib.sha256(("fixture-setup/" + bootstrap).encode()).hexdigest()
-    login = {"login": "fixture-operator", "password": password}
-    with closing(http.client.HTTPConnection(HOST, port, timeout=12)) as conn:
-        setup = {"login": login["login"], "password": temporary,
-                 "portalPassword": hashlib.sha256(("fixture-portal/" + bootstrap).encode()).hexdigest()}
-        conn.request("POST", "/admin/v1/api/auth/bootstrap", json.dumps(setup), {"Authorization": "Bearer " + bootstrap,
-                     "Content-Type": "application/json"})
-        with conn.getresponse() as response:
-            outcome = page_reply(response, response.read())
-            if outcome["code"] not in (200, 409):
-                raise AssertionError(f"Bootstrap returned {outcome}")
-            if outcome["code"] == 200:
-                first = raw_call(port, "POST", "/admin/v1/api/auth/login", body={"login": login["login"], "password": temporary})
-                assert first == {"passwordChangeRequired": True}
-                raw_call(port, "POST", "/admin/v1/api/auth/change-password",
-                         body={"login": login["login"], "currentPassword": temporary, "newPassword": password}, expect=204)
-    _operator_sessions[bootstrap] = raw_call(port,"POST","/admin/auth/login",body=login)["sessionToken"]
+    _operator_sessions[bootstrap] = bootstrap_session(HOST, port, bootstrap)
 
 
 def fixture_session(token):

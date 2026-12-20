@@ -1,6 +1,7 @@
 package org.zooway.control.accounts.management
 
 import org.zooway.control.http.badInput
+import org.zooway.control.http.importMessage
 import jakarta.servlet.http.HttpServletRequest
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
@@ -17,35 +18,35 @@ private const val MAX_ROWS = 200
 private const val MAX_COLUMNS = 32
 
 internal fun importIdentifier(value: String?, max: Int, name: String): String =
-    value?.takeIf { it.isNotBlank() && it.length <= max && it.none(Char::isISOControl) } ?: badInput("Invalid $name")
+    value?.takeIf { it.isNotBlank() && it.length <= max && it.none(Char::isISOControl) } ?: badInput(importMessage("invalid", name))
 
 internal class AccountImportRow(val index: Int, private val fields: Map<String, JsonNode>) {
     private fun field(name: String) = fields[name]?.takeUnless { it.isNull }
 
     fun only(vararg allowed: String) {
-        if (fields.keys.any { it !in allowed }) badInput("Row $index contains an unsupported field")
+        if (fields.keys.any { it !in allowed }) badInput(importMessage("unsupported", index))
     }
 
     // Passwords and external subjects are case-sensitive. Their owner decides how to validate them.
     fun text(name: String): String? {
         val value = field(name) ?: return null
-        return if (value.isString) value.stringValue() else badInput("Row $index expects text in $name")
+        return if (value.isString) value.stringValue() else badInput(importMessage("text", index, name))
     }
 
     fun required(name: String): String = text(name)?.takeUnless(String::isBlank)
-        ?: badInput("Row $index requires $name")
+        ?: badInput(importMessage("required", index, name))
 
     fun uuid(name: String): UUID? {
         val raw = text(name) ?: return null
         val id = try { UUID.fromString(raw) } catch (_: IllegalArgumentException) { null }
-        if (id == null || !id.toString().equals(raw, ignoreCase = true)) badInput("Row $index requires a UUID in $name")
+        if (id == null || !id.toString().equals(raw, ignoreCase = true)) badInput(importMessage("uuid", index, name))
         return id
     }
 
     fun flag(name: String): Boolean? {
         val value = field(name) ?: return null
         if (value.isBoolean) return value.booleanValue()
-        return text(name)?.toBooleanStrictOrNull() ?: badInput("Row $index expects a boolean in $name")
+        return text(name)?.toBooleanStrictOrNull() ?: badInput(importMessage("boolean", index, name))
     }
 
     fun names(name: String): Set<String>? {
@@ -53,9 +54,9 @@ internal class AccountImportRow(val index: Int, private val fields: Map<String, 
         val items: List<String> = when {
             value.isString -> value.stringValue().split('|')
             value.isArray -> value.values().map {
-                if (it.isString) it.stringValue() else badInput("Row $index expects names in $name")
+                if (it.isString) it.stringValue() else badInput(importMessage("names", index, name))
             }
-            else -> badInput("Row $index expects names in $name")
+            else -> badInput(importMessage("names", index, name))
         }
         return items.map(String::trim).toSet()
     }
@@ -87,7 +88,7 @@ internal class AccountImportInput(mapper: ObjectMapper) {
         if ((!root.isArray && (!root.isObject || root.size() != 1)) || items == null || !items.isArray ||
             items.size() !in 1..MAX_ROWS) badInput("Expected a JSON array of 1 to 200 items")
         return items.mapIndexed { index, item ->
-            if (!item.isObject || item.size() !in 1..MAX_COLUMNS) badInput("Invalid fields in row $index")
+            if (!item.isObject || item.size() !in 1..MAX_COLUMNS) badInput(importMessage("fields", index))
             AccountImportRow(index, item.properties().associate { it.key to it.value })
         }
     }
@@ -104,7 +105,7 @@ private class AccountCsv(private val input: String) {
         while (position < input.length) {
             if (rows.size == MAX_ROWS) badInput("Expected up to 200 CSV rows")
             val fields = record()
-            if (fields.size != headers.size) badInput("CSV row " + rows.size + " has a different number of columns")
+            if (fields.size != headers.size) badInput(importMessage("columns", rows.size))
             val values = headers.zip(fields).filter { it.second.isNotEmpty() }
                 .associate { (key, value) -> key to StringNode.valueOf(value) }
             rows += AccountImportRow(rows.size, values)

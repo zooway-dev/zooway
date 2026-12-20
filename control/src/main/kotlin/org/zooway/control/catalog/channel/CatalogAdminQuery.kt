@@ -2,12 +2,15 @@ package org.zooway.control.catalog.channel
 
 import org.zooway.control.catalog.CARD_COLUMNS
 import org.zooway.control.catalog.CREDENTIAL_METADATA
+import org.zooway.control.catalog.CatalogLabels
 import org.zooway.control.catalog.PublishedEndpoint
 import org.zooway.control.catalog.catalogId
+import org.zooway.control.catalog.catalogIdTaken
 import org.zooway.control.catalog.catalogRead
 import org.zooway.control.catalog.catalogRow
 import org.zooway.control.http.badInput
 import org.zooway.control.http.missing
+import org.zooway.control.http.validationMessage
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Service
 import org.springframework.transaction.support.TransactionTemplate
@@ -19,21 +22,35 @@ private const val MODELS_WITH_VENDOR = """catalog_model m LEFT JOIN
 internal class CatalogAdminQuery(private val db: JdbcTemplate, transactions: TransactionTemplate) {
     private val snapshot = catalogRead(transactions)
 
+    private fun labelsFor(kind: String) = CatalogLabels(kind == "models" || kind == "vendors" || kind == "providers")
+
     private fun list(kind: String): List<Map<String, Any?>> {
         return snapshot.execute { read(kind, null) }
     }
 
-    fun page(kind: String, page: Int?, size: Int?, q: String?): Any {
-        if (page == null && size == null && q == null) return list(kind)
+    fun page(kind: String, page: Int?, size: Int?, q: String?, vendorId: String? = null, kimiBatchModelId: String? = null): Any {
+        if (page == null && size == null && q == null && vendorId == null && kimiBatchModelId == null) return list(kind)
+        if (vendorId != null && (kind != "publications" || vendorId.isBlank() || vendorId.length > 256) ||
+            kimiBatchModelId != null && (kind != "endpoints" || kimiBatchModelId.isBlank() || kimiBatchModelId.length > 256))
+            badInput(validationMessage("400.catalog.search"))
         val number = page ?: 1
         val limit = size ?: 50
-        if (number < 1 || limit !in 1..200 || (q?.length ?: 0) > 256) badInput("Invalid catalog page or search")
+        if (number < 1 || limit !in 1..200 || (q?.length ?: 0) > 256) badInput(validationMessage("400.catalog.search"))
         return snapshot.execute {
             val (table, key) = tableAndKey(kind)
-            val values = if (q.isNullOrBlank()) emptyArray() else arrayOf(q.trim())
-            val where = catalogSearch(kind, key, values.isNotEmpty())
-            val total = db.queryForObject("SELECT count(*) FROM $table WHERE NOT deleted$where", Long::class.java, *values)!!
-            mapOf("items" to read(kind, null, where, values, limit, (number - 1L) * limit), "total" to total,
+            val term = q?.trim()?.takeIf { it.isNotEmpty() }
+            val values = listOfNotNull(term, vendorId, kimiBatchModelId).toTypedArray()
+            val labels = labelsFor(kind)
+            val where = catalogSearch(kind, key, term != null, labels) + when {
+                vendorId != null -> " AND EXISTS (SELECT FROM catalog_model m WHERE m.id=catalog_publication.model_id AND NOT m.deleted AND m.vendor_id=?)"
+                // Draft or disabled endpoints are valid preflight targets. PublicationQuery checks readiness.
+                kimiBatchModelId != null -> " AND model_id=? AND provider_id='kimi-official' AND 'openai-batch'=ANY(protocols)"
+                else -> ""
+            }
+            val count = "SELECT count(*) FROM $table WHERE NOT deleted$where"
+            val total = if (values.isEmpty()) db.queryForObject(count, Long::class.java)!!
+                else db.queryForObject(labels.prefix + count, Long::class.java, *(labels.args + values).toTypedArray())!!
+            mapOf("items" to read(kind, null, labels, where, values, limit, (number - 1L) * limit), "total" to total,
                 "page" to number, "size" to limit)
         }
     }
@@ -47,11 +64,19 @@ internal class CatalogAdminQuery(private val db: JdbcTemplate, transactions: Tra
         else -> missing()
     }
 
-    private fun catalogSearch(kind: String, key: String, search: Boolean): String {
+    // Use the caller's write transaction after lockRevision(). Retired IDs also remain reserved.
+    fun requireUnused(kind: String, id: String) {
+        val (table, key) = tableAndKey(kind)
+        if (db.queryForObject("SELECT EXISTS(SELECT FROM $table WHERE $key=?)", Boolean::class.java, catalogId(id)) == true)
+            catalogIdTaken()
+    }
+
+    private fun catalogSearch(kind: String, key: String, search: Boolean, labels: CatalogLabels): String {
         if (!search) return ""
         val extra = when (kind) {
-            "vendors", "providers" -> "name"
-            "models" -> "display_name,model_code,vendor_id,vendor_name"
+            "vendors" -> labels.vendor("id", "name")
+            "providers" -> labels.providerName
+            "models" -> "${labels.displayName},model_code,vendor_id,${labels.vendor("m.vendor_id", "v.vendor_name")}"
             "endpoints" -> "model_id,provider_id,upstream_model,provider_endpoint_id"
             else -> "model_id"
         }
@@ -62,15 +87,30 @@ internal class CatalogAdminQuery(private val db: JdbcTemplate, transactions: Tra
         return snapshot.execute { read(kind, catalogId(id)).singleOrNull() } ?: missing()
     }
 
-    private fun read(kind: String, id: String?, where: String = "", search: Array<String> = emptyArray(),
+    // Never translate writable fields in place: changing the UI language must not change what
+    // operators save when they edit a different property of the model or vendor.
+    private fun localized(kind: String, labels: CatalogLabels): String {
+        if (!labels.english) return ""
+        val fields = when (kind) {
+            "vendors" -> "'name',${labels.vendor("id", "name")}"
+            "providers" -> "'name',${labels.providerName}"
+            else -> """'displayName',${labels.displayName},'description',nullif(${labels.description},''),
+                'vendorName',${labels.vendor("m.vendor_id", "v.vendor_name")}"""
+        }
+        return ",jsonb_build_object($fields) AS localized"
+    }
+
+    private fun read(kind: String, id: String?, labels: CatalogLabels = labelsFor(kind), where: String = "", search: Array<String> = emptyArray(),
                      size: Int? = null, offset: Long = 0): List<Map<String, Any?>> {
         val key = if (kind == "publications") "public_model" else "id"
         val query = when (kind) {
-            "vendors" -> """SELECT id,name,nullif(description,'') AS description,nullif(logo_url,'') AS "logoUrl" FROM catalog_vendor"""
+            "vendors" -> """SELECT id,name,nullif(description,'') AS description,nullif(logo_url,'') AS "logoUrl"
+                ${localized(kind, labels)} FROM catalog_vendor"""
             "providers" -> """SELECT id,name,nullif(description,'') AS description,nullif(base_url,'') AS "baseUrl",nullif(api_key_env,'') AS "apiKeyEnv",outbound,
                 CASE WHEN credential_version<>'' THEN 'managed' WHEN api_key_env<>'' THEN 'env' ELSE 'none' END AS "credentialMode",
-                $CREDENTIAL_METADATA FROM catalog_provider"""
-            "models" -> """SELECT m.id, m.vendor_id AS "vendorId", v.vendor_name AS "vendorName", $CARD_COLUMNS FROM $MODELS_WITH_VENDOR"""
+                $CREDENTIAL_METADATA ${localized(kind, labels)} FROM catalog_provider"""
+            "models" -> """SELECT m.id, m.vendor_id AS "vendorId", v.vendor_name AS "vendorName", $CARD_COLUMNS
+                ${localized(kind, labels)} FROM $MODELS_WITH_VENDOR"""
             "endpoints" -> """SELECT id,provider_id AS "providerId",model_id AS "modelId",nullif(upstream_model,'') AS "upstreamModel",
                 nullif(provider_endpoint_id,'') AS "providerEndpointId",protocols,enabled,nullif(profile,'') AS profile,request_profiles AS "requestProfiles",
                 protocol_conversions AS "protocolConversions", approved_protocols AS "approvedProtocols", validation_status AS "validationStatus",
@@ -86,10 +126,10 @@ internal class CatalogAdminQuery(private val db: JdbcTemplate, transactions: Tra
         }
         // Dated snapshots and editions can share the entire base model name.
         val exactName = kind == "models" && search.isNotEmpty()
-        val order = if (exactName) "(lower(m.display_name)=lower(?)) DESC, $key" else key
-        val args = listOfNotNull<Any>(id) + search.toList() + (if (exactName) search.toList() else emptyList()) +
+        val order = if (exactName) "(lower(${labels.displayName})=lower(?)) DESC, $key" else key
+        val args = labels.args + listOfNotNull<Any>(id) + search.toList() + (if (exactName) search.toList() else emptyList()) +
             if (size == null) emptyList() else listOf(size, offset)
-        val rows = db.query(query + " WHERE NOT deleted" + (if (id == null) "" else " AND $key=?") + where +
+        val rows = db.query(labels.prefix + query + " WHERE NOT deleted" + (if (id == null) "" else " AND $key=?") + where +
             " ORDER BY $order" + if (size == null) "" else " LIMIT ? OFFSET ?",
             { row, _ -> catalogRow(row) }, *args.toTypedArray())
         if (kind != "publications" || rows.isEmpty()) return rows

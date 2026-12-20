@@ -26,7 +26,8 @@ internal class RequestArchiveQuery(db: JdbcTemplate) {
     private val sql = NamedParameterJdbcTemplate(db)
 
     fun headers(scope: ArchiveScope?, request: String?, key: UUID?, id: UUID?, since: Instant,
-                after: ObservationCursor?, limit: Int, legacy: Long? = null, until: Instant? = null): List<ArchiveManifest> {
+                after: ObservationCursor?, limit: Int, legacy: Long? = null, until: Instant? = null,
+                teamId: UUID? = null): List<ArchiveManifest> {
         val filters = mutableListOf("NOT deleted","create_time>=:since")
         if (scope != null) filters += "kind<>'realtime_error_output'"
         val args = mutableMapOf<String,Any>("since" to HistoryWindow.sqlBound(since),"limit" to limit)
@@ -34,7 +35,8 @@ internal class RequestArchiveQuery(db: JdbcTemplate) {
         fun match(name: String, value: Any?) {
             if (value != null) { filters += "$name=:$name"; args[name] = value }
         }
-        match("request_id",request); match("key_id",key); match("id",id); match("team_id",scope?.team); match("user_id",scope?.user)
+        match("request_id",request); match("key_id",key); match("id",id)
+        match("team_id",scope?.team ?: teamId); match("user_id",scope?.user)
         if (legacy != null) match("cursor_id", legacy)
         if (after != null) {
             filters += "(occurred_at,greatest(frame,0),id)>(:at,:frame,:anchor)"

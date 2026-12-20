@@ -420,6 +420,18 @@ def overlay_jar_checks(root, require_packaged=False):
         yield "packaged protocol and gateway Reactor overlay entries must match byte-for-byte"
 
 
+def embedded_runner_error(caller, target):
+    # Embedded contexts only refresh(). Boot invokes runners exclusively in a standalone SpringApplication.
+    if target not in ("org.springframework.boot.ApplicationRunner", "org.springframework.boot.CommandLineRunner"):
+        return None
+    owner = caller.partition("$")[0]
+    if owner.startswith(("control.", "protocol.")) and owner not in (
+            "control.ControlApplication", "control.ControlApplicationKt",
+            "protocol.ProtocolApplication", "protocol.ProtocolApplicationKt"):
+        return f"{caller} -> {target}: embedded startup does not run Spring Boot runners"
+    return None
+
+
 def bytecode_checks(root, require_packaged=False):
     jdk = os.environ.get("JAVA_HOME")
     tool = Path(jdk) / "bin" / ("jdeps.exe" if os.name == "nt" else "jdeps") if jdk else shutil.which("jdeps")
@@ -435,7 +447,7 @@ def bytecode_checks(root, require_packaged=False):
             if len(parts) < 3 or parts[1] != "->" or not parts[0].startswith(PREFIX):
                 continue
             caller = parts[0][len(PREFIX):]
-            error = control_bytecode_data_error(caller, parts[2])
+            error = embedded_runner_error(caller, parts[2]) or control_bytecode_data_error(caller, parts[2])
             if error:
                 yield error
             if not parts[2].startswith(PREFIX):

@@ -23,6 +23,21 @@ import {
   sanitizeSiteSettings,
 } from '../src/utils/format.js'
 
+test('租户手册按局部更新保存，切换模式清空自定义链接，不覆盖站名与支持地址', () => {
+  const site = sanitizeSiteSettings({ siteName: 'Acme', supportUrl: '/contact', sitePreset: 'b2c' })
+  const patch = (guideMode, tenantGuideUrl, saved = site) =>
+    buildSiteSettingsPayload({ ...saved, guideMode, tenantGuideUrl }, saved)
+  assert.equal(Object.hasOwn(site, 'sitePreset'), false)
+  assert.deepEqual(patch('official', ''), {})
+  assert.deepEqual(patch('custom', '  /handbook#start '), { tenantGuideUrl: '/handbook#start' })
+  assert.deepEqual(patch('hidden', '', { ...site, tenantGuideUrl: '/handbook' }), { tenantGuideUrl: '', hideTenantGuide: true })
+  assert.deepEqual(patch('official', '/stale', { ...site, hideTenantGuide: true }), { hideTenantGuide: false })
+  assert.deepEqual(patch('official', '/stale', { ...site, tenantGuideUrl: '/stale' }), { tenantGuideUrl: '' })
+  for (const url of ['', '//example.invalid', 'https://user@example.invalid', '/%2fhost', 'javascript:bad']) {
+    assert.throws(() => patch('custom', url))
+  }
+})
+
 function storage() {
   const values = new Map()
   return { getItem: k => values.get(k) ?? null, setItem: (k, v) => values.set(k, v), removeItem: k => values.delete(k) }

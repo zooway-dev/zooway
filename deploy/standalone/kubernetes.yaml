@@ -121,6 +121,13 @@ spec:
             - {name: CONTROL_ACCOUNTS_DB_USER, value: zooway}
             - name: ZOOWAY_INSTANCE_ID
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            # Opt in per setting. Never import arbitrary keys from a ConfigMap.
+            - name: ZOOWAY_SITE_NAME
+              valueFrom:
+                configMapKeyRef: {name: zooway-settings, key: ZOOWAY_SITE_NAME, optional: true}
+            - name: CONTROL_INFERENCE_CAPTURE
+              valueFrom:
+                configMapKeyRef: {name: zooway-settings, key: CONTROL_INFERENCE_CAPTURE, optional: true}
           startupProbe:
             httpGet: {path: /readyz, port: http}
             periodSeconds: 5

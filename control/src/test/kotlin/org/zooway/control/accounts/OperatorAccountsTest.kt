@@ -22,12 +22,13 @@ import org.zooway.control.api.admin.catalog.CatalogAdminController
 import org.zooway.control.api.admin.catalog.OutboundAdminController
 import org.zooway.control.api.admin.catalog.RetryPoliciesController
 import org.zooway.control.api.admin.catalog.SystemPromptPrefixController
+import org.zooway.control.api.admin.platform.SiteSettingsController
 import org.zooway.control.api.admin.routing.BusinessPoolAdminController
 import org.zooway.control.api.internal.access.DiagnosticOperationsController
 import org.zooway.control.api.portal.billing.TeamBillingListsController
 import org.zooway.control.api.portal.catalog.CatalogDirectoryController
 import org.zooway.control.api.portal.catalog.PortalPublicationController
-import org.zooway.control.audit.OperatorAuditRepo
+import org.zooway.control.api.portal.catalog.PublicSiteController
 import org.zooway.control.billing.reports.PostpaidQuery
 import org.zooway.control.billing.reports.TeamBillingQuery
 import org.zooway.control.billing.wallet.BillingAlertQuery
@@ -60,6 +61,7 @@ import java.util.Base64
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
+import org.springframework.http.HttpHeaders.ACCEPT_LANGUAGE
 import org.springframework.mock.env.MockEnvironment
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder
 import org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*
@@ -67,7 +69,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders
 import tools.jackson.databind.JsonNode
 
 internal class OperatorAccountsTest {
-    private class AdminHttp(val pg: PostgresFixture) {
+    internal class AdminHttp(val pg: PostgresFixture) {
         val catalogKey = UUID.randomUUID().toString()
         val accountsKey = UUID.randomUUID().toString()
         val service = UUID.randomUUID().toString()
@@ -77,16 +79,17 @@ internal class OperatorAccountsTest {
         val catalog = CatalogTokens(catalogKey, service)
         val provisioning = fixture.operatorAccounts
         private val settings = CatalogDatabase(pg.db, pg.tx)
+        private val site = SiteService(SiteManager(SystemConfigRepo(pg.db), fixture.audit), PersonalModelsQuery(pg.db))
         private val wallets = fixture.wallets
         private val postpaid = PostpaidQuery(pg.db)
         private val app = MockMvcBuilders.standaloneSetup(
             BusinessPoolAdminController(credentials, pg.businessPoolService()),
             OutboundAdminController(catalog, CatalogOutboundSettings(settings)), RetryPoliciesController(catalog, CatalogRetryPolicies(settings)),
             SystemPromptPrefixController(catalog, SystemPromptPrefixes(settings)),
-            OperatorBootstrapController(credentials,provisioning), AdminSessionController(credentials),
+            OperatorBootstrapController(credentials,provisioning), AdminSessionController(credentials, site),
             OperatorAdminController(credentials,provisioning,fixture.operatorQuery,OperatorAuditHistoryQuery(pg.reporting)),
             AccountAdminController(credentials, fixture.administration),
-            PersonalModelsController(credentials, SiteService(SiteManager(SystemConfigRepo(pg.db), OperatorAuditRepo(pg.db)), PersonalModelsQuery(pg.db))),
+            PersonalModelsController(credentials, site), SiteSettingsController(credentials, site), PublicSiteController(site, credentials),
             PricingController(credentials, pricingAdmin(pg.db,pg.tx), EndpointCostsQuery(pg.db)),
             WalletController(credentials, wallets.funding, wallets.admission, wallets.history,
                 BillingAlertQuery(pg.db,BillingAlertSettings(Duration.ofHours(1),Duration.ofMinutes(1))), postpaid),
@@ -144,6 +147,58 @@ internal class OperatorAccountsTest {
 
         fun login(login: String, status: Int = 200) =
             call(post("/admin/auth/login"), body = """{"login":"$login","password":"$password"}""", expected = status)
+    }
+
+    @Test fun `site presets follow the operator session but only operations can manage them`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val http = AdminHttp(pg)
+            val route = "/admin/settings/site/preset"
+            val session = "/admin/auth/session"
+            val publicSite = http.call(get("/settings/site"))
+            assertFalse(publicSite.has("sitePreset"))
+            assertEquals("", http.call(get(session), http.root)["sitePreset"].asString())
+            http.call(get(route), expected = 401)
+            val internal = """{"sitePreset":"internal"}"""
+            val saved = http.call(put(route), http.root, internal)
+            assertEquals(pg.mapper.readTree(internal), saved)
+
+            val user = http.user("preset-reader")
+            http.provision(user, "preset-reader", "audit")
+            fun login() = http.login("preset-reader")["sessionToken"].asString()
+            val token = login()
+            assertEquals("internal", http.call(get(session), token)["sitePreset"].asString())
+            http.call(get(route), token, expected = 403)
+            http.call(put(route), token, """{"sitePreset":"full"}""", 403)
+            http.grant(user, "operations", true, http.root)
+            http.grant(user, "audit", false, http.root)
+            assertEquals(saved, http.call(get(route), token))
+            assertEquals(saved, http.call(put(route), token, "{}"))
+            assertEquals(saved, http.call(put(route), token, """{"sitePreset":null}"""))
+            val unknown = """{"sitePreset":"other"}"""
+            val zh = http.call(put(route), token, unknown, 400)
+            val en = http.call(put(route).header(ACCEPT_LANGUAGE, "en"), token, unknown, 400)
+            assertTrue(zh["message"].asString().contains("恢复原布局"))
+            assertTrue(en["message"].asString().contains("restore the original layout"))
+            assertEquals(saved, http.call(get(route), token))
+
+            val supply = """{"sitePreset":"b2b"}"""
+            http.call(put(route).header("X-Request-Id", "preset-change"), token, supply)
+            assertEquals("b2b", http.call(get(session), login())["sitePreset"].asString())
+            val summary = pg.db.queryForObject("""SELECT summary::text FROM operator_audit
+                WHERE request_id='preset-change' AND user_id=? AND http_status=200 AND action='site.preset_updated'
+                AND target_type='platform_settings' AND target_id='1'""", String::class.java, UUID.fromString(user))
+            assertEquals(pg.mapper.readTree(supply), pg.mapper.readTree(checkNotNull(summary)))
+            assertEquals(publicSite, http.call(get("/settings/site")))
+            assertEquals(publicSite, http.call(get("/admin/settings/site"), token))
+            http.grant(user, "audit", true, http.root)
+            http.grant(user, "operations", false, http.root)
+            http.call(put(route), token, """{"sitePreset":""}""", 403)
+            assertEquals("b2b", http.call(get(session), token)["sitePreset"].asString())
+            http.call(put(route), http.root, """{"sitePreset":""}""")
+            assertEquals("", http.call(get(session), token)["sitePreset"].asString())
+            assertEquals(listOf("internal", "b2b", ""), pg.db.queryForList("""SELECT summary->>'sitePreset'
+                FROM operator_audit WHERE action='site.preset_updated' ORDER BY id""", String::class.java))
+        }
     }
 
     @Test fun `only new personal teams receive still eligible defaults and old grants never change`() {
@@ -312,6 +367,13 @@ internal class OperatorAccountsTest {
                 val last = http.call(get(path).param("page","6").param("size","200"), root)
                 assertEquals(1_001, last["total"].asInt())
                 assertEquals(1, last["items"].size())
+                if (path != "$base/operators") {
+                    val row = last["items"].single()
+                    val id = row["id"].asString().uppercase()
+                    val found = http.call(get(path).param("page", "1").param("q", id), root)
+                    assertEquals(1, found["total"].asInt())
+                    assertEquals(row, found["items"].single())
+                }
             }
             val detail = http.call(get(teamPath), root)
             assertEquals(full["id"], detail["id"])
@@ -323,6 +385,41 @@ internal class OperatorAccountsTest {
             assertEquals(1_001, rest["total"].asInt())
             val lastId = rest["items"].single()["id"]
             assertFalse(detail["members"].any { it["id"] == lastId })
+        }
+    }
+
+    @Test fun `accounts search matches literal names before counting and paging and preserves creation ids`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val http = AdminHttp(pg)
+            val user = http.user("search-alpha")
+            val team = http.call(post("/admin/accounts/teams"), http.root, """{"name":"Search-Alpha 上海%_+"}""", 201)
+            pg.db.update("UPDATE account_user SET display_name='上海%_+' WHERE id=?", UUID.fromString(user))
+            pg.db.update("""INSERT INTO account_user(id,login,password_hash,deleted) VALUES
+                (gen_random_uuid(),'search-beta','',false),(gen_random_uuid(),'search-hidden','',true)""")
+            pg.db.update("""INSERT INTO account_team(id,name,deleted) VALUES
+                (gen_random_uuid(),'Search-Beta',false),(gen_random_uuid(),'Search-Hidden',true)""")
+            for (resource in listOf("teams", "users")) {
+                val path = "/admin/accounts/$resource"
+                val id = if (resource == "teams") team["id"].asString() else user
+                fun search(q: String, page: Int = 1) =
+                    http.call(get(path).param("page", "$page").param("size", "1").param("q", q), http.root)
+                val first = search("  ArCH- ")
+                assertEquals(2, first["total"].asInt())
+                assertEquals(id, first["items"].single()["id"].asString())
+                val second = search("search-", 2)
+                assertEquals(2, second["total"].asInt())
+                val name = if (resource == "teams") "name" else "login"
+                assertEquals("search-beta", second["items"].single()[name].asString().lowercase())
+                val past = search("search-", 3)
+                assertEquals(2, past["total"].asInt())
+                assertTrue(past["items"].isEmpty)
+                assertEquals(first["items"], search("上海")["items"])
+                assertEquals(1, search("%_")["total"].asInt())
+                assertEquals(0, search("hidden")["total"].asInt())
+                assertEquals(0, search(id.take(10))["total"].asInt())
+                assertEquals(http.call(get(path).param("page", "1").param("size", "1"), http.root), search("  "))
+                http.call(get(path).param("page", "1").param("q", "x".repeat(255)), http.root, expected = 400)
+            }
         }
     }
 
@@ -371,6 +468,45 @@ internal class OperatorAccountsTest {
         }
     }
 
+    @Test fun `key impact reads complete one operator audit per authorized scope without key details`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val http = AdminHttp(pg)
+            val user = UUID.fromString(http.user("impact-owner"))
+            val team = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'impact')", team)
+            pg.db.update("INSERT INTO account_member(team_id,user_id) VALUES (?,?)", team, user)
+            val key = UUID.randomUUID()
+            pg.db.update("""INSERT INTO account_api_key(id,digest,name,key_prefix,team_id,user_id)
+                VALUES (?,?,'private-name','masked-prefix',?,?)""", key, "a".repeat(64), team, user)
+            http.call(get("/admin/accounts/keys/{keyId}/owner",key).header("X-Request-Id","key-owner"), http.root)
+            val owner = pg.db.queryForMap("""SELECT action,target_type,target_id,team_id FROM operator_audit
+                WHERE request_id='key-owner' AND method='GET' AND http_status=200""")
+            assertEquals("api_key.owner_viewed", owner["action"])
+            assertEquals("api_key", owner["target_type"])
+            assertEquals(key.toString(), owner["target_id"])
+            assertEquals(team, owner["team_id"])
+            val path = "/admin/accounts/users/{userId}/key-impact"
+            for (scope in listOf("account", "team")) {
+                val request = get(path, user).header("X-Request-Id", "impact-$scope")
+                if (scope == "team") request.param("teamId", team.toString())
+                val data = http.call(request, http.root)
+                assertEquals(scope, data["scope"].asString())
+                assertEquals("private-name", data["keys"].values().single()["name"].asString())
+                val row = pg.db.queryForMap("""SELECT action,target_type,target_id,team_id,summary::text
+                    FROM operator_audit WHERE request_id=? AND method='GET' AND http_status=200""", "impact-$scope")
+                assertEquals("user.key_impact_viewed", row["action"])
+                assertEquals("user", row["target_type"])
+                assertEquals(user.toString(), row["target_id"])
+                assertEquals(if (scope == "team") team else UUID(0, 0), row["team_id"])
+                assertEquals(pg.mapper.readTree("""{"scope":"$scope"}"""), pg.mapper.readTree(row["summary"] as String))
+            }
+            http.call(get(path, user).param("teamId", UUID.randomUUID().toString()).header("X-Request-Id", "impact-missing"),
+                http.root, expected = 404)
+            assertEquals(listOf(""), pg.db.queryForList("""SELECT action FROM operator_audit
+                WHERE request_id='impact-missing' AND http_status=404""", String::class.java))
+        }
+    }
+
     @Test fun `operator roles apply to business routes and revoked sessions cannot revive after regrant`() {
         PostgresFixture.open().use { pg ->
             val http = AdminHttp(pg)
@@ -389,6 +525,9 @@ internal class OperatorAccountsTest {
             http.call(get("/account/me"), token, expected = 401)
             http.call(get("/admin/catalog/vendors"), token)
             http.call(get("/admin/accounts/users"), token, expected = 403)
+            for (path in listOf("/admin/accounts/users", "/admin/accounts/teams")) {
+                http.call(get(path).param("page", "1").param("q", "operator"), token, expected = 403)
+            }
             http.grant(id, "accounts", true, token, 403)
             http.grant(id, "accounts", true, http.root)
             http.grant(id, "catalog", false, http.root)
@@ -485,6 +624,7 @@ internal class OperatorAccountsTest {
                 assertEquals(listOf(action, type, target), listOf(row["action"], row["target_type"], row["target_id"]))
                 assertFalse(row.toString().contains(secretPrompt))
                 assertFalse(row.toString().contains(http.root))
+                assertFalse(row.toString().contains("PRIVATE_PROXY_"))
             }
             val poolPath = "/admin/accounts/business-pools/$pool"
             check(put(poolPath), """{"publicModel":"deepseek-flash","api":"openai-chat","endpoints":["ds-flash"]}""",
@@ -495,6 +635,14 @@ internal class OperatorAccountsTest {
                 "catalog.compat_updated", "endpoint", "ds-flash")
             check(put("/admin/catalog/chat-failover"), """{"defaultStatuses":[429,503],"endpointStatuses":{}}""",
                 "catalog.chat_failover_updated", "chat_failover", "global")
+            check(put("/admin/outbound/security"), """{"defaultUserAgent":"$secretPrompt","hideProviderInErrors":true}""",
+                "catalog.outbound_security_updated", "outbound_security", "global")
+            val transport = """{"upstreamHeaders":{"X-Tenant":"$secretPrompt"},"proxy":{"type":"http","host":"proxy.example",
+                "port":8080,"usernameEnv":"PRIVATE_PROXY_USER","passwordEnv":"PRIVATE_PROXY_PASS"}}"""
+            check(put("/admin/outbound/providers/deepseek-official"), transport,
+                "catalog.outbound_transport_updated", "provider", "deepseek-official")
+            check(put("/admin/outbound/endpoints/ds-flash"), transport,
+                "catalog.outbound_transport_updated", "endpoint", "ds-flash")
             val prefix = "/admin/outbound/system-prompt-prefixes"
             check(put("$prefix/global"), """{"prefix":"$secretPrompt"}""", "catalog.system_prompt_prefix_updated", "system_prompt_prefix", "global")
             check(put("$prefix/endpoint").param("target", "ds-flash"), """{"prefix":"$secretPrompt"}""",

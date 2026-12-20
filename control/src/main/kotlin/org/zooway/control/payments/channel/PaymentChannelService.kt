@@ -1,5 +1,6 @@
 package org.zooway.control.payments.channel
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.EPAY_NOTIFY
 import org.zooway.control.credentials.ManagedCredentials
 import org.zooway.control.http.badInput
@@ -34,16 +35,16 @@ internal class PaymentChannelService(private val repo: PaymentChannelRepo, priva
                 successUrl: String?, cancelUrl: String?, productId: String = "", customerEmail: String = ""): CheckoutRequest {
         val selected = repo.latest(channelName(channel))
         val settings = selected.settings
-        if (!settings.enabled || currency !in settings.currencies) badInput("此支付渠道不支持订单币种或尚未启用。")
+        if (!settings.enabled || currency !in settings.currencies) badInput(uiText("payment.unavailable"))
         PaymentAmounts.minor(amount, currency)
         val type = payType ?: settings.payTypes.firstOrNull().orEmpty()
         if (channel == "epay" && type !in settings.payTypes || channel != "epay" && !payType.isNullOrEmpty())
-            badInput("请选择该渠道支持的支付方式。")
-        if (channel == "creem" && settings.testMode && !deployment.allowTestSettlement) badInput("请在隔离的测试部署显式启用 Creem 测试结算。")
-        if (channel == "creem" && !creemId(productId, "prod_")) badInput("请先为此充值档位配置有效的 Creem 商品 ID。")
-        if (channel == "creem" && cancelUrl != null) badInput("Creem 收银台仅接受 successUrl。")
+            badInput(uiText("payment.method"))
+        if (channel == "creem" && settings.testMode && !deployment.allowTestSettlement) badInput(uiText("payment.creemTest"))
+        if (channel == "creem" && !creemId(productId, "prod_")) badInput(uiText("payment.creemProduct"))
+        if (channel == "creem" && cancelUrl != null) badInput(uiText("payment.success"))
         val success = checkoutRedirect(successUrl, settings)
-        if (channel == "epay" && '&' in success) badInput("易支付返回地址不可含未转义的 & 分隔符。")
+        if (channel == "epay" && '&' in success) badInput(uiText("payment.epayReturn"))
         return CheckoutRequest(channel, selected.version, settings, orderId, currency, amount, type, success, checkoutRedirect(cancelUrl, settings), productId, customerEmail)
     }
 
@@ -52,14 +53,14 @@ internal class PaymentChannelService(private val repo: PaymentChannelRepo, priva
         if (request.channel == "stripe") return hosted.stripe(request, open("stripe", "secretKey", settings))
         if (request.channel == "creem") return hosted.creem(request, open("creem", "apiKey", settings))
         val fields = linkedMapOf("pid" to settings.pid, "type" to request.payType, "out_trade_no" to request.orderId.toString(),
-            "notify_url" to settings.publicBaseUrl + EPAY_NOTIFY, "return_url" to request.success, "name" to "预付钱包充值",
+            "notify_url" to settings.publicBaseUrl + EPAY_NOTIFY, "return_url" to request.success, "name" to uiText("payment.item"),
             "money" to request.amount.setScale(2).toPlainString(), "sign_type" to "MD5")
         fields["sign"] = HexFormat.of().formatHex(epaySignature(fields, open("epay","merchantKey",settings)))
         return CheckoutSession("", settings.gatewayUrl + "?" + paymentForm(fields))
     }
 
     private fun open(channel: String, name: String, settings: PaymentChannel): String {
-        val credential = settings.credentials[name] ?: badInput("支付渠道缺少所需凭据。")
+        val credential = settings.credentials[name] ?: badInput(uiText("payment.missing"))
         return keys.open("payment_channel", "$channel:$name", credential)
     }
 }

@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.login
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.WebAudience
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.Contacts
@@ -20,8 +21,8 @@ import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 
-private const val ADMIN_APPROVAL_REQUIRED = "此企业身份尚未获准登录运营后台，请联系管理员审批。"
-private const val DEFAULT_TEAM_UNAVAILABLE = "身份源的默认团队不可用，请联系管理员检查默认团队配置。"
+private val ADMIN_APPROVAL_REQUIRED: String get() = uiText("auth.adminApproval")
+private val DEFAULT_TEAM_UNAVAILABLE: String get() = uiText("auth.defaultTeam")
 
 @Service
 internal class ExternalSessionService(
@@ -46,7 +47,7 @@ internal class ExternalSessionService(
                 known != null -> Owner(known)
                 audience == "portal" && source.jitProvision -> createPortal(source, principal, claim)
                 audience == "admin" -> forbidden(ADMIN_APPROVAL_REQUIRED)
-                else -> forbidden("此企业身份尚未绑定门户账号，且身份源未开启自动建号。请联系管理员绑定账号。")
+                else -> forbidden(uiText("auth.unlinked"))
             }
             val (login, binding) = manager.lockOwner(user.id, source.id, principal.subject)
             when (audience) {
@@ -77,7 +78,7 @@ internal class ExternalSessionService(
         // committed tombstone after the unique claim; only explicit administrative rebinding restores access.
         if (providers.revoked(source.id, principal.subject)) forbidden(BINDING_UNAVAILABLE)
         if (!bound) throw ControlProblem(HttpStatus.CONFLICT,
-            "EXTERNAL_IDENTITY_CONFLICT","providerId","无法自动绑定此企业身份，请联系管理员核对账号绑定。")
+            "EXTERNAL_IDENTITY_CONFLICT","providerId",uiText("auth.bindingConflict"))
         if (source.defaultTeamId.isNotEmpty()) {
             grantDefaultTeam(source,id)
             if (source.social) referrals.bindNew(id,principal.inviteCode)

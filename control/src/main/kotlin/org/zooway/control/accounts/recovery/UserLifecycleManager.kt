@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.recovery
 
+import org.zooway.control.accounts.keys.UserKeyImpact
 import org.zooway.control.accounts.state.OperatorSystemRepo
 import org.zooway.control.accounts.store.AccountRepo
 import org.zooway.control.accounts.store.OperatorAccountRepo
@@ -22,6 +23,12 @@ internal class UserLifecycleManager(
         val profile = authorize()
         audit.auditChange("user.viewed", "user", user)
         profile
+    })
+
+    fun keyImpact(user: UUID, team: UUID?, inspect: () -> UserKeyImpact): UserKeyImpact = checkNotNull(tx.execute {
+        val impact = inspect()
+        audit.auditChange("user.key_impact_viewed", "user", user, team, summary = mapOf("scope" to impact.scope))
+        impact
     })
 
     fun change(user: UUID, apply: (String) -> Unit) {

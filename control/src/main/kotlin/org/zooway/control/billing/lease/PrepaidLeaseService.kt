@@ -1,5 +1,6 @@
 package org.zooway.control.billing.lease
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.billing.BillingMode
 import org.zooway.common.billing.PrepaidLease
 import org.zooway.control.http.ControlProblem
@@ -11,7 +12,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Service
 
 internal fun recallPending(): Nothing = throw ControlProblem(HttpStatus.SERVICE_UNAVAILABLE,
-    PrepaidLease.RECALL_PENDING, "wallet", "正在收回其他 Gateway 尚未使用的预付额度，请稍后重试。")
+    PrepaidLease.RECALL_PENDING, "wallet", uiText("wallet.recall"))
 
 internal fun leaseHolder(holder: String?): String = holder?.takeIf {
     it.length in 1..128 && it.none(Char::isISOControl)

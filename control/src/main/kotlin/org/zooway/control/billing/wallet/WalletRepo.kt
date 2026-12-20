@@ -1,5 +1,6 @@
 package org.zooway.control.billing.wallet
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.billing.PrepaidLease
 import org.zooway.common.billing.WalletReservation
 import org.zooway.control.billing.Adjustment
@@ -60,10 +61,10 @@ internal class WalletRepo(private val db: JdbcTemplate) {
         val added = db.writeLedgerHistory("create_time", """INSERT INTO billing_wallet_entry
             (ledger_week,team_id,kind,reference,amount,reason,operator_id) VALUES (?,?,?,?,?,?,'SYSTEM')
             ON CONFLICT DO NOTHING""", week,team,kind,order.toString(),amount,if (kind == "checkin_bonus") "Daily check-in" else "Online recharge: $kind")
-        if (added != 1) conflict("充值订单已有未对齐的流水，请核账后重试。")
+        if (added != 1) conflict(uiText("wallet.conflict"))
         if (db.update("""UPDATE billing_wallet SET balance=balance+?,last_update_time=clock_timestamp()
                 WHERE team_id=? AND currency=? AND NOT deleted""", amount,team,currency) != 1)
-            conflict("钱包未就绪或币种不匹配，请核对订单归属。")
+            conflict(uiText("wallet.wrongCurrency"))
     }
 
     fun view(team: UUID) = db.walletView(team)

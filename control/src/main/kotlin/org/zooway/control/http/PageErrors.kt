@@ -1,6 +1,7 @@
 package org.zooway.control.http
 
 import org.zooway.common.http.PageResponse
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.access.scimPath
 import org.zooway.common.access.financialDownloadPath
 import jakarta.servlet.http.HttpServletRequest
@@ -34,42 +35,42 @@ internal fun pageFailure(request: HttpServletRequest, cause: Throwable?, default
         is ErrorResponse -> error.statusCode.value()
         else -> defaultStatus
     }
+    val language = UiLanguage.from(request.getHeader(HttpHeaders.ACCEPT_LANGUAGE))
     val detail = when (error) {
-        is ControlProblem -> error.pageMessage()
-        is ResponseStatusException -> error.reason
-        is MissingServletRequestParameterException -> "缺少必填参数 ${error.parameterName}。"
-        is MethodArgumentTypeMismatchException -> "参数 ${error.name} 的格式无效。"
+        is ControlProblem -> error.pageMessage(language)
+        is ResponseStatusException -> error.pageReason(language)
+        is MissingServletRequestParameterException -> language.text("page.missing", error.parameterName)
+        is MethodArgumentTypeMismatchException -> language.text("page.format", error.name)
         is MethodArgumentNotValidException -> error.bindingResult.fieldErrors.joinToString { "${it.field} ${it.defaultMessage.orEmpty()}" }
         is HttpMessageNotReadableException -> {
             val path = (error.cause as? DatabindException)?.path.orEmpty().mapNotNull { it.propertyName }.joinToString(".")
-            if (path.isEmpty()) "请提供格式正确、包含必填字段的 JSON 请求体。" else "请求体字段 ${path} 缺失或格式错误。"
+            if (path.isEmpty()) language.text("page.json") else language.text("page.jsonField", path)
         }
-        is DataIntegrityViolationException -> "记录重复或与已有数据冲突，请核对后重试。"
+        is DataIntegrityViolationException -> language.text("page.duplicate")
         is ErrorResponse -> error.body.detail
         else -> null
     }
     val id = request.controlRequestId()
     request.setAttribute(PAGE_OUTCOME, code)
     if (code == 500) log.error("Control page request failed requestId={}", id, cause)
-    return PageResponse.failure(code, detail, id)
+    return PageResponse.failure(code, detail, id, language)
 }
 
-private fun ControlProblem.pageMessage() = buildString {
-    append(reason.orEmpty())
+private fun ControlProblem.pageMessage(language: UiLanguage) = buildString {
+    append(pageReason(language).orEmpty())
     val info = body.properties.orEmpty()
     val field = info["field"] as? String
-    if (!field.isNullOrBlank() && field !in this) append("（${field}）")
-    for ((key, label) in storageDetails) info[key]?.let { append("  ").append(label).append(" ").append(it) }
-    (info["manualCommands"] as? Collection<*>)?.joinToString("\n")?.let { append("\n可手动执行\n").append(it) }
+    if (!field.isNullOrBlank() && field !in this) append(language.text("page.field", field))
+    for (key in storageDetails) info[key]?.let { append("  ").append(language.text("page.$key")).append(" ").append(it) }
+    (info["manualCommands"] as? Collection<*>)?.joinToString("\n")?.let { appendLine().appendLine(language.text("page.run")).append(it) }
     (info["objects"] as? Collection<*>)?.takeIf { it.isNotEmpty() }?.let { objects ->
-        append("  已清理 ").append(objects.joinToString { item ->
+        append("  ").append(language.text("page.cleaned")).append(" ").append(objects.joinToString { item ->
             if (item is Map<*, *>) (item["name"] ?: item["index"] ?: item["object"] ?: item).toString() else item.toString()
         })
     }
 }
 
-private val storageDetails = mapOf("releasedBytes" to "已释放字节数", "requiredExtraBytes" to "所需额外字节数",
-    "availableDiskBytes" to "可用字节数", "shortfallBytes" to "缺少字节数")
+private val storageDetails = listOf("releasedBytes", "requiredExtraBytes", "availableDiskBytes", "shortfallBytes")
 
 @RestControllerAdvice
 @Order(Ordered.HIGHEST_PRECEDENCE)

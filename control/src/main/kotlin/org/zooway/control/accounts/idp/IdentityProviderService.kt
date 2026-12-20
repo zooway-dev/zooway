@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.idp
 
+import org.zooway.common.i18n.uiText
 import com.fasterxml.jackson.annotation.JsonAnySetter
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.http.badInput
@@ -21,8 +22,8 @@ internal class IdentityProviderService(
         }
     }
 
-    fun list(actor: OperatorIdentity, page: Int, size: Int): Map<String, Any> =
-        providers.list(actor, page, size)
+    fun list(actor: OperatorIdentity, page: Int, size: Int, q: String = ""): Map<String, Any> =
+        providers.list(actor, page, size, q)
 
     fun save(actor: OperatorIdentity, id: String, input: Metadata) =
         changes.register(actor, id) { previous ->
@@ -34,7 +35,7 @@ internal class IdentityProviderService(
         val kind = input.kind?.also { if (it !in setOf("oidc","oauth2","ldap")) badInput("Use oidc, oauth2 or ldap.") }
         val preset = input.preset?.also { if (it.isNotEmpty()) providerId(it, 80) }
         if ((kind ?: previous?.get("kind")) == "oauth2" && (preset ?: previous?.get("preset")) in socialPresets && input.adminEnabled == true)
-            badInput("GitHub 和 Linux.do 身份源只允许登录门户，请关闭运营后台登录。")
+            badInput(uiText("auth.portalOnly"))
         if (previous == null) {
             if (kind == "oauth2" && preset !in oauthPresets) badInput("Choose a supported corporate or social OAuth2 provider.")
             val inserted = repo.registerProvider(id, name ?: badInput("Missing provider name."),

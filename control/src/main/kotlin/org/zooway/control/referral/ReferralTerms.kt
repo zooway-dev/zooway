@@ -1,5 +1,6 @@
 package org.zooway.control.referral
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.badInput
 import java.math.BigDecimal
 import java.util.UUID
@@ -22,10 +23,10 @@ internal data class ReferralUpdate(val enabled: Boolean? = null, val mode: Strin
         val next = ReferralPolicy(enabled ?: old.enabled, mode ?: old.mode, rate ?: old.rate,
             perOrderCap ?: old.perOrderCap, lifetimeCap ?: old.lifetimeCap)
         if (next.mode !in setOf("first_recharge","every_recharge") || next.rate !in BigDecimal.ZERO..BigDecimal.ONE ||
-            next.rate.stripTrailingZeros().scale() > 12) badInput("返佣模式或比例无效，比例应为 0 到 1 的小数。")
+            next.rate.stripTrailingZeros().scale() > 12) badInput(uiText("referral.rate"))
         if (listOf(next.perOrderCap,next.lifetimeCap).any { it.compareTo(BigDecimal.ONE.negate()) != 0 &&
                 (it.signum() < 0 || it.stripTrailingZeros().scale() > 18 || it.precision().toLong()-it.scale() > 24) })
-            badInput("返佣上限须为非负金额或 -1。")
+            badInput(uiText("referral.cap"))
         return next
     }
 }

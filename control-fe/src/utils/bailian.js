@@ -1,23 +1,24 @@
+import { tr } from '../i18n/index.js'
 // https://help.aliyun.com/zh/model-studio/regions/
 // A dedicated workspace host is preferred. Only some regions also have a shared DashScope host.
 export const bailianRegions = [
-  { code: 'cn-beijing', name: '北京', shared: 'dashscope.aliyuncs.com' },
-  { code: 'ap-southeast-1', name: '新加坡', shared: 'dashscope-intl.aliyuncs.com' },
-  { code: 'cn-hongkong', name: '中国香港', shared: 'cn-hongkong.dashscope.aliyuncs.com' },
-  { code: 'ap-northeast-1', name: '东京' },
-  { code: 'eu-central-1', name: '法兰克福' },
-  { code: 'us-east-1', name: '弗吉尼亚', shared: 'dashscope-us.aliyuncs.com' },
+  { code: 'cn-beijing', get name() { return tr('北京') }, shared: 'dashscope.aliyuncs.com' },
+  { code: 'ap-southeast-1', get name() { return tr('新加坡') }, shared: 'dashscope-intl.aliyuncs.com' },
+  { code: 'cn-hongkong', get name() { return tr('中国香港') }, shared: 'cn-hongkong.dashscope.aliyuncs.com' },
+  { code: 'ap-northeast-1', get name() { return tr('东京') } },
+  { code: 'eu-central-1', get name() { return tr('法兰克福') } },
+  { code: 'us-east-1', get name() { return tr('弗吉尼亚') }, shared: 'dashscope-us.aliyuncs.com' },
 ]
 
 export function bailianOrigin(region, workspace) {
   const id = workspace.trim()
   if (!id) {
-    if (!region.shared) throw new Error(`百炼${region.name}地域需要填写业务空间 ID`)
+    if (!region.shared) throw new Error(tr('百炼{0}地域需要填写业务空间 ID', region.name))
     return 'https://' + region.shared
   }
   if (id.length > 63 || id.startsWith('-') || id.endsWith('-') ||
       [...id].some(c => !'abcdefghijklmnopqrstuvwxyz0123456789-'.includes(c))) {
-    throw new Error('请填写百炼业务空间 ID，只含小写字母、数字和中间的短横线，无需填写完整网址。')
+    throw new Error(tr('请填写百炼业务空间 ID，只含小写字母、数字和中间的短横线，无需填写完整网址。'))
   }
   return `https://${id}.${region.code}.maas.aliyuncs.com`
 }
@@ -37,9 +38,10 @@ export function bailianLocation(provider) {
 }
 
 export function selectBailianRegion(form, region) {
-  const previous = form.region
-  if (!form.name || form.name === `阿里云百炼（${previous?.name}）`) {
-    form.name = region ? `阿里云百炼（${region.name}）` : ''
+  // Compare with the original suggestion, even if the UI language has changed.
+  if (!form.name || form.name === form.suggestedName) {
+    form.suggestedName = region ? tr('阿里云百炼（{0}）', region.name) : ''
+    form.name = form.suggestedName
   }
   form.id = region ? 'bailian.' + region.code : ''
   form.region = region

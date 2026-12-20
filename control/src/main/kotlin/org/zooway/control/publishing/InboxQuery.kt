@@ -1,5 +1,6 @@
 package org.zooway.control.publishing
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.auth.PORTAL_MEMBERS
 import org.zooway.control.http.badInput
 import org.zooway.control.pricing.CURRENT_TEAM_TERMS
@@ -30,13 +31,21 @@ internal class InboxQuery(private val db: JdbcTemplate) {
     private val fields = """c.id,c.category,c.target_scope AS "targetScope",c.target_label AS "targetLabel",c.title,c.content,
         c.create_time AS "sentAt",(SELECT count(*) FROM inbox_recipient r WHERE r.campaign_id=c.id AND NOT r.deleted) AS "sentCount",
         (SELECT count(*) FROM inbox_recipient r WHERE r.campaign_id=c.id AND NOT r.deleted AND r.read_at<>TIMESTAMPTZ 'epoch') AS "readCount" """
-    private val targets = """(SELECT 'all' AS scope,'全站已签约租户' AS label,0 AS rank
+    private val targets = """(SELECT 'all' AS scope,?::text AS label,0 AS rank
         UNION ALL SELECT 'group:'||id,id,1 FROM pricing_group WHERE NOT deleted
         UNION ALL SELECT 'team:'||id,name,2 FROM account_team WHERE NOT deleted
         UNION ALL SELECT 'user:'||id,login,3 FROM $activeUsers u) destinations"""
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
-    fun destinations(page: Int, size: Int) = db.publishingPage(page, size, "scope,label", "FROM $targets", "rank,label,scope")
+    fun destinations(page: Int, size: Int, kind: String, q: String): PublishingPage {
+        if (kind !in setOf("", "group", "team", "user")) badInput(uiText("inbox.kind"))
+        val needle = q.trim()
+        val from = """FROM $targets WHERE (? = '' OR split_part(scope,':',1) = ?)
+            AND (? = '' OR strpos(lower(label),lower(?)) > 0
+                 OR strpos(lower(substr(scope, strpos(scope, ':') + 1)), lower(?)) > 0)"""
+        return db.publishingPage(page, size, "scope,label", from, "rank,label,scope",
+            uiText("inbox.everyone"), kind, kind, needle, needle, needle)
+    }
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun campaigns(page: Int, size: Int) = db.publishingPage(page, size, fields, "FROM inbox_campaign c WHERE NOT c.deleted",
@@ -46,7 +55,7 @@ internal class InboxQuery(private val db: JdbcTemplate) {
         db.queryForMap("SELECT $fields FROM inbox_campaign c WHERE c.id=?", id)
 
     fun destination(scope: String, system: Boolean): String = when {
-        scope == "all" -> "全站已签约租户"
+        scope == "all" -> uiText("inbox.everyone")
         scope.startsWith("team:") -> lookup("SELECT name FROM account_team WHERE id=? AND NOT deleted", audienceId(scope))
         scope.startsWith("user:") -> {
             // A billing notice can settle after its owner was disabled. Keep its event receipt without adding a recipient.

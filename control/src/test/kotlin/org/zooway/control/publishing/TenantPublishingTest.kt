@@ -165,6 +165,22 @@ internal class TenantPublishingTest {
         status(HttpStatus.UNAUTHORIZED) { mail.send(alice,InboxMessage("ops","all","Forged","Mail")) }
     }
 
+    @Test fun `recipient search filters before paging without including the broadcast destination`() {
+        val first = team()
+        val second = team()
+        val (user, session) = member(first)
+        val all = mail.targets(admin, 1, 100)
+        assertEquals("all", all.items.first()["scope"])
+        val teams = (1..2).map { mail.targets(admin, it, 1, "team", " teAm ") }
+        assertTrue(teams.all { it.total == 2L })
+        assertEquals(setOf("team:$first", "team:$second"), teams.map { it.items.single()["scope"] }.toSet())
+        assertEquals("user:$user", mail.targets(admin, 1, 1, "user", user.toString().uppercase()).items.single()["scope"])
+        assertEquals(0L, mail.targets(admin, 1, 1, "group", user.toString()).total)
+        assertEquals(0L, mail.targets(admin, 1, 1, "team", "%").total)
+        status(HttpStatus.BAD_REQUEST) { mail.targets(admin, 1, 1, "everyone") }
+        status(HttpStatus.UNAUTHORIZED) { mail.targets(session, 1, 1, "team") }
+    }
+
     @Test fun `a page of balance alerts is private to each team and can be replayed as a whole`() {
         val first = team()
         val second = team()

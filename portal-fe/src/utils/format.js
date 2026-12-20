@@ -1,14 +1,15 @@
+import { locale, tr } from '../i18n/index.js'
 // Shared formatting, timezone window, decimal-string, API base URL, and sse_answer helpers.
 // Zero regular expressions by design: all parsing uses single-pass string scans and Intl APIs.
 
 const operationLabels = {
-  files: '文件接口', batches: '批处理', 'media-task': '异步任务', 'media-batches': '媒体批处理',
-  'chat/completions': '对话', messages: '消息', responses: '响应', realtime: '实时语音',
+  get files() { return tr('文件接口') }, get batches() { return tr('批处理') }, get 'media-task'() { return tr('异步任务') }, get 'media-batches'() { return tr('媒体批处理') },
+  get 'chat/completions'() { return tr('对话') }, get messages() { return tr('消息') }, get responses() { return tr('响应') }, get realtime() { return tr('实时语音') },
 }
 
 export function requestOperation(row) {
   const api = row.api || row.apiPath
-  const label = api && api !== '—' ? `${operationLabels[api] || '模型接口'} · ${api}` : '接口未记录'
+  const label = api && api !== '—' ? `${operationLabels[api] || tr('模型接口')} · ${api}` : tr('接口未记录')
   const path = row.requestPath
   const method = row.httpMethod
   const operation = method && path?.startsWith('/') && !path.includes('?') ? `${method} ${path}` : ''
@@ -151,20 +152,20 @@ export function calendarPresetRange(kind, timeZone = browserTimeZone(), now = ne
   const today = formatDateInput(now, timeZone)
   if (kind === 'today') {
     const next = shiftDateString(today, 1)
-    return { mode: 'absolute', preset: 'today', startLocal: `${today}T00:00`, endLocal: `${next}T00:00`, label: '今天' }
+    return { mode: 'absolute', preset: 'today', startLocal: `${today}T00:00`, endLocal: `${next}T00:00`, label: tr('今天') }
   }
   if (kind === 'yesterday') {
     const yest = shiftDateString(today, -1)
-    return { mode: 'absolute', preset: 'yesterday', startLocal: `${yest}T00:00`, endLocal: `${today}T00:00`, label: '昨天' }
+    return { mode: 'absolute', preset: 'yesterday', startLocal: `${yest}T00:00`, endLocal: `${today}T00:00`, label: tr('昨天') }
   }
   if (kind === 'day_before_to_yesterday') {
     const dayBefore = shiftDateString(today, -2)
-    return { mode: 'absolute', preset: 'day_before_to_yesterday', startLocal: `${dayBefore}T00:00`, endLocal: `${today}T00:00`, label: '前天至昨天' }
+    return { mode: 'absolute', preset: 'day_before_to_yesterday', startLocal: `${dayBefore}T00:00`, endLocal: `${today}T00:00`, label: tr('前天至昨天') }
   }
   if (kind === 'month') {
     const parts = today.split('-')
     const first = `${parts[0]}-${parts[1]}-01`
-    return { mode: 'relative', preset: 'month', startLocal: `${first}T00:00`, endLocal: formatDateTimeLocal(now, timeZone), label: '本月' }
+    return { mode: 'relative', preset: 'month', startLocal: `${first}T00:00`, endLocal: formatDateTimeLocal(now, timeZone), label: tr('本月') }
   }
   return null
 }
@@ -183,20 +184,20 @@ const RELATIVE_MS = {
 }
 
 export const PRESET_LABELS = {
-  '15m': '近 15 分钟',
-  '30m': '近 30 分钟',
-  '1h': '近 1 小时',
-  '6h': '近 6 小时',
-  '24h': '近 24 小时',
-  '72h': '近 72 小时',
-  '3d': '近 3 天',
-  '7d': '近 7 天',
-  '30d': '近 30 天',
-  '90d': '近 90 天',
-  month: '本月',
-  today: '今天',
-  yesterday: '昨天',
-  day_before_to_yesterday: '前天至昨天',
+  get '15m'() { return tr('近 15 分钟') },
+  get '30m'() { return tr('近 30 分钟') },
+  get '1h'() { return tr('近 1 小时') },
+  get '6h'() { return tr('近 6 小时') },
+  get '24h'() { return tr('近 24 小时') },
+  get '72h'() { return tr('近 72 小时') },
+  get '3d'() { return tr('近 3 天') },
+  get '7d'() { return tr('近 7 天') },
+  get '30d'() { return tr('近 30 天') },
+  get '90d'() { return tr('近 90 天') },
+  get month() { return tr('本月') },
+  get today() { return tr('今天') },
+  get yesterday() { return tr('昨天') },
+  get day_before_to_yesterday() { return tr('前天至昨天') },
 }
 
 export function createRelativeRange(preset = '24h', timeZone = browserTimeZone(), now = new Date()) {
@@ -264,7 +265,7 @@ export function resolveTimeRange(selection, { timeZone = browserTimeZone(), alig
     ? (sel.preset && PRESET_LABELS[sel.preset]
       ? `${PRESET_LABELS[sel.preset]} (${shortFmt(sel.startLocal).slice(5)} ~ ${shortFmt(sel.endLocal).slice(5)})`
       : `${shortFmt(sel.startLocal)} ~ ${shortFmt(sel.endLocal)}`)
-    : (PRESET_LABELS[sel.preset] || sel.label || sel.preset || '近 24 小时')
+    : (PRESET_LABELS[sel.preset] || sel.label || sel.preset || tr('近 24 小时'))
 
   return {
     mode: sel.mode || 'relative',
@@ -392,8 +393,8 @@ function roundFracString(intPart, fracPart, maxFrac) {
 export function emptyModelReason(team) {
   if (!team || team.models?.length) return ''
   return team.personal
-    ? '个人团队尚无可用模型。充值不会开通模型，请联系站点管理员确认模型授权和上架状态。'
-    : '当前团队尚无可用模型，请切换团队或联系管理员确认授权。'
+    ? tr('个人团队尚无可用模型。充值不会开通模型，请联系站点管理员确认模型授权和上架状态。')
+    : tr('当前团队尚无可用模型，请切换团队或联系管理员确认授权。')
 }
 
 export function formatExactDecimal(val, currency = '') {
@@ -453,32 +454,32 @@ export function formatChargeMoney(val, currency = 'CNY', { sentinelUnknown = tru
 
 // 仅将已完成钱包结算的本次原始扣款称为实扣。后付应收与待核报价都不是收款凭证。
 export function requestChargeLabel(charge, fallbackCurrency = 'CNY', format = formatChargeMoney) {
-  if (charge?.ready !== true) return '费用待同步'
+  if (charge?.ready !== true) return tr('费用待同步')
   const { saleStatus, saleAmount, holdAmount, holdState, holdWalletBacked } = charge
   const currency = charge.saleCurrency || fallbackCurrency
   const holdCurrency = charge.holdCurrency || currency
   const hasHold = holdWalletBacked === true && compareDecimalStrings(holdAmount, '0') >= 0
   const hold = hasHold ? format(holdAmount, holdCurrency) : ''
   const pending = saleStatus === 'awaiting_outcome' || saleStatus === 'awaiting_usage'
-  if (holdState === 'review') return hold ? `待核 · 临时冻结 ${hold}` : '费用待核'
-  if (holdState === 'held') return hold ? `临时冻结 ${hold} · 待结算` : '费用待结算'
+  if (holdState === 'review') return hold ? tr('待核 · 临时冻结 {0}', [hold]) : tr('费用待核')
+  if (holdState === 'held') return hold ? tr('临时冻结 {0} · 待结算', [hold]) : tr('费用待结算')
   if (holdState === 'released') {
-    const released = hold ? `已释放 ${hold}` : '已释放'
-    return saleStatus === 'not_billable' ? `${released} · 不计费` : `${released} · 费用待核`
+    const released = hold ? tr('已释放 {0}', [hold]) : tr('已释放')
+    return saleStatus === 'not_billable' ? tr('{0} · 不计费', [released]) : tr('{0} · 费用待核', [released])
   }
-  if (pending) return '费用待同步'
-  if (saleStatus === 'not_billable') return '不计费'
-  if (saleStatus !== 'priced' || !(compareDecimalStrings(saleAmount, '0') >= 0)) return '费用待核'
+  if (pending) return tr('费用待同步')
+  if (saleStatus === 'not_billable') return tr('不计费')
+  if (saleStatus !== 'priced' || !(compareDecimalStrings(saleAmount, '0') >= 0)) return tr('费用待核')
   const amount = format(saleAmount, currency)
-  if (holdState !== 'settled' || holdWalletBacked !== true) return `已出账 ${amount}`
-  if (!hold || holdCurrency !== currency || compareDecimalStrings(holdAmount, saleAmount) <= 0) return `实扣 ${amount}`
+  if (holdState !== 'settled' || holdWalletBacked !== true) return tr('已出账 {0}', [amount])
+  if (!hold || holdCurrency !== currency || compareDecimalStrings(holdAmount, saleAmount) <= 0) return tr('实扣 {0}', [amount])
   const released = addDecimalStrings(holdAmount, `-${saleAmount}`)
-  return `实扣 ${amount} · 原冻结 ${hold} · 已释放 ${format(released, currency)}`
+  return tr('实扣 {0} · 原冻结 {1} · 已释放 {2}', [amount, hold, format(released, currency)])
 }
 
 export function formatPriceRate(val, currency = 'CNY') {
-  if (val === null || val === undefined || val === '' || isUnknownSentinel(val)) return '未配置'
-  if (isExactZero(val)) return '免费'
+  if (val === null || val === undefined || val === '' || isUnknownSentinel(val)) return tr('未配置')
+  if (isExactZero(val)) return tr('免费')
   return formatExactDecimal(val, currency)
 }
 
@@ -501,31 +502,36 @@ export function formatDiscountLabel(discount) {
   while (trimmed.includes('.') && (trimmed.endsWith('0') || trimmed.endsWith('.'))) {
     trimmed = trimmed.slice(0, -1)
   }
+  // Translate the same displayed discount, without rounding a second time (8.5 折 → 85% of list).
+  if (locale.value === 'en') {
+    const [whole, fraction = ''] = trimmed.split('.')
+    return (whole === '0' ? '' : whole) + (fraction[0] || '0') + (fraction.length > 1 ? '.' + fraction.slice(1) : '') + '%'
+  }
   return trimmed
 }
 
-export function formatCount(val, unknown = '未知') {
+export function formatCount(val, unknown = tr('未知')) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
-  return n.toLocaleString('zh-CN')
+  return n.toLocaleString(locale.value)
 }
 
-export function formatDurationMs(val, unknown = '未知') {
+export function formatDurationMs(val, unknown = tr('未知')) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
-  return `${Math.round(n).toLocaleString('zh-CN')} ms`
+  return `${Math.round(n).toLocaleString(locale.value)} ms`
 }
 
-export function formatPctRatio(val, unknown = '未知', digits = 2) {
+export function formatPctRatio(val, unknown = tr('未知'), digits = 2) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
   return `${(n * 100).toFixed(digits)}%`
 }
 
-export function formatTokensCompact(val, unknown = '未知') {
+export function formatTokensCompact(val, unknown = tr('未知')) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
@@ -535,7 +541,7 @@ export function formatTokensCompact(val, unknown = '未知') {
 }
 
 export function formatBytes(bytes) {
-  if (bytes === null || bytes === undefined || Number(bytes) < 0) return '未知'
+  if (bytes === null || bytes === undefined || Number(bytes) < 0) return tr('未知')
   const n = Number(bytes)
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
@@ -680,83 +686,83 @@ export function assembleInferenceAttempts(events = []) {
 }
 
 const ARCHIVE_KIND_LABELS = {
-  image_output: '生成图片',
-  image_input: '输入图片',
-  video_output: '生成视频',
-  audio_output: '生成音频',
-  audio_input: '输入音频',
-  request_attachment: '请求附件',
-  batch_input: '批处理输入文件',
-  batch_output: '批处理结果文件',
-  batch_error: '批处理错误文件',
+  get image_output() { return tr('生成图片') },
+  get image_input() { return tr('输入图片') },
+  get video_output() { return tr('生成视频') },
+  get audio_output() { return tr('生成音频') },
+  get audio_input() { return tr('输入音频') },
+  get request_attachment() { return tr('请求附件') },
+  get batch_input() { return tr('批处理输入文件') },
+  get batch_output() { return tr('批处理结果文件') },
+  get batch_error() { return tr('批处理错误文件') },
 }
 
 export function formatArchiveKind(kind) {
-  if (!kind) return '原件'
+  if (!kind) return tr('原件')
   return ARCHIVE_KIND_LABELS[kind] || kind
 }
 
 const NATIVE_METRIC_LABELS = {
-  textInput: '文本输入',
-  audioInput: '音频输入',
-  textOutput: '文本输出',
-  audioOutput: '音频输出',
-  cachedTextInput: '文本缓存命中',
-  cachedAudioInput: '音频缓存命中',
-  videoInputImage: '视频输入图片',
-  'videoOutputTokens.withVideo': '视频输出 Token（含视频输入）',
-  'videoOutputTokens.withoutVideo': '视频输出 Token（无视频输入）',
-  'imageInput.qima_input_1k': '千问 1K 输入图片',
-  'imageInput.qima_input_2k': '千问 2K 输入图片',
-  'imageOutput.qima_output_1k': '千问 1K 输出图片',
-  'imageOutput.qima_output_2k': '千问 2K 输出图片',
-  searchCall: '联网搜索',
-  imageInput: '输入图片',
-  imageOutput: '输出图片',
-  videoSecond: '生成视频',
-  inferenceCall: '推理调用',
-  rerankSearchUnit: '重排检索',
-  speechCharacter: '语音合成',
-  transcriptionSecond: '音频转写',
-  ark_image_2k: '2K 分辨率',
-  ark_image_4k: '4K 分辨率',
-  ark_video_token: '文/图生视频',
-  ark_video_with_video_input: '含视频输入',
-  audio_input: '音频输入',
-  audio_output: '音频输出',
-  image_output: '图片生成',
-  image_edit: '图片编辑',
-  video_second_720p: '720p 视频',
-  video_second_1080p: '1080p 视频',
-  video_second: '视频时长',
-  audio_input_second: '语音输入',
-  audio_output_second: '语音输出',
-  tts_char: '语音合成字符',
+  get textInput() { return tr('文本输入') },
+  get audioInput() { return tr('音频输入') },
+  get textOutput() { return tr('文本输出') },
+  get audioOutput() { return tr('音频输出') },
+  get cachedTextInput() { return tr('文本缓存命中') },
+  get cachedAudioInput() { return tr('音频缓存命中') },
+  get videoInputImage() { return tr('视频输入图片') },
+  get 'videoOutputTokens.withVideo'() { return tr('视频输出 Token（含视频输入）') },
+  get 'videoOutputTokens.withoutVideo'() { return tr('视频输出 Token（无视频输入）') },
+  get 'imageInput.qima_input_1k'() { return tr('千问 1K 输入图片') },
+  get 'imageInput.qima_input_2k'() { return tr('千问 2K 输入图片') },
+  get 'imageOutput.qima_output_1k'() { return tr('千问 1K 输出图片') },
+  get 'imageOutput.qima_output_2k'() { return tr('千问 2K 输出图片') },
+  get searchCall() { return tr('联网搜索') },
+  get imageInput() { return tr('输入图片') },
+  get imageOutput() { return tr('输出图片') },
+  get videoSecond() { return tr('生成视频') },
+  get inferenceCall() { return tr('推理调用') },
+  get rerankSearchUnit() { return tr('重排检索') },
+  get speechCharacter() { return tr('语音合成') },
+  get transcriptionSecond() { return tr('音频转写') },
+  get ark_image_2k() { return tr('2K 分辨率') },
+  get ark_image_4k() { return tr('4K 分辨率') },
+  get ark_video_token() { return tr('文/图生视频') },
+  get ark_video_with_video_input() { return tr('含视频输入') },
+  get audio_input() { return tr('音频输入') },
+  get audio_output() { return tr('音频输出') },
+  get image_output() { return tr('图片生成') },
+  get image_edit() { return tr('图片编辑') },
+  get video_second_720p() { return tr('720p 视频') },
+  get video_second_1080p() { return tr('1080p 视频') },
+  get video_second() { return tr('视频时长') },
+  get audio_input_second() { return tr('语音输入') },
+  get audio_output_second() { return tr('语音输出') },
+  get tts_char() { return tr('语音合成字符') },
 }
 
 const NATIVE_UNIT_LABELS = {
   PER_MILLION_TOKENS: '1M Token',
-  PER_SEARCH_UNIT: '搜索单元',
+  get PER_SEARCH_UNIT() { return tr('搜索单元') },
   PER_1M_TOKENS: '1M Token',
   PER_1K_TOKENS: '1K Token',
-  PER_MINUTE: '分钟',
-  PER_REQUEST: '次',
-  PER_CALL: '次',
-  PER_CHARACTER: '字符',
-  image: '张',
-  IMAGE: '张',
-  PER_IMAGE: '张',
-  PER_SECOND: '秒',
-  second: '秒',
-  SECOND: '秒',
+  get PER_MINUTE() { return tr('分钟') },
+  get PER_REQUEST() { return tr('次') },
+  get PER_CALL() { return tr('次') },
+  get PER_CHARACTER() { return tr('字符') },
+  get image() { return tr('张') },
+  get IMAGE() { return tr('张') },
+  get PER_IMAGE() { return tr('张') },
+  get PER_SECOND() { return tr('秒') },
+  get second() { return tr('秒') },
+  get SECOND() { return tr('秒') },
   token: 'Tokens',
   TOKEN: 'Tokens',
-  char: '字符',
+  get char() { return tr('字符') },
 }
 
 // 方舟的非默认服务档位复用同一组计费维度，未知渠道的自定义键仍按原样展示。
-const serviceTiers = { flex: '弹性档', fast: '快速档', scale: '保障包' }
-const tokenMetrics = { cacheHit: '缓存命中', cacheMiss: '未命中输入', output: '输出', cacheWrite: '缓存写入（5 分钟）', cacheWrite1h: '缓存写入（1 小时）' }
+const serviceTiers = { get flex() { return tr('弹性档') }, get fast() { return tr('快速档') }, get scale() { return tr('保障包') } }
+const tokenMetrics = { get cacheHit() { return tr('缓存命中') }, get cacheMiss() { return tr('未命中输入') }, get output() { return tr('输出') }, get cacheWrite() { return tr('缓存写入（5 分钟）') }, get cacheWrite1h() { return tr('缓存写入（1 小时）') } }
 
 export function formatNativeMetric(key) {
   if (!key) return ''
@@ -781,14 +787,14 @@ export function formatNativeUnit(unit) {
 }
 
 export function formatIdentityPreset(kind, preset = '') {
-  if (kind === 'ldap') return 'LDAP 域账号'
-  if (kind === 'oidc') return 'OIDC 单点登录'
-  if (preset === 'github') return 'GitHub 登录'
-  if (preset === 'linuxdo') return 'Linux.do 登录'
-  if (preset === 'feishu') return '飞书扫码'
-  if (preset === 'dingtalk') return '钉钉扫码'
-  if (preset === 'wecom') return '企业微信扫码'
-  return kind === 'oauth2' ? 'OAuth2 登录' : (kind || '外部登录')
+  if (kind === 'ldap') return tr('LDAP 域账号')
+  if (kind === 'oidc') return tr('OIDC 单点登录')
+  if (preset === 'github') return tr('GitHub 登录')
+  if (preset === 'linuxdo') return tr('Linux.do 登录')
+  if (preset === 'feishu') return tr('飞书扫码')
+  if (preset === 'dingtalk') return tr('钉钉扫码')
+  if (preset === 'wecom') return tr('企业微信扫码')
+  return kind === 'oauth2' ? tr('OAuth2 登录') : (kind || tr('外部登录'))
 }
 
 export function isSocialIdentityProvider(provider) {
@@ -915,24 +921,24 @@ export function formatMinorCurrency(minorRaw, currency = 'CNY') {
 
 export function validateRechargeDecimal(raw, { min = null, max = null, currency = 'CNY', maxIntDigits = 12 } = {}) {
   const text = String(raw ?? '').trim()
-  if (!text) return { ok: false, error: '请输入充值金额' }
+  if (!text) return { ok: false, error: tr('请输入充值金额') }
   const parsed = splitDecimalString(text)
   if (!parsed || parsed.negative || isExactZero(text)) {
-    return { ok: false, error: '请输入大于 0 的有效十进制金额' }
+    return { ok: false, error: tr('请输入大于 0 的有效十进制金额') }
   }
   const maxScale = currencyMinorScale(currency)
   const trimmedFrac = stripTrailingZeros(parsed.fracPart)
   if (trimmedFrac.length > maxScale) {
-    return { ok: false, error: maxScale === 0 ? `${currency} 仅支持整数金额` : `${currency} 最多支持 ${maxScale} 位小数` }
+    return { ok: false, error: maxScale === 0 ? tr('{0} 仅支持整数金额', [currency]) : tr('{0} 最多支持 {1} 位小数', [currency, maxScale]) }
   }
   if (parsed.intPart.length > maxIntDigits) {
-    return { ok: false, error: '充值金额超出支持范围' }
+    return { ok: false, error: tr('充值金额超出支持范围') }
   }
   if (min != null && compareDecimalStrings(text, min) < 0) {
-    return { ok: false, error: `充值金额不能低于 ${formatDecimalMoney(min, currency)}` }
+    return { ok: false, error: tr('充值金额不能低于 {0}', [formatDecimalMoney(min, currency)]) }
   }
   if (max != null && compareDecimalStrings(text, max) > 0) {
-    return { ok: false, error: `充值金额不能高于 ${formatDecimalMoney(max, currency)}` }
+    return { ok: false, error: tr('充值金额不能高于 {0}', [formatDecimalMoney(max, currency)]) }
   }
   return { ok: true, value: text }
 }
@@ -981,11 +987,11 @@ export function buildRechargeReturnUrls(locationLike, channel = '') {
 }
 
 export function buildRechargeOrderPayload({ teamId, offer, channel, customAmount = '', payType = '', successUrl, cancelUrl } = {}) {
-  if (!teamId) throw new Error('请选择预付团队')
-  if (!offer?.id) throw new Error('请选择充值档位')
-  if (!channel) throw new Error('请选择支付渠道')
+  if (!teamId) throw new Error(tr('请选择预付团队'))
+  if (!offer?.id) throw new Error(tr('请选择充值档位'))
+  if (!channel) throw new Error(tr('请选择支付渠道'))
   if (channel === 'creem' && (offer.mode !== 'fixed' || !String(offer.creemProductId || '').trim())) {
-    throw new Error('Creem 仅支持已绑定商品的固定充值档位')
+    throw new Error(tr('Creem 仅支持已绑定商品的固定充值档位'))
   }
   const payload = {
     teamId,
@@ -1007,7 +1013,7 @@ export function buildRechargeOrderPayload({ teamId, offer, channel, customAmount
   }
   if (successUrl) {
     if (channel === 'epay' && String(successUrl).includes('&')) {
-      throw new Error('易支付返回地址不可包含 & 分隔符')
+      throw new Error(tr('易支付返回地址不可包含 & 分隔符'))
     }
     payload.successUrl = successUrl
   }
@@ -1018,7 +1024,7 @@ export function buildRechargeOrderPayload({ teamId, offer, channel, customAmount
 }
 
 const RECHARGE_CHANNEL_LABELS = {
-  epay: '易支付 (EPay)',
+  get epay() { return tr('易支付 (EPay)') },
   stripe: 'Stripe Checkout',
   creem: 'Creem',
 }
@@ -1028,19 +1034,19 @@ export function formatRechargeChannel(channel) {
 }
 
 const RECHARGE_STATUS_LABELS = {
-  pending: '待支付',
-  paid: '已入账',
-  failed: '支付失败',
-  expired: '已过期',
+  get pending() { return tr('待支付') },
+  get paid() { return tr('已入账') },
+  get failed() { return tr('支付失败') },
+  get expired() { return tr('已过期') },
 }
 
 export function formatRechargeStatus(status) {
-  return RECHARGE_STATUS_LABELS[status] || status || '未知'
+  return RECHARGE_STATUS_LABELS[status] || status || tr('未知')
 }
 
 const REFERRAL_SKIP_REASON_LABELS = {
-  no_matching_personal_wallet: '尚未登记同币种个人预付钱包',
-  reward_cap_or_zero_rate: '已达返佣上限或比例为 0',
+  get no_matching_personal_wallet() { return tr('尚未登记同币种个人预付钱包') },
+  get reward_cap_or_zero_rate() { return tr('已达返佣上限或比例为 0') },
 }
 
 export function formatReferralSkipReason(reason) {
@@ -1063,24 +1069,24 @@ export function parseExternalAuthCallback(search) {
 }
 
 export const PORTAL_AUDIT_ACTIONS = [
-  { value: 'api_key.created', label: '创建 API Key' },
-  { value: 'api_key.guardrails_updated', label: '更新 Key 安全护栏' },
-  { value: 'api_key.revoked', label: '吊销 API Key' },
-  { value: 'api_key.policy_updated', label: '更新 Key 重试/亲和策略' },
-  { value: 'api_key.conversion_updated', label: '更新 Key 协议转换开关' },
-  { value: 'team.conversion_updated', label: '更新团队协议转换开关' },
-  { value: 'team.pool_preferences_updated', label: '更新业务池渠道偏好' },
-  { value: 'team.member_added', label: '添加团队成员' },
-  { value: 'team.member_removed', label: '移出团队成员' },
-  { value: 'team.member_role_updated', label: '变更团队成员角色' },
-  { value: 'redemption.redeemed', label: '兑换码充值核销' },
+  { value: 'api_key.created', get label() { return tr('创建 API Key') } },
+  { value: 'api_key.guardrails_updated', get label() { return tr('更新 Key 安全护栏') } },
+  { value: 'api_key.revoked', get label() { return tr('吊销 API Key') } },
+  { value: 'api_key.policy_updated', get label() { return tr('更新 Key 重试/亲和策略') } },
+  { value: 'api_key.conversion_updated', get label() { return tr('更新 Key 协议转换开关') } },
+  { value: 'team.conversion_updated', get label() { return tr('更新团队协议转换开关') } },
+  { value: 'team.pool_preferences_updated', get label() { return tr('更新业务池渠道偏好') } },
+  { value: 'team.member_added', get label() { return tr('添加团队成员') } },
+  { value: 'team.member_removed', get label() { return tr('移出团队成员') } },
+  { value: 'team.member_role_updated', get label() { return tr('变更团队成员角色') } },
+  { value: 'redemption.redeemed', get label() { return tr('兑换码充值核销') } },
 ]
 
-const PORTAL_AUDIT_ACTION_MAP = Object.fromEntries(PORTAL_AUDIT_ACTIONS.map(a => [a.value, a.label]))
+const PORTAL_AUDIT_ACTION_MAP = Object.fromEntries(PORTAL_AUDIT_ACTIONS.map(a => [a.value, a]))
 
 export function formatPortalAuditAction(action) {
   if (!action) return '—'
-  return PORTAL_AUDIT_ACTION_MAP[action] || action
+  return PORTAL_AUDIT_ACTION_MAP[action]?.label || action
 }
 
 export function resolveDemoModeEnabled(env) {
@@ -1096,8 +1102,12 @@ export function resolveDemoModeEnabled(env) {
   return true
 }
 
+// Static hosting has no live API. Disregard a previous data-source choice on the same origin.
+export const STATIC_DEMO = typeof __STATIC_DEMO__ !== 'undefined' && __STATIC_DEMO__
+
 export function resolveEffectiveMode(storedMode, demoEnabled) {
   if (!demoEnabled) return 'live'
+  if (STATIC_DEMO) return 'demo'
   return storedMode === 'live' ? 'live' : 'demo'
 }
 
@@ -1143,6 +1153,7 @@ export function sanitizeSiteSettings(raw = {}) {
     const s = String(val || '').trim()
     return s && isSafeSiteUrl(s) ? s : ''
   }
+  const tenantGuideUrl = safeUrl(src.tenantGuideUrl)
   return {
     siteName: name || 'Zooway',
     siteSubtitle: String(src.siteSubtitle || '').trim(),
@@ -1152,6 +1163,9 @@ export function sanitizeSiteSettings(raw = {}) {
     termsUrl: safeUrl(src.termsUrl),
     privacyUrl: safeUrl(src.privacyUrl),
     supportUrl: safeUrl(src.supportUrl),
+    hasSupportChannels: src.hasSupportChannels === true,
+    tenantGuideUrl,
+    hideTenantGuide: src.hideTenantGuide === true || Boolean(src.tenantGuideUrl && !tenantGuideUrl),
   }
 }
 
@@ -1173,11 +1187,11 @@ export function parseNativeDownloadError(status, bodyText = '', contentType = ''
   if (parsed && typeof parsed.message === 'string' && parsed.message.trim()) {
     return parsed.message.trim()
   }
-  if (status === 429) return '当前并发导出已满，请稍后重试。'
-  if (status === 400) return text || '导出参数无效或导出行数超过 50,000 行，请缩小时间范围后重试。'
-  if (status === 401) return '登录会话已失效，请重新登录。'
-  if (status === 403) return '当前账号无权导出该报表。'
-  return text || `导出失败 (HTTP ${status})`
+  if (status === 429) return tr('当前并发导出已满，请稍后重试。')
+  if (status === 400) return text || tr('导出参数无效或导出行数超过 50,000 行，请缩小时间范围后重试。')
+  if (status === 401) return tr('登录会话已失效，请重新登录。')
+  if (status === 403) return tr('当前账号无权导出该报表。')
+  return text || tr('导出失败 (HTTP {0})', [status])
 }
 
 export function triggerBlobDownload(blob, filename = 'export.csv') {
@@ -1215,44 +1229,44 @@ export function isValidEmailAddress(raw) {
 
 export function buildLowBalanceAlertPayload(form = {}, { webhookConfigured = false } = {}) {
   const threshold = String(form.threshold ?? '').trim()
-  if (!threshold) throw new Error('请填写低余额提醒阈值')
+  if (!threshold) throw new Error(tr('请填写低余额提醒阈值'))
   const parsed = splitDecimalString(threshold)
-  if (!parsed || parsed.negative) throw new Error('低余额阈值必须为非负十进制金额字符串')
+  if (!parsed || parsed.negative) throw new Error(tr('低余额阈值必须为非负十进制金额字符串'))
   if (parsed.intPart.length > 30 || parsed.fracPart.length > 36) {
-    throw new Error('阈值整数部分最多 30 位，小数部分最多 36 位')
+    throw new Error(tr('阈值整数部分最多 30 位，小数部分最多 36 位'))
   }
   const cooldownText = String(form.cooldownMinutes ?? '').trim()
   const cooldown = Number(cooldownText)
   if (!cooldownText || !Number.isInteger(cooldown) || cooldown < 60 || cooldown > 43200) {
-    throw new Error('冷却时间须为 60 至 43,200 之间的整数（分钟）')
+    throw new Error(tr('冷却时间须为 60 至 43,200 之间的整数（分钟）'))
   }
   const recipients = Array.isArray(form.emailRecipients)
     ? form.emailRecipients.map(s => String(s || '').trim()).filter(Boolean)
     : splitEmailList(form.emailRecipientsText)
-  if (recipients.length > 16) throw new Error('最多可配置 16 个预警收件邮箱')
+  if (recipients.length > 16) throw new Error(tr('最多可配置 16 个预警收件邮箱'))
   for (const addr of recipients) {
-    if (!isValidEmailAddress(addr)) throw new Error(`邮箱格式无效：${addr}`)
+    if (!isValidEmailAddress(addr)) throw new Error(tr('邮箱格式无效：{0}', [addr]))
   }
   const webhookUrl = String(form.webhookUrl || '').trim()
   const clearWebhook = Boolean(form.clearWebhook)
   if (clearWebhook && webhookUrl) {
-    throw new Error('清除 Webhook 与填写新 Webhook URL 不能同时提交')
+    throw new Error(tr('清除 Webhook 与填写新 Webhook URL 不能同时提交'))
   }
   if (webhookUrl) {
     try {
       const parsedUrl = new URL(webhookUrl)
       if (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:') {
-        throw new Error('Webhook URL 必须以 https:// 开头')
+        throw new Error(tr('Webhook URL 必须以 https:// 开头'))
       }
     } catch {
-      throw new Error('请输入有效的 Webhook 地址（生产环境须为公网 HTTPS 地址）')
+      throw new Error(tr('请输入有效的 Webhook 地址（生产环境须为公网 HTTPS 地址）'))
     }
   }
   const enabled = Boolean(form.enabled)
   const notifyEmail = Boolean(form.notifyEmail)
   const willHaveWebhook = clearWebhook ? false : (Boolean(webhookUrl) || Boolean(webhookConfigured))
   if (enabled && !notifyEmail && !willHaveWebhook) {
-    throw new Error('启用低余额预警前，请至少开启邮件通知或配置 Webhook')
+    throw new Error(tr('启用低余额预警前，请至少开启邮件通知或配置 Webhook'))
   }
   const payload = {
     enabled,

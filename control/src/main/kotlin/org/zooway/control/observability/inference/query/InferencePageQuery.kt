@@ -1,5 +1,6 @@
 package org.zooway.control.observability.inference.query
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.catalog.InferenceApi
 import org.zooway.common.media.MediaApi
 import org.zooway.common.observability.GatewayRequestId
@@ -261,7 +262,7 @@ private fun NamedParameterJdbcTemplate.scanReferences(
                 if (request in matches) continue
                 if (!rows.getBoolean(4) || !rows.getBoolean(7)) {
                     if (hasArchive) refs += request to rows.getString(2)
-                    if (refs.size > LEGACY_SEARCH_EVENTS) searchTooBroad("此范围有过多需要跨存储还原的出站请求。")
+                    if (refs.size > LEGACY_SEARCH_EVENTS) searchTooBroad(uiText("inference.references"))
                     continue
                 }
                 val source = rows.getBytes(6)
@@ -269,7 +270,7 @@ private fun NamedParameterJdbcTemplate.scanReferences(
                 if (rows.getBoolean(8) && word in source.toString(Charsets.UTF_8)) continue
                 if (restored(rows.getBytes(3),rows.getString(5),source,word)) {
                     matches += request
-                    if (matches.size > MAX_SEARCH_REQUESTS) searchTooBroad("还原的出站正文命中超过 $MAX_SEARCH_REQUESTS 个请求。")
+                    if (matches.size > MAX_SEARCH_REQUESTS) searchTooBroad(uiText("inference.outbound", MAX_SEARCH_REQUESTS))
                 }
             }
         }

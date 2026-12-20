@@ -68,10 +68,33 @@ internal class SystemConfigRepo(private val db: JdbcTemplate) {
     }
 
     // The site row also holds the installation secret. Read only the fields each caller needs.
-    fun site(): Map<String, Any?> = db.queryForMap("""SELECT value->>'siteName' AS "siteName",
+    fun site(signedIn: Boolean = false) = siteFields(signedIn, includeChannels = false)
+
+    fun adminSite() = siteFields(signedIn = true, includeChannels = true)
+
+    private fun siteFields(signedIn: Boolean, includeChannels: Boolean): Map<String, Any?> {
+        val fields = db.queryForMap("""SELECT value->>'siteName' AS "siteName",
         value->>'siteSubtitle' AS "siteSubtitle",value->>'logoUrl' AS "logoUrl",value->>'faviconUrl' AS "faviconUrl",
         value->>'footerText' AS "footerText",value->>'termsUrl' AS "termsUrl",value->>'privacyUrl' AS "privacyUrl",
-        value->>'supportUrl' AS "supportUrl" FROM system_config WHERE config_key='site' AND NOT deleted""")
+        value->>'supportUrl' AS "supportUrl",value->>'tenantGuideUrl' AS "tenantGuideUrl",
+        (value->>'hideTenantGuide')::boolean AS "hideTenantGuide",
+        EXISTS (SELECT FROM jsonb_array_elements(value->'supportChannels') channel
+                WHERE ? OR channel->'guestVisible' = 'true'::jsonb) AS "hasSupportChannels",
+        CASE WHEN ? THEN value->>'supportChannels' END AS "supportChannels"
+        FROM system_config WHERE config_key='site' AND NOT deleted""", signedIn, includeChannels)
+        val channels = fields["supportChannels"] as? String
+        if (channels != null) fields["supportChannels"] = json.readTree(channels)
+        return fields.filterValues { it != null }
+    }
+
+    fun supportChannels(signedIn: Boolean): List<JsonNode> = db.query("""
+        SELECT channel::text FROM system_config
+        CROSS JOIN LATERAL jsonb_array_elements(value->'supportChannels') WITH ORDINALITY AS channels(channel,position)
+        WHERE config_key='site' AND NOT deleted AND (? OR channel->'guestVisible' = 'true'::jsonb)
+        ORDER BY position""", { row, _ -> json.readTree(row.getString(1)) }, signedIn)
+
+    fun sitePreset(): String? = db.queryForObject("""SELECT value->>'sitePreset' FROM system_config
+        WHERE config_key='site' AND NOT deleted""", String::class.java)
 
     // All consumers on a Control instance share the installation's immutable probe key.
     val modelApiProbeKey: UUID by lazy(LazyThreadSafetyMode.PUBLICATION) { probeKey() }

@@ -1,5 +1,6 @@
 package org.zooway.control.observability.elastic
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.observability.GatewayRequestId
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.config.ElasticShardSettings
@@ -222,8 +223,8 @@ internal class ElasticIndices(val http: ObservationHttpClient, private val mappe
         }
     }
 
-    private fun blocked(code: String, index: String, detail: String) =
-        ControlProblem(HttpStatus.CONFLICT, code, "day", "$index: $detail")
+    private fun blocked(code: String, index: String) =
+        ControlProblem(HttpStatus.CONFLICT, code, "day", uiText("storage.block.$code", index))
 
     fun holdsOriginals(index: String): Boolean = !search(index, mapOf("size" to 1, "_source" to false,
         "track_total_hits" to false, "query" to mapOf("terms" to mapOf("event" to listOf("archive_manifest", "archive_piece")))))
@@ -276,7 +277,7 @@ internal class ElasticIndices(val http: ObservationHttpClient, private val mappe
         val uuid = settings.path("index.uuid").asString("")
         if (uuid.isEmpty()) return null
         if (settings.path("index.blocks.write").asBoolean()) {
-            if (manual) throw blocked("STORAGE_INDEX_BLOCKED", index, "another operator owns the write block")
+            if (manual) throw blocked("STORAGE_INDEX_BLOCKED", index)
             return null
         }
         http.json("PUT", marker, mapOf("index" to index, "uuid" to uuid))
@@ -289,14 +290,14 @@ internal class ElasticIndices(val http: ObservationHttpClient, private val mappe
             val refresh = http.json("POST", "/$index/_refresh")
             if (refresh.path("_shards").path("failed").asInt() != 0) throw unavailable()
             if (manual && family == "inference" && holdsOriginals(index))
-                throw blocked("STORAGE_LEGACY_MIXED_INDEX", index, "legacy index also contains media or file originals")
+                throw blocked("STORAGE_LEGACY_MIXED_INDEX", index)
             if (family == "audit" && (checkAudit || hasCollectorAudit(index)) && !progress.caughtUp(index, ElasticShardProgress.AUDIT)) {
                 if (!checkAudit) auditBacklog.add(index)
-                if (manual) throw blocked("STORAGE_AUDIT_PENDING", index, "Control has not confirmed all primary shards for this day")
+                if (manual) throw blocked("STORAGE_AUDIT_PENDING", index)
                 return null
             }
             if (retained(index, family, cutoff, migratePendingBodies)) {
-                if (manual) throw blocked("STORAGE_DAY_ACTIVE", index, "this day still contains newer events or archive receipts")
+                if (manual) throw blocked("STORAGE_DAY_ACTIVE", index)
                 return null
             }
             offsets = when {

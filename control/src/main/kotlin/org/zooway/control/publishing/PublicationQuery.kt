@@ -1,5 +1,7 @@
 package org.zooway.control.publishing
 
+import org.zooway.common.i18n.uiText
+import org.zooway.control.http.validationMessage
 import org.zooway.control.catalog.BEDROCK_CONVERSE
 import org.zooway.control.catalog.PublishedEndpoint
 import org.zooway.control.catalog.TEAM_PUBLICATION_AUDIENCE
@@ -34,14 +36,14 @@ internal class PublicationQuery(private val db: JdbcTemplate, transactions: Tran
             { r, _ ->
                 val id = r.getString("id")
                 if (r.getString("model_id") != model) throw ControlProblem(HttpStatus.CONFLICT, "PUBLICATION_ENDPOINT_MODEL_MISMATCH",
-                    "endpoints[${ids.indexOf(id)}].endpointId", "Endpoint $id belongs to a different model than $model")
+                    "endpoints[${ids.indexOf(id)}].endpointId", uiText("catalog.endpointMismatch", id, model))
                 id to inboundProtocols(catalogProtocols(r.getArray("protocols")), catalogProfiles(r.getString("protocol_conversions")))
             }, *ids.toTypedArray()).toMap()
         if (supported.size != ids.size) badInput("Unknown or retired publication endpoint")
         for ((api, candidates) in routes) {
             if (api == BEDROCK_CONVERSE || api != label(api, 128).lowercase()) badInput("Use a public protocol ID")
             if (candidates.distinct().size != candidates.size || candidates.any { api !in supported[it].orEmpty() })
-                badInput("Protocol candidates must be distinct, linked endpoints supporting $api")
+                badInput(validationMessage("field.candidates", api))
         }
     }
 

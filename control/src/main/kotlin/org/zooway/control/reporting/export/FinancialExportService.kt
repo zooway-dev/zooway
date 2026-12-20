@@ -1,5 +1,6 @@
 package org.zooway.control.reporting.export
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.billing.export.TeamFinancialExport
 import org.zooway.control.http.HistoryWindow
 import org.zooway.control.http.badInput
@@ -14,7 +15,7 @@ internal class FinancialExportService(private val query: FinancialExportQuery, p
         files.stream("cost-keys", response, authorized) { out ->
             val data = report()
             val rows = data.getValue("byKey") as List<*>
-            if (rows.size > 50000) badInput("导出超过 50,000 行，请缩小时间范围后重试。")
+            if (rows.size > 50000) badInput(uiText("export.limit"))
             val columns = listOf("teamId", "teamName", "user", "keyId", "keyName", "keyPrefix", "playground",
                 "deleted", "expired", "requests", "tokens", "revenue", "cost", "profit", "marginPct", "pending")
             out.write("\uFEFF")

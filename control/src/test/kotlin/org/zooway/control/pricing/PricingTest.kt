@@ -74,6 +74,12 @@ internal class PricingTest {
             assertTrue(costs.costs("missing", next).isEmpty())
             amount("0", prices.purchase("A", next, tokens()).amount)
             assertEquals("DEFAULT_ZERO", prices.purchase("A", at, tokens()).detail["priceSource"])
+            assertEquals("missing_price", prices.receivable(team, "public", at, "A", at, tokens()).status)
+            assertEquals(emptyList<Any>(), prices.teamQuote(team, "public", listOf("A"), at)!!["prices"])
+            assertEquals(emptyList<Any>(), prices.guestQuote("public", listOf("A"), "MAX", at)!!["prices"])
+            val explicitZero = prices.receivable(team, "public", next, "A", next, tokens())
+            assertEquals("priced", explicitZero.status)
+            amount("0", explicitZero.amount)
 
             val ids = listOf("C", "A", "B", "B", "D")
             val quote = pg.mapper.valueToTree<JsonNode>(prices.teamQuote(team, "public", ids, next))
@@ -249,6 +255,39 @@ internal class PricingTest {
             BigDecimal.ONE, observed, emptyMap()).amount)
         assertEquals("missing_usage", priceUsage(tariff, BigDecimal.ONE, tokens(50_000), emptyMap()).status)
         assertEquals("missing_usage", priceUsage(tariff, BigDecimal.ONE, observed.put("cacheWrite1hTokens", 60_000), emptyMap()).status)
+    }
+
+    @Test fun `prepaid markup needs an active cost card on every candidate including a fallback`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val team = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?, 'prepaid')", team)
+            catalog(pg, "chat", "openai-chat", "A", "B")
+            pg.db.update("UPDATE catalog_model SET context_window=4096,max_output_tokens=512 WHERE id='model'")
+            pg.db.update("""INSERT INTO catalog_publication_endpoint(public_model,endpoint_id,model_id,public_quote)
+                VALUES ('public','A','model',true),('public','B','model',true)""")
+            val admin = pricingAdmin(pg.db, pg.tx)
+            val pricing = PricingQuery(pg.db)
+            admin.card("list", CardVersion("CNY", rates("1","2","4")))
+            admin.card("free", CardVersion("CNY", rates("0","0","0")))
+            admin.endpoint("A", "SALE", EndpointVersion(cardId = "list"))
+            admin.endpoint("B", "SALE", EndpointVersion("COST_PLUS", currency = "CNY", multiplier = bd("2")))
+            admin.policy("public", PolicyVersion(listOf(QuoteRule("channel", "ENDPOINT_LIST"))))
+            fun now() = pg.db.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+            fun quote(at: Instant, vararg ids: String) = pricing.prepaidChatQuote(team, "public", "openai-chat", ids.toList(), at, 16)
+            val missing = now()
+            val independent = quote(missing, "A").amount
+            assertTrue(independent.signum() > 0)
+            assertThrows(ResponseStatusException::class.java) { quote(missing, "A", "B") }
+            assertThrows(ResponseStatusException::class.java) { quote(missing, "B", "A") }
+            admin.endpoint("B", "PURCHASE", EndpointVersion(cardId = "free"))
+            val active = now()
+            amount("0", quote(active, "B").amount)
+            assertEquals(0, independent.compareTo(quote(active, "A", "B").amount))
+            pg.db.update("UPDATE pricing_card SET deleted=true,last_update_time=clock_timestamp() WHERE id='free'")
+            assertThrows(ResponseStatusException::class.java) { quote(now(), "A", "B") }
+            assertEquals("missing_price", pricing.receivable(team, "public", active, "B", now(), tokens()).status)
+            amount("0", pricing.receivable(team, "public", active, "B", now(), tokens(), endpointPriceAt = active).amount)
+        }
     }
 
     @Test fun `prepaid authorization covers the most expensive allowed endpoint and cache bucket under the team contract`() {

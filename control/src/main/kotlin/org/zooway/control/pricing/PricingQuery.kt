@@ -102,16 +102,21 @@ internal class PricingQuery(private val db: JdbcTemplate) {
         { r, _ -> Binding(r.getObject(1, UUID::class.java), r.getString(2), r.getString(3), r.getString(4), r.getBigDecimal(5)) },
         cutoff(at), endpoint, purpose).singleOrNull() }
 
-    private fun purchaseRate(endpoint: String, at: Instant, defaultCurrency: String = "CNY"): Tariff? {
-        val purchase = binding(endpoint, "PURCHASE", at)
-        val tariff = purchase?.let { card(it.cardId, at) }
-        if (tariff != null) return tariff.copy(defaultUnitPrice = BigDecimal.ZERO,
+    private fun purchaseCard(endpoint: String, at: Instant): Tariff? {
+        val purchase = binding(endpoint, "PURCHASE", at) ?: return null
+        val tariff = card(purchase.cardId, at) ?: return null
+        return tariff.copy(defaultUnitPrice = BigDecimal.ZERO,
             versions = tariff.versions + ("purchaseBindingVersion" to purchase.version))
+    }
+
+    // Only the purchase ledger can book a missing card as zero. A markup needs an actual cost basis.
+    private fun purchaseRate(endpoint: String, at: Instant): Tariff? {
+        purchaseCard(endpoint, at)?.let { return it }
         // A receipt for an unrecognised endpoint still needs investigation.
         val known = priceAt(ReceiptPriceKind.ENDPOINT,endpoint,at) { db.queryForObject("""SELECT EXISTS(SELECT FROM catalog_endpoint e CROSS JOIN $AS_OF
             WHERE e.id=? AND ${validAt("e")})""", Boolean::class.java, cutoff(at), endpoint) }
         if (known != true) return null
-        return Tariff(defaultCurrency, Rates(), BigDecimal.ONE, mapOf("priceSource" to "DEFAULT_ZERO"), BigDecimal.ZERO)
+        return Tariff("CNY", Rates(), BigDecimal.ONE, mapOf("priceSource" to "DEFAULT_ZERO"), BigDecimal.ZERO)
     }
 
     private fun saleRate(endpoint: String, at: Instant): Tariff? {
@@ -121,7 +126,7 @@ internal class PricingQuery(private val db: JdbcTemplate) {
             val tariff = card(sale.cardId, at) ?: return null
             return tariff.copy(versions = tariff.versions + saleVersion)
         }
-        val purchase = purchaseRate(endpoint, at, checkNotNull(sale.currency))?.takeIf { it.currency == sale.currency } ?: return null
+        val purchase = purchaseCard(endpoint, at)?.takeIf { it.currency == sale.currency } ?: return null
         val basis = purchase.versions + mapOf("currency" to purchase.currency, "rates" to purchase.rates, "multiplier" to purchase.multiplier)
         return Tariff(purchase.currency, purchase.effectiveRates(), sale.multiplier, saleVersion + ("purchaseBasis" to basis), purchase.defaultUnitPrice)
     }

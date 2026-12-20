@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../i18n/index.js'
 import { computed, onMounted, ref } from 'vue'
 import { AlertTriangle, Calendar, CheckCircle2, Copy, Play, Search, Sparkles, Tag } from 'lucide-vue-next'
 import { portalApi } from '../api/client.js'
@@ -10,11 +11,11 @@ const category = ref('all')
 const query = ref('')
 
 const catMeta = {
-  protocol: { label: '协议与入口', cls: 'badge-brand' },
-  model: { label: '新模型上架', cls: 'badge-ok' },
-  feature: { label: '网关能力', cls: 'badge-info' },
-  pricing: { label: '价格调整', cls: 'badge-warn' },
-  deprecation: { label: '下线预告', cls: 'badge-danger' },
+  protocol: { get label() { return tr('协议与入口') }, cls: 'badge-brand' },
+  model: { get label() { return tr('新模型上架') }, cls: 'badge-ok' },
+  feature: { get label() { return tr('网关能力') }, cls: 'badge-info' },
+  pricing: { get label() { return tr('价格调整') }, cls: 'badge-warn' },
+  deprecation: { get label() { return tr('下线预告') }, cls: 'badge-danger' },
 }
 
 const filtered = computed(() => {
@@ -34,7 +35,7 @@ const filtered = computed(() => {
 async function copyModel(m) {
   try {
     await navigator.clipboard.writeText(m)
-    emit('toast', `已复制模型名 ${m}`)
+    emit('toast', tr('已复制模型名 {0}', [m]))
   } catch {}
 }
 
@@ -47,29 +48,27 @@ onMounted(async () => {
   <div class="cl-wrap">
     <div class="page-head">
       <div>
-        <h1>发布历史与变更日志</h1>
-        <p>实时同步 Zooway 新模型上架、OpenAI / Anthropic / Gemini 协议支持演进、刊例价调整与模型下线迁移公告。</p>
+        <h1>{{ tr('发布历史与变更日志') }}</h1>
+        <p>{{ tr('实时同步 Zooway 新模型上架、OpenAI / Anthropic / Gemini 协议支持演进、刊例价调整与模型下线迁移公告。') }}</p>
       </div>
       <div class="cl-search">
         <Search :size="14" class="cl-search-ic" />
-        <input v-model="query" class="input cl-search-in" placeholder="搜索模型名、协议或版本变更…" />
+        <input v-model="query" class="input cl-search-in" :placeholder="tr('搜索模型名、协议或版本变更…')" />
       </div>
     </div>
 
     <div style="margin-bottom: 18px">
-      <div class="tabs" style="margin: 0; overflow: visible">
-        <button type="button" class="tab-btn" :class="{ active: category === 'all' }" @click="category = 'all'">全部记录 ({{ items.length }})</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'protocol' }" @click="category = 'protocol'">协议与入口</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'model' }" @click="category = 'model'">新模型上架</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'feature' }" @click="category = 'feature'">网关能力</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'pricing' }" @click="category = 'pricing'">价格调整</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'deprecation' }" @click="category = 'deprecation'">下线预告</button>
+      <div class="tabs" style="margin: 0">
+        <button type="button" class="tab-btn" :class="{ active: category === 'all' }" @click="category = 'all'">{{ tr('全部记录 ({0})', [items.length]) }}</button>
+        <button type="button" class="tab-btn" :class="{ active: category === 'protocol' }" @click="category = 'protocol'">{{ tr('协议与入口') }}</button>
+        <button type="button" class="tab-btn" :class="{ active: category === 'model' }" @click="category = 'model'">{{ tr('新模型上架') }}</button>
+        <button type="button" class="tab-btn" :class="{ active: category === 'feature' }" @click="category = 'feature'">{{ tr('网关能力') }}</button>
+        <button type="button" class="tab-btn" :class="{ active: category === 'pricing' }" @click="category = 'pricing'">{{ tr('价格调整') }}</button>
+        <button type="button" class="tab-btn" :class="{ active: category === 'deprecation' }" @click="category = 'deprecation'">{{ tr('下线预告') }}</button>
       </div>
     </div>
 
-    <div v-if="!filtered.length" class="card empty-state" style="padding: 54px 20px">
-      暂无匹配的发布历史记录
-    </div>
+    <div v-if="!filtered.length" class="card empty-state" style="padding: 54px 20px"> {{ tr('暂无匹配的发布历史记录') }} </div>
 
     <div v-else class="timeline">
       <article v-for="rel in filtered" :key="rel.id" class="tl-row">
@@ -89,13 +88,13 @@ onMounted(async () => {
           <p class="tl-sum">{{ rel.summary }}</p>
 
           <div v-if="rel.models?.length" class="tl-models">
-            <span class="tl-models-label"><Tag :size="12" /> 涉及模型：</span>
+            <span class="tl-models-label"><Tag :size="12" /> {{ tr('涉及模型：') }}</span>
             <button
               v-for="m in rel.models"
               :key="m"
               type="button"
               class="model-pill mono"
-              title="点击前往 Playground 试调此模型"
+              :title="tr('点击前往 Playground 试调此模型')"
               @click="emit('open-playground', { publicModel: m })"
             >
               <span>{{ m }}</span>
@@ -112,7 +111,7 @@ onMounted(async () => {
 
           <div v-if="rel.migrationNote" class="alert alert-warn" style="margin: 12px 0 0; display: flex; align-items: flex-start; gap: 8px">
             <AlertTriangle :size="15" style="flex-shrink: 0; margin-top: 2px" />
-            <span><strong>迁移指引：</strong>{{ rel.migrationNote }}</span>
+            <span><strong>{{ tr('迁移指引：') }}</strong> {{ rel.migrationNote }}</span>
           </div>
         </div>
       </article>

@@ -9,15 +9,16 @@ import io.micrometer.core.instrument.Metrics
 import io.micrometer.core.instrument.config.MeterFilter
 import io.micrometer.core.instrument.distribution.DistributionStatisticConfig
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
-import jakarta.annotation.PostConstruct
 import jakarta.annotation.PreDestroy
 import java.lang.management.ManagementFactory
 import java.time.Duration
 import java.util.concurrent.TimeUnit
 import org.springframework.boot.reactor.netty.NettyReactiveWebServerFactory
 import org.springframework.boot.web.server.WebServerFactoryCustomizer
+import org.springframework.boot.web.server.context.WebServerApplicationContext
 import org.springframework.stereotype.Component
 import org.springframework.context.ApplicationContext
+import org.springframework.context.SmartLifecycle
 import org.springframework.context.event.ContextClosedEvent
 import org.springframework.context.event.EventListener
 
@@ -95,7 +96,8 @@ private object NettyReadings {
 @Component
 class RuntimeNodeReporter(private val control: ControlClientSettings, private val node: NodeSettings,
                           private val pools: HttpClientPools, private val context: ApplicationContext,
-                          private val slots: org.zooway.common.slots.SlotAdmission? = null) : WebServerFactoryCustomizer<NettyReactiveWebServerFactory> {
+                          private val slots: org.zooway.common.slots.SlotAdmission? = null) :
+    WebServerFactoryCustomizer<NettyReactiveWebServerFactory>, SmartLifecycle {
     private val role = node.logService
     private val modules = buildList {
         add(role)
@@ -104,14 +106,18 @@ class RuntimeNodeReporter(private val control: ControlClientSettings, private va
     }
     private val protocolBusiness = if ("protocol" in modules) org.zooway.common.metrics.BusinessMetrics.register(
         org.zooway.common.metrics.BusinessMetrics.Module.PROTOCOL, NodeMetrics::protocolBusiness) else null
-    private var loop: NodeSampling? = null
+    @Volatile private var loop: NodeSampling? = null
 
     override fun customize(factory: NettyReactiveWebServerFactory) {
         // Constant URI tags keep paths, model IDs and API credentials out of metrics.
         factory.addServerCustomizers({ server -> server.metrics(true) { _: String -> "/http" } })
     }
 
-    @PostConstruct fun start() { if (slots == null) sample(node.instanceId,0) }
+    // Keep sampling through request and log drain, then flush before ReactorResourceFactory (phase 0).
+    override fun getPhase() = WebServerApplicationContext.GRACEFUL_SHUTDOWN_PHASE - 3
+    override fun isPauseable() = false
+    override fun isRunning() = loop != null
+    override fun start() { if (slots == null && !isRunning) sample(node.instanceId,0) }
 
     @EventListener fun slotBound(event: org.zooway.common.slots.SlotBound) = sample(event.grant.holder(),event.grant.epoch)
 
@@ -134,8 +140,14 @@ class RuntimeNodeReporter(private val control: ControlClientSettings, private va
         if (event.applicationContext === context) loop?.beginDrain()
     }
 
-    @PreDestroy fun stop() {
+    override fun stop() {
         loop?.close()
+        loop = null
+    }
+
+    @PreDestroy fun destroy() {
+        // A failed context refresh can skip lifecycle stop. Never submit HTTP after resource shutdown.
+        loop?.abort()
         protocolBusiness?.close()
     }
 }

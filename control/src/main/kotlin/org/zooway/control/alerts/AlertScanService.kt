@@ -1,5 +1,6 @@
 package org.zooway.control.alerts
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.billing.reports.CostAnalyticsQuery
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.publishing.InboxManager
@@ -43,15 +44,15 @@ internal class AlertScanService(
                 val negativeWithoutRevenue = !runway && rule.limit.signum()==0 && (row["profit"] as? BigDecimal)?.signum()==-1
                 if ((value == null || value>=rule.limit) && !negativeWithoutRevenue) return@mapNotNull null
                 val id = row[if (runway) "id" else "publicModel"].toString()
-                if (runway) AlertHit("$currency/$id","按最近 7 天消费计算，团队 $id 的 $currency 余额预计可用 $value 天",id)
-                else AlertHit("$currency/$id","模型 $id 的 $currency 毛利为 ${row["profit"]}，低于配置的毛利率阈值")
+                if (runway) AlertHit("$currency/$id",uiText("alert.runwayText", id, currency, value),id)
+                else AlertHit("$currency/$id",uiText("alert.profitText", id, currency, row["profit"]))
             }
         }
     }
 
     private fun notifyTeams(hits: List<AlertHit>, now: Instant) {
         val day = now.atZone(DeploymentTime.zone).toLocalDate()
-        inbox.systemTeamNotices("预付余额提醒",hits.mapNotNull { hit ->
+        inbox.systemTeamNotices(uiText("alert.team"),hits.mapNotNull { hit ->
             hit.team?.let { Triple("runway/$day/${hit.subject}",java.util.UUID.fromString(it),hit.description) }
         })
     }

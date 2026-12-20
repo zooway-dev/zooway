@@ -40,7 +40,8 @@ private fun ElasticLogs.archiveHits(target: String, query: MutableMap<String,Any
 }
 
 internal fun ElasticLogs.archiveHeaders(scope: ArchiveScope?, request: String?, key: UUID?, id: UUID?,
-                                       after: ObservationCursor?, limit: Int, since: Instant, window: HistoryWindow? = null): List<ArchiveManifest> {
+                                       after: ObservationCursor?, limit: Int, since: Instant, window: HistoryWindow? = null,
+                                       teamId: UUID? = null): List<ArchiveManifest> {
     val from = maxOf(since,window?.from ?: since)
     if (window != null && from >= window.to) return emptyList()
     val terms = mutableListOf<Map<String,Any>>()
@@ -50,7 +51,7 @@ internal fun ElasticLogs.archiveHeaders(scope: ArchiveScope?, request: String?, 
     term("event","archive_manifest")
     term("requestId",request)
     term("archiveId",id?.toString())
-    term("teamId",scope?.team?.toString())
+    term("teamId",(scope?.team ?: teamId)?.toString())
     term("userId",scope?.user?.toString())
     term("keyId",key?.toString())
     // A raw provider refusal can contain private details masked on the public WebSocket.

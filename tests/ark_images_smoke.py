@@ -5,15 +5,16 @@ import json
 import secrets
 import tempfile
 import threading
-import time
 import unittest
 import uuid
 from contextlib import ExitStack, closing, contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from chat_chain_smoke import HOST, DeepSeekHandler, jsonl_rows, post, service
 from local_mode_smoke import get_json, wait_for
+from runtime_catalog_fixture import CatalogHandler
 
 
 NATIVE_PATH = "/api/v3/images/generations"
@@ -34,33 +35,8 @@ class Ark(DeepSeekHandler):
         self.send_header("Content-Type", default)
         self.send_header("X-Request-Id", "vendor-log-id")
 
-    def do_GET(self):
-        if self.path == "/internal/accounts/access" and self.headers["Authorization"] == "Bearer " + self.server.service_key:
-            return self.send_json(200, self.server.access)
-        self.send_json(404, {})
-
-    def control_post(self):
-        if self.path.partition("?")[0] == "/internal/media-batches/claim":
-            result = b""
-        elif self.path == "/internal/billing/wallet/reserve":
-            result = {"prepaid": False}
-        elif self.path == "/internal/provider-concurrency/refresh":
-            now = int(time.time() * 1000)
-            result = {"round": now // 60000, "version": 1, "validUntilMs": now + 60000, "endpoints": {}, "resources": {}}
-        elif self.path in ("/internal/accounts/media-meter/claim", "/internal/batch-meter/claim", "/internal/task-submissions/claim"):
-            result = []
-        else:
-            return False
-        if self.headers.get("Authorization") != "Bearer " + self.server.service_key:
-            self.send_json(401, {})
-        else:
-            self.send_json(200, result)
-        return True
-
     def do_POST(self):
         body = json.loads(self.read_body() or b"null")
-        if self.control_post():
-            return
         self.server.calls.append((self.path, body, {k.lower(): v for k, v in self.headers.items()}))
         if self.path != NATIVE_PATH or self.headers["Authorization"] != "Bearer " + self.server.vendor_key:
             return self.send_json(403, {"error": {"code": "Denied"}})
@@ -97,14 +73,9 @@ def supplier(handler=Ark):
     with ThreadingHTTPServer((HOST, 0), handler) as peer:
         peer.keep_alive, peer.calls = False, []
         peer.accepted, peer.release = threading.Event(), threading.Event()
-        peer.vendor_key, peer.service_key = (secrets.token_urlsafe(32) for _ in range(2))
+        peer.vendor_key = secrets.token_urlsafe(32)
         peer.user_key = "sk-" + secrets.token_urlsafe(32)
         peer.team = str(uuid.uuid4())
-        record = {"teamId": peer.team, "userId": str(uuid.uuid4()), "keyId": str(uuid.uuid4()),
-                  "retryEnabled": True, "affinityEnabled": False, "revision": 1}
-        peer.access = {"keys": {hashlib.sha256(peer.user_key.encode()).hexdigest(): record},
-                       "teamModels": {peer.team: [ALIAS, FLASH]},
-                       "publicationEndpoints": {m: {"ark-images": ["ark-" + target]} for m, target in ((ALIAS, LAYER), (FLASH, FLASH), (LAYER, LAYER))}}
         thread = threading.Thread(target=peer.serve_forever, daemon=True)
         thread.start()
         try:
@@ -113,6 +84,28 @@ def supplier(handler=Ark):
             peer.release.set()
             peer.shutdown()
             thread.join()
+
+
+def team_access(peer, models, managed, other_key=None):
+    # Keep the shared Control fixture's routing and metering endpoints separate from the Ark supplier.
+    original = CatalogHandler.control_fixture
+    primary = hashlib.sha256(peer.user_key.encode()).hexdigest()
+
+    def control_fixture(handler):
+        access = handler.server.access
+        if handler.path == "/internal/accounts/access" and primary not in access["keys"]:
+            client = next(iter(access["keys"].values()))
+            role = dict(client, teamId=peer.team, retryEnabled=True, revision=1)
+            access["keys"] = {primary: role}
+            access["teamModels"] = {peer.team: list(models) if managed else list(access["publicationEndpoints"])}
+            if other_key:
+                team = str(uuid.uuid4())
+                secondary = hashlib.sha256(other_key.encode()).hexdigest()
+                access["keys"][secondary] = dict(role, teamId=team, userId=str(uuid.uuid4()), keyId=str(uuid.uuid4()))
+                access["teamModels"][team] = list(models)
+        return original(handler)
+
+    return patch.object(CatalogHandler, "control_fixture", control_fixture)
 
 
 class ArkImages(unittest.TestCase):
@@ -127,12 +120,11 @@ class ArkImages(unittest.TestCase):
                       for public, model in ((FLASH, FLASH), (LAYER, LAYER), (ALIAS, LAYER))]
             settings = {"gateway": {"models": models}}
             env = {"SPRING_APPLICATION_JSON": json.dumps(settings), "ZOOWAY_LOG_DIR": str(logdir)}
+            stack.enter_context(team_access(peer, [ALIAS, FLASH], managed))
             if managed:
                 provider["SMOKE_CATALOG_ENDPOINT_IDS"] = json.dumps({"ark-" + LAYER: WIRE_ENDPOINT})
                 protocol = stack.enter_context(service("protocol", provider, folder))
-                env.update(GATEWAY_PROTOCOL_MODE="remote", GATEWAY_PROTOCOL_BASE_URL=f"http://{HOST}:{protocol}",
-                           GATEWAY_ACCOUNTS_ENABLED="true", GATEWAY_ACCOUNTS_CONTROL_URL=base,
-                           CONTROL_ACCOUNTS_SERVICE_TOKEN=peer.service_key)
+                env.update(GATEWAY_PROTOCOL_MODE="remote", GATEWAY_PROTOCOL_BASE_URL=f"http://{HOST}:{protocol}")
             else:
                 env.update(provider, GATEWAY_PROTOCOL_MODE="embedded")
             gateway = stack.enter_context(service("gateway", env, folder))
@@ -151,8 +143,8 @@ class ArkImages(unittest.TestCase):
                     self.assertEqual(response.status, expect, raw)
                     return response.getheader("X-Request-Id"), raw
 
+            send({"model": FLASH, "prompt": PRIVATE}, 401, {"Authorization": ""})
             if managed:
-                send({"model": FLASH, "prompt": PRIVATE}, 401, {})
                 send({"model": LAYER, "prompt": PRIVATE}, 403)
             for model in (FLASH, ALIAS):
                 self.assertIn("error", send({"model": model, "prompt": PRIVATE, "stream": True}, 400)[1])
@@ -179,7 +171,7 @@ class ArkImages(unittest.TestCase):
             self.assertEqual((receipt["providerId"], receipt["endpointId"], receipt["outboundModel"], receipt["reportedModel"], receipt["publicModel"]),
                              ("volcengine-ark-beijing", "ark-" + LAYER, target, LAYER, ALIAS))
             self.assertEqual((delivered["attemptId"], delivered.get("teamId"), receipt.get("teamId"), receipt["providerRequestId"]),
-                             (receipt["attemptId"], peer.team if managed else None, peer.team if managed else None, "vendor-log-id"))
+                             (receipt["attemptId"], peer.team, peer.team, "vendor-log-id"))
             self.assertEqual(send({"model": FLASH, "prompt": "rejected"}, 429)[1]["error"]["code"], "RateLimitExceeded")
             self.assertEqual(send({"model": FLASH, "prompt": "filtered"}, 502)[1]["error"]["code"], "ImageRejected")
             for prompt, generated, count in (("missing artifact", 1, None), ("malformed artifact", 1, None), ("wrong generated count", 2, 1)):

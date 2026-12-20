@@ -1,5 +1,6 @@
 package org.zooway.control.observability.inference.model
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.ControlProblem
 import org.springframework.http.HttpStatus
 
@@ -9,4 +10,4 @@ internal const val LEGACY_SEARCH_BYTES = 8L * 1024 * 1024
 internal const val LEGACY_SEARCH_EVENTS = 128
 
 internal fun searchTooBroad(detail: String): Nothing =
-    throw ControlProblem(HttpStatus.BAD_REQUEST, "INFERENCE_SEARCH_TOO_BROAD", "keyword", "$detail 请缩小时间范围或使用更具体的短语。")
+    throw ControlProblem(HttpStatus.BAD_REQUEST, "INFERENCE_SEARCH_TOO_BROAD", "keyword", uiText("inference.narrow", detail))

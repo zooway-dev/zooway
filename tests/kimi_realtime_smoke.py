@@ -11,6 +11,7 @@ from pathlib import Path
 
 from accounts_smoke import call
 from chat_chain_smoke import DeepSeekHandler, HOST, jsonl_rows, post, service
+from runtime_catalog_fixture import FIXTURE_CREDENTIALS
 
 
 def native_usage(api):
@@ -83,7 +84,7 @@ class KimiRealtimeSmoke(unittest.TestCase):
             for api in ("chat/completions", "responses", "messages"):
                 with self.subTest(model=model, api=api, stream=stream):
                     body = request_body(model, api, stream)
-                    with post(gateway, "/gateway/v1/" + api, body, {"Authorization": "Bearer client-credential", "X-Noise": "caller"}) as reply:
+                    with post(gateway, "/gateway/v1/" + api, body, {"X-Noise": "caller"}) as reply:
                         raw = reply.read()
                         self.assertEqual(reply.status, 200, raw)
                         self.assertIn(model.encode(), raw)
@@ -97,7 +98,8 @@ class KimiRealtimeSmoke(unittest.TestCase):
                     self.assertIsNone(headers.get("X-Noise"))
                     if stream and api == "chat/completions":
                         self.assertTrue(seen_body.pop("stream_options")["include_usage"])
-                    self.assertEqual(seen_body, body)
+                    # Stateless Responses forbids upstream conversation storage even when omitted by the caller.
+                    self.assertEqual(seen_body, {**body, "store": False} if api == "responses" else body)
 
     def test_builtin_routes_json_sse_usage_and_public_validation(self):
         with ExitStack() as stack:
@@ -118,7 +120,8 @@ class KimiRealtimeSmoke(unittest.TestCase):
             protocol = start("protocol", "protocol", env)
             remote = start("gateway", "remote", {**standalone, "GATEWAY_PROTOCOL_MODE": "remote",
                                                   "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}"})
-            names = [m["id"] for m in call(embedded, "GET", "/gateway/v1/models")["data"]]
+            call(embedded, "GET", "/gateway/v1/models", expect=401)
+            names = [m["id"] for m in call(embedded, "GET", "/gateway/v1/models", FIXTURE_CREDENTIALS[embedded])["data"]]
             self.assertEqual(set(names), {"kimi-k3","kimi-k3.1-pro","deepseek-flash","deepseek-v4-pro"})
             self.exercise(embedded, server, key, False)
             self.exercise(remote, server, key, True)

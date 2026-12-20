@@ -100,24 +100,26 @@ internal class RequestArchiveService(
     }
 
     fun list(scope: ArchiveScope?, request: String?, key: UUID?, after: String, limit: Int, id: UUID? = null,
-             window: HistoryWindow? = null): List<ArchiveItem> {
+             window: HistoryWindow? = null, teamId: UUID? = null): List<ArchiveItem> {
         if (limit !in 1..101) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         if (!captureEnabled) return emptyList()
+        if (scope != null && teamId != null && teamId != scope.team) return emptyList()
         val since = maxOf(cutoff(), window?.from ?: Instant.MIN)
         if (window != null && since >= window.to) return emptyList()
         val cursor = ObservationCursor.read(after) { legacy ->
-            postgres.headers(scope,request,key,id,since,null,1,legacy,window?.to).singleOrNull()?.header?.position()
+            postgres.headers(scope,request,key,id,since,null,1,legacy,window?.to,teamId).singleOrNull()?.header?.position()
         }
         if (cursor != null && (cursor.kind != "archive" || runCatching { UUID.fromString(cursor.identity) }.isFailure))
             throw ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid archive cursor")
         val remote = external?.archive
-        if (remote == null) return postgres.localItems(postgres.headers(scope,request,key,id,since,cursor,limit,until=window?.to),retention)
+        if (remote == null) return postgres.localItems(
+            postgres.headers(scope,request,key,id,since,cursor,limit,until=window?.to,teamId=teamId),retention)
         val manifests = mutableListOf<ArchiveManifest>()
         var position = cursor
         while (manifests.size < limit) {
             val remaining = limit - manifests.size
-            val local = postgres.headers(scope,request,key,id,since,position,remaining,until=window?.to)
-            val matches = remote.archiveHeaders(scope,request,key,id,position,remaining,since,window)
+            val local = postgres.headers(scope,request,key,id,since,position,remaining,until=window?.to,teamId=teamId)
+            val matches = remote.archiveHeaders(scope,request,key,id,position,remaining,since,window,teamId)
             val batch = (local + matches).distinctBy { it.header.id }.sortedBy { it.header.position() }.take(remaining)
             if (batch.isEmpty()) break
             // Mode changes may have given this archive a manifest in both stores. Its first receipt determines

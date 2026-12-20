@@ -69,9 +69,12 @@ internal fun JdbcTemplate.mediaTaskPage(
     return MediaTaskPage(total, items)
 }
 
+// Older unaccepted rejections still carry the default pending marker. Keep unknown and review rows protected.
 internal fun JdbcTemplate.batchMeterPending(team: UUID, inputFile: String?): Boolean? =
     queryForObject("""SELECT EXISTS (SELECT FROM async_task_resource WHERE team_id=? AND kind='batch' AND NOT deleted
-        AND input_file_id=? AND meter_status<>'collected')""", Boolean::class.java, team, inputFile)
+        AND input_file_id=? AND meter_status<>'collected'
+        AND NOT (task_status='rejected' AND upstream_id='' AND meter_status IN ('pending','not_billable')))""",
+        Boolean::class.java, team, inputFile)
 
 internal fun JdbcTemplate.findTaskResource(
     team: UUID, kind: String, id: String, submission: UUID?, includeDeleted: Boolean, record: RowMapper<BatchResource>,

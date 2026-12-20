@@ -1,6 +1,7 @@
 package org.zooway.control
 
 import org.zooway.control.http.ControlProblemHandler
+import org.zooway.control.http.PageLocaleResolver
 import org.zooway.control.http.response.ControlColumnResponse
 import org.zooway.control.http.response.FinancialResponseAdvice
 import org.zooway.control.http.response.PageResponses
@@ -14,6 +15,7 @@ import tools.jackson.databind.json.JsonMapper
 internal fun StandaloneMockMvcBuilder.pageApi(mapper: JsonMapper): StandaloneMockMvcBuilder {
     val responses = PageResponses(mapper)
     return setControllerAdvice(ControlProblemHandler(), ControlColumnResponse(), FinancialResponseAdvice(mapper), responses)
+        .setLocaleResolver(PageLocaleResolver())
         .addInterceptors(responses).addFilters<StandaloneMockMvcBuilder>(RequestTraceFilter())
 }
 

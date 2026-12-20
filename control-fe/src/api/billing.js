@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 import { compareDecimalStrings, formatNativeUsageSummary, maskManagedCredential } from '../utils/format.js'
 import { columnHeaders, demoBuild, demoColumns, demoListPage, uuid } from './http.js'
 
@@ -90,7 +91,7 @@ function previewDemoPriceSync(state, payload) {
   const selected = targets.length
     ? targets.map(t => {
         const found = feed.find(r => r.modelId === t.modelId && (!t.provider || r.provider === t.provider))
-        if (!found) throw Object.assign(new Error(`未找到上游模型 ${t.modelId}`), { status: 400 })
+        if (!found) throw Object.assign(new Error(tr('未找到上游模型 {0}', t.modelId)), { status: 400 })
         return makeRow(found, t.cardId)
       })
     : feed.slice(((payload.page || 1) - 1) * (payload.size || 50), (payload.page || 1) * (payload.size || 50)).map(r => makeRow(r, null))
@@ -185,7 +186,10 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
     },
     async releaseWalletHold(teamId, requestId, reason) {
       if (demoBuild && adminSession.mode === 'demo') {
-        adminSession.demo.alerts.frozenTeams = adminSession.demo.alerts.frozenTeams.filter(f => f.oldestRequestId !== requestId)
+        const data = adminSession.demo
+        data.alerts.frozenTeams = data.alerts.frozenTeams.filter(f => f.oldestRequestId !== requestId)
+        const bill = data.billingDetails?.[requestId]
+        if (bill) bill.hold_state = 'released'
         return
       }
       await liveRequest(`/billing/wallets/${encodeURIComponent(teamId)}/reservations/${encodeURIComponent(requestId)}/release`, { scope: 'finance', method: 'PUT', body: { reason } })
@@ -272,7 +276,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       return liveRequest('/billing/pending?limit=100', { scope: 'finance' })
     },
     async getBillingOpsPage(resource, page, size, status = '', { from, to } = {}) {
-      if (!['pending', 'tasks'].includes(resource)) throw new Error('Unknown billing list')
+      if (!['pending', 'tasks'].includes(resource)) throw new Error(tr('未知账务列表'))
       if (demoBuild && adminSession.mode === 'demo') {
         const rows = resource === 'pending' ? adminSession.demo.pendingBilling
           : adminSession.demo.tasks.filter(t => !status || t.task_status === status)
@@ -297,19 +301,20 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       for (const [name, value] of Object.entries({ teamId, from, to, status })) if (value) query.set(name, value)
       return liveRequest(`/billing/requests?${query}`, { scope: 'finance' })
     },
-    async listNativeUsage({ requestId, teamId, endpointId, from, to, page = 1, size = 50 } = {}) {
+    async listNativeUsage({ requestId, endpointId, from, to, page = 1, size = 50 } = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
         const rows = (adminSession.demo.nativeUsage || []).filter(r =>
           (!requestId || r.requestId === requestId) &&
-          (!teamId || r.teamId === teamId) &&
           (!endpointId || r.endpointId === endpointId))
         return { total: rows.length, page, size, items: rows.slice((page - 1) * size, page * size) }
       }
-      const q = new URLSearchParams({ page: String(page), size: String(size) })
-      for (const [k, v] of Object.entries({ requestId, teamId, endpointId, from, to })) if (v) q.set(k, v)
+      // Control returns a list, not a counted page. One extra row determines whether Next is available.
+      const offset = (page - 1) * size
+      const q = new URLSearchParams({ limit: String(size + 1), offset: String(offset) })
+      for (const [k, v] of Object.entries({ requestId, endpointId, from, to })) if (v) q.set(k, v)
       const raw = await liveRequest(`/billing/native-usage?${q}`, { scope: 'finance' })
       const list = Array.isArray(raw) ? raw : (Array.isArray(raw?.items) ? raw.items : [])
-      const items = list.map(row => {
+      const items = list.slice(0, size).map(row => {
         const payload = row?.payload || {}
         const usage = payload?.usage && typeof payload.usage === 'object' ? payload.usage : null
         const usageSummary = formatNativeUsageSummary(usage)
@@ -330,7 +335,8 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
         }
       })
       return {
-        total: Array.isArray(raw) ? items.length : (raw?.total ?? items.length),
+        total: raw?.total ?? (list.length <= size && (items.length || !offset) ? offset + items.length : null),
+        hasMore: raw?.total != null ? offset + size < raw.total : list.length > size,
         page,
         size,
         items,
@@ -364,7 +370,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
     },
     async getBillingRequest(requestId) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const row = demoColumns(adminSession.demo.billingDetails[requestId] || { request_id: requestId, sale_status: 'priced' })
+        const row = demoColumns(adminSession.demo.billingDetails?.[requestId] || { request_id: requestId })
         return { ...row, attempts: (row.attempts || []).map(demoColumns), adjustments: (row.adjustments || []).map(demoColumns) }
       }
       return liveRequest(`/billing/requests/${encodeURIComponent(requestId)}`, { headers: columnHeaders })
@@ -413,7 +419,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       }
       return liveRequest(`/billing/tasks/${encodeURIComponent(requestId)}/attempts`, { scope: 'finance' })
     },
-    async releaseTaskConcurrency(requestId, reason = '管理员手动释放超时任务持久并发名额') {
+    async releaseTaskConcurrency(requestId, reason = tr('管理员手动释放超时任务持久并发名额')) {
       if (demoBuild && adminSession.mode === 'demo') return
       await liveRequest(`/billing/tasks/${encodeURIComponent(requestId)}/release-concurrency`, {
         scope: 'operations',
@@ -427,7 +433,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       const params = new URLSearchParams({ page: String(page), size: String(size), status, q })
       return { supported: true, ...await liveRequest(`/redemptions?${params}`, { scope: 'finance' }) }
     },
-    async generateRedemptions({ prefix = 'LGW', label = '运营发卡', amount = '100', currency = 'CNY', count = 5, expireDays = 30 }) {
+    async generateRedemptions({ prefix = 'LGW', label = tr('运营发卡'), amount = '100', currency = 'CNY', count = 5, expireDays = 30 }) {
       const amountStr = String(amount ?? '').trim()
       if (demoBuild && adminSession.mode === 'demo') {
         const created = []
@@ -437,7 +443,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
           const rand = Math.random().toString(36).slice(2, 8).toUpperCase()
           const rec = {
             code: `${String(prefix || 'LGW').toUpperCase()}-${rand}`,
-            label: label || '运营发卡',
+            label: label || tr('运营发卡'),
             amount: amountStr,
             currency: currency || 'CNY',
             status: 'unused',
@@ -528,7 +534,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
     async updateRechargeOffer(id, payload) {
       if (demoBuild && adminSession.mode === 'demo') {
         const target = (adminSession.demo.rechargeOffers || []).find(o => o.id === id)
-        if (!target) throw Object.assign(new Error('充值档位不存在'), { status: 404 })
+        if (!target) throw Object.assign(new Error(tr('充值档位不存在')), { status: 404 })
         Object.assign(target, payload)
         if (payload.creemProductId !== undefined && payload.creemProductId !== null) {
           target.creemProductId = payload.creemProductId
@@ -541,7 +547,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       const p = Math.max(1, Number(page) || 1)
       const s = Math.max(1, Math.min(200, Number(size) || 20))
       if ((p - 1) * s > 10000) {
-        throw Object.assign(new Error('翻页超过 10,000 条上限，请缩小筛选范围。'), { status: 400 })
+        throw Object.assign(new Error(tr('翻页超过 10,000 条上限，请缩小筛选范围。')), { status: 400 })
       }
       if (demoBuild && adminSession.mode === 'demo') {
         let rows = [...(adminSession.demo.rechargeOrders || [])]
@@ -564,7 +570,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
     async getRechargeOrder(id) {
       if (demoBuild && adminSession.mode === 'demo') {
         const found = (adminSession.demo.rechargeOrders || []).find(r => r.orderId === id)
-        if (!found) throw Object.assign(new Error('充值订单不存在'), { status: 404 })
+        if (!found) throw Object.assign(new Error(tr('充值订单不存在')), { status: 404 })
         return JSON.parse(JSON.stringify(found))
       }
       return liveRequest(`/billing/recharge/orders/${encodeURIComponent(id)}`, { scope: 'finance' })
@@ -573,16 +579,16 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       if (demoBuild && adminSession.mode === 'demo') {
         const list = adminSession.demo.rechargeOrders || []
         const target = list.find(r => r.orderId === id)
-        if (!target) throw Object.assign(new Error('充值订单不存在'), { status: 404 })
+        if (!target) throw Object.assign(new Error(tr('充值订单不存在')), { status: 404 })
         const trade = String(providerTradeNo || '').trim()
         if (target.channel === 'creem' && (!trade.startsWith('ord_') || trade.length <= 4)) {
-          throw Object.assign(new Error('Creem 补单请填写已核实的订单流水 ord_… 。'), { status: 400 })
+          throw Object.assign(new Error(tr('Creem 补单请填写已核实的订单流水 ord_… 。')), { status: 400 })
         }
         if (list.some(r => r.orderId !== id && r.providerTradeNo && r.providerTradeNo === trade)) {
-          throw Object.assign(new Error('该第三方流水号已用于其他充值订单。'), { status: 409 })
+          throw Object.assign(new Error(tr('该第三方流水号已用于其他充值订单。')), { status: 409 })
         }
         if (target.status === 'paid' && target.providerTradeNo && target.providerTradeNo !== trade) {
-          throw Object.assign(new Error('订单已使用另一笔第三方流水入账。'), { status: 409 })
+          throw Object.assign(new Error(tr('订单已使用另一笔第三方流水入账。')), { status: 409 })
         }
         target.status = 'paid'
         target.providerTradeNo = trade
@@ -610,7 +616,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       const p = Math.max(1, Number(page) || 1)
       const s = Math.max(1, Math.min(200, Number(size) || 20))
       if ((p - 1) * s > 10000) {
-        throw Object.assign(new Error('翻页超过 10,000 条上限，请缩小查询范围。'), { status: 400 })
+        throw Object.assign(new Error(tr('翻页超过 10,000 条上限，请缩小查询范围。')), { status: 400 })
       }
       if (demoBuild && adminSession.mode === 'demo') {
         let rows = [...(adminSession.demo.referralRecords || [])]

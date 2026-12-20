@@ -1,5 +1,6 @@
 package org.zooway.control.commerce
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.db.ControlListPage
 import org.zooway.control.db.controlRow
 import org.zooway.control.db.listPage
@@ -21,15 +22,15 @@ internal class RechargeQuery(private val db:JdbcTemplate) {
         if (db.queryForObject("""SELECT EXISTS(SELECT FROM account_member m JOIN account_user u ON u.id=m.user_id
                 JOIN account_team t ON t.id=m.team_id WHERE m.user_id=? AND m.team_id=? AND m.portal_access
                 AND NOT m.deleted AND u.status='active' AND NOT u.deleted AND NOT t.deleted)""",Boolean::class.java,user,team)!=true)
-            forbidden("需要该团队的有效门户成员资格。")
+            forbidden(uiText("team.membership"))
     }
 
     fun page(user:UUID?,team:UUID?,status:String?,channel:String?,number:Int,size:Int):Map<String,Any> {
         val page = ControlListPage(number,size)
-        if (user!=null) requireMember(user,team ?: badInput("请指定 teamId。"))
-        if (page.offset>10000) badInput("翻页超过上限，请缩小查询范围。")
-        if (status!=null && status !in setOf("pending","paid","expired","failed")) badInput("未知订单状态。")
-        if (channel!=null && channel !in setOf("epay","stripe","creem")) badInput("未知支付渠道。")
+        if (user!=null) requireMember(user,team ?: badInput(uiText("recharge.team")))
+        if (page.offset>10000) badInput(uiText("recharge.page"))
+        if (status!=null && status !in setOf("pending","paid","expired","failed")) badInput(uiText("recharge.status"))
+        if (channel!=null && channel !in setOf("epay","stripe","creem")) badInput(uiText("recharge.channel"))
         val args=mutableListOf<Any>()
         val clause=buildString {
             append(" FROM recharge_order WHERE NOT deleted")

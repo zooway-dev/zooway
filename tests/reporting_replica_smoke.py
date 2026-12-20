@@ -103,8 +103,13 @@ def run():
         rid = str(uuid.uuid4())
         # Non-UUIDv7 requests get their week reference in the same transaction as the ledger row.
         sql(docker, primary, f"""WITH bill AS (
-                INSERT INTO billing_request(request_id,first_seen_at) VALUES ('{rid}',now()) RETURNING request_id,ledger_week)
+                INSERT INTO billing_request(request_id,first_seen_at,accepted_at,team_id,sale_status,sale_currency,sale_amount)
+                VALUES ('{rid}',now(),now(),'{new_team}','priced','CNY',1.25) RETURNING request_id,ledger_week)
             INSERT INTO billing_reference_week(kind,reference,ledger_week) SELECT 'request',request_id,ledger_week FROM bill""")
+        # A current-tree read would now attribute this bill to the renamed department.
+        call(ports[0], "POST", admin_api + "/accounts/org/import?dryRun=false", admin,
+             {"items": [{"type": "team", "teamId": new_team, "name": "renamed cost center"}]})
+        changed = sql(docker, primary, "SELECT pg_current_wal_lsn()")
         def listed(p):
             return [r["requestId"] for r in call(p, "GET", bills, admin)["items"]]
         for p in ports:
@@ -116,11 +121,17 @@ def run():
         call(ports[0], "PUT", f"{admin_api}/accounts/operators/{uid}/status", admin, {"enabled": False}, expect=204)
         raw_call(ports[1], "GET", bills, operator, expect=401)
         sql(docker, replica, "SELECT pg_wal_replay_resume()")
+        wait_for(lambda: sql(docker, replica, f"SELECT pg_last_wal_replay_lsn()>='{changed}'::pg_lsn"),
+                 lambda value: value == "t", "standby has replayed the organization change")
+        assert sql(docker, replica, f"SELECT name FROM account_team WHERE id='{new_team}'") == "renamed cost center"
         for p in ports:
             wait_for(lambda: listed(p), lambda ids: rid in ids, "visible after WAL replay")
             assert len(call(p, "GET", operator_audit, admin)) == 3
             scope = call(p, "GET", org_cost, admin)
-            assert (scope["orgTeamId"], scope["orgAttribution"]) == (new_team, "current_tree")
+            assert (scope["orgTeamId"], scope["orgAttribution"]) == (new_team, "historical")
+            allocation, = scope["byTeam"]
+            assert (allocation["id"], allocation["name"], allocation["orgAttribution"]) == (new_team, "new cost center", "historical")
+            assert allocation["orgVersionId"] and allocation["revenue"] == "1.25"
         docker("stop", "--time", "3", replica)
         for p in ports:
             started = time.monotonic()

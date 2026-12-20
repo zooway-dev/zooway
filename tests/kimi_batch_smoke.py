@@ -137,6 +137,8 @@ class KimiBatchHandler(BaseHTTPRequestHandler):
         if parts[1] == "batches" and native_id in server.jobs:
             job = server.jobs[native_id]
             if self.command == "GET" and len(parts) == 3:
+                if job.get("metadata", {}).get("pause_poll") == "yes" and not server.release_reply.wait(15):
+                    raise AssertionError("Timed out releasing the Batch collection response")
                 return self.reply(200, {**job, "input_file_id": "file-wrong-owner"} if server.wrong_input else job)
             if self.command == "POST" and parts[3:] == ["cancel"]:
                 job["status"] = "cancelled"
@@ -170,6 +172,8 @@ class KimiBatchHandler(BaseHTTPRequestHandler):
         source = self.server.files.get(body["input_file_id"])
         if source is None or body.get("endpoint") != CHAT_PATH:
             return self.reply(400, {"error": {"message": "missing native file or endpoint"}})
+        if body.get("metadata", {}).get("reject") == "yes":
+            return self.reply(400, {"error": {"message": "mock rejected before acceptance"}})
         native = "batch-native-" + str(next(self.server.counter))
         records = [json.loads(line) for line in source[1].splitlines()]
         ok = records[0]
@@ -394,6 +398,33 @@ class KimiBatchSmoke(unittest.TestCase):
 
     def test_remote(self):
         self.run_mode("remote")
+
+    def test_reuse_rejected_input_then_delete_collected_output(self):
+        with ExitStack() as stack, fake_kimi_batch() as vendor:
+            config = self.control_fixture(stack, PUBLIC, "kimi-k3")
+            gateway = stack.enter_context(service("gateway", {**config, **vendor.env}, self.root))
+            wait_for_model_key(gateway, self.key, [PUBLIC])
+            source = self.upload(gateway, [batch_row(PUBLIC)])
+            body = {"input_file_id": source["id"], "endpoint": CHAT_PATH, "completion_window": "24h"}
+            rejected = self.call(gateway, "POST", "/gateway/v1/batches",
+                                 {**body, "metadata": {"reject": "yes"}}, expect=400)
+            self.assertEqual("mock rejected before acceptance", rejected["error"]["message"])
+            self.assertFalse(vendor.jobs)
+
+            # The file exists before Control has accounted for it. Hold the first poll until DELETE is checked.
+            job = self.call(gateway, "POST", "/gateway/v1/batches", {**body, "metadata": {"pause_poll": "yes"}})
+            self.assertEqual(source["id"], job["input_file_id"])
+            result = "/gateway/v1/files/" + job["output_file_id"]
+            self.call(gateway, "DELETE", result, expect=409)
+            native, = vendor.jobs.values()
+            self.assertIn(native["output_file_id"], vendor.files)
+            vendor.release_reply.set()
+            wait_for(lambda: control_call(self.control, "GET", "/admin/v1/api/billing/batches/" + job["id"], self.admin),
+                     lambda row: row["meter_status"] == "collected", "retried Batch output collected", timeout=30)
+            removed = self.call(gateway, "DELETE", result)
+            self.assertEqual((job["output_file_id"], True), (removed["id"], removed["deleted"]))
+            self.assertNotIn(native["output_file_id"], vendor.files)
+            self.call(gateway, "GET", result, expect=404)
 
     def test_single_pro_model_inherits_its_batch_route(self):
         model = "kimi-k3.1-pro"

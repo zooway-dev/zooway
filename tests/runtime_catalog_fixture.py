@@ -255,7 +255,7 @@ def catalog_environment(module, config, port, *, real_catalog=False, catalog_pro
         server.report_offsets = {}
         key, team = "sk-" + secrets.token_urlsafe(32), str(uuid.uuid4())
         client = {"teamId": team, "userId": str(uuid.uuid4()), "keyId": str(uuid.uuid4()), "revision": 0,
-                  "retryEnabled": False, "affinityEnabled": False, "allowProtocolConversion": False,
+                  "retryEnabled": merged.get("SMOKE_CHAT_RETRY") == "true", "affinityEnabled": False, "allowProtocolConversion": False,
                   "customerRpmScopes": 0, "customerTpmScopes": 0, "unlimitedPostpaidChat": False}
         protocols = {ep["id"]: ep["protocols"] for ep in snapshot["endpoints"]}
         grants = {}
@@ -265,8 +265,11 @@ def catalog_environment(module, config, port, *, real_catalog=False, catalog_pro
                 for api in protocols.get(endpoint, []):
                     apis.setdefault(api, []).append(endpoint)
             grants[publication["publicModel"]] = publication.get("apiEndpoints", apis)
+        team_models = list(grants)
+        if retired := merged.get("SMOKE_RETIRED_MODEL"):
+            team_models.append(retired)
         server.access = {"keys": {hashlib.sha256(key.encode()).hexdigest(): client},
-                         "teamModels": {team: list(grants)}, "publicationEndpoints": grants}
+                         "teamModels": {team: team_models}, "publicationEndpoints": grants}
         original = config.get("GATEWAY_ACCOUNTS_CONTROL_URL")
         server.accounts = urlsplit(original) if original else None
         if server.accounts and (server.accounts.scheme != "http" or server.accounts.hostname not in ("127.0.0.1", "localhost", "::1")):
@@ -280,7 +283,9 @@ def catalog_environment(module, config, port, *, real_catalog=False, catalog_pro
         elif not server.accounts:
             FIXTURE_CREDENTIALS[port] = key
         try:
-            process_env = {k: v for k, v in config.items() if k not in ("SMOKE_CATALOG_ENDPOINT_IDS", "SMOKE_TASK_RETRY_RULES", "SMOKE_CHAT_FAILOVER")}
+            controls = ("SMOKE_CATALOG_ENDPOINT_IDS", "SMOKE_TASK_RETRY_RULES", "SMOKE_CHAT_FAILOVER",
+                        "SMOKE_CHAT_RETRY", "SMOKE_RETIRED_MODEL")
+            process_env = {k: v for k, v in config.items() if k not in controls}
             yield {**process_env, "CONTROL_BASE_URL": address, "GATEWAY_CONTROL_MODE": "remote",
                    "GATEWAY_CONTROL_BASE_URL": address, "CONTROL_CATALOG_SERVICE_TOKEN": server.token,
                    "CONTROL_ACCOUNTS_SERVICE_TOKEN": server.service_token,

@@ -1,5 +1,6 @@
 package org.zooway.protocol.diagnostics
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.catalog.ChatApi
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
@@ -131,7 +132,8 @@ internal fun fieldRejected(field: String, reply: JsonNode?): Boolean {
     return param in names
 }
 
-internal fun diagnosticBody(mapper: ObjectMapper, api: ChatApi, prompt: String, limit: Int, features: Set<String>): ObjectNode {
+internal fun diagnosticBody(mapper: ObjectMapper, api: ChatApi, prompt: String, limit: Int, features: Set<String>,
+                            language: UiLanguage = UiLanguage.ZH_CN): ObjectNode {
     val body = mapper.createObjectNode()
     when (api) {
         ChatApi.CHAT_COMPLETIONS -> {
@@ -157,7 +159,7 @@ internal fun diagnosticBody(mapper: ObjectMapper, api: ChatApi, prompt: String, 
             body.putArray("contents").addObject().putArray("parts").addObject().put("text", prompt)
             body.putObject("generationConfig").put("maxOutputTokens", limit)
         }
-        ChatApi.SYSTEM_ONE -> throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported diagnostic protocol")
+        ChatApi.SYSTEM_ONE -> throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("probe.unsupported"))
     }
     applyNativeProbe(body, api, features, prompt)
     return body

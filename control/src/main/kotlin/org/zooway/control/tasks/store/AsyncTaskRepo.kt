@@ -69,10 +69,14 @@ internal fun JdbcTemplate.recordSubmissionResult(
         retry, state, retry, retry, lookup, id, attempt, retry, status, status ?: -1, message)
 }
 
-internal fun JdbcTemplate.hasUncertainAttempt(id: UUID): Boolean =
-    queryForObject("""SELECT EXISTS(SELECT FROM async_task_attempt WHERE request_id=? AND
-        (provider_task_id<>'' OR provider_status>=500 OR provider_status IN (408,409)
-        OR outcome='awaiting_response' OR outcome='acceptance_unknown'))""", Boolean::class.java, id) == true
+// The result update already holds the task row. Only a definite rejection ends pending metering.
+internal fun JdbcTemplate.confirmRejection(id: UUID): Boolean =
+    update("""UPDATE async_task_resource SET last_update_time=clock_timestamp(),
+        meter_status=CASE WHEN meter_status='pending' THEN 'not_billable' ELSE meter_status END
+        WHERE submission_request_id<>'$UNASSIGNED_UUID' AND submission_request_id=? AND task_status='rejected'
+        AND upstream_id='' AND NOT deleted AND NOT EXISTS (SELECT FROM async_task_attempt
+            WHERE request_id=submission_request_id AND (provider_task_id<>'' OR provider_status>=500
+                OR provider_status IN (408,409) OR outcome IN ('awaiting_response','acceptance_unknown')))""", id) == 1
 
 internal fun JdbcTemplate.retainUnknownSubmission(id: UUID) {
     update("""UPDATE async_task_resource SET last_update_time=clock_timestamp(), task_status='acceptance_unknown',
@@ -110,6 +114,7 @@ internal fun JdbcTemplate.bindTaskReceipt(
         receipt AS (UPDATE async_task_attempt a SET last_update_time=clock_timestamp(), provider_task_id=?,outcome='accepted',observed_at=now()
             FROM known WHERE a.request_id=known.submission_request_id AND a.attempt_id=? AND NOT a.deleted AND a.provider_task_id='')
         , bound AS (UPDATE async_task_resource b SET last_update_time=clock_timestamp(), id=?,upstream_id=?,media_submission=?::jsonb,task_status='accepted',
+        meter_status=CASE WHEN b.task_status='rejected' AND b.meter_status='not_billable' THEN 'pending' ELSE b.meter_status END,
         submission_attempt_id=?,status_observed_at=now(),next_poll_at=CASE WHEN kind='media' AND timed_out_at<>TIMESTAMPTZ 'epoch'
         THEN TIMESTAMPTZ 'epoch' ELSE now() END,next_recovery_at=TIMESTAMPTZ 'epoch',submission_body=''::bytea
         FROM known WHERE b.submission_request_id<>'$UNASSIGNED_UUID' AND b.submission_request_id=known.submission_request_id AND b.upstream_id=''

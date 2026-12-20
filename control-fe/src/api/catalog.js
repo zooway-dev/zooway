@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 import { maskManagedCredential } from '../utils/format.js'
 import { demoProbeEstimate, mergeProbeReceipt, supportedProbeProtocols } from '../utils/probe.js'
 import { demoBuild, uuid } from './http.js'
@@ -5,8 +6,112 @@ import { demoBuild, uuid } from './http.js'
 // The catalog uses a catch-all route. Preserve separators and encode each name segment.
 function catalogPath(id) {
   const parts = id.split('/')
-  if (parts.some(part => !part || part === '.' || part === '..')) throw new Error('目录标识包含无效路径段')
+  if (parts.some(part => !part || part === '.' || part === '..')) throw new Error(tr('此 ID 包含无效路径段'))
   return parts.map(encodeURIComponent).join('/')
+}
+
+function prepaidBatchPath(teamId, publicModel, endpointId) {
+  const query = new URLSearchParams({ publicModel, endpointId })
+  return `/catalog/prepaid-batch/${encodeURIComponent(teamId)}?${query}`
+}
+
+function saveDemoItem(state, kind, id, payload, createOnly = false) {
+  const list = state[kind]
+  const key = kind === 'publications' ? 'publicModel' : 'id'
+  const idx = list.findIndex(item => item[key] === id)
+  if (createOnly && idx >= 0) {
+    throw Object.assign(new Error(tr('此 ID 已存在，请返回选择已有项或更换 ID。')), { status: 409 })
+  }
+  const prev = idx >= 0 ? list[idx] : {}
+  const next = { ...prev, ...payload, [key]: id }
+  if (kind === 'providers' || kind === 'endpoints') {
+    const fallbackMode = kind === 'endpoints' ? 'inherit' : 'none'
+    if (payload.managedApiKey) {
+      next.credentialMode = 'managed'
+      next.credentialMask = maskManagedCredential(payload.managedApiKey)
+      next.credentialKeyVersion = 'v1'
+      next.apiKeyEnv = ''
+    } else if (payload.clearManagedApiKey === true) {
+      next.credentialMode = fallbackMode
+      next.credentialMask = null
+      next.credentialKeyVersion = null
+      next.apiKeyEnv = ''
+    } else if (typeof payload.apiKeyEnv === 'string') {
+      if (payload.apiKeyEnv.trim()) {
+        next.credentialMode = 'env'
+        next.credentialMask = null
+        next.credentialKeyVersion = null
+        next.apiKeyEnv = payload.apiKeyEnv.trim()
+      } else {
+        next.credentialMode = fallbackMode
+        next.credentialMask = null
+        next.credentialKeyVersion = null
+        next.apiKeyEnv = ''
+      }
+    }
+    delete next.managedApiKey
+    delete next.clearManagedApiKey
+  }
+  if (idx >= 0) list.splice(idx, 1, next)
+  else list.unshift(next)
+}
+
+function importDemoChannels(state, items, dryRun) {
+  const rows = items.map((item, index) => ({
+    index,
+    kind: typeof item?.kind === 'string' ? item.kind : null,
+    id: typeof item?.id === 'string' ? item.id.trim() : null,
+    valid: false,
+    error: null,
+  }))
+  const used = new Set()
+  const duplicates = new Set()
+  const providers = new Set(state.providers.map(row => row.id))
+  const models = new Set(state.models.map(row => row.id))
+  const endpoints = new Set(state.endpoints.map(row => row.id))
+  for (const { kind, id } of rows) {
+    const key = kind + ':' + id
+    if (used.has(key)) duplicates.add(key)
+    used.add(key)
+  }
+  // Check providers first, but keep the response in request order as Control does.
+  for (const row of [...rows].sort((a, b) => Number(b.kind === 'provider') - Number(a.kind === 'provider'))) {
+    const { kind, id } = row
+    const config = items[row.index]?.config
+    if (!id || (kind !== 'provider' && kind !== 'endpoint')) row.error = tr('请填写有效的类型和 ID')
+    else if (!config || typeof config !== 'object' || Array.isArray(config)) row.error = tr('请填写配置对象')
+    else if (duplicates.has(kind + ':' + id) || (kind === 'provider' ? providers : endpoints).has(id)) row.error = tr('ID 已存在或批次内重复')
+    else if (kind === 'provider') providers.add(id)
+    else if (!providers.has(config.providerId) || !models.has(config.modelId)) row.error = tr('供应商或底层型号不存在')
+    else if (!Array.isArray(config.protocols) || !config.protocols.length) row.error = tr('请至少选择一个开放协议')
+    row.valid = !row.error
+  }
+  const applied = !dryRun && rows.length > 0 && rows.every(row => row.valid)
+  if (applied) {
+    for (const { kind, id, index } of rows) {
+      saveDemoItem(state, kind === 'provider' ? 'providers' : 'endpoints', id, items[index].config)
+    }
+    state.catalogRevision++
+  }
+  return { dryRun, applied, items: rows }
+}
+
+function demoBatchCheck(state, teamId, publicModel, endpointId) {
+  const team = state.teams.find(t => t.id === teamId)
+  const pub = state.publications.find(p => p.publicModel === publicModel)
+  const ep = state.endpoints.find(e => e.id === endpointId)
+  const reasons = {}
+  if (!pub?.active) reasons['publication.active'] = 'publication.active'
+  if (!pub?.endpoints?.some(link => link.endpointId === endpointId)) reasons['publication.endpoints'] = 'publication.endpoints'
+  if (Object.keys(pub?.apiEndpoints || {}).length && !pub.apiEndpoints['openai-batch']?.includes(endpointId)) {
+    reasons['publication.apiEndpoints.openai-batch'] = 'publication.apiEndpoints.openai-batch'
+  }
+  if (!ep?.enabled) reasons['endpoint.enabled'] = 'endpoint.enabled'
+  if (!(ep?.approvedProtocols ?? ep?.protocols)?.includes('openai-batch')) reasons['endpoint.approvedProtocols'] = 'endpoint.approvedProtocols'
+  if (!team?.models?.includes(publicModel)) reasons['team.modelAccess'] = 'team.modelAccess'
+  const missingFields = Object.keys(reasons)
+  const enabled = !!state.prepaidBatches?.[`${teamId}::${publicModel}::${endpointId}`]?.enabled
+  return { teamId, publicModel, endpointId, enabled, ready: !missingFields.length, missingFields, reasons }
 }
 
 export function createCatalogApi({ adminSession, liveRequest }, demo) {
@@ -83,47 +188,32 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
     },
     async importChannels({ dryRun = true, items = [] }) {
       if (demoBuild && adminSession.mode === 'demo') {
-        return {
-          dryRun,
-          valid: items.every(it => it && it.kind && it.id),
-          results: items.map((it, index) => ({
-            index,
-            kind: it?.kind || 'unknown',
-            id: it?.id || '',
-            valid: Boolean(it?.kind && it?.id),
-            error: (it?.kind && it?.id) ? null : '缺少 kind 或 id 字段',
-          })),
-        }
+        return importDemoChannels(adminSession.demo, items, dryRun)
       }
       return liveRequest('/catalog/channel-import', { scope: 'catalog', method: 'POST', body: { dryRun, items } })
     },
     async getPrepaidBatch(teamId, publicModel, endpointId) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const key = `${teamId}::${publicModel}::${endpointId}`
-        return adminSession.demo.prepaidBatches?.[key] || {
-          teamId, publicModel, endpointId, enabled: false, ready: true, missingFields: [], reasons: [],
-        }
+        return demoBatchCheck(adminSession.demo, teamId, publicModel, endpointId)
       }
-      const q = new URLSearchParams({ publicModel, endpointId })
-      return liveRequest(`/catalog/prepaid-batch/${encodeURIComponent(teamId)}?${q}`, { scope: 'catalog' })
+      return liveRequest(prepaidBatchPath(teamId, publicModel, endpointId), { scope: 'catalog' })
     },
     async savePrepaidBatch(teamId, publicModel, endpointId) {
       if (demoBuild && adminSession.mode === 'demo') {
         const key = `${teamId}::${publicModel}::${endpointId}`
-        adminSession.demo.prepaidBatches[key] = { teamId, publicModel, endpointId, enabled: true, ready: true, missingFields: [], reasons: [] }
-        return adminSession.demo.prepaidBatches[key]
+        const check = demoBatchCheck(adminSession.demo, teamId, publicModel, endpointId)
+        if (!check.ready) throw new Error(tr('存在前置缺项'))
+        adminSession.demo.prepaidBatches[key] = { ...check, enabled: true }
+        return
       }
-      return liveRequest(`/catalog/prepaid-batch/${encodeURIComponent(teamId)}`, {
-        scope: 'catalog', method: 'PUT', body: { publicModel, endpointId },
-      })
+      return liveRequest(prepaidBatchPath(teamId, publicModel, endpointId), { scope: 'catalog', method: 'PUT' })
     },
     async deletePrepaidBatch(teamId, publicModel, endpointId) {
       if (demoBuild && adminSession.mode === 'demo') {
         delete adminSession.demo.prepaidBatches[`${teamId}::${publicModel}::${endpointId}`]
         return
       }
-      const q = new URLSearchParams({ publicModel, endpointId })
-      return liveRequest(`/catalog/prepaid-batch/${encodeURIComponent(teamId)}?${q}`, { scope: 'catalog', method: 'DELETE' })
+      return liveRequest(prepaidBatchPath(teamId, publicModel, endpointId), { scope: 'catalog', method: 'DELETE' })
     },
     async deleteBusinessPoolRouting(id) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -186,13 +276,36 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
           all = all.map(model => ({ ...model, vendorName: names.get(model.vendorId) }))
         }
         if (!filters) return all
+        if (kind === 'publications' && filters.vendorId) {
+          const models = new Set(adminSession.demo.models.filter(m => m.vendorId === filters.vendorId).map(m => m.id))
+          all = all.filter(p => models.has(p.modelId))
+        }
+        if (kind === 'endpoints' && filters.kimiBatchModelId) {
+          all = all.filter(e => e.modelId === filters.kimiBatchModelId
+            && e.providerId === 'kimi-official' && e.protocols?.includes('openai-batch'))
+        }
         const { q = '', page = 1, size = 50 } = filters
-        const rows = all.filter(row => [row.id, row.publicModel, row.name, row.displayName, row.modelCode, row.modelId, row.providerId, row.vendorId, row.vendorName]
+        const rows = all.filter(row => [row.id, row.publicModel, row.name, row.displayName, row.modelCode, row.modelId, row.providerId, row.vendorId, row.vendorName, row.upstreamModel, row.providerEndpointId]
           .some(value => value != null && String(value).toLowerCase().includes(q.toLowerCase())))
         return { items: rows.slice((page - 1) * size, page * size), total: rows.length, page, size }
       }
       const query = filters ? '?' + new URLSearchParams({ page: 1, size: 50, ...filters }) : ''
       return liveRequest(`/catalog/${kind}${query}`, { scope: 'catalog' })
+    },
+    async catalogChoice(kind, id) {
+      const key = kind === 'publications' ? 'publicModel' : 'id'
+      if (demoBuild && adminSession.mode === 'demo') return adminSession.demo[kind].find(row => row[key] === id) || null
+      try {
+        const item = await liveRequest(`/catalog/${kind}/${catalogPath(id)}`, { scope: 'catalog' })
+        if (item?.[key] !== id) throw new Error(tr('无法确认此 ID 是否可用，请重试。'))
+        if (kind === 'publications') return { publicModel: id, modelId: item.modelId, active: item.active }
+        if (kind === 'endpoints') return { id, providerId: item.providerId, upstreamModel: item.upstreamModel, apiKeyEnv: item.apiKeyEnv, enabled: item.enabled }
+        return { id, name: item.name, displayName: item.localized?.displayName || item.displayName }
+      } catch (error) {
+        // An HTTP 404 from a proxy does not prove the ID is available.
+        if (error.httpStatus === 200 && error.status === 404) return null
+        throw error
+      }
     },
     async deleteCatalog(kind, id) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -204,48 +317,14 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
       await liveRequest(`/catalog/${encodeURIComponent(kind)}/${catalogPath(id)}`, { scope: 'catalog', method: 'DELETE' })
     },
 
-    // [EXISTING] PUT /admin/catalog/{kind}/{id}
-    async saveCatalog(kind, id, payload) {
+    // POST cannot overwrite an existing ID. Never retry a rejected create as PUT.
+    async saveCatalog(kind, id, payload, { createOnly = false } = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const list = adminSession.demo[kind]
-        const key = kind === 'publications' ? 'publicModel' : 'id'
-        const idx = list.findIndex(item => item[key] === id)
-        const prev = idx >= 0 ? list[idx] : {}
-        const next = { ...prev, ...payload, [key]: id }
-        if (kind === 'providers' || kind === 'endpoints') {
-          const fallbackMode = kind === 'endpoints' ? 'inherit' : 'none'
-          if (payload.managedApiKey) {
-            next.credentialMode = 'managed'
-            next.credentialMask = maskManagedCredential(payload.managedApiKey)
-            next.credentialKeyVersion = 'v1'
-            next.apiKeyEnv = ''
-          } else if (payload.clearManagedApiKey === true) {
-            next.credentialMode = fallbackMode
-            next.credentialMask = null
-            next.credentialKeyVersion = null
-            next.apiKeyEnv = ''
-          } else if (typeof payload.apiKeyEnv === 'string') {
-            if (payload.apiKeyEnv.trim()) {
-              next.credentialMode = 'env'
-              next.credentialMask = null
-              next.credentialKeyVersion = null
-              next.apiKeyEnv = payload.apiKeyEnv.trim()
-            } else {
-              next.credentialMode = fallbackMode
-              next.credentialMask = null
-              next.credentialKeyVersion = null
-              next.apiKeyEnv = ''
-            }
-          }
-          delete next.managedApiKey
-          delete next.clearManagedApiKey
-        }
-        if (idx >= 0) list.splice(idx, 1, next)
-        else list.unshift(next)
+        saveDemoItem(adminSession.demo, kind, id, payload, createOnly)
         adminSession.demo.catalogRevision++
         return
       }
-      await liveRequest(`/catalog/${kind}/${catalogPath(id)}`, { scope: 'catalog', method: 'PUT', body: payload })
+      await liveRequest(`/catalog/${kind}/${catalogPath(id)}`, { scope: 'catalog', method: createOnly ? 'POST' : 'PUT', body: payload })
     },
 
     // [EXISTING] GET /admin/catalog/task-retry-rules (with ETag)
@@ -291,6 +370,21 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
       if (demoBuild && adminSession.mode === 'demo') return [...adminSession.demo.businessPools]
       return liveRequest('/accounts/business-pools', { scope: 'catalog' })
     },
+    async listPoolEndpoints(publicModel, api) {
+      if (demoBuild && adminSession.mode === 'demo') {
+        const pub = adminSession.demo.publications.find(row => row.publicModel === publicModel && row.active && !row.deleted)
+        if (!pub) return []
+        const routes = pub.apiEndpoints || {}
+        const restricted = Object.keys(routes).length ? new Set(routes[api] || []) : null
+        const targets = new Map(adminSession.demo.endpoints.map(ep => [ep.id, ep]))
+        return pub.endpoints.filter(row => !row.deleted).map(row => row.endpointId).filter(id => {
+          const ep = targets.get(id)
+          return ep?.enabled && !ep.deleted && (ep.approvedProtocols ?? ep.protocols)?.includes(api) && (!restricted || restricted.has(id))
+        })
+      }
+      const query = new URLSearchParams({ publicModel, api })
+      return liveRequest(`/accounts/business-pools/endpoints?${query}`, { scope: 'catalog' })
+    },
     async previewBusinessPool(id, payload) {
       if (demoBuild && adminSession.mode === 'demo') return demo.demoPoolImpact(adminSession.demo, id, payload)
       return liveRequest(`/accounts/business-pools/${encodeURIComponent(id)}/preview`, { scope: 'catalog', method: 'POST', body: payload })
@@ -299,6 +393,13 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
       if (demoBuild && adminSession.mode === 'demo') {
         const idx = adminSession.demo.businessPools.findIndex(p => p.id === id)
         const next = { id, ...payload }
+        // BusinessPoolRepo keeps the policy until explicitly cleared, dropping only removed members.
+        const previous = adminSession.demo.businessPools[idx]?.routing
+        if (previous && !next.routing) {
+          const kept = new Set(payload.endpoints)
+          const members = Object.entries(previous.members || {}).filter(([endpoint]) => kept.has(endpoint))
+          next.routing = { ...previous, members: Object.fromEntries(members) }
+        }
         if (idx >= 0) adminSession.demo.businessPools.splice(idx, 1, next)
         else adminSession.demo.businessPools.unshift(next)
         return
@@ -311,13 +412,13 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
         if (idx >= 0) adminSession.demo.businessPools.splice(idx, 1)
         return
       }
-      await liveRequest(`/accounts/business-pools/${encodeURIComponent(id)}`, { method: 'DELETE' })
+      await liveRequest(`/accounts/business-pools/${encodeURIComponent(id)}`, { scope: 'catalog', method: 'DELETE' })
     },
 
     // [EXISTING] GET / PUT / DELETE /admin/provider-concurrency
     async listProviderConcurrency() {
       if (demoBuild && adminSession.mode === 'demo') return JSON.parse(JSON.stringify(adminSession.demo.providerConcurrency))
-      return liveRequest('/provider-concurrency')
+      return liveRequest('/provider-concurrency', { scope: 'catalog' })
     },
     async saveProviderConcurrency(key, config) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -325,14 +426,14 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
         adminSession.demo.providerConcurrency[key] = { ...config, liveUsage: prev?.liveUsage || { inFlight: 0, baseAllocated: Math.floor(config.total * config.basePercent / 100), mobileGranted: 0, durableTasks: 0, pods: 2 } }
         return
       }
-      await liveRequest(`/provider-concurrency/${encodeURIComponent(key)}`, { method: 'PUT', body: config })
+      await liveRequest(`/provider-concurrency/${encodeURIComponent(key)}`, { scope: 'catalog', method: 'PUT', body: config })
     },
     async deleteProviderConcurrency(key) {
       if (demoBuild && adminSession.mode === 'demo') {
         delete adminSession.demo.providerConcurrency[key]
         return
       }
-      await liveRequest(`/provider-concurrency/${encodeURIComponent(key)}`, { method: 'DELETE' })
+      await liveRequest(`/provider-concurrency/${encodeURIComponent(key)}`, { scope: 'catalog', method: 'DELETE' })
     },
 
     // [EXISTING] GET / PUT / DELETE /admin/accounts/customer-concurrency-limits
@@ -348,7 +449,7 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
         else adminSession.demo.customerConcurrency.unshift(next)
         return
       }
-      await liveRequest(`/accounts/customer-concurrency-limits/${encodeURIComponent(ruleId)}`, { method: 'PUT', body: config })
+      await liveRequest(`/accounts/customer-concurrency-limits/${encodeURIComponent(ruleId)}`, { scope: 'catalog', method: 'PUT', body: config })
     },
     async deleteCustomerConcurrency(ruleId) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -356,7 +457,7 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
         if (idx >= 0) adminSession.demo.customerConcurrency.splice(idx, 1)
         return
       }
-      await liveRequest(`/accounts/customer-concurrency-limits/${encodeURIComponent(ruleId)}`, { method: 'DELETE' })
+      await liveRequest(`/accounts/customer-concurrency-limits/${encodeURIComponent(ruleId)}`, { scope: 'catalog', method: 'DELETE' })
     },
 
     // [PROPOSED] Outbound Security & Protocol Extensions (headers / generators / proxy / isolation)
@@ -418,7 +519,7 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
       }
     },
     async estimateEndpointProbe(endpointId, protocol, publicModel) {
-      if (!supportedProbeProtocols.has(protocol)) throw new Error('此协议尚无可用的自动体检方案。')
+      if (!supportedProbeProtocols.has(protocol)) throw new Error(tr('此协议尚无可用的自动体检方案。'))
       if (demoBuild && adminSession.mode === 'demo') return demoProbeEstimate(adminSession.demo, endpointId, protocol, publicModel)
       return liveRequest(`/diagnostics/endpoints/${encodeURIComponent(endpointId)}/estimate`, {
         scope: 'catalog', method: 'POST', body: { protocol, publicModel },
@@ -438,7 +539,7 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
     },
     async runEndpointProbe(endpointId, protocol, confirmation) {
       if (!confirmation || confirmation.blocked || confirmation.endpointId !== endpointId || confirmation.protocol !== protocol) {
-        throw new Error('请核对接入点和协议后重新确认预计费用。')
+        throw new Error(tr('请核对接入点和协议后重新确认预计费用。'))
       }
       if (demoBuild && adminSession.mode === 'demo') {
         if (confirmation.media) {
@@ -446,7 +547,7 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
           const state = asyncTask ? 'processing' : 'pass'
           const report = { protocol, media: true, state, estimate: confirmation, requestId: uuid(), probedAt: new Date().toISOString(),
             appliedCompat: adminSession.demo.endpointProbes[endpointId]?.appliedCompat,
-            latencyMs: 185, cases: [{ field: 'base_liveness', status: state }], detail: '模拟检测，不产生费用。' }
+            latencyMs: 185, cases: [{ field: 'base_liveness', status: state }], detail: tr('模拟检测，不产生费用。') }
           if (asyncTask) report.taskId = 'demo-' + uuid()
           adminSession.demo.endpointProbes[endpointId] = report
           return { supported: true, data: report }
@@ -463,14 +564,14 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
               latencyMs: 318,
               upstreamRequestId: `probe-${Math.random().toString(36).slice(2, 8)}`,
               cases: [
-                { field: 'base_liveness', label: '基础对话连通', status: 'pass', latencyMs: 318, detail: `HTTP 200 · ${endpointId} 可达`, suggestion: null },
-                { field: 'stream_options.include_usage', label: '流式用量回传 (stream_options)', status: 'pass', latencyMs: 342, detail: '终态 chunk 正常回传 usage', suggestion: null },
-                { field: 'tools / tool_choice', label: '工具调用 (Function Calling)', status: 'pass', latencyMs: 390, detail: 'tool_calls 正常', suggestion: null },
-                { field: 'response_format.json_schema', label: '结构化输出 (json_schema)', status: 'pass', latencyMs: 365, detail: '合法 JSON 返回', suggestion: null },
-                { field: 'max_completion_tokens', label: '新版输出上限 (max_completion_tokens)', status: 'pass', latencyMs: 326, detail: '兼容正常', suggestion: null },
-                { field: 'role: developer', label: '新版角色 (role: developer)', status: 'fail', latencyMs: 132, detail: 'HTTP 400: role developer not accepted', suggestion: { type: 'rewrite', field: 'role: developer -> system', desc: '出站前自动降级为 system' } },
-                { field: 'reasoning_effort', label: '思考深度参数 (reasoning_effort)', status: 'ignored', latencyMs: 330, detail: '未报错，上游静默忽略', suggestion: null },
-                { field: 'prompt_caching', label: 'Prompt 缓存命中回传', status: 'pass', latencyMs: 298, detail: 'cached_tokens 正常回传', suggestion: null },
+                { field: 'base_liveness', label: tr('基础对话连通'), status: 'pass', latencyMs: 318, detail: tr('HTTP 200 · {0} 可达', endpointId), suggestion: null },
+                { field: 'stream_options.include_usage', label: tr('流式用量回传 (stream_options)'), status: 'pass', latencyMs: 342, detail: tr('终态 chunk 正常回传 usage'), suggestion: null },
+                { field: 'tools / tool_choice', label: tr('工具调用 (Function Calling)'), status: 'pass', latencyMs: 390, detail: tr('tool_calls 正常'), suggestion: null },
+                { field: 'response_format.json_schema', label: tr('结构化输出 (json_schema)'), status: 'pass', latencyMs: 365, detail: tr('合法 JSON 返回'), suggestion: null },
+                { field: 'max_completion_tokens', label: tr('新版输出上限 (max_completion_tokens)'), status: 'pass', latencyMs: 326, detail: tr('兼容正常'), suggestion: null },
+                { field: 'role: developer', label: tr('新版角色 (role: developer)'), status: 'fail', latencyMs: 132, detail: 'HTTP 400: role developer not accepted', suggestion: { type: 'rewrite', field: 'role: developer -> system', desc: tr('出站前自动降级为 system') } },
+                { field: 'reasoning_effort', label: tr('思考深度参数 (reasoning_effort)'), status: 'ignored', latencyMs: 330, detail: tr('未报错，上游静默忽略'), suggestion: null },
+                { field: 'prompt_caching', label: tr('Prompt 缓存命中回传'), status: 'pass', latencyMs: 298, detail: tr('cached_tokens 正常回传'), suggestion: null },
               ],
               appliedCompat: { stripFields: [], rewriteRules: [], hideUnrequestedUsageFrame: false },
             }
@@ -515,7 +616,7 @@ export function createCatalogApi({ adminSession, liveRequest }, demo) {
     async discoverProviderModels(providerId) {
       if (demoBuild && adminSession.mode === 'demo') {
         const prov = (adminSession.demo.providers || []).find(p => p.id === providerId)
-        if (!prov) return { providerId, ok: false, httpStatus: 404, message: '供应商不存在。', models: [] }
+        if (!prov) return { providerId, ok: false, httpStatus: 404, message: tr('供应商不存在。'), models: [] }
         const presetModels = adminSession.demo.discoveredModels?.[providerId]
         const models = presetModels || [
           { id: `${providerId}-chat-v1`, owned_by: providerId, created: 1762000000 },

@@ -1,5 +1,6 @@
 package org.zooway.protocol.diagnostics
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.observability.AttemptRef
 import org.zooway.protocol.TestProviders
@@ -13,6 +14,16 @@ import tools.jackson.databind.json.JsonMapper
 
 class NativeProbeFieldsTest {
     private val json = JsonMapper.builder().build()
+
+    @Test fun `unsupported diagnostic protocol reports the requested language`() {
+        for (language in UiLanguage.entries) {
+            val error = assertThrows(ResponseStatusException::class.java) {
+                diagnosticBody(json, ChatApi.SYSTEM_ONE, "follow", 64, emptySet(), language)
+            }
+            assertEquals(HttpStatus.BAD_REQUEST, error.statusCode)
+            assertEquals(language.text("probe.unsupported"), error.reason)
+        }
+    }
 
     @Test fun `native probes encode the requested field and need response evidence`() {
         val gemini = diagnosticBody(json, ChatApi.GEMINI, "follow", 64,

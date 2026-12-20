@@ -1,5 +1,6 @@
 package org.zooway.control.storage
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.BillingEvidenceRetention
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.config.InferenceRetention
@@ -59,9 +60,9 @@ internal class DayStorageManager(
 
     fun clean(name: String, day: LocalDate?, before: LocalDate?): Map<String, Any> {
         val family = DayFamily.entries.firstOrNull { it.id == name }
-            ?: throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_FAMILY_INVALID", "family", "未知的 PG 观测数据类型。")
+            ?: throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_FAMILY_INVALID", "family", uiText("storage.family"))
         if ((day == null) == (before == null))
-            throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_RANGE_INVALID", "day", "请提供一个日期 day 或排他的截止日期 before。")
+            throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_RANGE_INVALID", "day", uiText("storage.range"))
         val at = store.now()
         val today = at.atZone(family.zone).toLocalDate()
         if (day != null && day >= today || before != null && before > today) deny("STORAGE_DAY_ACTIVE", day ?: before!!)
@@ -80,8 +81,8 @@ internal class DayStorageManager(
             for ((date, group) in days) removed += replaceDay(family, date, group)
         } catch (e: DataAccessException) {
             val busy = (e.mostSpecificCause as? SQLException)?.sqlState in setOf("55P03", "40P01")
-            val error = if (busy) ControlProblem(HttpStatus.CONFLICT, "STORAGE_PARTITION_BUSY", "day", "分区正在使用，请稍后重试。", e)
-                else ControlProblem(HttpStatus.SERVICE_UNAVAILABLE, "STORAGE_CLEANUP_INTERRUPTED", "day", "数据库未能确认本次清理的全部日期，请重新查询盘点。", e)
+            val error = if (busy) ControlProblem(HttpStatus.CONFLICT, "STORAGE_PARTITION_BUSY", "day", uiText("storage.busy"), e)
+                else ControlProblem(HttpStatus.SERVICE_UNAVAILABLE, "STORAGE_CLEANUP_INTERRUPTED", "day", uiText("storage.interrupted"), e)
             for ((key, value) in result(removed)) error.body.setProperty(key, value)
             throw error
         }
@@ -89,7 +90,7 @@ internal class DayStorageManager(
     }
 
     private fun deny(code: String, day: LocalDate): Nothing = throw ControlProblem(HttpStatus.CONFLICT, code, "day",
-        if (code == "BILLING_EVIDENCE_IN_RETENTION") "$day 的账务原始凭证仍在保留期内。" else "$day 覆盖当天或未来的活动数据。")
+        if (code == "BILLING_EVIDENCE_IN_RETENTION") uiText("storage.retention", day) else uiText("storage.active", day))
 
     private fun result(objects: List<Map<String, Any>>) = mapOf("objects" to objects,
         "releasedBytes" to objects.sumOf { it.getValue("releasedBytes") as Long })

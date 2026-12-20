@@ -1,10 +1,13 @@
 <script setup>
+import { locale, tr } from './i18n/index.js'
+import LanguageSwitch from './i18n/LanguageSwitch.vue'
 import { computed, defineAsyncComponent, h, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   Activity,
   AlertTriangle,
   BarChart3,
   BellRing,
+  BookOpen,
   Box,
   Building2,
   CircleDollarSign,
@@ -13,8 +16,11 @@ import {
   Gauge,
   Gift,
   GitBranch,
+  ChevronDown,
+  CircleHelp,
   KeyRound,
   LayoutDashboard,
+  LayoutGrid,
   LogOut,
   Menu,
   PanelLeftClose,
@@ -30,8 +36,10 @@ import {
   X,
 } from 'lucide-vue-next'
 import { ALL_ADMIN_SCOPES, DEMO_MODE_ENABLED, adminSession, controlApi, hasAnyPerm, logoutAdmin, refreshAdminSession, setAdminMode, setAdminTokens } from './api/client.js'
-import { formatIdentityPreset, formatMqBanner, parseExternalAuthCallback, sanitizeSiteSettings } from './utils/format.js'
+import { STATIC_DEMO, formatIdentityPreset, formatMqBanner, parseExternalAuthCallback, sanitizeSiteSettings } from './utils/format.js'
 import { readContext, routeHash } from './utils/routeContext.js'
+import { defaultLayout, navigationKey, operatorGuide, orderNavigation, pinnedItems, readNavigation } from './utils/navigation.js'
+import { pageHint } from './utils/firstSteps.js'
 import ContextTip from './components/ContextTip.vue'
 
 // A refresh gets the current asset manifest while preserving the URL and its filters.
@@ -39,8 +47,8 @@ function lazyView(loader) {
   return defineAsyncComponent({
     loader,
     errorComponent: () => h('div', { class: 'card empty-state', role: 'alert' }, [
-      h('p', '页面加载失败，可能是网络中断或版本已更新。请检查网络后刷新重试。'),
-      h('button', { type: 'button', class: 'btn', onClick: () => window.location.reload() }, '刷新页面'),
+      h('p', tr('页面加载失败，可能是网络中断或版本已更新。请检查网络后刷新重试。')),
+      h('button', { type: 'button', class: 'btn', onClick: () => window.location.reload() }, tr('刷新页面')),
     ]),
   })
 }
@@ -63,9 +71,13 @@ const ObservabilityView = lazyView(() => import('./views/ObservabilityView.vue')
 const IdentityDirectoryView = lazyView(() => import('./views/IdentityDirectoryView.vue'))
 const PlatformSettingsView = lazyView(() => import('./views/PlatformSettingsView.vue'))
 const StorageOpsView = lazyView(() => import('./views/StorageOpsView.vue'))
+const AllFeatures = lazyView(() => import('./components/navigation/AllFeatures.vue'))
+const OperatorGuide = lazyView(() => import('./components/navigation/OperatorGuide.vue'))
 
 // Keep this a plain boolean so Vue can compile out the mode switch in live builds.
 const demoEnabled = DEMO_MODE_ENABLED === true
+// A local boolean lets Vue drop the static demo branch without an unref() call in live builds.
+const staticDemo = STATIC_DEMO === true
 const currentHash = ref(window.location.hash)
 const route = computed(() => readHash(currentHash.value))
 const routeContext = computed(() => readContext(currentHash.value))
@@ -93,7 +105,21 @@ let mqPollTimer = null
 
 const toast = ref(null)
 let toastTimer = null
-const sidebarCollapsed = ref(localStorage.getItem('control.sidebarCollapsed') === '1')
+const preferenceKey = computed(() => navigationKey(window.location, adminSession))
+const preferences = ref(readNavigation(preferenceKey.value))
+const sidebarCollapsed = computed(() => preferences.value.collapsed)
+const showAll = ref(false)
+const showGuide = ref(false)
+const guideTeam = ref('')
+watch([preferenceKey, () => adminSession.signedIn], ([key]) => {
+  showAll.value = showGuide.value = false
+  preferences.value = readNavigation(key)
+  guideTeam.value = ''
+}, { flush: 'sync' })
+watch(preferences, next => {
+  if (!preferenceKey.value) return
+  try { localStorage.setItem(preferenceKey.value, JSON.stringify(next)) } catch { /* Keep this session's layout. */ }
+}, { deep: true })
 const mobileRailOpen = ref(false)
 const siteBrand = computed(() => sanitizeSiteSettings(adminSession.siteSettings))
 const defaultSiteIcon = import.meta.env.BASE_URL + 'favicon.svg'
@@ -102,8 +128,9 @@ const siteLogo = computed(() => (!logoLoadFailed.value && siteBrand.value.logoUr
 
 function applyAdminSiteHeadMeta(site) {
   if (typeof document === 'undefined') return
+  if (document.documentElement) document.documentElement.lang = locale.value
   const titleName = site?.siteName || 'Zooway'
-  document.title = `${titleName} · 运营后台`
+  document.title = tr('{0} · 运营后台', titleName)
   document.querySelector('link[rel="icon"]')?.setAttribute('href', site?.faviconUrl || defaultSiteIcon)
 }
 
@@ -112,27 +139,32 @@ watch(siteBrand, (next) => {
   applyAdminSiteHeadMeta(next)
 }, { immediate: true, deep: true })
 
+watch(locale, () => {
+  applyAdminSiteHeadMeta(siteBrand.value)
+  toast.value = null
+  authError.value = ''
+})
+
 function toggleSidebar() {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-  try { localStorage.setItem('control.sidebarCollapsed', sidebarCollapsed.value ? '1' : '0') } catch {}
+  preferences.value.collapsed = !sidebarCollapsed.value
 }
 
 const scopeLabels = {
-  catalog: '目录与路由',
-  accounts: '租户与团队',
-  security: '运维与安全',
-  pricing: '价目与定价',
-  finance: '账务与钱包',
-  audit: '审计与观测',
-  operations: '告警与存储运维',
+  get catalog() { return tr('模型与路由') },
+  get accounts() { return tr('租户与团队') },
+  get security() { return tr('运维与安全') },
+  get pricing() { return tr('价目与定价') },
+  get finance() { return tr('账务与钱包') },
+  get audit() { return tr('审计与观测') },
+  get operations() { return tr('告警与存储运维') },
 }
 
 const permissionSummary = computed(() => {
   const perms = adminSession.permissions || []
   if (!perms.length) return ''
-  if (perms.length >= ALL_ADMIN_SCOPES.length) return `全部 ${ALL_ADMIN_SCOPES.length} 域权限`
+  if (perms.length >= ALL_ADMIN_SCOPES.length) return tr('全部 {0} 域权限', ALL_ADMIN_SCOPES.length)
   if (perms.length <= 2) return perms.map(p => scopeLabels[p] || p).join(' · ')
-  return `${perms.length} 域权限`
+  return tr('{0} 域权限', perms.length)
 })
 
 const permissionTipItems = computed(() =>
@@ -141,59 +173,110 @@ const permissionTipItems = computed(() =>
 
 const rawNavGroups = [
   {
-    title: '平台态势',
+    id: 'overview',
+    get title() { return tr('平台态势') },
     items: [
-      { id: 'dashboard', label: '总览与告警', icon: LayoutDashboard, perms: ['audit', 'operations', 'finance', 'catalog', 'accounts', 'pricing', 'security'] },
-      { id: 'analytics', label: '流量与性能分析', icon: BarChart3, perms: ['audit', 'operations'] },
-      { id: 'cost', label: '成本与大客户分析', icon: CircleDollarSign, perms: ['finance', 'audit'] },
-      { id: 'cluster', label: '节点与 JVM 监控', icon: Cpu, perms: ['operations', 'audit'] },
-      { id: 'observability', label: '全链路诊断', icon: Activity, perms: ['audit'] },
-      { id: 'alerts', label: '告警与通知', icon: BellRing, perms: ['operations', 'audit'] },
+      { id: 'dashboard', get label() { return tr('总览与告警') }, icon: LayoutDashboard, perms: ['audit', 'operations', 'finance', 'catalog', 'accounts', 'pricing', 'security'] },
+      { id: 'analytics', get label() { return tr('流量与性能分析') }, icon: BarChart3, perms: ['audit'] },
+      { id: 'cost', get label() { return tr('成本与大客户分析') }, icon: CircleDollarSign, perms: ['audit'] },
+      { id: 'cluster', get label() { return tr('节点与 JVM 监控') }, icon: Cpu, perms: ['audit'] },
+      { id: 'observability', get label() { return tr('全链路诊断') }, icon: Activity, perms: ['audit'] },
+      { id: 'alerts', get label() { return tr('告警与通知') }, icon: BellRing, perms: ['operations', 'audit'] },
     ],
   },
   {
-    title: '模型与流量治理',
+    id: 'routing',
+    get title() { return tr('模型与流量治理') },
     items: [
-      { id: 'catalog', label: '模型目录与发布', icon: Box, perms: ['catalog', 'audit'] },
-      { id: 'routing', label: '路由池与容错', icon: GitBranch, perms: ['catalog'] },
-      { id: 'concurrency', label: '并发调度', icon: Gauge, perms: ['catalog', 'operations'] },
-      { id: 'outbound', label: '出站与信息隔离', icon: ShieldCheck, perms: ['catalog'] },
-      { id: 'playground', label: '运营调试台', icon: Terminal, perms: ['catalog'] },
+      { id: 'catalog', get label() { return tr('模型与渠道') }, icon: Box, perms: ['catalog', 'audit'] },
+      { id: 'routing', get label() { return tr('路由池与容错') }, icon: GitBranch, perms: ['catalog'] },
+      { id: 'concurrency', get label() { return tr('并发调度') }, icon: Gauge, perms: ['catalog'] },
+      { id: 'outbound', get label() { return tr('出站与信息隔离') }, icon: ShieldCheck, perms: ['catalog'] },
+      { id: 'playground', get label() { return tr('运营调试台') }, icon: Terminal, perms: ['catalog'] },
     ],
   },
   {
-    title: '商业化与账务',
+    id: 'commerce',
+    get title() { return tr('商业化与账务') },
     items: [
-      { id: 'accounts', label: '租户与团队', icon: Users, perms: ['accounts', 'finance'] },
-      { id: 'pricing', label: '价目与定价', icon: Tags, perms: ['pricing', 'audit'] },
-      { id: 'billing', label: '账务与任务运维', icon: ReceiptText, perms: ['finance', 'audit', 'operations'] },
-      { id: 'growth', label: '通知与发布中心', icon: Gift, perms: ['operations', 'finance'] },
+      { id: 'accounts', get label() { return tr('租户与团队') }, icon: Users, perms: ['accounts'] },
+      { id: 'pricing', get label() { return tr('价目与定价') }, icon: Tags, perms: ['pricing', 'audit'] },
+      { id: 'billing', get label() { return tr('账务与任务运维') }, icon: ReceiptText, perms: ['finance', 'audit'] },
+      { id: 'growth', get label() { return tr('通知与发布中心') }, icon: Gift, perms: ['operations', 'finance'] },
     ],
   },
   {
-    title: '平台安全与存储运维',
+    id: 'security',
+    get title() { return tr('平台安全与存储运维') },
     items: [
-      { id: 'identity', label: '企业身份与目录同步', icon: Building2, perms: ['security'] },
-      { id: 'settings', label: '系统设置与审计', icon: Settings, perms: ['security', 'accounts', 'audit', 'operations', 'catalog'] },
-      { id: 'storage', label: '存储盘点与清理', icon: Database, perms: ['operations', 'finance'] },
+      { id: 'identity', get label() { return tr('企业身份与目录同步') }, icon: Building2, perms: ['security'] },
+      { id: 'settings', get label() { return tr('系统设置与审计') }, icon: Settings, perms: ['security', 'accounts', 'audit', 'operations', 'catalog'] },
+      { id: 'storage', get label() { return tr('存储盘点与清理') }, icon: Database, perms: ['operations'] },
     ],
   },
 ]
 
-const navGroups = computed(() =>
+const allowedGroups = computed(() =>
   rawNavGroups
     .map(g => ({ ...g, items: g.items.filter(item => hasAnyPerm(item.perms)) }))
     .filter(g => g.items.length > 0),
 )
 
-const permittedRouteIds = computed(() => new Set(navGroups.value.flatMap(g => g.items.map(i => i.id))))
+const permittedRouteIds = computed(() => new Set(allowedGroups.value.flatMap(g => g.items.map(i => i.id))))
+const layoutGroups = computed(() => orderNavigation(allowedGroups.value, adminSession.sitePreset))
+const navGroups = computed(() => {
+  const home = allowedGroups.value.flatMap(group => group.items).find(item => item.id === 'dashboard')
+  const pins = pinnedItems(allowedGroups.value, preferences.value.pins)
+  const groups = layoutGroups.value.map(group => ({
+    ...group, items: group.items.filter(item => item !== home && !pins.includes(item)),
+  })).filter(group => group.items.length)
+  if (home) groups.unshift({ id: 'home', title: '', items: [home, ...pins] })
+  return groups
+})
+
+function folded(group) {
+  return group.title && (preferences.value.folds[group.id] ?? group.folded ?? false)
+}
+
+function toggleGroup(group) {
+  preferences.value.folds[group.id] = !folded(group)
+}
+
+function togglePin(id) {
+  if (!permittedRouteIds.value.has(id) || id === 'dashboard') return
+  const pins = preferences.value.pins
+  preferences.value.pins = pins.includes(id) ? pins.filter(item => item !== id) : [...pins, id]
+}
+
+const hintId = computed(() => adminSession.sitePreset + '/' + route.value)
+const hint = ref('')
+watch([hintId, preferenceKey, () => preferences.value.paused], () => {
+  const { paused, seen } = preferences.value
+  hint.value = ''
+  if (!adminSession.signedIn || paused || seen.includes(hintId.value) || !permittedRouteIds.value.has(route.value)) return
+  if (pageHint(adminSession.sitePreset, route.value)) {
+    hint.value = hintId.value
+    seen.push(hintId.value)
+  }
+}, { immediate: true })
+
+function pauseGuide() {
+  preferences.value.paused = true
+  showGuide.value = false
+}
+
+function openGuide() {
+  hint.value = ''
+  preferences.value.paused = false
+  showGuide.value = true
+}
 
 watch([() => adminSession.signedIn, permittedRouteIds, route], ([signedIn, ids]) => {
   if (signedIn && ids.size && !ids.has(route.value)) {
-    const first = navGroups.value[0]?.items[0]?.id
+    const first = allowedGroups.value[0]?.items[0]?.id
     if (first) navigate(first)
   }
-})
+}, { immediate: true })
 
 function readHash(hash) {
   const validRoutes = new Set([
@@ -211,7 +294,7 @@ function readHash(hash) {
 function navigate(next, context) {
   mobileRailOpen.value = false
   if (adminSession.signedIn && !permittedRouteIds.value.has(next)) {
-    showToast('当前账号无权访问此页面', 'warn')
+    showToast(tr('当前账号无权访问此页面'), 'warn')
     return
   }
   window.location.hash = routeHash(next, context)
@@ -264,13 +347,13 @@ async function submitOperatorLogin() {
       changePwdForm.confirmPassword = ''
       return
     }
-    if (!res?.sessionToken) throw new Error('登录未返回会话令牌')
+    if (!res?.sessionToken) throw new Error(tr('登录未返回会话令牌'))
     await setAdminTokens('', res.sessionToken)
     loginForm.password = ''
     forcePasswordChange.value = false
-    showToast(`欢迎回来，${adminSession.login || loginForm.login}`)
+    showToast(tr('欢迎回来，{0}', adminSession.login || loginForm.login))
   } catch (e) {
-    authError.value = e.message || '登录失败'
+    authError.value = e.message || tr('登录失败')
   } finally {
     authBusy.value = false
   }
@@ -280,26 +363,26 @@ async function submitChangePassword() {
   if (authBusy.value) return
   authError.value = ''
   if (changePwdForm.newPassword.length < 12) {
-    authError.value = '新密码长度至少 12 个字符'
+    authError.value = tr('新密码长度至少 12 个字符')
     return
   }
   if (changePwdForm.newPassword !== changePwdForm.confirmPassword) {
-    authError.value = '两次输入的新密码不一致'
+    authError.value = tr('两次输入的新密码不一致')
     return
   }
   authBusy.value = true
   try {
     await controlApi.changeOperatorPassword(loginForm.login.trim(), loginForm.password, changePwdForm.newPassword)
     const res = await controlApi.loginOperator(loginForm.login.trim(), changePwdForm.newPassword)
-    if (!res?.sessionToken) throw new Error('改密后登录失败')
+    if (!res?.sessionToken) throw new Error(tr('改密后登录失败'))
     await setAdminTokens('', res.sessionToken)
     loginForm.password = ''
     changePwdForm.newPassword = ''
     changePwdForm.confirmPassword = ''
     forcePasswordChange.value = false
-    showToast('密码已更新并进入运营控制台')
+    showToast(tr('密码已更新并进入运营控制台'))
   } catch (e) {
-    authError.value = e.message || '修改密码失败'
+    authError.value = e.message || tr('修改密码失败')
   } finally {
     authBusy.value = false
   }
@@ -308,9 +391,9 @@ async function submitChangePassword() {
 async function submitBootstrap() {
   if (authBusy.value) return
   authError.value = ''
-  if (!bootstrapForm.bootstrapToken.trim()) { authError.value = '请填写启动引导令牌'; return }
+  if (!bootstrapForm.bootstrapToken.trim()) { authError.value = tr('请填写启动引导令牌'); return }
   if (bootstrapForm.password.length < 12 || bootstrapForm.portalPassword.length < 12) {
-    authError.value = '运维密码与关联门户密码均至少 12 个字符'
+    authError.value = tr('运维密码与关联门户密码均至少 12 个字符')
     return
   }
   authBusy.value = true
@@ -326,23 +409,23 @@ async function submitBootstrap() {
     const loginRes = await controlApi.loginOperator(loginName, bootstrapForm.password)
     if (loginRes?.sessionToken) {
       await setAdminTokens('', loginRes.sessionToken)
-      showToast(`已初始化首个管理员 ${loginName} 并登录`)
+      showToast(tr('已初始化首个管理员 {0} 并登录', loginName))
     } else if (loginRes?.passwordChangeRequired) {
       gateTab.value = 'login'
       loginForm.login = loginName
       loginForm.password = bootstrapForm.password
       forcePasswordChange.value = true
-      showToast('初始化成功，请先完成首次改密以启用后台会话', 'info')
+      showToast(tr('初始化成功，请先完成首次改密以启用后台会话'), 'info')
     } else {
       gateTab.value = 'login'
       loginForm.login = loginName
-      showToast('初始化成功，请使用新账号登录')
+      showToast(tr('初始化成功，请使用新账号登录'))
     }
     bootstrapForm.bootstrapToken = ''
     bootstrapForm.password = ''
     bootstrapForm.portalPassword = ''
   } catch (e) {
-    authError.value = e.message || '初始化引导失败'
+    authError.value = e.message || tr('初始化引导失败')
   } finally {
     authBusy.value = false
   }
@@ -352,7 +435,7 @@ async function enterLiveTokens() {
   if (authBusy.value) return
   authError.value = ''
   if (!tokenForm.catalogToken.trim() && !tokenForm.accountsToken.trim()) {
-    authError.value = '请至少填写一枚会话令牌'
+    authError.value = tr('请至少填写一枚会话令牌')
     return
   }
   authBusy.value = true
@@ -362,9 +445,9 @@ async function enterLiveTokens() {
     if (!await setAdminTokens(tokenForm.catalogToken, tokenForm.accountsToken)) return
     tokenForm.catalogToken = ''
     tokenForm.accountsToken = ''
-    showToast('已接入实时运营后台')
+    showToast(tr('已接入实时运营后台'))
   } catch (e) {
-    authError.value = e.message || '令牌校验失败'
+    authError.value = e.message || tr('令牌校验失败')
   } finally {
     authBusy.value = false
   }
@@ -390,7 +473,7 @@ async function startAdminExternalLogin(provider) {
   authError.value = ''
   if (demoEnabled && adminSession.mode === 'demo') {
     await setAdminMode('demo')
-    showToast(`演示模式：已模拟通过 ${provider.name} 登录运营控制台`)
+    showToast(tr('演示模式：已模拟通过 {0} 登录运营控制台', provider.name))
     return
   }
   authBusy.value = true
@@ -399,7 +482,7 @@ async function startAdminExternalLogin(provider) {
     localStorage.setItem('llm_control_mode', 'live')
     const redirectUri = `${window.location.origin}${window.location.pathname}`
     const res = await controlApi.startExternalLogin(provider.kind, provider.id, redirectUri)
-    if (!res?.authorizationUrl) throw new Error('服务端未返回企业登录跳转地址')
+    if (!res?.authorizationUrl) throw new Error(tr('服务端未返回企业登录跳转地址'))
     sessionStorage.setItem(STORAGE_SSO_PENDING, JSON.stringify({
       providerId: provider.id,
       kind: provider.kind,
@@ -407,7 +490,7 @@ async function startAdminExternalLogin(provider) {
     }))
     window.location.assign(res.authorizationUrl)
   } catch (e) {
-    authError.value = e.message || '发起企业统一登录失败'
+    authError.value = e.message || tr('发起企业统一登录失败')
     authBusy.value = false
   }
 }
@@ -416,14 +499,14 @@ async function submitAdminLdapLogin() {
   if (authBusy.value) return
   authError.value = ''
   if (!ldapForm.providerId || !ldapForm.username.trim() || !ldapForm.password) {
-    authError.value = '请选择 LDAP 目录并输入域账号与密码'
+    authError.value = tr('请选择 LDAP 目录并输入域账号与密码')
     return
   }
   if (demoEnabled && adminSession.mode === 'demo') {
     await setAdminMode('demo')
     ldapForm.password = ''
     showLdapForm.value = false
-    showToast(`演示模式：已模拟通过 LDAP 账号 ${ldapForm.username.trim()} 登录`)
+    showToast(tr('演示模式：已模拟通过 LDAP 账号 {0} 登录', ldapForm.username.trim()))
     return
   }
   authBusy.value = true
@@ -431,13 +514,13 @@ async function submitAdminLdapLogin() {
     adminSession.mode = 'live'
     localStorage.setItem('llm_control_mode', 'live')
     const res = await controlApi.loginLdap(ldapForm.providerId, ldapForm.username.trim(), ldapForm.password)
-    if (!res?.sessionToken) throw new Error('LDAP 登录未返回会话令牌')
+    if (!res?.sessionToken) throw new Error(tr('LDAP 登录未返回会话令牌'))
     await setAdminTokens('', res.sessionToken)
     ldapForm.password = ''
     showLdapForm.value = false
-    showToast(`LDAP 登录成功，欢迎 ${adminSession.login || ldapForm.username}`)
+    showToast(tr('LDAP 登录成功，欢迎 {0}', adminSession.login || ldapForm.username))
   } catch (e) {
-    authError.value = e.message || 'LDAP 登录失败'
+    authError.value = e.message || tr('LDAP 登录失败')
   } finally {
     authBusy.value = false
   }
@@ -458,24 +541,24 @@ async function handleExternalAuthCallbackIfPresent() {
   localStorage.setItem('llm_control_mode', 'live')
   if (!cb.ok) {
     adminSession.signedIn = false
-    authError.value = cb.errorDescription || `企业登录已取消或拒绝（${cb.error}）`
+    authError.value = cb.errorDescription || tr('企业登录已取消或拒绝（{0}）', cb.error)
     return true
   }
   if (!pending?.providerId) {
     adminSession.signedIn = false
-    authError.value = '登录回调上下文已失效，请在同一浏览器窗口重新发起企业登录。'
+    authError.value = tr('登录回调上下文已失效，请在同一浏览器窗口重新发起企业登录。')
     return true
   }
   authBusy.value = true
   authError.value = ''
   try {
     const res = await controlApi.completeExternalLogin(pending.kind || 'oidc', pending.providerId, cb.state, cb.code)
-    if (!res?.sessionToken) throw new Error('回调未返回运营会话令牌')
+    if (!res?.sessionToken) throw new Error(tr('回调未返回运营会话令牌'))
     await setAdminTokens('', res.sessionToken)
-    showToast(`已通过 ${pending.name || pending.providerId} 登录运营控制台`)
+    showToast(tr('已通过 {0} 登录运营控制台', pending.name || pending.providerId))
   } catch (e) {
     adminSession.signedIn = false
-    authError.value = e.message || '企业统一登录回调校验失败'
+    authError.value = e.message || tr('企业统一登录回调校验失败')
   } finally {
     authBusy.value = false
   }
@@ -502,7 +585,7 @@ async function manualRefreshMqStatus() {
   try {
     await refreshAdminSession()
   } catch (e) {
-    showToast(e.message || '刷新 MQ 健康状态失败', 'warn')
+    showToast(e.message || tr('刷新 MQ 健康状态失败'), 'warn')
   } finally {
     mqRefreshing.value = false
   }
@@ -528,14 +611,14 @@ async function switchMode(mode) {
   try { await setAdminMode(mode) } catch (e) { showToast(e.message, 'warn'); return }
   if (adminSession.mode !== mode) return
   controlApi.getPublicSiteSettings().catch(() => {})
-  showToast(demoEnabled && adminSession.mode === 'demo' ? '已切换至本地演示模式' : '已切换至实时后端模式', 'info')
+  showToast(demoEnabled && adminSession.mode === 'demo' ? tr('已切换至本地演示模式') : tr('已切换至实时后端模式'), 'info')
 }
 
 async function signOut() {
   stopMqPolling()
   try { await logoutAdmin() } catch (e) { showToast(e.message, 'warn'); return }
   forcePasswordChange.value = false
-  showToast('已退出登录并注销服务端会话', 'info')
+  showToast(tr('已退出登录并注销服务端会话'), 'info')
 }
 
 function onHashChange() {
@@ -545,7 +628,7 @@ function onHashChange() {
 
 onMounted(async () => {
   window.addEventListener('hashchange', onHashChange)
-  const handledCallback = await handleExternalAuthCallbackIfPresent()
+  const handledCallback = !staticDemo && await handleExternalAuthCallbackIfPresent()
   if (!handledCallback && adminSession.mode === 'live') {
     authBusy.value = true
     try { await setAdminMode('live') } catch (e) { showToast(e.message, 'warn') }
@@ -575,37 +658,38 @@ onUnmounted(() => {
         </div>
         <div>
           <h1 style="margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.02em">{{ siteBrand.siteName }} Control</h1>
-          <div style="font-size: 12.5px; color: var(--text-muted)">{{ siteBrand.siteSubtitle || 'Control Plane & Operations Console' }}</div>
+          <div style="font-size: 12.5px; color: var(--text-muted)">{{ siteBrand.siteSubtitle || tr('运营后台') }}</div>
         </div>
+        <LanguageSwitch class="gate-language" />
       </div>
 
       <div class="tabs" style="margin-bottom: 14px; width: 100%">
-        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'login' }" :disabled="authBusy" @click="selectGateTab('login')">账号登录</button>
-        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'bootstrap' }" :disabled="authBusy" @click="selectGateTab('bootstrap')">首次初始化</button>
-        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'token' }" :disabled="authBusy" @click="selectGateTab('token')">会话令牌</button>
+        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'login' }" :disabled="authBusy" @click="selectGateTab('login')">{{ tr('账号登录') }}</button>
+        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'bootstrap' }" :disabled="authBusy" @click="selectGateTab('bootstrap')">{{ tr('首次初始化') }}</button>
+        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'token' }" :disabled="authBusy" @click="selectGateTab('token')">{{ tr('会话令牌') }}</button>
       </div>
 
       <!-- Tab 1: Named Operator Login + Forced Password Change -->
       <form v-if="gateTab === 'login' && !forcePasswordChange" style="display: flex; flex-direction: column; gap: 13px" @submit.prevent="submitOperatorLogin">
         <div class="alert alert-info" style="margin: 0">
-          使用命名运维账号登录，后台将按账号拥有的 7 域权限（catalog / accounts / security / pricing / finance / audit / operations）动态呈现菜单。
+          {{ tr('使用命名运维账号登录，后台将按账号拥有的 7 域权限（catalog / accounts / security / pricing / finance / audit / operations）动态呈现菜单。') }}
         </div>
         <div class="field">
-          <label for="op-login">运维账号 (login)</label>
-          <input id="op-login" v-model="loginForm.login" class="input" autocomplete="username" placeholder="输入运维用户名" required />
+          <label for="op-login">{{ tr('运维账号 (login)') }}</label>
+          <input id="op-login" v-model="loginForm.login" class="input" autocomplete="username" :placeholder="tr('输入运维用户名')" required />
         </div>
         <div class="field">
-          <label for="op-pwd">密码</label>
+          <label for="op-pwd">{{ tr('密码') }}</label>
           <input id="op-pwd" v-model="loginForm.password" class="input" type="password" autocomplete="current-password" required />
         </div>
         <p v-if="authError" class="alert alert-danger" style="margin: 0">{{ authError }}</p>
         <div style="display: flex; gap: 8px; margin-top: 4px" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
-          <button v-if="demoEnabled" class="btn" type="button" :disabled="authBusy" @click="switchMode('demo')">进入本地演示</button>
-          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? '登录中…' : '登录控制台' }}</button>
+          <button v-if="demoEnabled" class="btn" type="button" :disabled="authBusy" @click="switchMode('demo')">{{ tr('进入本地演示') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? tr('登录中…') : tr('登录控制台') }}</button>
         </div>
 
         <template v-if="ssoProviders.length || ldapProviders.length">
-          <div class="sso-divider"><span>或使用企业统一身份登录</span></div>
+          <div class="sso-divider"><span>{{ tr('或使用企业统一身份登录') }}</span></div>
           <div v-if="ssoProviders.length" class="sso-btn-list">
             <button
               v-for="p in ssoProviders"
@@ -629,25 +713,25 @@ onUnmounted(() => {
               style="width: 100%; justify-content: center"
               @click="showLdapForm = !showLdapForm"
             >
-              {{ showLdapForm ? '收起 LDAP 域账号登录' : '使用 LDAP / AD 域账号登录' }}
+              {{ showLdapForm ? tr('收起 LDAP 域账号登录') : tr('使用 LDAP / AD 域账号登录') }}
             </button>
             <div v-if="showLdapForm" class="ldap-fields">
               <div v-if="ldapProviders.length > 1" class="field">
-                <label>选择 LDAP 目录</label>
+                <label>{{ tr('选择 LDAP 目录') }}</label>
                 <select v-model="ldapForm.providerId" class="select">
                   <option v-for="lp in ldapProviders" :key="lp.id" :value="lp.id">{{ lp.name }}</option>
                 </select>
               </div>
               <div class="field">
-                <label>域账号用户名</label>
+                <label>{{ tr('域账号用户名') }}</label>
                 <input v-model="ldapForm.username" class="input" autocomplete="username" placeholder="uid / sAMAccountName / UPN" />
               </div>
               <div class="field">
-                <label>域账号密码</label>
+                <label>{{ tr('域账号密码') }}</label>
                 <input v-model="ldapForm.password" class="input" type="password" autocomplete="current-password" />
               </div>
               <button class="btn btn-soft" type="button" :disabled="authBusy" @click="submitAdminLdapLogin">
-                {{ authBusy ? '校验中…' : 'LDAP 域账号登录' }}
+                {{ authBusy ? tr('校验中…') : tr('LDAP 域账号登录') }}
               </button>
             </div>
           </div>
@@ -656,68 +740,68 @@ onUnmounted(() => {
 
       <form v-else-if="gateTab === 'login' && forcePasswordChange" style="display: flex; flex-direction: column; gap: 13px" @submit.prevent="submitChangePassword">
         <div class="alert alert-warn" style="margin: 0">
-          账号 <strong class="mono">{{ loginForm.login }}</strong> 首次登录须先修改初始密码（至少 12 个字符）。
+          {{ tr('账号') }} <strong class="mono">{{ loginForm.login }}</strong> {{ tr('首次登录须先修改初始密码（至少 12 个字符）。') }}
         </div>
         <div class="field">
-          <label>新密码（至少 12 字符）</label>
+          <label>{{ tr('新密码（至少 12 字符）') }}</label>
           <input v-model="changePwdForm.newPassword" class="input" type="password" minlength="12" required />
         </div>
         <div class="field">
-          <label>确认新密码</label>
+          <label>{{ tr('确认新密码') }}</label>
           <input v-model="changePwdForm.confirmPassword" class="input" type="password" minlength="12" required />
         </div>
         <p v-if="authError" class="alert alert-danger" style="margin: 0">{{ authError }}</p>
         <div style="display: flex; justify-content: space-between; gap: 8px">
-          <button class="btn" type="button" :disabled="authBusy" @click="clearGateSecrets">返回登录</button>
-          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? '提交中…' : '修改密码并登录' }}</button>
+          <button class="btn" type="button" :disabled="authBusy" @click="clearGateSecrets">{{ tr('返回登录') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? tr('提交中…') : tr('修改密码并登录') }}</button>
         </div>
       </form>
 
       <!-- Tab 2: First-Time Bootstrap -->
       <form v-else-if="gateTab === 'bootstrap'" style="display: flex; flex-direction: column; gap: 12px" @submit.prevent="submitBootstrap">
         <div class="alert alert-info" style="margin: 0">
-          全新实例首次启动时，使用服务端引导令牌调用 <code class="mono">POST /auth/bootstrap</code> 创建首个超级运维账号及关联门户账号。
+          {{ tr('全新实例首次启动时，使用服务端引导令牌调用') }} <code class="mono">POST /auth/bootstrap</code> {{ tr('创建首个超级运维账号及关联门户账号。') }}
         </div>
         <div class="field">
-          <label>启动引导令牌（后端环境变量 <code class="mono">CONTROL_ACCOUNTS_ADMIN_TOKEN</code>）</label>
+          <label>{{ tr('启动引导令牌（后端环境变量') }} <code class="mono">CONTROL_ACCOUNTS_ADMIN_TOKEN</code>{{ tr('）') }}</label>
           <input v-model="bootstrapForm.bootstrapToken" class="input mono" type="password" autocomplete="off" required />
         </div>
         <div class="field">
-          <label>初始运维用户名</label>
+          <label>{{ tr('初始运维用户名') }}</label>
           <input v-model="bootstrapForm.login" class="input mono" placeholder="admin" />
         </div>
         <div class="field">
-          <label>运维控制台密码（至少 12 字符）</label>
+          <label>{{ tr('运维控制台密码（至少 12 字符）') }}</label>
           <input v-model="bootstrapForm.password" class="input" type="password" minlength="12" required />
         </div>
         <div class="field">
-          <label>关联门户账号密码（至少 12 字符，须与运维密码不同）</label>
+          <label>{{ tr('关联门户账号密码（至少 12 字符，须与运维密码不同）') }}</label>
           <input v-model="bootstrapForm.portalPassword" class="input" type="password" minlength="12" required />
         </div>
         <p v-if="authError" class="alert alert-danger" style="margin: 0">{{ authError }}</p>
         <div style="display: flex; gap: 8px" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
-          <button v-if="demoEnabled" class="btn" type="button" :disabled="authBusy" @click="switchMode('demo')">进入本地演示</button>
-          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? '引导中…' : '完成初始化' }}</button>
+          <button v-if="demoEnabled" class="btn" type="button" :disabled="authBusy" @click="switchMode('demo')">{{ tr('进入本地演示') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? tr('引导中…') : tr('完成初始化') }}</button>
         </div>
       </form>
 
       <!-- Tab 3: Direct Session Token -->
       <form v-else style="display: flex; flex-direction: column; gap: 13px" @submit.prevent="enterLiveTokens">
         <div class="alert alert-info" style="margin: 0">
-          可直接粘贴已签发的个人会话令牌（<code class="mono">lgo_…</code>），或测试环境双域令牌接入。
+          {{ tr('可直接粘贴已签发的个人会话令牌（') }}<code class="mono">lgo_…</code>{{ tr('），或测试环境双域令牌接入。') }}
         </div>
         <div class="field">
-          <label for="tok-accounts">会话令牌 (Operator Session Token)</label>
+          <label for="tok-accounts">{{ tr('会话令牌 (Operator Session Token)') }}</label>
           <input id="tok-accounts" v-model="tokenForm.accountsToken" class="input mono" type="password" autocomplete="off" placeholder="lgo_..." />
         </div>
         <div class="field">
-          <label for="tok-catalog">目录独立令牌（可选，留空自动复用上方令牌）</label>
-          <input id="tok-catalog" v-model="tokenForm.catalogToken" class="input mono" type="password" autocomplete="off" placeholder="留空自动复用" />
+          <label for="tok-catalog">{{ tr('模型管理令牌（可选，留空则使用会话令牌）') }}</label>
+          <input id="tok-catalog" v-model="tokenForm.catalogToken" class="input mono" type="password" autocomplete="off" :placeholder="tr('留空自动复用')" />
         </div>
         <p v-if="authError" class="alert alert-danger" style="margin: 0">{{ authError }}</p>
         <div style="display: flex; gap: 8px" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
-          <button v-if="demoEnabled" class="btn" type="button" :disabled="authBusy" @click="switchMode('demo')">进入本地演示</button>
-          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? '校验中…' : '接入控制台' }}</button>
+          <button v-if="demoEnabled" class="btn" type="button" :disabled="authBusy" @click="switchMode('demo')">{{ tr('进入本地演示') }}</button>
+          <button class="btn btn-primary" type="submit" :disabled="authBusy">{{ authBusy ? tr('校验中…') : tr('接入控制台') }}</button>
         </div>
       </form>
     </div>
@@ -734,19 +818,24 @@ onUnmounted(() => {
         </div>
         <div v-if="!sidebarCollapsed" style="flex: 1; min-width: 0">
           <div class="rail-title">{{ siteBrand.siteName }}</div>
-          <div class="rail-sub">{{ siteBrand.siteSubtitle || 'Operations Console' }}</div>
+          <div class="rail-sub">{{ siteBrand.siteSubtitle || tr('运营后台') }}</div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon mobile-only" type="button" aria-label="关闭导航" @click="mobileRailOpen = false">
+        <button class="btn btn-ghost btn-sm btn-icon mobile-only" type="button" :aria-label="tr('关闭导航')" @click="mobileRailOpen = false">
           <X :size="16" />
         </button>
       </div>
 
-      <nav class="rail-nav" aria-label="运营导航">
-        <div v-for="group in navGroups" :key="group.title" class="rail-group">
-          <div v-if="!sidebarCollapsed" class="rail-group-title">{{ group.title }}</div>
-          <div v-else class="rail-group-sep" />
+      <nav class="rail-nav" :aria-label="tr('运营导航')">
+        <div v-for="group in navGroups" :key="group.id" class="rail-group">
+          <button v-if="group.title && !sidebarCollapsed" class="rail-group-title" type="button"
+            :aria-expanded="!folded(group)" @click="toggleGroup(group)">
+            {{ group.title }}
+            <ChevronDown :size="13" :class="{ folded: folded(group) }" />
+          </button>
+          <div v-if="sidebarCollapsed" class="rail-group-sep" />
           <button
             v-for="item in group.items"
+            v-show="sidebarCollapsed || !folded(group)"
             :key="item.id"
             type="button"
             class="rail-item"
@@ -761,19 +850,23 @@ onUnmounted(() => {
         </div>
       </nav>
 
-      <div v-if="demoEnabled" class="rail-foot">
-        <div v-if="!sidebarCollapsed" class="rail-mode" role="group" aria-label="数据源模式">
-          <button type="button" :class="{ active: adminSession.mode === 'demo' }" @click="switchMode('demo')">演示模式</button>
-          <button type="button" :class="{ active: adminSession.mode === 'live' }" @click="switchMode('live')">实时后端</button>
+      <button type="button" class="rail-item all-pages" id="all-pages" :aria-label="tr('全部功能')"
+        :title="tr('全部功能')" @click="showAll = true">
+        <LayoutGrid :size="16" /><span v-if="!sidebarCollapsed">{{ tr('全部功能') }}</span>
+      </button>
+      <div v-if="demoEnabled && !staticDemo" class="rail-foot">
+        <div v-if="!sidebarCollapsed" class="rail-mode" role="group" :aria-label="tr('数据源模式')">
+          <button type="button" :class="{ active: adminSession.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示模式') }}</button>
+          <button type="button" :class="{ active: adminSession.mode === 'live' }" @click="switchMode('live')">{{ tr('实时后端') }}</button>
         </div>
         <button
           v-else
           type="button"
           class="btn btn-sm btn-ghost rail-mode-mini"
-          :title="`当前：${adminSession.mode === 'demo' ? '演示模式' : '实时后端'}（点击切换）`"
+          :title="tr('当前：{0}（点击切换）', adminSession.mode === 'demo' ? tr('演示模式') : tr('实时后端'))"
           @click="switchMode(adminSession.mode === 'demo' ? 'live' : 'demo')"
         >
-          {{ adminSession.mode === 'demo' ? '演示' : '实时' }}
+          {{ adminSession.mode === 'demo' ? tr('演示') : tr('实时') }}
         </button>
       </div>
     </aside>
@@ -784,8 +877,8 @@ onUnmounted(() => {
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-icon desktop-only"
-            :title="sidebarCollapsed ? '展开左侧导航栏' : '收起左侧导航栏'"
-            :aria-label="sidebarCollapsed ? '展开左侧导航栏' : '收起左侧导航栏'"
+            :title="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')"
+            :aria-label="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')"
             @click="toggleSidebar"
           >
             <PanelLeftOpen v-if="sidebarCollapsed" :size="16" :stroke-width="1.8" />
@@ -794,7 +887,7 @@ onUnmounted(() => {
           <button
             type="button"
             class="btn btn-ghost btn-sm btn-icon mobile-only"
-            aria-label="打开导航菜单"
+            :aria-label="tr('打开导航菜单')"
             :aria-expanded="mobileRailOpen"
             @click="mobileRailOpen = true"
           >
@@ -803,35 +896,44 @@ onUnmounted(() => {
           <template v-if="demoEnabled">
             <span class="status-dot" :class="adminSession.mode === 'demo' ? 'dot-amber' : 'dot-green'" />
             <span class="status-label">
-              {{ adminSession.mode === 'demo' ? '本地演示环境' : '实时后端' }}
+              {{ staticDemo ? tr('在线演示') : adminSession.mode === 'demo' ? tr('本地演示环境') : tr('实时后端') }}
             </span>
           </template>
         </div>
         <div class="topbar-right">
+          <LanguageSwitch />
+          <button id="operator-guide" type="button" class="btn btn-ghost btn-sm btn-icon" @click="openGuide"
+            :title="tr('首次使用指引')" :aria-label="tr('首次使用指引')"><CircleHelp :size="16" /></button>
+          <a id="operator-help" class="btn btn-ghost btn-sm btn-icon" target="_blank" rel="noopener noreferrer"
+            :href="operatorGuide(locale, adminSession.sitePreset)"
+            :title="tr('站长手册')" :aria-label="tr('站长手册')">
+            <BookOpen :size="16" aria-hidden="true" />
+          </a>
           <span class="topbar-env mono desktop-only">{{ adminSession.timeZone }}</span>
           <template v-if="adminSession.mode === 'live'">
             <span v-if="permissionSummary" class="topbar-perm desktop-only">
               <span class="badge badge-brand">{{ permissionSummary }}</span>
               <ContextTip
-                title="当前运维账号已授权权限域"
-                :sections="[{ heading: '有效权限清单', items: permissionTipItems }]"
+                :title="tr('当前运维账号已授权权限域')"
+                :sections="[{ heading: tr('有效权限清单'), items: permissionTipItems }]"
               />
             </span>
             <div class="topbar-user">
               <span class="topbar-avatar">{{ (adminSession.login || 'A').slice(0, 1).toUpperCase() }}</span>
               <span class="topbar-login">{{ adminSession.login || 'admin' }}</span>
               <button
+                v-if="!staticDemo"
                 class="btn btn-ghost btn-sm btn-icon"
                 type="button"
-                aria-label="退出登录"
-                title="退出登录并注销服务端会话"
+                :aria-label="tr('退出登录')"
+                :title="tr('退出登录并注销服务端会话')"
                 @click="signOut"
               >
                 <LogOut :size="14" :stroke-width="1.8" />
               </button>
             </div>
           </template>
-          <span v-else class="topbar-env mono desktop-only">· Control Plane</span>
+          <span v-else class="topbar-env mono desktop-only">· {{ tr('控制平面') }}</span>
         </div>
       </header>
 
@@ -848,14 +950,14 @@ onUnmounted(() => {
           <span v-if="mqBanner.detail" class="mq-banner-detail">{{ mqBanner.detail }}</span>
         </div>
         <div class="mq-banner-actions">
-          <button v-if="permittedRouteIds.has('alerts')" type="button" class="mq-banner-link" @click="navigate('alerts')">查看告警</button>
-          <button v-if="permittedRouteIds.has('cluster')" type="button" class="mq-banner-link" @click="navigate('cluster')">节点监控</button>
+          <button v-if="permittedRouteIds.has('alerts')" type="button" class="mq-banner-link" @click="navigate('alerts')">{{ tr('查看告警') }}</button>
+          <button v-if="permittedRouteIds.has('cluster')" type="button" class="mq-banner-link" @click="navigate('cluster')">{{ tr('节点监控') }}</button>
           <button
             v-if="adminSession.mode === 'live'"
             type="button"
             class="mq-banner-link"
             :disabled="mqRefreshing"
-            aria-label="刷新 MQ 健康状态"
+            :aria-label="tr('刷新 MQ 健康状态')"
             @click="manualRefreshMqStatus"
           >
             <RefreshCw :size="12" :class="{ spin: mqRefreshing }" />
@@ -863,9 +965,18 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <main class="ops-content" :class="{ 'ops-content-fluid': route === 'observability' }">
+      <main v-if="permittedRouteIds.has(route)" class="ops-content" :class="{ 'ops-content-fluid': route === 'observability' }">
+        <div v-if="hint === hintId" class="next-step">
+          <span>{{ pageHint(adminSession.sitePreset, route) }}</span>
+          <button type="button" class="link-btn" @click="openGuide">{{ tr('查看指引') }}</button>
+          <button type="button" class="btn btn-ghost btn-icon btn-sm" :aria-label="tr('跳过本提示')" @click="hint = ''"><X :size="14" /></button>
+        </div>
         <Transition :key="`${adminSession.mode}:${adminSession.userId}:${currentHash}`" name="page-fade" mode="out-in">
-          <DashboardView v-if="route === 'dashboard'" key="dashboard" @inspect-trace="inspectTrace" @navigate="navigate" @toast="showToast" />
+          <DashboardView v-if="route === 'dashboard'" key="dashboard" @inspect-trace="inspectTrace" @navigate="navigate" @toast="showToast"
+            :later="preferences.later" @later="preferences.later = true" @features="showAll = true">
+            <OperatorGuide v-if="adminSession.sitePreset && !preferences.paused && !showGuide" v-model:team="guideTeam"
+              @navigate="navigate" @pause="pauseGuide" />
+          </DashboardView>
           <AnalyticsView v-else-if="route === 'analytics'" key="analytics" :initial-filter="routeContext" @inspect-trace="inspectTrace" @navigate="navigate" @toast="showToast" />
           <CostAnalyticsView v-else-if="route === 'cost'" key="cost" :initial-filter="routeContext" @navigate="navigate" @drilldown-analytics="drilldownAnalytics" @toast="showToast" />
           <ClusterMonitorView v-else-if="route === 'cluster'" key="cluster" @navigate="navigate" @toast="showToast" />
@@ -881,12 +992,17 @@ onUnmounted(() => {
           <OperationsGrowthView v-else-if="route === 'growth'" key="growth" @navigate="navigate" @toast="showToast" />
           <ObservabilityView v-else-if="route === 'observability'" key="observability" :initial-filter="routeContext" @navigate="navigate" @toast="showToast" />
           <IdentityDirectoryView v-else-if="route === 'identity'" key="identity" @toast="showToast" />
-          <PlatformSettingsView v-else-if="route === 'settings'" key="settings" @toast="showToast" />
+          <PlatformSettingsView v-else-if="route === 'settings'" key="settings" :initial-filter="routeContext" @toast="showToast" @preferences="showAll = true" />
           <StorageOpsView v-else-if="route === 'storage'" key="storage" @toast="showToast" />
         </Transition>
       </main>
+      <div v-else class="ops-content">{{ tr('当前账号无权访问此页面') }}</div>
     </div>
 
+    <AllFeatures v-if="showAll" :groups="layoutGroups" :preferences="preferences" :can-configure="permittedRouteIds.has('settings')"
+      @close="showAll = false" @navigate="navigate" @pin="togglePin" @fold="toggleGroup"
+      @restore="Object.assign(preferences, defaultLayout())" />
+    <OperatorGuide v-if="showGuide" v-model:team="guideTeam" modal @navigate="navigate" @pause="pauseGuide" @close="showGuide = false" />
     <Transition name="toast-pop">
       <div v-if="toast" class="toast" :class="`toast-${toast.kind}`" role="status" aria-live="polite">
         {{ toast.text }}
@@ -905,8 +1021,11 @@ onUnmounted(() => {
 }
 .gate-card {
   width: min(510px, 100%);
+  min-width: 0;
+  overflow-wrap: anywhere;
   padding: 28px;
 }
+.gate-language { margin-inline-start: auto; }
 .sso-divider {
   display: flex;
   align-items: center;
@@ -1082,6 +1201,7 @@ onUnmounted(() => {
 }
 .rail-title { color: var(--text); font-weight: 650; font-size: 14.5px; letter-spacing: -0.015em; line-height: 1.2; }
 .rail-sub { color: var(--text-muted); font-size: 11px; }
+.rail-title, .rail-sub, .toast { overflow-wrap: anywhere; }
 
 .rail-nav {
   display: flex;
@@ -1095,12 +1215,25 @@ onUnmounted(() => {
 }
 .rail-group { display: flex; flex-direction: column; gap: 2px; }
 .rail-group-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 5px;
+  text-align: left;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
   font-size: 11px;
   font-weight: 600;
   color: var(--text-muted);
   letter-spacing: 0.02em;
   padding: 0 10px 4px;
 }
+.rail-group-title .folded { transform: rotate(-90deg); }
+.rail-group-title:hover { color: var(--accent); }
+.all-pages { flex-shrink: 0; }
+.next-step { display: flex; align-items: center; gap: 10px; padding: 7px 12px; margin-bottom: 12px; border-radius: 9px; background: var(--accent-soft); font-size: 13px; }
+.next-step span { flex: 1; }
 .rail-item {
   display: flex;
   align-items: center;
@@ -1119,6 +1252,8 @@ onUnmounted(() => {
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
 .rail-item:hover { background: rgba(0, 0, 0, 0.045); color: var(--text); }
+.rail-item span { white-space: normal; line-height: 1.35; }
+.rail-item svg { flex-shrink: 0; }
 .rail-item.active {
   background: var(--accent-soft);
   color: var(--accent);
@@ -1271,5 +1406,13 @@ onUnmounted(() => {
   }
   .rail.drawer-open { transform: translateX(0); }
   .ops-topbar, .ops-content, .ops-content-fluid { padding-left: 16px; padding-right: 16px; }
+}
+@media (max-width: 420px) {
+  .topbar-right, .topbar-user { gap: 4px; }
+  .topbar-avatar { display: none; }
+  .topbar-login { max-width: 74px; }
+  .gate-screen { padding: 12px; }
+  .gate-card { padding: 16px; }
+  .gate-card .tab-btn { padding-inline: 4px; }
 }
 </style>

@@ -241,6 +241,25 @@ class ServiceBoundariesTest(unittest.TestCase):
             jdeps.return_value.stdout = listing
             self.assertEqual(["protocol.llm.ChatRoute$1 -> protocol.provider.ark.Wire"], list(bytecode_checks(self.root)))
 
+    def test_bytecode_flags_boot_runners_that_embedded_refresh_would_skip(self):
+        folder = self.root / "control/target/classes"
+        folder.mkdir(parents=True)
+        (folder / "Fixture.class").touch()
+        edges = [("control.config.Bootstrap$1", "boot.ApplicationRunner"),
+                 ("protocol.config.Setup", "boot.CommandLineRunner"),
+                 ("control.ControlApplication", "boot.CommandLineRunner"),
+                 ("protocol.ProtocolApplicationKt", "boot.ApplicationRunner"),
+                 ("gateway.GatewayApplication", "boot.ApplicationRunner"),
+                 ("control.config.Setup", "beans.factory.SmartInitializingSingleton")]
+        with patch("tools.check_service_boundaries.MODULES", {"control"}), \
+                patch("tools.check_service_boundaries.subprocess.run") as jdeps:
+            jdeps.return_value.stdout = "\n".join(
+                f"org.zooway.{caller} -> org.springframework.{target} not found" for caller, target in edges)
+            errors = list(bytecode_checks(self.root))
+            self.assertEqual(2, len(errors), errors)
+            self.assertIn("control.config.Bootstrap$1", errors[0])
+            self.assertIn("protocol.config.Setup", errors[1])
+
     def test_only_embedded_bootstrap_can_import_an_application(self):
         self.fixture("gateway.embedded", "EmbeddedProtocolConfiguration", "import org.zooway.protocol.embedded.EmbeddedProtocol")
         self.fixture("gateway.embedded", "GatewayControlInitializer", "import org.zooway.control.ControlApplication")

@@ -1,14 +1,21 @@
+import { locale, tr } from '../i18n/index.js'
 // Shared formatting, timezone window, decimal-string, 10s rate window, and sse_answer helpers.
 // Zero regular expressions by design: all parsing uses single-pass string scans and Intl APIs.
 
 const operationLabels = {
-  files: '文件接口', batches: '批处理', 'media-task': '异步任务', 'media-batches': '媒体批处理',
-  'chat/completions': '对话', messages: '消息', responses: '响应', realtime: '实时语音',
+  get files() { return tr('文件接口') },
+  get batches() { return tr('批处理') },
+  get 'media-task'() { return tr('异步任务') },
+  get 'media-batches'() { return tr('媒体批处理') },
+  get 'chat/completions'() { return tr('对话') },
+  get messages() { return tr('消息') },
+  get responses() { return tr('响应') },
+  get realtime() { return tr('实时语音') },
 }
 
 export function requestOperation(row) {
   const api = row.api || row.apiPath
-  const label = api && api !== '—' ? `${operationLabels[api] || '模型接口'} · ${api}` : '接口未记录'
+  const label = api && api !== '—' ? `${operationLabels[api] || tr('模型接口')} · ${api}` : tr('接口未记录')
   const path = row.requestPath
   const method = row.httpMethod
   const operation = method && path?.startsWith('/') && !path.includes('?') ? `${method} ${path}` : ''
@@ -151,20 +158,20 @@ export function calendarPresetRange(kind, timeZone = browserTimeZone(), now = ne
   const today = formatDateInput(now, timeZone)
   if (kind === 'today') {
     const next = shiftDateString(today, 1)
-    return { mode: 'absolute', preset: 'today', startLocal: `${today}T00:00`, endLocal: `${next}T00:00`, label: '今天' }
+    return { mode: 'absolute', preset: 'today', startLocal: `${today}T00:00`, endLocal: `${next}T00:00`, label: tr('今天') }
   }
   if (kind === 'yesterday') {
     const yest = shiftDateString(today, -1)
-    return { mode: 'absolute', preset: 'yesterday', startLocal: `${yest}T00:00`, endLocal: `${today}T00:00`, label: '昨天' }
+    return { mode: 'absolute', preset: 'yesterday', startLocal: `${yest}T00:00`, endLocal: `${today}T00:00`, label: tr('昨天') }
   }
   if (kind === 'day_before_to_yesterday') {
     const dayBefore = shiftDateString(today, -2)
-    return { mode: 'absolute', preset: 'day_before_to_yesterday', startLocal: `${dayBefore}T00:00`, endLocal: `${today}T00:00`, label: '前天至昨天' }
+    return { mode: 'absolute', preset: 'day_before_to_yesterday', startLocal: `${dayBefore}T00:00`, endLocal: `${today}T00:00`, label: tr('前天至昨天') }
   }
   if (kind === 'month') {
     const parts = today.split('-')
     const first = `${parts[0]}-${parts[1]}-01`
-    return { mode: 'relative', preset: 'month', startLocal: `${first}T00:00`, endLocal: formatDateTimeLocal(now, timeZone), label: '本月' }
+    return { mode: 'relative', preset: 'month', startLocal: `${first}T00:00`, endLocal: formatDateTimeLocal(now, timeZone), label: tr('本月') }
   }
   return null
 }
@@ -183,20 +190,20 @@ const RELATIVE_MS = {
 }
 
 export const PRESET_LABELS = {
-  '15m': '近 15 分钟',
-  '30m': '近 30 分钟',
-  '1h': '近 1 小时',
-  '6h': '近 6 小时',
-  '24h': '近 24 小时',
-  '72h': '近 72 小时',
-  '3d': '近 3 天',
-  '7d': '近 7 天',
-  '30d': '近 30 天',
-  '90d': '近 90 天',
-  month: '本月',
-  today: '今天',
-  yesterday: '昨天',
-  day_before_to_yesterday: '前天至昨天',
+  get '15m'() { return tr('近 15 分钟') },
+  get '30m'() { return tr('近 30 分钟') },
+  get '1h'() { return tr('近 1 小时') },
+  get '6h'() { return tr('近 6 小时') },
+  get '24h'() { return tr('近 24 小时') },
+  get '72h'() { return tr('近 72 小时') },
+  get '3d'() { return tr('近 3 天') },
+  get '7d'() { return tr('近 7 天') },
+  get '30d'() { return tr('近 30 天') },
+  get '90d'() { return tr('近 90 天') },
+  get month() { return tr('本月') },
+  get today() { return tr('今天') },
+  get yesterday() { return tr('昨天') },
+  get day_before_to_yesterday() { return tr('前天至昨天') },
 }
 
 export function createRelativeRange(preset = '24h', timeZone = browserTimeZone(), now = new Date()) {
@@ -264,7 +271,7 @@ export function resolveTimeRange(selection, { timeZone = browserTimeZone(), alig
     ? (sel.preset && PRESET_LABELS[sel.preset]
       ? `${PRESET_LABELS[sel.preset]} (${shortFmt(sel.startLocal).slice(5)} ~ ${shortFmt(sel.endLocal).slice(5)})`
       : `${shortFmt(sel.startLocal)} ~ ${shortFmt(sel.endLocal)}`)
-    : (PRESET_LABELS[sel.preset] || sel.label || sel.preset || '近 24 小时')
+    : (PRESET_LABELS[sel.preset] || sel.label || sel.preset || tr('近 24 小时'))
 
   return {
     mode: sel.mode || 'relative',
@@ -459,8 +466,8 @@ export function formatChargeMoney(val, currency = 'CNY', { sentinelUnknown = tru
 }
 
 export function formatPriceRate(val, currency = 'CNY') {
-  if (val === null || val === undefined || val === '' || isUnknownSentinel(val)) return '未配置'
-  if (isExactZero(val)) return '免费'
+  if (val === null || val === undefined || val === '' || isUnknownSentinel(val)) return tr('未配置')
+  if (isExactZero(val)) return tr('免费')
   return formatExactDecimal(val, currency)
 }
 
@@ -472,28 +479,28 @@ export function isHigherPrecision(val, displayMaxFrac = 4) {
   return trimmed.length > displayMaxFrac
 }
 
-export function formatCount(val, unknown = '未知') {
+export function formatCount(val, unknown = tr('未知')) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
-  return n.toLocaleString('zh-CN')
+  return n.toLocaleString(locale.value)
 }
 
-export function formatDurationMs(val, unknown = '未知') {
+export function formatDurationMs(val, unknown = tr('未知')) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
-  return `${Math.round(n).toLocaleString('zh-CN')} ms`
+  return `${Math.round(n).toLocaleString(locale.value)} ms`
 }
 
-export function formatPctRatio(val, unknown = '未知', digits = 2) {
+export function formatPctRatio(val, unknown = tr('未知'), digits = 2) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
   return `${(n * 100).toFixed(digits)}%`
 }
 
-export function formatTokensCompact(val, unknown = '未知') {
+export function formatTokensCompact(val, unknown = tr('未知')) {
   if (val === null || val === undefined || val === '') return unknown
   const n = Number(val)
   if (!Number.isFinite(n) || n < 0) return unknown
@@ -503,7 +510,7 @@ export function formatTokensCompact(val, unknown = '未知') {
 }
 
 export function formatBytes(bytes) {
-  if (bytes === null || bytes === undefined || Number(bytes) < 0) return '未知'
+  if (bytes === null || bytes === undefined || Number(bytes) < 0) return tr('未知')
   const n = Number(bytes)
   if (n < 1024) return `${n} B`
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`
@@ -642,42 +649,42 @@ export function dismissTip(key) {
 }
 
 export const BILLING_STATUS_LABELS = {
-  priced: '已出账',
-  not_billable: '不计费',
-  awaiting_usage: '等待用量回传',
-  missing_usage: '用量缺失待核',
-  usage_unknown: '用量未知待核',
-  missing_price: '缺少价目待核',
-  conflicting_records: '凭证冲突待核',
-  wallet_above_reservation: '实耗超预扣上限',
-  wallet_awaiting_confirmation: '等待预付确认',
-  wallet_lease_late_insufficient: '迟到扣款余额不足',
-  wallet_multiple_native_items: '多条原生计费待核',
-  review_undelivered: '未交付待核',
-  unknown_delivery: '交付态不明',
-  missing_team: '缺失团队归属',
-  missing_request_data: '请求元数据缺失',
-  missing_endpoint_or_time: '缺节点或时间',
-  provider_mismatch: '供应商不一致',
-  waived: '已豁免',
-  review: '待人工复核',
+  get priced() { return tr('已出账') },
+  get not_billable() { return tr('不计费') },
+  get awaiting_usage() { return tr('等待用量回传') },
+  get missing_usage() { return tr('用量缺失待核') },
+  get usage_unknown() { return tr('用量未知待核') },
+  get missing_price() { return tr('缺少价目待核') },
+  get conflicting_records() { return tr('凭证冲突待核') },
+  get wallet_above_reservation() { return tr('实耗超预扣上限') },
+  get wallet_awaiting_confirmation() { return tr('等待预付确认') },
+  get wallet_lease_late_insufficient() { return tr('迟到扣款余额不足') },
+  get wallet_multiple_native_items() { return tr('多条原生计费待核') },
+  get review_undelivered() { return tr('未交付待核') },
+  get unknown_delivery() { return tr('交付态不明') },
+  get missing_team() { return tr('缺失团队归属') },
+  get missing_request_data() { return tr('请求元数据缺失') },
+  get missing_endpoint_or_time() { return tr('缺节点或时间') },
+  get provider_mismatch() { return tr('供应商不一致') },
+  get waived() { return tr('已豁免') },
+  get review() { return tr('待人工复核') },
 }
 
 export function formatBillingStatus(code) {
-  if (!code) return '未知'
+  if (!code) return tr('未知')
   return BILLING_STATUS_LABELS[code] || code
 }
 
 export function formatDurationSeconds(seconds) {
   const s = Number(seconds)
   if (!Number.isFinite(s) || s <= 0) return ''
-  if (s < 60) return `${Math.floor(s)} 秒`
+  if (s < 60) return tr('{0} 秒', Math.floor(s))
   const m = Math.floor(s / 60)
   const rem = Math.floor(s % 60)
-  if (m < 60) return rem ? `${m} 分 ${rem} 秒` : `${m} 分钟`
+  if (m < 60) return rem ? tr('{0} 分 {1} 秒', m, rem) : tr('{0} 分钟', m)
   const h = Math.floor(m / 60)
   const remM = m % 60
-  return remM ? `${h} 小时 ${remM} 分` : `${h} 小时`
+  return remM ? tr('{0} 小时 {1} 分', h, remM) : tr('{0} 小时', h)
 }
 
 export function formatMqBanner(mqStatus) {
@@ -692,51 +699,51 @@ export function formatMqBanner(mqStatus) {
   const parts = []
   if (state === 'recovering') {
     if (pending === -1 || !Number.isFinite(pending)) {
-      parts.push('正在等待 PostgreSQL outbox 首次水位取样')
+      parts.push(tr('正在等待 PostgreSQL outbox 首次水位取样'))
     } else {
-      parts.push(`待补投 ${pending.toLocaleString('en-US')} 条`)
+      parts.push(tr('待补投 {0} 条', pending.toLocaleString('en-US')))
     }
-    if (dur) parts.push(`积压历时 ${dur}`)
+    if (dur) parts.push(tr('积压历时 {0}', dur))
     return {
       state,
       tone: 'info',
       role: 'status',
-      title: '账务 MQ 补投追赶中',
+      title: tr('账务 MQ 补投追赶中'),
       detail: parts.join(' · '),
     }
   }
   if (state === 'degraded_outbox') {
     if (dailyPending === -1 || !Number.isFinite(dailyPending)) {
-      parts.push('当日待投首次取样中')
+      parts.push(tr('当日待投首次取样中'))
     } else if (dailyMax > 0) {
-      parts.push(`当日待投 ${dailyPending.toLocaleString('en-US')} / ${dailyMax.toLocaleString('en-US')}`)
+      parts.push(tr('当日待投 {0} / {1}', dailyPending.toLocaleString('en-US'), dailyMax.toLocaleString('en-US')))
     } else {
-      parts.push(`当日待投 ${dailyPending.toLocaleString('en-US')} 条`)
+      parts.push(tr('当日待投 {0} 条', dailyPending.toLocaleString('en-US')))
     }
     if (pending >= 0 && pending !== dailyPending) {
-      parts.push(`总待投 ${pending.toLocaleString('en-US')} 条`)
+      parts.push(tr('总待投 {0} 条', pending.toLocaleString('en-US')))
     }
-    if (dur) parts.push(`已降级 ${dur}`)
+    if (dur) parts.push(tr('已降级 {0}', dur))
     return {
       state,
       tone: 'warn',
       role: 'status',
-      title: '账务暂存 PostgreSQL',
+      title: tr('账务暂存 PostgreSQL'),
       detail: parts.join(' · '),
     }
   }
   if (state === 'unavailable') {
     if (mqStatus.acceptingOutbox === false && dailyMax > 0 && dailyPending >= dailyMax) {
-      parts.push(`当日待投已触及水位 (${dailyPending.toLocaleString('en-US')} / ${dailyMax.toLocaleString('en-US')})`)
+      parts.push(tr('当日待投已触及水位 ({0} / {1})', dailyPending.toLocaleString('en-US'), dailyMax.toLocaleString('en-US')))
     } else {
-      parts.push('Kafka 与 PostgreSQL 暂存通道不可用，已外发请求终态继续尽力落账')
+      parts.push(tr('Kafka 与 PostgreSQL 暂存通道不可用，已外发请求终态继续尽力落账'))
     }
-    if (dur) parts.push(`持续 ${dur}`)
+    if (dur) parts.push(tr('持续 {0}', dur))
     return {
       state,
       tone: 'danger',
       role: 'alert',
-      title: '账务通道不可用 · 暂停接收新请求',
+      title: tr('账务通道不可用 · 暂停接收新请求'),
       detail: parts.join(' · '),
     }
   }
@@ -744,20 +751,20 @@ export function formatMqBanner(mqStatus) {
     state,
     tone: 'warn',
     role: 'status',
-    title: `账务 MQ 状态：${state}`,
-    detail: dur ? `持续 ${dur}` : '',
+    title: tr('账务 MQ 状态：{0}', state),
+    detail: dur ? tr('持续 {0}', dur) : '',
   }
 }
 
 export function formatIdentityPreset(kind, preset = '') {
-  if (kind === 'ldap') return 'LDAP 域账号'
-  if (kind === 'oidc') return 'OIDC 单点登录'
-  if (preset === 'github') return 'GitHub 登录'
-  if (preset === 'linuxdo') return 'Linux.do 登录'
-  if (preset === 'feishu') return '飞书扫码'
-  if (preset === 'dingtalk') return '钉钉扫码'
-  if (preset === 'wecom') return '企业微信扫码'
-  return kind === 'oauth2' ? 'OAuth2 登录' : (kind || '外部登录')
+  if (kind === 'ldap') return tr('LDAP 域账号')
+  if (kind === 'oidc') return tr('OIDC 单点登录')
+  if (preset === 'github') return tr('GitHub 登录')
+  if (preset === 'linuxdo') return tr('Linux.do 登录')
+  if (preset === 'feishu') return tr('飞书扫码')
+  if (preset === 'dingtalk') return tr('钉钉扫码')
+  if (preset === 'wecom') return tr('企业微信扫码')
+  return kind === 'oauth2' ? tr('OAuth2 登录') : (kind || tr('外部登录'))
 }
 
 export function isSocialOAuthPreset(kind, preset = '') {
@@ -779,13 +786,13 @@ export function buildIdentityCredentialPatch({
   if (credAction === 'managed') {
     const secret = String(clientSecret || '')
     if (!isValidSecretValue(secret, 4096)) {
-      throw new Error('托管密钥不能为空、不可超过 4096 字符且不能含空白或控制字符')
+      throw new Error(tr('托管密钥不能为空、不可超过 4096 字符且不能含空白或控制字符'))
     }
     return { clientSecret: secret }
   }
   if (credAction === 'env') {
     const env = String(secretEnv || '').trim()
-    if (!env) throw new Error('请输入以 ZOOWAY_IDP_SECRET_ 开头的环境变量名')
+    if (!env) throw new Error(tr('请输入以 ZOOWAY_IDP_SECRET_ 开头的环境变量名'))
     return { secretEnv: env }
   }
   if (credAction === 'clear') {
@@ -794,7 +801,7 @@ export function buildIdentityCredentialPatch({
     }
     return { clearClientSecret: true }
   }
-  throw new Error(`未知的身份源凭据操作：${credAction}`)
+  throw new Error(tr('未知的身份源凭据操作：{0}', credAction))
 }
 
 export function parseExternalAuthCallback(search) {
@@ -884,15 +891,15 @@ export function formatCredentialSummary(entity, isEndpoint = false) {
   if (mode === 'managed') {
     const mask = entity?.credentialMask || '****'
     const ver = entity?.credentialKeyVersion ? ` (${entity.credentialKeyVersion})` : ''
-    return { mode, badgeLabel: '托管 Key', badgeClass: 'badge-ok', detail: `${mask}${ver}` }
+    return { mode, badgeLabel: tr('托管 Key'), badgeClass: 'badge-ok', detail: `${mask}${ver}` }
   }
   if (mode === 'env') {
-    return { mode, badgeLabel: '环境变量', badgeClass: 'badge-brand', detail: entity?.apiKeyEnv || '—' }
+    return { mode, badgeLabel: tr('环境变量'), badgeClass: 'badge-brand', detail: entity?.apiKeyEnv || '—' }
   }
   if (mode === 'inherit') {
-    return { mode, badgeLabel: '继承 Provider', badgeClass: '', detail: '沿用供应商凭据' }
+    return { mode, badgeLabel: tr('继承 Provider'), badgeClass: '', detail: tr('沿用供应商凭据') }
   }
-  return { mode: 'none', badgeLabel: '未配置', badgeClass: '', detail: '沿用默认部署配置' }
+  return { mode: 'none', badgeLabel: tr('未配置'), badgeClass: '', detail: tr('沿用默认部署配置') }
 }
 
 export function buildCredentialPatch({ action = 'keep', managedApiKey = '', apiKeyEnv = '', currentMode = 'none' } = {}) {
@@ -900,20 +907,20 @@ export function buildCredentialPatch({ action = 'keep', managedApiKey = '', apiK
   if (action === 'managed') {
     const key = String(managedApiKey || '')
     if (!isValidManagedApiKey(key)) {
-      throw new Error('托管 API Key 必须为 1～8192 个可见 ASCII 字符且不含空格')
+      throw new Error(tr('托管 API Key 必须为 1～8192 个可见 ASCII 字符且不含空格'))
     }
     return { managedApiKey: key }
   }
   if (action === 'env') {
     const envName = String(apiKeyEnv || '').trim()
-    if (!envName) throw new Error('切回环境变量时请填写非空环境变量名')
+    if (!envName) throw new Error(tr('切回环境变量时请填写非空环境变量名'))
     return { apiKeyEnv: envName }
   }
   if (action === 'clear') {
     if (currentMode === 'managed') return { clearManagedApiKey: true }
     return { apiKeyEnv: '' }
   }
-  throw new Error(`未知的凭据操作模式：${action}`)
+  throw new Error(tr('未知的凭据操作模式：{0}', action))
 }
 
 function normalizedText(val) {
@@ -1002,38 +1009,48 @@ export function resolveDemoModeEnabled(env) {
   return true
 }
 
+// Static hosting has no live API. Disregard a previous data-source choice on the same origin.
+export const STATIC_DEMO = typeof __STATIC_DEMO__ !== 'undefined' && __STATIC_DEMO__
+
 export function resolveEffectiveMode(storedMode, demoEnabled) {
   if (!demoEnabled) return 'live'
+  if (STATIC_DEMO) return 'demo'
   return storedMode === 'live' ? 'live' : 'demo'
 }
 
 const NATIVE_METRIC_LABELS = {
-  textInput: '文本输入',
-  audioInput: '音频输入',
-  textOutput: '文本输出',
-  audioOutput: '音频输出',
-  cachedTextInput: '文本缓存命中',
-  cachedAudioInput: '音频缓存命中',
-  videoInputImage: '视频输入图片',
-  'videoOutputTokens.withVideo': '视频输出 Token（含视频输入）',
-  'videoOutputTokens.withoutVideo': '视频输出 Token（无视频输入）',
-  'imageInput.qima_input_1k': '千问 1K 输入图片',
-  'imageInput.qima_input_2k': '千问 2K 输入图片',
-  'imageOutput.qima_output_1k': '千问 1K 输出图片',
-  'imageOutput.qima_output_2k': '千问 2K 输出图片',
-  searchCall: '联网搜索',
-  imageInput: '输入图片',
-  imageOutput: '输出图片',
-  videoSecond: '生成视频',
-  inferenceCall: '推理调用',
-  rerankSearchUnit: '重排检索',
-  speechCharacter: '语音合成',
-  transcriptionSecond: '音频转写',
+  get textInput() { return tr('文本输入') },
+  get audioInput() { return tr('音频输入') },
+  get textOutput() { return tr('文本输出') },
+  get audioOutput() { return tr('音频输出') },
+  get cachedTextInput() { return tr('文本缓存命中') },
+  get cachedAudioInput() { return tr('音频缓存命中') },
+  get videoInputImage() { return tr('视频输入图片') },
+  get 'videoOutputTokens.withVideo'() { return tr('视频输出 Token（含视频输入）') },
+  get 'videoOutputTokens.withoutVideo'() { return tr('视频输出 Token（无视频输入）') },
+  get 'imageInput.qima_input_1k'() { return tr('千问 1K 输入图片') },
+  get 'imageInput.qima_input_2k'() { return tr('千问 2K 输入图片') },
+  get 'imageOutput.qima_output_1k'() { return tr('千问 1K 输出图片') },
+  get 'imageOutput.qima_output_2k'() { return tr('千问 2K 输出图片') },
+  get searchCall() { return tr('联网搜索') },
+  get imageInput() { return tr('输入图片') },
+  get imageOutput() { return tr('输出图片') },
+  get videoSecond() { return tr('生成视频') },
+  get inferenceCall() { return tr('推理调用') },
+  get rerankSearchUnit() { return tr('重排检索') },
+  get speechCharacter() { return tr('语音合成') },
+  get transcriptionSecond() { return tr('音频转写') },
 }
 
 // 方舟的非默认服务档位复用同一组计费维度，未知渠道的自定义键仍按原样展示。
-const serviceTiers = { flex: '弹性档', fast: '快速档', scale: '保障包' }
-const tokenMetrics = { cacheHit: '缓存命中', cacheMiss: '未命中输入', output: '输出', cacheWrite: '缓存写入（5 分钟）', cacheWrite1h: '缓存写入（1 小时）' }
+const serviceTiers = { get flex() { return tr('弹性档') }, get fast() { return tr('快速档') }, get scale() { return tr('保障包') } }
+const tokenMetrics = {
+  get cacheHit() { return tr('缓存命中') },
+  get cacheMiss() { return tr('未命中输入') },
+  get output() { return tr('输出') },
+  get cacheWrite() { return tr('缓存写入（5 分钟）') },
+  get cacheWrite1h() { return tr('缓存写入（1 小时）') },
+}
 
 export function formatNativeMetric(key) {
   if (!key) return ''
@@ -1097,6 +1114,28 @@ export function stripTrailingZeros(frac) {
 export function parseDecimalString(raw) {
   if (raw === null || raw === undefined) return null
   return splitDecimalString(raw)
+}
+
+export function checkedCurrency(raw) {
+  const code = raw.trim().toUpperCase()
+  if (code.length !== 3 || [...code].some(c => c < 'A' || c > 'Z')) throw new Error(tr('币种请填写三个英文字母。'))
+  return code
+}
+
+export function checkedAmount(value, kind) {
+  const text = String(value ?? '').trim()
+  const parsed = parseDecimalString(text)
+  // The adjustment endpoint checks scale after stripping trailing zeros. Send the original text.
+  const fraction = parsed?.fracPart ?? ''
+  const scale = (kind === 'adjustment' ? stripTrailingZeros(fraction) : fraction).length
+  if (!parsed || text === '.' || text === '+.' || text === '-.' || parsed.intPart.length > 30 || scale > 36) {
+    throw new Error(tr('请填写有效金额，最多 30 位整数和 36 位小数。'))
+  }
+  if (kind === 'credit' && parsed.negative) throw new Error(tr('授信上限不能为负数。'))
+  if (kind === 'receipt' && (parsed.negative || isExactZero(text))) throw new Error(tr('回款金额须大于 0。'))
+  if (kind === 'funding' && isExactZero(text)) throw new Error(tr('充值或扣减金额不能为 0。'))
+  if (kind === 'adjustment' && isExactZero(text)) throw new Error(tr('调账金额不能为 0。'))
+  return text
 }
 
 export function compareDecimalStrings(a, b) {
@@ -1180,7 +1219,7 @@ export function formatMinorCurrency(minorRaw, currency = 'CNY') {
 export const SUPPORTED_PAYMENT_CURRENCIES = ['CNY', 'USD', 'EUR', 'GBP', 'HKD', 'SGD', 'AUD', 'CAD', 'TWD', 'IDR', 'JPY', 'KRW', 'VND']
 
 const RECHARGE_CHANNEL_LABELS = {
-  epay: '易支付 (EPay)',
+  get epay() { return tr('易支付 (EPay)') },
   stripe: 'Stripe Checkout',
   creem: 'Creem',
 }
@@ -1190,19 +1229,19 @@ export function formatRechargeChannel(channel) {
 }
 
 const RECHARGE_STATUS_LABELS = {
-  pending: '待支付',
-  paid: '已入账',
-  failed: '支付失败',
-  expired: '已过期',
+  get pending() { return tr('待支付') },
+  get paid() { return tr('已入账') },
+  get failed() { return tr('支付失败') },
+  get expired() { return tr('已过期') },
 }
 
 export function formatRechargeStatus(status) {
-  return RECHARGE_STATUS_LABELS[status] || status || '未知'
+  return RECHARGE_STATUS_LABELS[status] || status || tr('未知')
 }
 
 const REFERRAL_SKIP_REASON_LABELS = {
-  no_matching_personal_wallet: '尚未登记同币种个人预付钱包',
-  reward_cap_or_zero_rate: '已达返佣上限或比例为 0',
+  get no_matching_personal_wallet() { return tr('尚未登记同币种个人预付钱包') },
+  get reward_cap_or_zero_rate() { return tr('已达返佣上限或比例为 0') },
 }
 
 export function formatReferralSkipReason(reason) {
@@ -1233,7 +1272,7 @@ function splitListTokens(text) {
 export function buildPaymentChannelPayload(channel, form = {}) {
   const ch = String(channel || '').trim()
   if (ch !== 'epay' && ch !== 'stripe' && ch !== 'creem') {
-    throw new Error('支付渠道仅支持 epay、stripe、creem')
+    throw new Error(tr('支付渠道仅支持 epay、stripe、creem'))
   }
   const allowedRedirectOrigins = Array.isArray(form.allowedRedirectOrigins)
     ? form.allowedRedirectOrigins.map(s => String(s || '').trim()).filter(Boolean)
@@ -1260,8 +1299,8 @@ export function buildPaymentChannelPayload(channel, form = {}) {
   for (const field of secretFields) {
     const val = String(form[field] || '')
     if (val) {
-      if (clearSet.has(field)) throw new Error(`凭据 ${field} 不能同时填写新值与勾选清除`)
-      if (!isValidSecretValue(val, 4096)) throw new Error(`凭据 ${field} 不能包含空白或控制字符`)
+      if (clearSet.has(field)) throw new Error(tr('凭据 {0} 不能同时填写新值与勾选清除', field))
+      if (!isValidSecretValue(val, 4096)) throw new Error(tr('凭据 {0} 不能包含空白或控制字符', field))
       payload[field] = val
     }
   }
@@ -1283,36 +1322,36 @@ export function buildPaymentChannelPayload(channel, form = {}) {
 
 function assertOfferDecimal(raw, label, { allowZero = true, currency = 'CNY' } = {}) {
   const text = String(raw ?? '').trim()
-  if (!text) throw new Error(`请填写${label}`)
+  if (!text) throw new Error(tr('请填写{0}', label))
   const parsed = splitDecimalString(text)
-  if (!parsed || parsed.negative) throw new Error(`${label}必须为非负十进制字符串`)
-  if (!allowZero && isExactZero(text)) throw new Error(`${label}必须大于 0`)
+  if (!parsed || parsed.negative) throw new Error(tr('{0}必须为非负十进制字符串', label))
+  if (!allowZero && isExactZero(text)) throw new Error(tr('{0}必须大于 0', label))
   const maxScale = currencyMinorScale(currency)
   if (stripTrailingZeros(parsed.fracPart).length > maxScale) {
-    throw new Error(maxScale === 0 ? `${label}在 ${currency} 币种下仅支持整数金额` : `${label}最多支持 ${maxScale} 位小数`)
+    throw new Error(maxScale === 0 ? tr('{0}在 {1} 币种下仅支持整数金额', label, currency) : tr('{0}最多支持 {1} 位小数', label, maxScale))
   }
-  if (parsed.intPart.length > 12) throw new Error(`${label}整数位超出上限`)
+  if (parsed.intPart.length > 12) throw new Error(tr('{0}整数位超出上限', label))
   return text
 }
 
 export function buildRechargeOfferPayload(form = {}, { isEdit = false, previousCreemProductId = '' } = {}) {
   const name = String(form.name || '').trim()
-  if (!name) throw new Error('请填写档位名称')
+  if (!name) throw new Error(tr('请填写档位名称'))
   const currency = String(form.currency || 'CNY').trim().toUpperCase()
-  if (currency.length !== 3) throw new Error('币种必须为 3 位大写代码（如 CNY / USD）')
+  if (currency.length !== 3) throw new Error(tr('币种必须为 3 位大写代码（如 CNY / USD）'))
   const mode = form.mode === 'custom' ? 'custom' : 'fixed'
-  const amount = assertOfferDecimal(form.amount, mode === 'fixed' ? '充值本金' : '最低充值金额', { allowZero: false, currency })
-  const maxAmount = mode === 'fixed' ? amount : assertOfferDecimal(form.maxAmount, '最高充值金额', { allowZero: false, currency })
+  const amount = assertOfferDecimal(form.amount, mode === 'fixed' ? tr('充值本金') : tr('最低充值金额'), { allowZero: false, currency })
+  const maxAmount = mode === 'fixed' ? amount : assertOfferDecimal(form.maxAmount, tr('最高充值金额'), { allowZero: false, currency })
   const bonusThreshold = mode === 'fixed'
     ? amount
-    : assertOfferDecimal(form.bonusThreshold === '' || form.bonusThreshold == null ? amount : form.bonusThreshold, '满赠门槛', { allowZero: false, currency })
-  const bonusAmount = assertOfferDecimal(form.bonusAmount === '' || form.bonusAmount == null ? '0' : form.bonusAmount, '满赠金额', { allowZero: true, currency })
+    : assertOfferDecimal(form.bonusThreshold === '' || form.bonusThreshold == null ? amount : form.bonusThreshold, tr('满赠门槛'), { allowZero: false, currency })
+  const bonusAmount = assertOfferDecimal(form.bonusAmount === '' || form.bonusAmount == null ? '0' : form.bonusAmount, tr('满赠金额'), { allowZero: true, currency })
 
   if (compareDecimalStrings(maxAmount, amount) < 0) {
-    throw new Error('最高金额不能低于最低金额')
+    throw new Error(tr('最高金额不能低于最低金额'))
   }
   if (compareDecimalStrings(bonusThreshold, amount) < 0 || compareDecimalStrings(bonusThreshold, maxAmount) > 0) {
-    throw new Error('满赠门槛必须落在最低与最高金额之间')
+    throw new Error(tr('满赠门槛必须落在最低与最高金额之间'))
   }
   const sortOrder = Number.isFinite(Number(form.sortOrder)) ? Math.trunc(Number(form.sortOrder)) : 0
   const payload = {
@@ -1330,7 +1369,7 @@ export function buildRechargeOfferPayload(form = {}, { isEdit = false, previousC
   if (mode === 'fixed') {
     if (prod) {
       if (!isValidCreemProductId(prod)) {
-        throw new Error('Creem 商品 ID 须以 prod_ 开头，长度 6–160 且仅含字母、数字、下划线或连字符')
+        throw new Error(tr('Creem 商品 ID 须以 prod_ 开头，长度 6–160 且仅含字母、数字、下划线或连字符'))
       }
       payload.creemProductId = prod
     } else if (isEdit && previousCreemProductId) {
@@ -1347,7 +1386,7 @@ export function buildReferralPolicyPayload(form = {}) {
   const rate = String(form.rate ?? '').trim()
   const parsedRate = splitDecimalString(rate)
   if (!parsedRate || parsedRate.negative || compareDecimalStrings(rate, '1') > 0 || stripTrailingZeros(parsedRate.fracPart).length > 12) {
-    throw new Error('返佣比例必须为 0 到 1 之间的十进制小数（最多 12 位小数）')
+    throw new Error(tr('返佣比例必须为 0 到 1 之间的十进制小数（最多 12 位小数）'))
   }
   const validateCap = (raw, unlimited, label) => {
     if (unlimited) return '-1'
@@ -1355,7 +1394,7 @@ export function buildReferralPolicyPayload(form = {}) {
     if (text === '-1') return '-1'
     const parsed = splitDecimalString(text)
     if (!parsed || parsed.negative || stripTrailingZeros(parsed.fracPart).length > 18 || parsed.intPart.length > 24) {
-      throw new Error(`${label}必须为非负十进制金额或勾选不限（-1）`)
+      throw new Error(tr('{0}必须为非负十进制金额或勾选不限（-1）', label))
     }
     return text
   }
@@ -1363,8 +1402,8 @@ export function buildReferralPolicyPayload(form = {}) {
     enabled: Boolean(form.enabled),
     mode,
     rate,
-    perOrderCap: validateCap(form.perOrderCap, Boolean(form.perOrderUnlimited), '单笔返佣上限'),
-    lifetimeCap: validateCap(form.lifetimeCap, Boolean(form.lifetimeUnlimited), '累计返佣上限'),
+    perOrderCap: validateCap(form.perOrderCap, Boolean(form.perOrderUnlimited), tr('单笔返佣上限')),
+    lifetimeCap: validateCap(form.lifetimeCap, Boolean(form.lifetimeUnlimited), tr('累计返佣上限')),
   }
 }
 
@@ -1397,9 +1436,9 @@ export function buildDiscoveredModelsImportDraft({
   protocols = ['openai-chat'],
 } = {}) {
   const pid = String(providerId || '').trim()
-  if (!pid) throw new Error('缺少目标供应商 ID')
+  if (!pid) throw new Error(tr('缺少目标供应商 ID'))
   if (!Array.isArray(selectedModels) || !selectedModels.length) {
-    throw new Error('请至少勾选一个发现的模型')
+    throw new Error(tr('请至少勾选一个发现的模型'))
   }
   const protoList = Array.isArray(protocols) && protocols.length ? protocols.filter(Boolean) : ['openai-chat']
   const byId = new Map()
@@ -1448,10 +1487,10 @@ export function buildMultiKeyChannelImportItems({
 } = {}) {
   const pid = String(providerId || '').trim()
   const mid = String(modelId || '').trim()
-  if (!pid) throw new Error('请选择目标供应商 (providerId)')
-  if (!mid) throw new Error('请选择底层型号 (modelId)')
+  if (!pid) throw new Error(tr('请选择目标供应商 (providerId)'))
+  if (!mid) throw new Error(tr('请选择底层型号 (modelId)'))
   const protoList = Array.isArray(protocols) ? protocols.map(p => String(p || '').trim()).filter(Boolean) : []
-  if (!protoList.length) throw new Error('请至少选择一个开放协议')
+  if (!protoList.length) throw new Error(tr('请至少选择一个开放协议'))
 
   const rawLines = String(keysText || '').split('\n')
   const keys = []
@@ -1459,11 +1498,11 @@ export function buildMultiKeyChannelImportItems({
     const cleaned = rawLines[i].replaceAll('\r', '').trim()
     if (!cleaned) continue
     if (!isValidManagedApiKey(cleaned)) {
-      throw new Error(`第 ${i + 1} 行 API Key 格式无效（须为 1～8192 个可见 ASCII 字符且不含空格）`)
+      throw new Error(tr('第 {0} 行 API Key 格式无效（须为 1～8192 个可见 ASCII 字符且不含空格）', i + 1))
     }
     keys.push(cleaned)
   }
-  if (!keys.length) throw new Error('请至少粘贴 1 把上游 API Key（每行一把）')
+  if (!keys.length) throw new Error(tr('请至少粘贴 1 把上游 API Key（每行一把）'))
 
   const tpl = String(nameTemplate || '').trim() || `${sanitizeCatalogIdSegment(pid)}-${sanitizeCatalogIdSegment(mid)}-key-{index}`
   const baseIdx = Number.isInteger(Number(startIndex)) && Number(startIndex) >= 1 ? Number(startIndex) : 1
@@ -1476,8 +1515,8 @@ export function buildMultiKeyChannelImportItems({
     const rawId = tpl.includes('{index}') ? tpl.replaceAll('{index}', String(num)) : `${tpl}-${num}`
     let id = rawId.trim()
     while (id.startsWith('/')) id = id.slice(1)
-    if (!id) throw new Error(`第 ${offset + 1} 条生成的 Endpoint ID 为空`)
-    if (usedIds.has(id)) throw new Error(`生成的 Endpoint ID 重复：${id}，请在命名模板中加入 {index}`)
+    if (!id) throw new Error(tr('第 {0} 条生成的 Endpoint ID 为空', offset + 1))
+    if (usedIds.has(id)) throw new Error(tr('生成的 Endpoint ID 重复：{0}，请在命名模板中加入 {index}', id))
     usedIds.add(id)
     const config = {
       providerId: pid,
@@ -1543,34 +1582,45 @@ export function sanitizeSiteSettings(raw = {}) {
     termsUrl: safeUrl(src.termsUrl),
     privacyUrl: safeUrl(src.privacyUrl),
     supportUrl: safeUrl(src.supportUrl),
+    tenantGuideUrl: safeUrl(src.tenantGuideUrl),
+    hideTenantGuide: src.hideTenantGuide === true,
   }
 }
 
-export function buildSiteSettingsPayload(form = {}) {
+export function buildSiteSettingsPayload(form = {}, previous) {
   const siteName = String(form.siteName ?? '').trim()
-  if (!siteName) throw new Error('站点名称不能为空')
-  if (siteName.length > 120 || hasControlChars(siteName)) throw new Error('站点名称长度不能超过 120 字符且不能含控制字符')
+  if (!siteName) throw new Error(tr('站点名称不能为空'))
+  if (siteName.length > 120 || hasControlChars(siteName)) throw new Error(tr('站点名称长度不能超过 120 字符且不能含控制字符'))
   const siteSubtitle = String(form.siteSubtitle ?? '').trim()
-  if (siteSubtitle.length > 240 || hasControlChars(siteSubtitle)) throw new Error('站点副标题长度不能超过 240 字符且不能含控制字符')
+  if (siteSubtitle.length > 240 || hasControlChars(siteSubtitle)) throw new Error(tr('站点副标题长度不能超过 240 字符且不能含控制字符'))
   const footerText = String(form.footerText ?? '').trim()
-  if (footerText.length > 1000 || hasControlChars(footerText)) throw new Error('页脚文案长度不能超过 1000 字符且不能含控制字符')
+  if (footerText.length > 1000 || hasControlChars(footerText)) throw new Error(tr('页脚文案长度不能超过 1000 字符且不能含控制字符'))
 
   const urlFields = [
-    ['logoUrl', 'Logo 地址'],
-    ['faviconUrl', 'Favicon 地址'],
-    ['termsUrl', '服务条款链接'],
-    ['privacyUrl', '隐私政策链接'],
-    ['supportUrl', '帮助支持链接'],
+    ['logoUrl', tr('Logo 地址')],
+    ['faviconUrl', tr('Favicon 地址')],
+    ['termsUrl', tr('服务条款链接')],
+    ['privacyUrl', tr('隐私政策链接')],
+    ['supportUrl', tr('帮助支持链接')],
   ]
   const payload = { siteName, siteSubtitle, footerText }
   for (const [key, label] of urlFields) {
     const val = String(form[key] ?? '').trim()
     if (val && !isSafeSiteUrl(val)) {
-      throw new Error(`${label}须使用 http://、https:// 或单斜杠 / 开头的站内路径`)
+      throw new Error(tr('{0}须使用 http://、https:// 或单斜杠 / 开头的站内路径', label))
     }
     payload[key] = val
   }
-  return payload
+  if (form.guideMode) {
+    const custom = form.guideMode === 'custom'
+    const guide = custom ? String(form.tenantGuideUrl ?? '').trim() : ''
+    if (custom && (!guide || !isSafeSiteUrl(guide))) throw new Error(tr('请填写有效的租户手册链接'))
+    payload.tenantGuideUrl = guide
+    payload.hideTenantGuide = form.guideMode === 'hidden'
+  }
+  // A help-only edit must not pin the deployment's site name or overwrite other branding.
+  if (!previous) return payload
+  return Object.fromEntries(Object.entries(payload).filter(([key, value]) => value !== previous[key]))
 }
 
 function isValidTurnstileHostname(raw) {
@@ -1591,28 +1641,28 @@ function isValidTurnstileHostname(raw) {
 export function buildTurnstilePayload(form = {}, { secretKeyConfigured = false } = {}) {
   const enabled = Boolean(form.enabled)
   const siteKey = String(form.siteKey ?? '').trim()
-  if (siteKey.length > 256) throw new Error('Turnstile Site Key 长度不能超过 256 字符')
+  if (siteKey.length > 256) throw new Error(tr('Turnstile Site Key 长度不能超过 256 字符'))
   if (siteKey && !isValidSecretValue(siteKey, 256)) {
-    throw new Error('Turnstile Site Key 须为可见 ASCII 字符且不含空格')
+    throw new Error(tr('Turnstile Site Key 须为可见 ASCII 字符且不含空格'))
   }
   const secretKey = String(form.secretKey || '')
   const clearSecretKey = Boolean(form.clearSecretKey)
   if (clearSecretKey && secretKey) {
-    throw new Error('清除验证密钥与填写新密钥不能同时提交')
+    throw new Error(tr('清除验证密钥与填写新密钥不能同时提交'))
   }
   if (secretKey && !isValidSecretValue(secretKey, 4096)) {
-    throw new Error('Turnstile 验证密钥不能包含空白或控制字符')
+    throw new Error(tr('Turnstile 验证密钥不能包含空白或控制字符'))
   }
   const rawHosts = Array.isArray(form.allowedHostnames)
     ? form.allowedHostnames.map(s => String(s || '').trim()).filter(Boolean)
     : splitListTokens(form.allowedHostnamesText)
-  if (rawHosts.length > 64) throw new Error('Turnstile 允许主机名最多配置 64 个')
+  if (rawHosts.length > 64) throw new Error(tr('Turnstile 允许主机名最多配置 64 个'))
   const allowedHostnames = []
   const seen = new Set()
   for (const h of rawHosts) {
     const low = h.toLowerCase()
     if (!isValidTurnstileHostname(low)) {
-      throw new Error(`无效主机名「${h}」：请填写完整 ASCII 域名，勿包含协议、端口或路径`)
+      throw new Error(tr('无效主机名「{0}」：请填写完整 ASCII 域名，勿包含协议、端口或路径', h))
     }
     if (!seen.has(low)) {
       seen.add(low)
@@ -1621,7 +1671,7 @@ export function buildTurnstilePayload(form = {}, { secretKeyConfigured = false }
   }
   const willHaveSecret = clearSecretKey ? false : (Boolean(secretKey) || Boolean(secretKeyConfigured))
   if (enabled && (!siteKey || !willHaveSecret)) {
-    throw new Error('启用 Turnstile 前请先填写 Site Key 与验证密钥 (Secret Key)')
+    throw new Error(tr('启用 Turnstile 前请先填写 Site Key 与验证密钥 (Secret Key)'))
   }
   const payload = {
     enabled,
@@ -1638,15 +1688,15 @@ export function buildTurnstilePayload(form = {}, { secretKeyConfigured = false }
 
 export function buildCheckinPolicyPayload(form = {}) {
   const currency = String(form.currency || 'CNY').trim().toUpperCase()
-  if (currency.length !== 3) throw new Error('签到币种须为 3 位大写 ISO 币种代码（如 CNY / USD）')
+  if (currency.length !== 3) throw new Error(tr('签到币种须为 3 位大写 ISO 币种代码（如 CNY / USD）'))
   for (let i = 0; i < 3; i++) {
     const c = currency.charCodeAt(i)
-    if (c < 65 || c > 90) throw new Error('签到币种须为 3 位大写字母')
+    if (c < 65 || c > 90) throw new Error(tr('签到币种须为 3 位大写字母'))
   }
-  const minAmount = assertOfferDecimal(form.minAmount, '单日签到下限', { allowZero: false, currency })
-  const maxAmount = assertOfferDecimal(form.maxAmount, '单日签到上限', { allowZero: false, currency })
+  const minAmount = assertOfferDecimal(form.minAmount, tr('单日签到下限'), { allowZero: false, currency })
+  const maxAmount = assertOfferDecimal(form.maxAmount, tr('单日签到上限'), { allowZero: false, currency })
   if (compareDecimalStrings(maxAmount, minAmount) < 0) {
-    throw new Error('签到赠金上限不能低于下限')
+    throw new Error(tr('签到赠金上限不能低于下限'))
   }
   return {
     enabled: Boolean(form.enabled),
@@ -1665,11 +1715,11 @@ export function parseNativeDownloadError(status, bodyText = '', contentType = ''
   if (parsed && typeof parsed.message === 'string' && parsed.message.trim()) {
     return parsed.message.trim()
   }
-  if (status === 429) return '当前并发导出已满，请稍后重试。'
-  if (status === 400) return text || '导出参数无效或导出行数超过 50,000 行，请缩小时间范围后重试。'
-  if (status === 401) return '管理员会话已失效，请重新登录。'
-  if (status === 403) return '当前账号缺少 finance 财务权限，无法导出。'
-  return text || `下载失败 (HTTP ${status})`
+  if (status === 429) return tr('当前并发导出已满，请稍后重试。')
+  if (status === 400) return text || tr('导出参数无效或导出行数超过 50,000 行，请缩小时间范围后重试。')
+  if (status === 401) return tr('管理员会话已失效，请重新登录。')
+  if (status === 403) return tr('当前账号缺少 finance 财务权限，无法导出。')
+  return text || tr('下载失败 (HTTP {0})', status)
 }
 
 export function triggerBlobDownload(blob, filename = 'export.csv') {
@@ -1686,16 +1736,16 @@ export function triggerBlobDownload(blob, filename = 'export.csv') {
 }
 
 export const PRICE_SYNC_CHANGE_META = {
-  added: { label: '新增项', cls: 'badge-brand' },
-  increased: { label: '涨价 ↑', cls: 'badge-warn' },
-  decreased: { label: '降价 ↓', cls: 'badge-ok' },
-  mixed: { label: '有升有降 ⇅', cls: 'badge-info' },
-  unchanged: { label: '无变化', cls: '' },
-  manual_review: { label: '需人工核查', cls: 'badge-danger' },
+  added: { get label() { return tr('新增项') }, cls: 'badge-brand' },
+  increased: { get label() { return tr('涨价 ↑') }, cls: 'badge-warn' },
+  decreased: { get label() { return tr('降价 ↓') }, cls: 'badge-ok' },
+  mixed: { get label() { return tr('有升有降 ⇅') }, cls: 'badge-info' },
+  unchanged: { get label() { return tr('无变化') }, cls: '' },
+  manual_review: { get label() { return tr('需人工核查') }, cls: 'badge-danger' },
 }
 
 export function formatPriceChangeType(type) {
-  return PRICE_SYNC_CHANGE_META[type] || { label: type || '未知', cls: '' }
+  return PRICE_SYNC_CHANGE_META[type] || { label: type || tr('未知'), cls: '' }
 }
 
 function assertPositiveSyncDecimal(raw, label) {
@@ -1703,10 +1753,10 @@ function assertPositiveSyncDecimal(raw, label) {
   if (!text) return null
   const parsed = splitDecimalString(text)
   if (!parsed || parsed.negative || isExactZero(text)) {
-    throw new Error(`${label}须为精确正数`)
+    throw new Error(tr('{0}须为精确正数', label))
   }
   if (parsed.intPart.length > 24 || stripTrailingZeros(parsed.fracPart).length > 18) {
-    throw new Error(`${label}最多支持 24 位整数和 18 位小数`)
+    throw new Error(tr('{0}最多支持 24 位整数和 18 位小数', label))
   }
   return text
 }
@@ -1714,27 +1764,27 @@ function assertPositiveSyncDecimal(raw, label) {
 export function buildPriceSyncPreviewPayload(form = {}) {
   const source = String(form.source || '').trim()
   if (source !== 'openrouter' && source !== 'models_dev' && source !== 'oneapi') {
-    throw new Error('请选择上游数据源（openrouter / models_dev / oneapi）')
+    throw new Error(tr('请选择上游数据源（openrouter / models_dev / oneapi）'))
   }
   const sourceUrl = String(form.sourceUrl || '').trim()
   if (source === 'oneapi' && !sourceUrl) {
-    throw new Error('One-API / New API 来源必须填写完整 /api/pricing HTTPS 地址')
+    throw new Error(tr('One-API / New API 来源必须填写完整 /api/pricing HTTPS 地址'))
   }
   const currency = String(form.currency || '').trim().toUpperCase()
   if (currency && (currency.length !== 3 || currency.split('').some(ch => ch < 'A' || ch > 'Z'))) {
-    throw new Error('目标币种须为 3 位大写字母（如 USD / CNY）')
+    throw new Error(tr('目标币种须为 3 位大写字母（如 USD / CNY）'))
   }
-  const fxRate = assertPositiveSyncDecimal(form.fxRate, 'USD 换算汇率 (fxRate)')
+  const fxRate = assertPositiveSyncDecimal(form.fxRate, tr('USD 换算汇率 (fxRate)'))
   if (currency === 'USD' && fxRate && compareDecimalStrings(fxRate, '1') !== 0) {
-    throw new Error('USD 到 USD 的汇率须为 1（或留空）')
+    throw new Error(tr('USD 到 USD 的汇率须为 1（或留空）'))
   }
   if (currency && currency !== 'USD' && !fxRate) {
-    throw new Error(`跨币种预览 (${currency}) 须明确提供每 1 USD 对应的 fxRate`)
+    throw new Error(tr('跨币种预览 ({0}) 须明确提供每 1 USD 对应的 fxRate', currency))
   }
-  const multiplier = assertPositiveSyncDecimal(form.multiplier, '覆盖倍率 (multiplier)')
+  const multiplier = assertPositiveSyncDecimal(form.multiplier, tr('覆盖倍率 (multiplier)'))
   const purpose = String(form.purpose || '').trim()
   if (purpose && purpose !== 'PURCHASE' && purpose !== 'SALE') {
-    throw new Error('用途筛选仅支持 PURCHASE 或 SALE')
+    throw new Error(tr('用途筛选仅支持 PURCHASE 或 SALE'))
   }
   const rawTargets = Array.isArray(form.targets) ? form.targets : []
   const targets = []
@@ -1743,14 +1793,14 @@ export function buildPriceSyncPreviewPayload(form = {}) {
     const modelId = String(t?.modelId || '').trim()
     const cardId = String(t?.cardId || '').trim()
     const provider = String(t?.provider || '').trim()
-    if (!modelId || !cardId) throw new Error('每条目标映射均须填写上游 modelId 与目标 cardId')
-    if (seenCards.has(cardId)) throw new Error(`目标价卡重复：${cardId}`)
+    if (!modelId || !cardId) throw new Error(tr('每条目标映射均须填写上游 modelId 与目标 cardId'))
+    if (seenCards.has(cardId)) throw new Error(tr('目标价卡重复：{0}', cardId))
     seenCards.add(cardId)
     const entry = { modelId, cardId }
     if (provider) entry.provider = provider
     targets.push(entry)
   }
-  if (targets.length > 200) throw new Error('单次预览目标价卡最多 200 张')
+  if (targets.length > 200) throw new Error(tr('单次预览目标价卡最多 200 张'))
   const page = targets.length > 0 ? 1 : Math.max(1, Math.min(301, Math.trunc(Number(form.page) || 1)))
   const size = Math.max(1, Math.min(500, Math.trunc(Number(form.size) || 50)))
 
@@ -1780,7 +1830,7 @@ export function buildPriceSyncApplyItems(rows = [], selectedKeys = [], effective
     const cardId = String(base.cardId || '').trim()
     if (!cardId) continue
     if (seenCards.has(cardId)) {
-      throw new Error(`选中的发布项包含重复价卡：${cardId}`)
+      throw new Error(tr('选中的发布项包含重复价卡：{0}', cardId))
     }
     seenCards.add(cardId)
     const item = {
@@ -1796,7 +1846,7 @@ export function buildPriceSyncApplyItems(rows = [], selectedKeys = [], effective
     if (effectiveAtIso) item.effectiveAt = effectiveAtIso
     items.push(item)
   }
-  if (!items.length) throw new Error('请至少勾选 1 条含可发布 applyItem 的目标价卡')
-  if (items.length > 200) throw new Error('单批最多发布 200 张价卡')
+  if (!items.length) throw new Error(tr('请至少勾选 1 条含可发布 applyItem 的目标价卡'))
+  if (items.length > 200) throw new Error(tr('单批最多发布 200 张价卡'))
   return items
 }

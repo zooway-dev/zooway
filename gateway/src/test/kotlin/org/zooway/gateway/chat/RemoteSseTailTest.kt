@@ -5,6 +5,9 @@ import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
 import org.zooway.gateway.observability.GatewayAttempts
 import org.zooway.gateway.observability.GatewayRequestLifecycle
+import org.zooway.common.config.NodeSettings
+import org.zooway.common.lifecycle.InFlightCalls
+import java.time.Duration
 import io.netty.channel.ChannelOption
 import io.netty.channel.FixedRecvByteBufAllocator
 import java.io.ByteArrayOutputStream
@@ -55,7 +58,8 @@ class RemoteSseTailTest {
     private val progress = GatewayAttempts(Instant.now()).apply { streamBodyWritten = false }
     private val deadline = Sinks.one<Long>()
     private val observed = CountDownLatch(1)
-    private val lifecycle = GatewayRequestLifecycle(null, JsonMapper.builder().build())
+    private val calls = InFlightCalls(NodeSettings("gateway", "gateway", "g1", "remote", false, "", Duration.ofSeconds(15), 4))
+    private val lifecycle = GatewayRequestLifecycle(null, JsonMapper.builder().build(), calls)
 
     @Test fun `remote relay completes the chunked response when the private read splits DONE after 512 bytes`() {
         checkSplit(privatePrefixBytes = 512, publicBodyBytes = 496)

@@ -1,5 +1,27 @@
+import { locale, tr } from '../i18n/index.js'
 import { maskManagedCredential, sanitizeSiteSettings } from '../utils/format.js'
+import { channelDraft } from '../utils/supportChannels.js'
 import { ALL_ADMIN_SCOPES, demoBuild, demoListPage, uuid } from './http.js'
+
+// ModelKeyFormat shows a tag of up to 16 characters, four characters before the mask
+// and four after it. Never submit a pasted credential, including one inside a header.
+function safeKeyQuery(term) {
+  const lower = term.toLowerCase()
+  const start = lower.indexOf('sk-')
+  if (start < 0) return true
+  // A name such as "task-runner" contains the same letters inside a word.
+  if (start > 0) return term.length - start < 46 && 'abcdefghijklmnopqrstuvwxyz0123456789'.includes(lower[start - 1])
+  if (term.length > 32) return false
+  const [prefix, tail, extra] = term.slice(3).split('••••')
+  if (extra !== undefined || (tail && tail.length > 4)) return false
+  // A hyphen inside the four random characters is not another tag separator.
+  const separator = prefix.lastIndexOf('-', 16)
+  return prefix.length - separator - 1 <= 4
+}
+
+function keyChoice({ id, name, prefix }) {
+  return { id, name, prefix: prefix?.includes('••••') && safeKeyQuery(prefix) ? prefix : '' }
+}
 
 export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) {
   let siteRevision = 0
@@ -7,7 +29,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
   async function publicationItems(path) {
     const items = []
     for (let page = 1; ; page++) {
-      const result = await liveRequest(`${path}?page=${page}&size=200`)
+      const result = await liveRequest(`${path}?page=${page}&size=200`, { scope: 'operations' })
       items.push(...result.items)
       if (result.items.length === 0 || items.length >= result.total) return items
     }
@@ -157,7 +179,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async getUserDetail(userId) {
       if (demoBuild && adminSession.mode === 'demo') {
         const u = (adminSession.demo.users || []).find(x => x.id === userId)
-        if (!u) throw Object.assign(new Error('用户不存在'), { status: 404 })
+        if (!u) throw Object.assign(new Error(tr('用户不存在')), { status: 404 })
         return JSON.parse(JSON.stringify(u))
       }
       return liveRequest(`/accounts/users/${encodeURIComponent(userId)}`, { scope: 'accounts' })
@@ -165,7 +187,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async patchUserProfile(userId, payload) {
       if (demoBuild && adminSession.mode === 'demo') {
         const u = (adminSession.demo.users || []).find(x => x.id === userId)
-        if (!u) throw Object.assign(new Error('用户不存在'), { status: 404 })
+        if (!u) throw Object.assign(new Error(tr('用户不存在')), { status: 404 })
         for (const k of ['displayName', 'externalId', 'email', 'phone']) {
           if (payload[k] !== undefined && payload[k] !== null) u[k] = payload[k]
         }
@@ -194,9 +216,9 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async setUserStatus(userId, status, reason = '') {
       if (demoBuild && adminSession.mode === 'demo') {
         const u = (adminSession.demo.users || []).find(x => x.id === userId)
-        if (!u) throw Object.assign(new Error('用户不存在'), { status: 404 })
+        if (!u) throw Object.assign(new Error(tr('用户不存在')), { status: 404 })
         u.status = status
-        u.disabledReason = status === 'disabled' ? (reason || '管理员停用') : ''
+        u.disabledReason = status === 'disabled' ? (reason || tr('管理员停用')) : ''
         u.disabledAt = status === 'disabled' ? new Date().toISOString() : '1970-01-01T00:00:00Z'
         if (status === 'disabled') {
           for (const key of adminSession.demo.analytics.byKey) if (key.ownerUser === u.login) key.revoked = true
@@ -242,15 +264,20 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
         scope: 'security', method: 'POST', headers, body: rawPayload,
       })
     },
-    async listIdentityProviders(page = 1, size = 50) {
+    async listIdentityProviders(page = 1, size = 50, q = '') {
+      const term = q.trim()
       if (demoBuild && adminSession.mode === 'demo') {
-        const all = (adminSession.demo.identityProviders || []).map(p => ({
+        const needle = term.toLowerCase()
+        const all = (adminSession.demo.identityProviders || []).filter(p =>
+          p.id.toLowerCase().includes(needle) || p.name.toLowerCase().includes(needle)).map(p => ({
           id: p.id, name: p.name, kind: p.kind, preset: p.preset || '',
           enabled: p.enabled, portalEnabled: p.portalEnabled, adminEnabled: p.adminEnabled,
         }))
-        return { page, size, total: all.length, items: all.slice((page - 1) * size, page * size) }
+        return demoListPage(all, page, size)
       }
-      return liveRequest(`/accounts/identity-providers?page=${page}&size=${size}`, { scope: 'security' })
+      const params = new URLSearchParams({ page: String(page), size: String(size) })
+      if (term) params.set('q', term)
+      return liveRequest('/accounts/identity-providers?' + params, { scope: 'security' })
     },
     async saveIdentityProvider(id, metadata) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -277,7 +304,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async getIdentityProvider(id) {
       if (demoBuild && adminSession.mode === 'demo') {
         const p = (adminSession.demo.identityProviders || []).find(x => x.id === id)
-        if (!p) throw Object.assign(new Error('身份源不存在'), { status: 404 })
+        if (!p) throw Object.assign(new Error(tr('身份源不存在')), { status: 404 })
         return JSON.parse(JSON.stringify(p))
       }
       return liveRequest(`/accounts/identity-providers/${encodeURIComponent(id)}`, { scope: 'security' })
@@ -285,7 +312,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async configureIdentityProvider(id, settings) {
       if (demoBuild && adminSession.mode === 'demo') {
         const p = (adminSession.demo.identityProviders || []).find(x => x.id === id)
-        if (!p) throw Object.assign(new Error('身份源不存在'), { status: 404 })
+        if (!p) throw Object.assign(new Error(tr('身份源不存在')), { status: 404 })
         if (settings.clientSecret != null) {
           p.secretEnv = ''
           p.credentialMode = 'managed'
@@ -332,7 +359,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async getDirectorySource(id) {
       if (demoBuild && adminSession.mode === 'demo') {
         const s = (adminSession.demo.directorySources || []).find(x => x.id === id)
-        if (!s) throw Object.assign(new Error('目录同步源不存在'), { status: 404 })
+        if (!s) throw Object.assign(new Error(tr('目录同步源不存在')), { status: 404 })
         return JSON.parse(JSON.stringify(s))
       }
       return liveRequest(`/accounts/directory-sources/${encodeURIComponent(id)}`, { scope: 'security' })
@@ -376,7 +403,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
           const prev = list.find(r => r.runId === confirmed.runId)
           if (!prev || prev.mode !== 'dry_run' || prev.details?.confirmedBy
             || prev.configVersion !== confirmed.configVersion || prev.diffDigest !== confirmed.diffDigest) {
-            throw Object.assign(new Error('Directory confirmation requires an unused matching dry_run preview for this source and version.'), { status: 409 })
+            throw Object.assign(new Error(tr('确认目录同步前，请为当前来源和版本重新预检（dry_run）。')), { status: 409 })
           }
         }
         const runId = uuid()
@@ -415,7 +442,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async getDirectoryRunDetail(id, runId) {
       if (demoBuild && adminSession.mode === 'demo') {
         const found = (adminSession.demo.directoryRuns?.[id] || []).find(r => r.runId === runId)
-        if (!found) throw Object.assign(new Error('运行记录不存在'), { status: 404 })
+        if (!found) throw Object.assign(new Error(tr('运行记录不存在')), { status: 404 })
         return JSON.parse(JSON.stringify(found))
       }
       return liveRequest(`/accounts/directory-sources/${encodeURIComponent(id)}/runs/${encodeURIComponent(runId)}`, { scope: 'security' })
@@ -432,7 +459,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       return liveRequest('/settings/test-email', { scope: hasPerm('accounts') ? 'accounts' : 'security' })
     },
     async sendTestEmail(email) {
-      if (demoBuild && adminSession.mode === 'demo') return { sent: true, message: '演示模式仅模拟发送，未投递邮件。' }
+      if (demoBuild && adminSession.mode === 'demo') return { sent: true, message: tr('演示模式仅模拟发送，未投递邮件。') }
       return liveRequest('/settings/test-email', {
         scope: hasPerm('accounts') ? 'accounts' : 'security', method: 'POST', body: { email },
       })
@@ -448,10 +475,32 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       }
       return boundedAccountItems('users', { maxPages, pageSize })
     },
-    async getAccountPage(resource, page = 1, size = 50) {
-      if (!['users', 'teams'].includes(resource)) throw new Error('Unknown account list')
-      if (demoBuild && adminSession.mode === 'demo') return demoListPage(adminSession.demo[resource], page, size)
-      return liveRequest(`/accounts/${resource}?page=${page}&size=${size}`)
+    // Pickers query one filtered page. The bounded lists above cannot find a match beyond their cap.
+    async getAccountPage(resource, page = 1, size = 50, q = '', availableForTeam = '') {
+      if (!['users', 'teams'].includes(resource)) throw new Error(tr('未知账号列表'))
+      const term = String(q ?? '').trim()
+      if (demoBuild && adminSession.mode === 'demo') {
+        let rows = adminSession.demo[resource]
+        if (resource === 'users' && availableForTeam) {
+          const team = adminSession.demo.teams.find(row => row.id === availableForTeam && !row.deleted)
+          const members = new Set(team?.members?.map(user => user.id))
+          rows = team ? rows.filter(row => !row.deleted && row.status === 'active' && !members.has(row.id)) : []
+        }
+        if (!term) return demoListPage(rows, page, size)
+        const needle = term.toLowerCase()
+        const users = resource === 'users'
+        const name = users ? 'login' : 'name'
+        const matches = rows.filter(row => !row.deleted && (
+          row.id.toLowerCase() === needle || row[name].toLowerCase().includes(needle)
+          || (users && row.displayName?.toLowerCase().includes(needle))
+        ))
+        matches.sort((a, b) => a[name].localeCompare(b[name]) || a.id.localeCompare(b.id))
+        return demoListPage(matches, page, size)
+      }
+      const params = new URLSearchParams({ page: String(page), size: String(size) })
+      if (term) params.set('q', term)
+      if (resource === 'users' && availableForTeam) params.set('availableForTeam', availableForTeam)
+      return liveRequest(`/accounts/${resource}?${params}`)
     },
     async createUser(payload) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -486,18 +535,54 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       return boundedAccountItems('teams', { maxPages, pageSize })
     },
     async getTeam(teamId) {
-      if (demoBuild && adminSession.mode === 'demo') return adminSession.demo.teams.find(t => t.id === teamId)
+      if (demoBuild && adminSession.mode === 'demo') {
+        const { teams, publications, endpoints } = adminSession.demo
+        const team = teams.find(t => t.id === teamId)
+        if (!team) return
+        const effectiveModels = (team.models || []).filter(id => {
+          const pub = publications?.find(p => p.publicModel === id)
+          if (!pub) return true // Static routes have no publication row.
+          const audience = (!pub.groupIds?.length && !pub.contractTags?.length)
+            || pub.groupIds?.includes(team.pricingGroup) || pub.contractTags?.some(tag => team.tags?.includes(tag))
+          return !pub.deleted && pub.active && audience && pub.endpoints?.some(link => {
+            const ep = endpoints?.find(e => e.id === link.endpointId && !e.deleted && e.enabled)
+            if (!ep) return false
+            const routes = Object.entries(pub.apiEndpoints || {})
+            const apis = ep.approvedProtocols ?? ep.protocols ?? []
+            return routes.length ? routes.some(([api, ids]) => apis.includes(api) && ids.includes(ep.id)) : apis.length > 0
+          })
+        })
+        return { ...team, effectiveModels }
+      }
       return liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}`)
+    },
+    async getTeamKeyPage(teamId, { page = 1, size = 50, q = '' } = {}) {
+      const term = q.trim()
+      if (!teamId || !hasPerm('accounts') || !safeKeyQuery(term)) {
+        return { items: [], page, size, total: 0 }
+      }
+      if (demoBuild && adminSession.mode === 'demo') {
+        const needle = term.toLowerCase()
+        const rows = adminSession.demo.analytics.byKey
+          .filter(key => key.teamId === teamId && !key.revoked && !key.playground && !key.diagnostic && !key.deleted)
+          .map(keyChoice)
+          .filter(row => [row.id, row.name, row.prefix].some(value => value?.toLowerCase().includes(needle)))
+        return demoListPage(rows, page, size)
+      }
+      const result = await liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}/key-options`, {
+        method: 'POST', body: { page, size, q: term },
+      })
+      return { items: result.items.map(keyChoice), total: result.total, page: result.page, size: result.size }
     },
     async listTeamMembers(teamId, { page = 1, size = 50, q = '' } = {}) {
       const p = Math.max(1, Number(page) || 1)
       const s = Math.max(1, Math.min(200, Number(size) || 50))
       if ((p - 1) * s > 10000) {
-        throw Object.assign(new Error('成员列表翻页偏移超过 10,000 条上限，请收窄搜索关键字后从第 1 页查询。'), { status: 400 })
+        throw Object.assign(new Error(tr('成员列表翻页偏移超过 10,000 条上限，请收窄搜索关键字后从第 1 页查询。')), { status: 400 })
       }
       if (demoBuild && adminSession.mode === 'demo') {
         const t = adminSession.demo.teams.find(x => x.id === teamId)
-        if (!t) throw Object.assign(new Error('团队不存在'), { status: 404 })
+        if (!t) throw Object.assign(new Error(tr('团队不存在')), { status: 404 })
         const kw = String(q || '').trim().toLowerCase()
         let rows = (t.members || []).map(m => {
           const u = (adminSession.demo.users || []).find(x => x.id === m.id)
@@ -620,30 +705,47 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       await liveRequest(`/announcements/${encodeURIComponent(id)}`, { scope: 'operations', method: 'DELETE' })
     },
 
-    listInboxTargets() {
-      return publicationItems('/inbox/targets')
+    async listInboxTargets(kind, { q = '', page = 1, size = 50 } = {}) {
+      if (!hasPerm('operations') || !['group', 'team', 'user'].includes(kind)) return { items: [], total: 0 }
+      if (demoBuild && adminSession.mode === 'demo') {
+        const { teams, users, pricing } = adminSession.demo
+        const term = q.trim().toLowerCase()
+        let items
+        if (kind === 'team') items = teams.filter(t => !t.deleted).map(t => ({ scope: 'team:' + t.id, label: t.name }))
+        else if (kind === 'user') items = users.filter(u => !u.deleted && u.status === 'active').map(u => ({ scope: 'user:' + u.id, label: u.login }))
+        else items = [...new Set(pricing.groups.map(g => g.group_id))].map(id => ({ scope: 'group:' + id, label: id }))
+        const matches = items.filter(item => item.label.toLowerCase().includes(term)
+          || item.scope.slice(kind.length + 1).toLowerCase().includes(term))
+        matches.sort((a, b) => a.label.localeCompare(b.label) || a.scope.localeCompare(b.scope))
+        return demoListPage(matches, page, size)
+      }
+      const params = new URLSearchParams({ kind, page: String(page), size: String(size) })
+      if (q.trim()) params.set('q', q.trim())
+      return liveRequest('/inbox/targets?' + params, { scope: 'operations' })
     },
     async listInboxCampaigns() {
       if (demoBuild && adminSession.mode === 'demo') return { supported: true, items: JSON.parse(JSON.stringify(adminSession.demo.inboxCampaigns || [])) }
       return { supported: true, items: await publicationItems('/inbox') }
     },
     async sendInboxCampaign(payload) {
+      const { category, targetScope, title, content } = payload
+      if (targetScope !== 'all' && !['group:', 'team:', 'user:'].some(prefix =>
+        targetScope?.startsWith(prefix) && targetScope.slice(prefix.length).trim())) throw new Error(tr('请先选择投递目标。'))
       if (demoBuild && adminSession.mode === 'demo') {
         const rec = {
           id: `ibx-${Date.now()}`,
-          category: payload.category || 'ops',
-          targetScope: payload.targetScope || 'all',
-          targetLabel: payload.targetLabel || '全站已签约租户',
-          title: payload.title,
-          content: payload.content,
-          sentCount: payload.targetScope === 'all' ? 38 : payload.targetScope.startsWith('group:') ? 12 : 3,
+          category: category || 'ops',
+          targetScope,
+          targetLabel: payload.targetLabel || targetScope,
+          title,
+          content,
+          sentCount: targetScope === 'all' ? 38 : targetScope.startsWith('group:') ? 12 : targetScope.startsWith('user:') ? 1 : 3,
           readCount: 0,
           sentAt: new Date().toISOString(),
         }
         adminSession.demo.inboxCampaigns.unshift(rec)
         return { supported: true, item: rec }
       }
-      const { category, targetScope, title, content } = payload
       const item = await liveRequest('/inbox/send', { scope: 'operations', method: 'POST', body: { category, targetScope, title, content } })
       return { supported: true, item }
     },
@@ -679,7 +781,9 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
         adminSession.siteSettings = sanitized
         return JSON.parse(JSON.stringify(sanitized))
       }
-      const res = await fetch('/portal/v1/api/settings/site', { credentials: 'same-origin', cache: 'no-store' })
+      const res = await fetch('/portal/v1/api/settings/site', {
+        headers: { 'Accept-Language': locale.value }, credentials: 'same-origin', cache: 'no-store',
+      })
       if (res.status !== 200) return adminSession.siteSettings
       const envelope = await res.json().catch(() => null)
       if (envelope?.code !== 200 || !envelope.data) return adminSession.siteSettings
@@ -689,28 +793,24 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     },
     async getSiteSettings() {
       const revision = ++siteRevision
-      if (demoBuild && adminSession.mode === 'demo') {
-        const sanitized = sanitizeSiteSettings(adminSession.demo?.siteSettings || {})
-        adminSession.siteSettings = sanitized
-        return JSON.parse(JSON.stringify(sanitized))
-      }
-      const data = await liveRequest('/settings/site', { scope: 'operations' })
+      const mode = adminSession.mode
+      const data = demoBuild && mode === 'demo' ? adminSession.demo.siteSettings
+        : await liveRequest('/settings/site', { scope: 'operations' })
       const sanitized = sanitizeSiteSettings(data || {})
-      if (revision === siteRevision && adminSession.mode === 'live') adminSession.siteSettings = sanitized
-      return sanitized
+      if (revision === siteRevision && mode === adminSession.mode) adminSession.siteSettings = sanitized
+      return { ...sanitized, supportChannels: (data?.supportChannels || []).map(channelDraft) }
     },
     async saveSiteSettings(payload) {
       const revision = ++siteRevision
-      if (demoBuild && adminSession.mode === 'demo') {
-        const sanitized = sanitizeSiteSettings({ ...(adminSession.demo.siteSettings || {}), ...payload })
-        adminSession.demo.siteSettings = sanitized
-        adminSession.siteSettings = sanitized
-        return JSON.parse(JSON.stringify(sanitized))
-      }
-      const data = await liveRequest('/settings/site', { scope: 'operations', method: 'PUT', body: payload })
+      const mode = adminSession.mode
+      const demo = demoBuild && mode === 'demo'
+      const data = demo ? { ...adminSession.demo.siteSettings, ...payload }
+        : await liveRequest('/settings/site', { scope: 'operations', method: 'PUT', body: payload })
       const sanitized = sanitizeSiteSettings(data || {})
-      if (revision === siteRevision && adminSession.mode === 'live') adminSession.siteSettings = sanitized
-      return sanitized
+      if (revision === siteRevision && mode === adminSession.mode) adminSession.siteSettings = sanitized
+      const settings = { ...sanitized, supportChannels: (data?.supportChannels || []).map(channelDraft) }
+      if (demo) adminSession.demo.siteSettings = settings
+      return settings
     },
 
     // Turnstile Settings (security)

@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.idp
 
+import org.zooway.common.i18n.uiText
 import com.unboundid.ldap.sdk.*
 import com.unboundid.util.ssl.SSLSocketVerifier
 import org.zooway.common.id.UuidV7
@@ -186,7 +187,7 @@ internal fun stableSubject(entry: SearchResultEntry, attribute: String): String 
     return id.toString()
 }
 
-private fun invalidCredentials(): Nothing = unauthorized("企业账号或密码不正确，请核对后重试。")
+private fun invalidCredentials(): Nothing = unauthorized(uiText("auth.ldapFailed"))
 
 private fun unavailable(): Nothing = throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE,
     "The LDAP directory or its required attributes are unavailable.")

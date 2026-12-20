@@ -1,5 +1,7 @@
 package org.zooway.control.pricing.preview
 
+import org.zooway.common.i18n.uiText
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.billing.measurement.InferenceMeasure
 import org.zooway.common.billing.measurement.InferenceMeasure.Basis
 import org.zooway.common.media.MediaPrepaidLimits
@@ -17,26 +19,27 @@ internal fun PricingQuery.previewAdmission(subject: Subject, model: String, rout
                                            tariff: Tariff?, discount: BigDecimal?): List<String> {
     if (!subject.prepaid && subject.currency == null) return emptyList()
     val issues = mutableListOf<String>()
-    if (subject.currency == null) issues += "团队缺少预付钱包"
-    if (tariff == null || discount == null) issues += "缺少生效的对客价格或折扣"
+    if (subject.currency == null) issues += uiText("pricing.noWallet")
+    if (tariff == null || discount == null) issues += uiText("pricing.noTariff")
     else if (subject.currency != null && tariff.currency != subject.currency)
-        issues += "对客报价币种与结算币种 ${subject.currency} 不匹配，无法预授权"
+        issues += uiText("pricing.currency", subject.currency)
     try {
         when (route.api) {
             in prepaidChatApis, "openai-batch" -> {
-                if (route.contextWindow <= 0) issues += "未填写模型上下文窗口"
-                if (route.maxOutput <= 0) issues += "未填写模型最大输出 Token"
+                if (route.contextWindow <= 0) issues += uiText("pricing.context")
+                if (route.maxOutput <= 0) issues += uiText("pricing.output")
                 if (tariff == null || discount == null) return issues
                 val missing = mutableMapOf<String, String>()
                 checkBatchRates("sale", tariff, missing)
-                if (missing.isNotEmpty()) issues += "预授权缺少对客费项 " + missing.keys.joinToString("、") { it.substringAfterLast('.') }
+                if (missing.isNotEmpty()) issues += uiText("pricing.prepaidUnit",
+                    missing.keys.joinToString(UiLanguage.current().listSeparator) { it.substringAfterLast('.') })
                 else if (route.api in prepaidChatApis && issues.isEmpty()) {
                     val endpoint = PrepaidEndpoint(route.endpoint, route.provider, route.contextWindow, route.maxOutput)
                     prepaidTextAmount(tariff, discount, endpoint, route.maxOutput, webSearch = usage.native?.key == "searchCall")
                 }
             }
             in prepaidMediaApis -> {
-                if (!route.hasMediaLimits) return issues + "接入点未配置此协议的媒体预付限制"
+                if (!route.hasMediaLimits) return issues + uiText("pricing.mediaLimit")
                 val (limits, window, output) = mediaBounds(model, route.api, route.endpoint)
                 usage.native?.let { checkSampleLimits(it, limits, issues) }
                 if (tariff == null || discount == null) return issues
@@ -44,23 +47,24 @@ internal fun PricingQuery.previewAdmission(subject: Subject, model: String, rout
                 prepaidMediaAmount(route.api, limits.target().providerModel(), authorized, tariff, discount)
             }
             RealtimeFunding.API -> {
-                if (!RealtimeFunding.supportsModel(route.outboundModel)) issues += "无法确认此实时语音型号的预付上限"
+                if (!RealtimeFunding.supportsModel(route.outboundModel)) issues += uiText("pricing.voiceLimit")
                 if (tariff != null && tariff.defaultUnitPrice == null && !tariff.rates.native.keys.containsAll(realtimeUnits))
-                    issues += "实时语音预授权缺少对客费项 " + (realtimeUnits - tariff.rates.native.keys).joinToString("、")
+                    issues += uiText("pricing.voiceUnit",
+                        (realtimeUnits - tariff.rates.native.keys).joinToString(UiLanguage.current().listSeparator))
             }
-            else -> issues += "此协议不支持预授权"
+            else -> issues += uiText("pricing.unsupported")
         }
     } catch (failure: ResponseStatusException) {
         if (failure.statusCode.value() !in setOf(422, 503)) throw failure
         val reason = failure.reason.orEmpty()
         issues += when {
-            reason.startsWith("Missing prepaid") && ": " in reason -> "预授权缺少对客费项 " + reason.substringAfterLast(": ")
-            reason.startsWith("Configure rates.native.searchCall") -> "联网搜索缺少 searchCall 单价"
-            reason.startsWith("Reconfirm") -> "接入点目标已改变，请重新确认媒体预付限制"
-            reason.startsWith("Set the model context") -> "未填写向量模型上下文窗口，且未确认字节计量"
-            reason.startsWith("Confirm the endpoint") -> "未确认重排检索计费单位"
-            reason.startsWith("Confirm the single-block") -> "未确认音频单段计量或模型上下文与最大输出限制"
-            else -> "预授权配置不满足要求（$reason）"
+            reason.startsWith("Missing prepaid") && ": " in reason -> uiText("pricing.prepaidUnit", reason.substringAfterLast(": "))
+            reason.startsWith("Configure rates.native.searchCall") -> uiText("pricing.search")
+            reason.startsWith("Reconfirm") -> uiText("pricing.reconfirm")
+            reason.startsWith("Set the model context") -> uiText("pricing.embedding")
+            reason.startsWith("Confirm the endpoint") -> uiText("pricing.rerank")
+            reason.startsWith("Confirm the single-block") -> uiText("pricing.audio")
+            else -> uiText("pricing.configuration", reason)
         }
     }
     return issues
@@ -87,8 +91,8 @@ private fun checkSampleLimits(sample: NativeQuantity, limits: MediaPrepaidLimits
         key.startsWith("imageInput") || key == "videoInputImage" -> limits.maxInputImages() ?: 0
         else -> null
     }
-    if (maximum != null && sample.quantity > maximum.toLong().toBigDecimal()) issues += "示例用量超过媒体预付上限 $maximum"
+    if (maximum != null && sample.quantity > maximum.toLong().toBigDecimal()) issues += uiText("pricing.exceeds", maximum)
     if (key.startsWith("videoSecond.") && limits.videoResolution() != null && key.substringAfter('.') != limits.videoResolution())
-        issues += "视频预付仅允许 ${limits.videoResolution()}"
-    if (key == "videoOutputTokens.withVideo" && limits.allowVideoInput() != true) issues += "此预付配置不允许视频输入"
+        issues += uiText("pricing.resolution", limits.videoResolution())
+    if (key == "videoOutputTokens.withVideo" && limits.allowVideoInput() != true) issues += uiText("pricing.videoInput")
 }

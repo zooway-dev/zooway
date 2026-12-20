@@ -1,5 +1,6 @@
 package org.zooway.control.api.admin.observability
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.operator.OperatorAudit
 import org.zooway.control.accounts.operator
 import org.zooway.control.http.ControlProblem
@@ -32,13 +33,13 @@ internal class StorageController(private val pg: PostgresStorageService, private
 
     @PostMapping("/cleanup")
     fun clean(request: HttpServletRequest, @RequestBody action: Cleanup): Map<String, Any> {
-        if (!action.confirm) throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_CONFIRM_REQUIRED", "confirm", "请显式确认按日清理。")
+        if (!action.confirm) throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_CONFIRM_REQUIRED", "confirm", uiText("storage.dailyConfirm"))
         val target = "backend=${action.backend.take(10)}, family=${action.family.take(32)}, day=${action.day}, before=${action.before}"
         request.setAttribute(OperatorAudit.targetDetails, target)
         val result = when (action.backend) {
             "pg" -> pg.clean(action.family, action.day, action.before)
             "es" -> elastic.clean(action.family, action.day, action.before)
-            else -> throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_BACKEND_INVALID", "backend", "请选择 pg 或 es。")
+            else -> throw ControlProblem(HttpStatus.BAD_REQUEST, "STORAGE_BACKEND_INVALID", "backend", uiText("storage.backend"))
         }
         request.setAttribute(OperatorAudit.targetDetails, "$target, releasedBytes=${result["releasedBytes"]}")
         return result

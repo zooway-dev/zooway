@@ -1,5 +1,6 @@
 package org.zooway.control.alerts
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.billing.mq.BillingMqStatusSource
 import org.zooway.control.observability.nodes.LATEST_NODE_SAMPLES
 import java.math.BigDecimal
@@ -28,21 +29,21 @@ internal class AlertSignalQuery(
             100.0*count(*) FILTER (WHERE http_status BETWEEN 500 AND 599)/nullif(count(*),0) AS rate
             FROM recent GROUP BY GROUPING SETS((),(endpoint_id)) HAVING (grouping(endpoint_id)=1 OR endpoint_id IS NOT NULL)
             AND 100.0*count(*) FILTER (WHERE http_status BETWEEN 500 AND 599)>?*count(*)""",
-            { r,_ -> AlertHit(r.getString(1),"${r.getString(1)} 最近 5 分钟 5xx 占 ${r.getBigDecimal(2).setScale(2,java.math.RoundingMode.HALF_UP)}%") },rule.limit)
+            { r,_ -> AlertHit(r.getString(1),uiText("alert.errors", r.getString(1), r.getBigDecimal(2).setScale(2,java.math.RoundingMode.HALF_UP))) },rule.limit)
         "rule-hold" -> db.query("""SELECT hold_team_id,count(*) FROM billing_request WHERE NOT deleted AND NOT hold_deleted
             AND hold_state IN ('held','review') AND hold_amount>0 AND hold_created_at<now()-(? * interval '1 minute') GROUP BY hold_team_id""",
-            { r,_ -> AlertHit(r.getString(1),"团队 ${r.getString(1)} 有 ${r.getLong(2)} 笔预扣超过 ${rule.limit} 分钟") },rule.limit)
+            { r,_ -> AlertHit(r.getString(1),uiText("alert.overdue", r.getString(1), r.getLong(2), rule.limit)) },rule.limit)
         "rule-report" -> db.query("""SELECT role,instance,sum(observed_offset-confirmed_offset) FROM report_source
             WHERE NOT deleted AND stream='billing' AND pending_since<>TIMESTAMPTZ 'epoch' AND pending_since<now()-(? * interval '1 second') GROUP BY role,instance""",
-            { r,_ -> AlertHit("${r.getString(1)}/${r.getString(2)}","${r.getString(1)} ${r.getString(2)} 的账务上报积压 ${r.getLong(3)} 字节") },rule.limit) + listOfNotNull(mq?.status()?.takeIf {
+            { r,_ -> AlertHit("${r.getString(1)}/${r.getString(2)}",uiText("alert.backlog", r.getString(1), r.getString(2), r.getLong(3))) },rule.limit) + listOfNotNull(mq?.status()?.takeIf {
                 it.state == "unavailable" || it.state != "healthy" && it.degradedSeconds.toBigDecimal() >= rule.limit
-            }?.let { AlertHit("billing-mq","账务 MQ ${it.state} 已 ${it.degradedSeconds} 秒，待补投 ${it.pendingCount} 条") })
+            }?.let { AlertHit("billing-mq",uiText("alert.mq", it.state, it.degradedSeconds, it.pendingCount)) })
         "rule-netty" -> db.query("""SELECT boot_id,pinned,pending FROM (SELECT boot_id,
             (data #>> '{netty,allocator,pinnedDirectMb}')::numeric AS pinned,
             (data #>> '{netty,eventLoop,pendingTasks}')::bigint AS pending FROM ($LATEST_NODE_SAMPLES) samples
             WHERE coalesce((data->>'onlineUntil')::timestamptz,sampled_at+interval '45 seconds')>=?) latest
             WHERE pinned>? OR pending>?""",
-            { r,_ -> AlertHit(r.getString(1),"JVM ${r.getString(1)} 的 pinned direct 为 ${r.getObject(2)} MiB，EventLoop 排队 ${r.getObject(3)}") },
+            { r,_ -> AlertHit(r.getString(1),uiText("alert.eventLoop", r.getString(1), r.getObject(2), r.getObject(3))) },
             Timestamp.from(now.minus(Duration.ofDays(3))), Timestamp.from(now), Timestamp.from(now),
             rule.limit, rule.secondaryLimit.takeIf { it.signum() >= 0 } ?: BigDecimal(15))
         else -> emptyList()

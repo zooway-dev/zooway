@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.keys
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.ModelKeyFormat
 import org.zooway.common.access.ModelKeyIdentity
 import org.zooway.common.id.UuidV7
@@ -34,7 +35,7 @@ internal class PortalKeyManager(
         val id = UuidV7.create()
         val tag = input.keyTag
         if (tag != null && !ModelKeyFormat.validTag(tag))
-            badInput("业务标签须为 1 至 16 位小写字母、数字或连字符，首尾不能是连字符。")
+            badInput(uiText("keys.tagFormat"))
         val secret = newSecret(ModelKeyFormat.PREFIX + (tag?.let { "$it-" } ?: ""))
         val inserted = keys.insert(
             id, credentialDigest(secret), label(input.name, 120), ModelKeyFormat.masked(secret), owner, input.teamId,

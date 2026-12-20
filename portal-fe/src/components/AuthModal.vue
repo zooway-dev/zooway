@@ -1,4 +1,6 @@
 <script setup>
+import LanguageSwitch from './LanguageSwitch.vue'
+import { tr, useMessage } from '../i18n/index.js'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { Github, Globe, KeyRound, QrCode, X } from 'lucide-vue-next'
 import { DEMO_MODE_ENABLED, portalApi, session, setMode } from '../api/client.js'
@@ -31,7 +33,7 @@ function loadCapturedInviteCode() {
 const loginDialog = ref(null)
 const authTab = ref('login') // 'login' | 'register' | 'reset'
 const loginBusy = ref(false)
-const loginError = ref('')
+const loginError = useMessage()
 const loginForm = reactive({ login: '', password: '' })
 const identityProviders = ref([])
 const showLdapForm = ref(false)
@@ -43,8 +45,8 @@ const enterpriseSsoProviders = computed(() =>
 const ldapProviders = computed(() => identityProviders.value.filter(p => p.kind === 'ldap'))
 const regBusy = ref(false)
 const regSending = ref(false)
-const regNotice = ref('')
-const regError = ref('')
+const regNotice = useMessage()
+const regError = useMessage()
 const regTurnstileToken = ref('')
 const regTurnstileRef = ref(null)
 const initialInvite = loadCapturedInviteCode()
@@ -54,8 +56,8 @@ const socialInviteCode = ref(initialInvite)
 // Password reset flow
 const resetBusy = ref(false)
 const resetSending = ref(false)
-const resetNotice = ref('')
-const resetError = ref('')
+const resetNotice = useMessage()
+const resetError = useMessage()
 const resetTurnstileToken = ref('')
 const resetTurnstileRef = ref(null)
 const resetForm = reactive({ email: '', code: '', newPassword: '', confirmPassword: '' })
@@ -150,8 +152,8 @@ function openLogin(tab = 'login', { preserveError = false } = {}) {
 
 function socialProviderLabel(p) {
   const name = String(p?.name || '').trim()
-  if (p?.preset === 'github') return name.toLowerCase().includes('github') ? name : (name ? `GitHub · ${name}` : 'GitHub 登录')
-  if (p?.preset === 'linuxdo') return name.toLowerCase().includes('linux') ? name : (name ? `Linux.do · ${name}` : 'Linux.do 登录')
+  if (p?.preset === 'github') return name.toLowerCase().includes('github') ? name : (name ? `GitHub · ${name}` : tr('GitHub 登录'))
+  if (p?.preset === 'linuxdo') return name.toLowerCase().includes('linux') ? name : (name ? `Linux.do · ${name}` : tr('Linux.do 登录'))
   return name || formatIdentityPreset(p?.kind, p?.preset)
 }
 
@@ -164,8 +166,8 @@ async function startPortalExternalLogin(provider) {
   if (DEMO_MODE_ENABLED && session.mode === 'demo') {
     setMode('demo')
     closeLogin()
-    const suffix = inviteCode ? `（携带邀请码 ${inviteCode}）` : ''
-    emit('toast', `演示模式：已模拟通过 ${provider.name} 登录${suffix}`, 'ok')
+    const suffix = inviteCode ? tr('（携带邀请码 {0}）', [inviteCode]) : ''
+    emit('toast', tr('演示模式：已模拟通过 {0} 登录{1}', [provider.name, suffix]), 'ok')
     return
   }
   loginBusy.value = true
@@ -173,7 +175,7 @@ async function startPortalExternalLogin(provider) {
     const redirectUri = `${window.location.origin}${window.location.pathname}`
     const res = await portalApi.startExternalLogin(provider.kind, provider.id, redirectUri, inviteCode)
     if (revision !== formRevision) return
-    if (!res?.authorizationUrl) throw new Error('服务端未返回外部登录跳转地址')
+    if (!res?.authorizationUrl) throw new Error(tr('服务端未返回外部登录跳转地址'))
     sessionStorage.setItem(STORAGE_PORTAL_SSO_PENDING, JSON.stringify({
       providerId: provider.id,
       kind: provider.kind,
@@ -181,7 +183,7 @@ async function startPortalExternalLogin(provider) {
     }))
     window.location.assign(res.authorizationUrl)
   } catch (e) {
-    if (revision === formRevision) loginError.value = e.message || '发起外部统一登录失败'
+    if (revision === formRevision) loginError.value = e.message || (() => tr('发起外部统一登录失败'))
   } finally {
     if (revision !== formRevision || loginError.value) loginBusy.value = false
   }
@@ -192,7 +194,7 @@ async function submitPortalLdapLogin() {
   const revision = formRevision
   loginError.value = ''
   if (!ldapForm.providerId || !ldapForm.username.trim() || !ldapForm.password) {
-    loginError.value = '请选择 LDAP 目录并输入域账号与密码'
+    loginError.value = () => tr('请选择 LDAP 目录并输入域账号与密码')
     return
   }
   loginBusy.value = true
@@ -203,10 +205,10 @@ async function submitPortalLdapLogin() {
     ldapForm.password = ''
     showLdapForm.value = false
     closeLogin()
-    emit('toast', `LDAP 登录成功，欢迎 ${session.user?.login || ldapForm.username}`)
+    emit('toast', tr('LDAP 登录成功，欢迎 {0}', [session.user?.login || ldapForm.username]))
   } catch (e) {
     if (revision !== formRevision) return
-    loginError.value = e.message || 'LDAP 登录失败'
+    loginError.value = e.message || (() => tr('LDAP 登录失败'))
   } finally {
     loginBusy.value = false
   }
@@ -225,12 +227,12 @@ async function handlePortalExternalCallbackIfPresent() {
 
   setMode('live')
   if (!cb.ok) {
-    loginError.value = cb.errorDescription || `企业登录已取消或拒绝（${cb.error}）`
+    loginError.value = cb.errorDescription || (() => tr('企业登录已取消或拒绝（{0}）', [cb.error]))
     openLogin('login', { preserveError: true })
     return true
   }
   if (!pending?.providerId) {
-    loginError.value = '登录回调上下文已失效，请在同一浏览器窗口重新发起企业登录。'
+    loginError.value = () => tr('登录回调上下文已失效，请在同一浏览器窗口重新发起企业登录。')
     openLogin('login', { preserveError: true })
     return true
   }
@@ -241,10 +243,10 @@ async function handlePortalExternalCallbackIfPresent() {
     if (!user || revision !== formRevision) return true
     try { sessionStorage.removeItem(STORAGE_PORTAL_INVITE_CODE) } catch {}
     emit('navigate', 'overview')
-    emit('toast', `已通过 ${pending.name || pending.providerId} 完成登录`)
+    emit('toast', tr('已通过 {0} 完成登录', [pending.name || pending.providerId]))
   } catch (e) {
     if (revision !== formRevision) return true
-    loginError.value = e.message || '企业统一登录回调校验失败'
+    loginError.value = e.message || (() => tr('企业统一登录回调校验失败'))
     openLogin('login', { preserveError: true })
   } finally {
     loginBusy.value = false
@@ -256,7 +258,7 @@ function loginWithDemoAccount() {
   if (!DEMO_MODE_ENABLED) return
   setMode('demo')
   closeLogin()
-  emit('toast', '已使用演示账号 alex.chen 登录', 'ok')
+  emit('toast', tr('已使用演示账号 alex.chen 登录'), 'ok')
 }
 
 async function submitLogin() {
@@ -270,10 +272,10 @@ async function submitLogin() {
     const user = await portalApi.login(loginForm.login.trim(), password)
     if (!user || revision !== formRevision) return
     closeLogin()
-    emit('toast', '欢迎回来，可点击右上角进入控制台')
+    emit('toast', tr('欢迎回来，可点击右上角进入控制台'))
   } catch (e) {
     if (revision !== formRevision) return
-    loginError.value = e.message || '登录失败，请检查账号和密码'
+    loginError.value = e.message || (() => tr('登录失败，请检查账号和密码'))
   } finally {
     loginBusy.value = false
   }
@@ -288,11 +290,11 @@ async function sendRegCode() {
   const revision = formRevision
   const email = regForm.email.trim()
   if (!email || !email.includes('@')) {
-    regError.value = '请输入有效的邮箱地址'
+    regError.value = () => tr('请输入有效的邮箱地址')
     return
   }
   if (isTurnstileSceneActive(publicTurnstile.value, 'signup') && !regTurnstileToken.value) {
-    regError.value = '请先完成人机验证后再发送验证码'
+    regError.value = () => tr('请先完成人机验证后再发送验证码')
     return
   }
   regSending.value = true
@@ -304,14 +306,14 @@ async function sendRegCode() {
     regTurnstileRef.value?.reset()
     startRegCooldown()
     if (DEMO_MODE_ENABLED && session.mode === 'demo' && res?.demoCode) {
-      regNotice.value = `演示模式验证码已生成：${res.demoCode}（10 分钟内有效）`
+      regNotice.value = () => tr('演示模式验证码已生成：{0}（10 分钟内有效）', [res.demoCode])
     } else {
-      regNotice.value = '如果邮箱有效且未冷却，验证码已发送（10 分钟内有效，60 秒后可重发）。'
+      regNotice.value = () => tr('如果邮箱有效且未冷却，验证码已发送（10 分钟内有效，60 秒后可重发）。')
     }
   } catch (e) {
     if (revision !== formRevision) return
     regTurnstileRef.value?.reset()
-    regError.value = e.message || '发送验证码失败'
+    regError.value = e.message || (() => tr('发送验证码失败'))
   } finally {
     regSending.value = false
   }
@@ -322,11 +324,11 @@ async function sendResetCode() {
   const revision = formRevision
   const email = resetForm.email.trim()
   if (!email || !email.includes('@')) {
-    resetError.value = '请输入有效的已登记邮箱地址'
+    resetError.value = () => tr('请输入有效的已登记邮箱地址')
     return
   }
   if (isTurnstileSceneActive(publicTurnstile.value, 'password_reset') && !resetTurnstileToken.value) {
-    resetError.value = '请先完成人机验证后再发送找回验证码'
+    resetError.value = () => tr('请先完成人机验证后再发送找回验证码')
     return
   }
   resetSending.value = true
@@ -338,14 +340,14 @@ async function sendResetCode() {
     resetTurnstileRef.value?.reset()
     startResetCooldown()
     if (DEMO_MODE_ENABLED && session.mode === 'demo' && res?.demoCode) {
-      resetNotice.value = `演示模式重置验证码：${res.demoCode}（10 分钟内有效）`
+      resetNotice.value = () => tr('演示模式重置验证码：{0}（10 分钟内有效）', [res.demoCode])
     } else {
-      resetNotice.value = '如果该邮箱对应已启用本地密码的活跃门户账号，重置验证码已发往收件箱（10 分钟内有效），请查收邮件。'
+      resetNotice.value = () => tr('如果该邮箱对应已启用本地密码的活跃门户账号，重置验证码已发往收件箱（10 分钟内有效），请查收邮件。')
     }
   } catch (e) {
     if (revision !== formRevision) return
     resetTurnstileRef.value?.reset()
-    resetError.value = e.message || '发送找回密码验证码失败'
+    resetError.value = e.message || (() => tr('发送找回密码验证码失败'))
   } finally {
     resetSending.value = false
   }
@@ -358,11 +360,11 @@ async function submitPasswordReset() {
   const code = resetForm.code.trim()
   const newPassword = resetForm.newPassword
   resetError.value = ''
-  if (!email || !email.includes('@')) { resetError.value = '请输入有效的邮箱地址'; return }
-  if (!code) { resetError.value = '请输入邮件收到的验证码'; return }
-  if (newPassword.length < 12) { resetError.value = '新密码长度至少 12 个字符'; return }
-  if (utf8ByteLength(newPassword) > 72) { resetError.value = '新密码 UTF-8 字节数不能超过 72 字节'; return }
-  if (newPassword !== resetForm.confirmPassword) { resetError.value = '两次输入的新密码不一致'; return }
+  if (!email || !email.includes('@')) { resetError.value = () => tr('请输入有效的邮箱地址'); return }
+  if (!code) { resetError.value = () => tr('请输入邮件收到的验证码'); return }
+  if (newPassword.length < 12) { resetError.value = () => tr('新密码长度至少 12 个字符'); return }
+  if (utf8ByteLength(newPassword) > 72) { resetError.value = () => tr('新密码 UTF-8 字节数不能超过 72 字节'); return }
+  if (newPassword !== resetForm.confirmPassword) { resetError.value = () => tr('两次输入的新密码不一致'); return }
   resetBusy.value = true
   try {
     await portalApi.confirmPasswordReset({ email, code, newPassword })
@@ -371,10 +373,10 @@ async function submitPasswordReset() {
     loginForm.password = ''
     loginError.value = ''
     authTab.value = 'login'
-    emit('toast', '密码已重置，所有旧门户会话已失效，请使用新密码登录', 'ok')
+    emit('toast', tr('密码已重置，所有旧门户会话已失效，请使用新密码登录'), 'ok')
   } catch (e) {
     if (revision !== formRevision) return
-    resetError.value = e.message || '重置密码失败，请检查验证码或账号状态'
+    resetError.value = e.message || (() => tr('重置密码失败，请检查验证码或账号状态'))
   } finally {
     resetBusy.value = false
   }
@@ -387,11 +389,11 @@ async function submitRegister() {
   const code = regForm.code.trim()
   const pwd = regForm.password
   regError.value = ''
-  if (!email || !email.includes('@')) { regError.value = '请输入有效邮箱'; return }
-  if (!code) { regError.value = '请输入邮箱验证码'; return }
-  if (pwd.length < 12) { regError.value = '密码长度至少 12 个字符'; return }
-  if (utf8ByteLength(pwd) > 72) { regError.value = '密码 UTF-8 字节数不能超过 72 字节'; return }
-  if (pwd !== regForm.confirmPassword) { regError.value = '两次输入的密码不一致'; return }
+  if (!email || !email.includes('@')) { regError.value = () => tr('请输入有效邮箱'); return }
+  if (!code) { regError.value = () => tr('请输入邮箱验证码'); return }
+  if (pwd.length < 12) { regError.value = () => tr('密码长度至少 12 个字符'); return }
+  if (utf8ByteLength(pwd) > 72) { regError.value = () => tr('密码 UTF-8 字节数不能超过 72 字节'); return }
+  if (pwd !== regForm.confirmPassword) { regError.value = () => tr('两次输入的密码不一致'); return }
   regBusy.value = true
   try {
     const inviteCode = regForm.inviteCode.trim()
@@ -407,10 +409,10 @@ async function submitRegister() {
     socialInviteCode.value = ''
     try { sessionStorage.removeItem(STORAGE_PORTAL_INVITE_CODE) } catch {}
     closeLogin()
-    emit('toast', '注册成功并已自动登录', 'ok')
+    emit('toast', tr('注册成功并已自动登录'), 'ok')
   } catch (e) {
     if (revision !== formRevision) return
-    regError.value = e.message || '注册失败，请检查验证码或邮箱状态'
+    regError.value = e.message || (() => tr('注册失败，请检查验证码或邮箱状态'))
   } finally {
     regBusy.value = false
   }
@@ -436,47 +438,38 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
   <dialog ref="loginDialog" class="modal" @cancel.prevent="closeLogin" @click.self="closeLogin">
     <div class="modal-inner">
       <div class="modal-header">
-        <h3>{{ authTab === 'login' ? `登录 ${siteName}` : authTab === 'register' ? '邮箱自助注册' : '找回门户密码' }}</h3>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" aria-label="关闭" @click="closeLogin()">
+        <h3>{{ authTab === 'login' ? tr('登录 {0}', [siteName]) : authTab === 'register' ? tr('邮箱自助注册') : tr('找回门户密码') }}</h3>
+        <LanguageSwitch />
+        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="closeLogin()">
           <X :size="16" :stroke-width="1.8" />
         </button>
       </div>
       <div style="padding: 12px 20px 0">
         <div class="tabs" style="width: 100%; display: flex" role="tablist">
-          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'login'" :class="{ active: authTab === 'login' }" @click="authTab = 'login'">
-            账号登录
-          </button>
-          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'register'" :class="{ active: authTab === 'register' }" @click="authTab = 'register'">
-            邮箱注册
-          </button>
-          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'reset'" :class="{ active: authTab === 'reset' }" @click="authTab = 'reset'">
-            忘记密码
-          </button>
+          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'login'" :class="{ active: authTab === 'login' }" @click="authTab = 'login'"> {{ tr('账号登录') }} </button>
+          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'register'" :class="{ active: authTab === 'register' }" @click="authTab = 'register'"> {{ tr('邮箱注册') }} </button>
+          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'reset'" :class="{ active: authTab === 'reset' }" @click="authTab = 'reset'"> {{ tr('忘记密码') }} </button>
         </div>
       </div>
 
       <form v-if="authTab === 'login'" class="modal-form" @submit.prevent="submitLogin">
         <div class="modal-body">
-          <div class="alert alert-info" style="margin: 0">
-            登录后可查看团队签约折扣与合同净价，并进入「控制台」管理 API Keys、预付钱包与异步任务。
-          </div>
+          <div class="alert alert-info" style="margin: 0"> {{ tr('登录后可查看团队签约折扣与合同净价，并进入「控制台」管理 API Keys、预付钱包与异步任务。') }} </div>
           <div class="field">
-            <label for="login-name">账号 / 邮箱</label>
-            <input id="login-name" v-model="loginForm.login" class="input" autocomplete="username" placeholder="输入用户名或注册邮箱" required />
+            <label for="login-name">{{ tr('账号 / 邮箱') }}</label>
+            <input id="login-name" v-model="loginForm.login" class="input" autocomplete="username" :placeholder="tr('输入用户名或注册邮箱')" required />
           </div>
           <div class="field">
             <div style="display: flex; align-items: center; justify-content: space-between">
-              <label for="login-pwd">密码</label>
-              <button type="button" class="link-btn" style="font-size: 12px" @click="authTab = 'reset'; resetForm.email = loginForm.login.includes('@') ? loginForm.login.trim() : resetForm.email">
-                忘记密码？
-              </button>
+              <label for="login-pwd">{{ tr('密码') }}</label>
+              <button type="button" class="link-btn" style="font-size: 12px" @click="authTab = 'reset'; resetForm.email = loginForm.login.includes('@') ? loginForm.login.trim() : resetForm.email"> {{ tr('忘记密码？') }} </button>
             </div>
             <input id="login-pwd" v-model="loginForm.password" class="input" type="password" autocomplete="current-password" required />
           </div>
           <p v-if="loginError" class="alert alert-danger" role="alert" style="margin: 0">{{ loginError }}</p>
 
           <template v-if="socialProviders.length">
-            <div class="sso-divider"><span>社交账号一键登录 / 注册</span></div>
+            <div class="sso-divider"><span>{{ tr('社交账号一键登录 / 注册') }}</span></div>
             <div class="sso-grid" :class="{ 'sso-grid-single': socialProviders.length === 1 }">
               <button
                 v-for="p in socialProviders"
@@ -494,20 +487,20 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
               </button>
             </div>
             <div class="field" style="margin-top: 2px">
-              <label for="social-invite-code" style="font-size: 11.5px; color: var(--text-muted)">邀请码（可选，仅首次社交注册绑定，支持修改或清空）</label>
+              <label for="social-invite-code" style="font-size: 11.5px; color: var(--text-muted)">{{ tr('邀请码（可选，仅首次社交注册绑定，支持修改或清空）') }}</label>
               <input
                 id="social-invite-code"
                 v-model="socialInviteCode"
                 class="input mono"
                 style="height: 32px; font-size: 12.5px"
                 maxlength="64"
-                placeholder="来自邀请链接 ?ref= 或手动填写，留空跳过"
+                :placeholder="tr('来自邀请链接 ?ref= 或手动填写，留空跳过')"
               />
             </div>
           </template>
 
           <template v-if="enterpriseSsoProviders.length || ldapProviders.length">
-            <div class="sso-divider"><span>或使用企业统一身份登录</span></div>
+            <div class="sso-divider"><span>{{ tr('或使用企业统一身份登录') }}</span></div>
             <div v-if="enterpriseSsoProviders.length" class="sso-grid" :class="{ 'sso-grid-single': enterpriseSsoProviders.length === 1 }">
               <button
                 v-for="p in enterpriseSsoProviders"
@@ -530,50 +523,48 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
                 style="width: 100%; justify-content: center"
                 @click="showLdapForm = !showLdapForm"
               >
-                {{ showLdapForm ? '收起 LDAP 域账号登录' : '使用公司 LDAP / AD 域账号登录' }}
+                {{ showLdapForm ? tr('收起 LDAP 域账号登录') : tr('使用公司 LDAP / AD 域账号登录') }}
               </button>
               <div v-if="showLdapForm" class="ldap-fields">
                 <div v-if="ldapProviders.length > 1" class="field">
-                  <label>LDAP 目录</label>
+                  <label>{{ tr('LDAP 目录') }}</label>
                   <select v-model="ldapForm.providerId" class="select">
                     <option v-for="lp in ldapProviders" :key="lp.id" :value="lp.id">{{ lp.name }}</option>
                   </select>
                 </div>
                 <div class="field">
-                  <label>域账号用户名</label>
+                  <label>{{ tr('域账号用户名') }}</label>
                   <input v-model="ldapForm.username" class="input" autocomplete="username" placeholder="uid / sAMAccountName / UPN" />
                 </div>
                 <div class="field">
-                  <label>域账号密码</label>
+                  <label>{{ tr('域账号密码') }}</label>
                   <input v-model="ldapForm.password" class="input" type="password" autocomplete="current-password" />
                 </div>
                 <button class="btn btn-soft" type="button" :disabled="loginBusy" @click="submitPortalLdapLogin">
-                  {{ loginBusy ? '校验中…' : 'LDAP 域账号登录' }}
+                  {{ loginBusy ? tr('校验中…') : tr('LDAP 域账号登录') }}
                 </button>
               </div>
             </div>
           </template>
         </div>
         <div class="modal-footer" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
-          <button v-if="demoEnabled" class="btn btn-ghost" type="button" @click="loginWithDemoAccount">使用演示账号登录</button>
+          <button v-if="demoEnabled" class="btn btn-ghost" type="button" @click="loginWithDemoAccount">{{ tr('使用演示账号登录') }}</button>
           <div style="display: flex; gap: 8px">
-            <button class="btn" type="button" @click="closeLogin()">取消</button>
-            <button class="btn btn-primary" type="submit" :disabled="loginBusy">{{ loginBusy ? '登录中…' : '登录' }}</button>
+            <button class="btn" type="button" @click="closeLogin()">{{ tr('取消') }}</button>
+            <button class="btn btn-primary" type="submit" :disabled="loginBusy">{{ loginBusy ? tr('登录中…') : tr('登录') }}</button>
           </div>
         </div>
       </form>
 
       <form v-else-if="authTab === 'register'" class="modal-form" @submit.prevent="submitRegister">
         <div class="modal-body">
-          <div class="alert alert-info" style="margin: 0">
-            输入邮箱获取 10 分钟有效验证码；完成确认后将自动创建个人默认团队并直接登录。密码需满足 12 个字符至 72 UTF-8 字节。
-          </div>
+          <div class="alert alert-info" style="margin: 0"> {{ tr('输入邮箱获取 10 分钟有效验证码；完成确认后将自动创建个人默认团队并直接登录。密码需满足 12 个字符至 72 UTF-8 字节。') }} </div>
           <div class="field">
-            <label for="reg-email">邮箱地址</label>
+            <label for="reg-email">{{ tr('邮箱地址') }}</label>
             <div style="display: flex; gap: 8px">
               <input id="reg-email" v-model="regForm.email" class="input" type="email" autocomplete="email" placeholder="you@company.com" required />
               <button class="btn" type="button" style="white-space: nowrap" :disabled="regSending || regCooldown > 0" @click="sendRegCode">
-                {{ regSending ? '发送中…' : regCooldown > 0 ? `${regCooldown}s 后重发` : '发送验证码' }}
+                {{ regSending ? tr('发送中…') : regCooldown > 0 ? tr('{0}s 后重发', [regCooldown]) : tr('发送验证码') }}
               </button>
             </div>
           </div>
@@ -586,44 +577,42 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
             @error="regError = $event"
           />
           <div class="field">
-            <label for="reg-code">邮箱验证码</label>
-            <input id="reg-code" v-model="regForm.code" class="input mono" autocomplete="one-time-code" placeholder="输入收到的验证码" required />
+            <label for="reg-code">{{ tr('邮箱验证码') }}</label>
+            <input id="reg-code" v-model="regForm.code" class="input mono" autocomplete="one-time-code" :placeholder="tr('输入收到的验证码')" required />
           </div>
           <div class="field">
-            <label for="reg-pwd">设置密码（12 字符～72 字节）</label>
+            <label for="reg-pwd">{{ tr('设置密码（12 字符～72 字节）') }}</label>
             <input id="reg-pwd" v-model="regForm.password" class="input" type="password" autocomplete="new-password" minlength="12" required />
           </div>
           <div class="field">
-            <label for="reg-pwd2">确认密码</label>
+            <label for="reg-pwd2">{{ tr('确认密码') }}</label>
             <input id="reg-pwd2" v-model="regForm.confirmPassword" class="input" type="password" autocomplete="new-password" minlength="12" required />
           </div>
           <div class="field">
-            <label for="reg-invite">邀请码（可选，仅开户时绑定）</label>
-            <input id="reg-invite" v-model="regForm.inviteCode" class="input mono" maxlength="64" placeholder="如有好友邀请码可填写，留空跳过" />
+            <label for="reg-invite">{{ tr('邀请码（可选，仅开户时绑定）') }}</label>
+            <input id="reg-invite" v-model="regForm.inviteCode" class="input mono" maxlength="64" :placeholder="tr('如有好友邀请码可填写，留空跳过')" />
           </div>
           <p v-if="regNotice" class="alert alert-info" style="margin: 0">{{ regNotice }}</p>
           <p v-if="regError" class="alert alert-danger" role="alert" style="margin: 0">{{ regError }}</p>
         </div>
         <div class="modal-footer" style="justify-content: space-between">
-          <button class="btn btn-ghost" type="button" @click="authTab = 'login'">已有账号？去登录</button>
+          <button class="btn btn-ghost" type="button" @click="authTab = 'login'">{{ tr('已有账号？去登录') }}</button>
           <div style="display: flex; gap: 8px">
-            <button class="btn" type="button" @click="closeLogin()">取消</button>
-            <button class="btn btn-primary" type="submit" :disabled="regBusy">{{ regBusy ? '注册中…' : '确认注册并登录' }}</button>
+            <button class="btn" type="button" @click="closeLogin()">{{ tr('取消') }}</button>
+            <button class="btn btn-primary" type="submit" :disabled="regBusy">{{ regBusy ? tr('注册中…') : tr('确认注册并登录') }}</button>
           </div>
         </div>
       </form>
 
       <form v-else class="modal-form" @submit.prevent="submitPasswordReset">
         <div class="modal-body">
-          <div class="alert alert-info" style="margin: 0">
-            仅支持已启用本地密码的活跃门户账号通过登记邮箱找回；重置成功后所有旧门户会话将立即失效（关联运营密码独立）。
-          </div>
+          <div class="alert alert-info" style="margin: 0"> {{ tr('仅支持已启用本地密码的活跃门户账号通过登记邮箱找回；重置成功后所有旧门户会话将立即失效（关联运营密码独立）。') }} </div>
           <div class="field">
-            <label for="reset-email">已登记邮箱地址</label>
+            <label for="reset-email">{{ tr('已登记邮箱地址') }}</label>
             <div style="display: flex; gap: 8px">
               <input id="reset-email" v-model="resetForm.email" class="input" type="email" autocomplete="email" placeholder="you@company.com" required />
               <button class="btn" type="button" style="white-space: nowrap" :disabled="resetSending || resetCooldown > 0" @click="sendResetCode">
-                {{ resetSending ? '发送中…' : resetCooldown > 0 ? `${resetCooldown}s 后重发` : '发送验证码' }}
+                {{ resetSending ? tr('发送中…') : resetCooldown > 0 ? tr('{0}s 后重发', [resetCooldown]) : tr('发送验证码') }}
               </button>
             </div>
           </div>
@@ -636,25 +625,25 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
             @error="resetError = $event"
           />
           <div class="field">
-            <label for="reset-code">邮件验证码</label>
-            <input id="reset-code" v-model="resetForm.code" class="input mono" autocomplete="one-time-code" placeholder="输入收件箱中的重置验证码" required />
+            <label for="reset-code">{{ tr('邮件验证码') }}</label>
+            <input id="reset-code" v-model="resetForm.code" class="input mono" autocomplete="one-time-code" :placeholder="tr('输入收件箱中的重置验证码')" required />
           </div>
           <div class="field">
-            <label for="reset-pwd">新密码（12 字符～72 字节）</label>
+            <label for="reset-pwd">{{ tr('新密码（12 字符～72 字节）') }}</label>
             <input id="reset-pwd" v-model="resetForm.newPassword" class="input" type="password" autocomplete="new-password" minlength="12" required />
           </div>
           <div class="field">
-            <label for="reset-pwd2">确认新密码</label>
+            <label for="reset-pwd2">{{ tr('确认新密码') }}</label>
             <input id="reset-pwd2" v-model="resetForm.confirmPassword" class="input" type="password" autocomplete="new-password" minlength="12" required />
           </div>
           <p v-if="resetNotice" class="alert alert-info" style="margin: 0">{{ resetNotice }}</p>
           <p v-if="resetError" class="alert alert-danger" role="alert" style="margin: 0">{{ resetError }}</p>
         </div>
         <div class="modal-footer" style="justify-content: space-between">
-          <button class="btn btn-ghost" type="button" @click="authTab = 'login'">返回账号登录</button>
+          <button class="btn btn-ghost" type="button" @click="authTab = 'login'">{{ tr('返回账号登录') }}</button>
           <div style="display: flex; gap: 8px">
-            <button class="btn" type="button" @click="closeLogin()">取消</button>
-            <button class="btn btn-primary" type="submit" :disabled="resetBusy">{{ resetBusy ? '重置中…' : '确认重置密码' }}</button>
+            <button class="btn" type="button" @click="closeLogin()">{{ tr('取消') }}</button>
+            <button class="btn btn-primary" type="submit" :disabled="resetBusy">{{ resetBusy ? tr('重置中…') : tr('确认重置密码') }}</button>
           </div>
         </div>
       </form>

@@ -1,5 +1,6 @@
 package org.zooway.protocol.diagnostics
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.billing.BillingMode
 import org.zooway.common.catalog.CatalogRefresh
 import org.zooway.common.delegation.ProviderDiscoveryTarget
@@ -25,21 +26,21 @@ import tools.jackson.databind.node.ObjectNode
 internal class ProviderDiscovery(private val registry: DiagnosticEndpointLookup, private val catalogs: CatalogRefresh,
                                  private val clients: ProviderHttpClients,
                                  private val mapper: ObjectMapper) {
-    fun discover(target: ProviderDiscoveryTarget): Mono<ObjectNode> {
+    fun discover(target: ProviderDiscoveryTarget, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode> {
         val id = target.providerId
         if (registry.diagnosticTransport(id).manualModelDiscovery)
-            return Mono.just(failure(id, "此云厂商使用专用模型目录，请从厂商控制台取得模型 ID 后批量导入。"))
+            return Mono.just(failure(id, language.text("discovery.manual")))
         return Mono.defer {
             val cached = registry.cachedDiscovery(target)
             if (cached != null) Mono.just(cached)
             else catalogs.readSnapshot().map { registry.discovery(target, it) }
-        }.flatMap { endpoint -> fetch(endpoint) }
+        }.flatMap { endpoint -> fetch(endpoint, language) }
             .timeout(Duration.ofSeconds(8))
-            .onErrorResume(TimeoutException::class.java) { Mono.just(failure(id, "读取供应商模型目录超时，请检查连接并重试。")) }
-            .onErrorResume { Mono.just(failure(id, "请核对供应商的 OpenAI Chat 基址、凭据和代理，并重试。")) }
+            .onErrorResume(TimeoutException::class.java) { Mono.just(failure(id, language.text("discovery.timeout"))) }
+            .onErrorResume { Mono.just(failure(id, language.text("discovery.failed"))) }
     }
 
-    private fun fetch(endpoint: UpstreamEndpoint): Mono<ObjectNode> {
+    private fun fetch(endpoint: UpstreamEndpoint, language: UiLanguage): Mono<ObjectNode> {
         val url = URI.create(endpoint.baseUrl.toASCIIString().trimEnd('/') + "/models")
         return endpoint.authProvider.authorize(endpoint).flatMap { auth ->
             val headers = HttpHeaders()
@@ -48,16 +49,16 @@ internal class ProviderDiscovery(private val registry: DiagnosticEndpointLookup,
             endpoint.staticKey()?.let(privateValues::add)
             auth.apply(headers, url, byteArrayOf())
             clients.clientFor(endpoint.proxy).get().uri(url).headers { it.putAll(headers) }.accept(MediaType.APPLICATION_JSON)
-                .exchangeToMono { reply -> read(reply, endpoint.providerId, privateValues) }
+                .exchangeToMono { reply -> read(reply, endpoint.providerId, privateValues, language) }
         }.contextWrite { it.put(BillingMode::class.java, BillingMode.OFF) } // Listing models makes no billable inference.
     }
 
-    private fun read(reply: ClientResponse, id: String, privateValues: Set<String>): Mono<ObjectNode> {
+    private fun read(reply: ClientResponse, id: String, privateValues: Set<String>, language: UiLanguage): Mono<ObjectNode> {
         val status = reply.statusCode().value()
         if (status !in 200..299) {
             // Cancel even an endless error body. Provider error text and response headers are private.
             return reply.bodyToFlux(DataBuffer::class.java).take(1).doOnNext { DataBufferUtils.release(it) }.then(
-                Mono.just(failure(id, "上游未返回模型清单，请核对基址与凭据。", status)))
+                Mono.just(failure(id, language.text("discovery.missing"), status)))
         }
         return DataBufferUtils.join(reply.bodyToFlux(DataBuffer::class.java), 2 * 1024 * 1024)
             .map { buffer ->
@@ -67,8 +68,8 @@ internal class ProviderDiscovery(private val registry: DiagnosticEndpointLookup,
                 val models = discoveryModels(mapper, mapper.readTree(bytes), privateValues)
                 mapper.createObjectNode().put("providerId", id).put("ok", true).put("httpStatus", status).also { it.set("models", models) }
             }
-            .onErrorResume(DataBufferLimitException::class.java) { Mono.just(failure(id, "上游模型清单超过 2 MiB 上限。", status)) }
-            .onErrorResume { Mono.just(failure(id, "上游未返回有效的 OpenAI 模型清单。", status)) }
+            .onErrorResume(DataBufferLimitException::class.java) { Mono.just(failure(id, language.text("discovery.size"), status)) }
+            .onErrorResume { Mono.just(failure(id, language.text("discovery.invalid"), status)) }
     }
 
     private fun failure(providerId: String, message: String, status: Int? = null): ObjectNode =

@@ -5,7 +5,6 @@ import socketserver
 import threading
 import unittest
 from contextlib import ExitStack
-from email import message_from_bytes
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from queue import Queue
@@ -13,7 +12,7 @@ from urllib.parse import parse_qs
 
 from accounts_smoke import call, postgres
 from chat_chain_smoke import HOST, service, service_directory
-from email_registration_smoke import configure_tls
+from email_registration_smoke import configure_tls, verification_mail
 
 ACCOUNT = "/portal/v1/api/account"
 SETTINGS = "/admin/v1/api/settings/turnstile"
@@ -38,8 +37,7 @@ class Mailbox(socketserver.StreamRequestHandler):
                     if part == b".\r\n":
                         break
                     lines.append(part)
-                mail = message_from_bytes(b"".join(lines))
-                self.server.received.put((mail["To"], mail.get_payload().splitlines()[1]))
+                self.server.received.put(verification_mail(lines))
                 self.wfile.write(b"250 accepted\r\n")
             else:
                 return
@@ -73,9 +71,11 @@ class PortalRecovery(unittest.TestCase):
     def send_reset(self, email, token="valid", expect=202):
         return call(self.a, "POST", ACCOUNT + "/password-reset/email", body={"email": email, "turnstileToken": token}, expect=expect)
 
-    def delivered(self, address):
-        recipient, code = self.received.get(timeout=8)
+    def delivered(self, address, expected_subject):
+        recipient, subject, lines = self.received.get(timeout=8)
         self.assertEqual("<" + address + ">", recipient)
+        self.assertEqual(expected_subject, subject)
+        code = lines[1]
         self.assertEqual(43, len(code))
         self.private.add(code)
         return code
@@ -84,7 +84,7 @@ class PortalRecovery(unittest.TestCase):
         call(self.a, "POST", ACCOUNT + "/registration/email", body={"email": email}, expect=400)
         call(self.a, "POST", ACCOUNT + "/registration/email", body={"email": email, "turnstileToken": "invalid"}, expect=400)
         call(self.a, "POST", ACCOUNT + "/registration/email", body={"email": email, "turnstileToken": "valid"}, expect=202)
-        code = self.delivered(email)
+        code = self.delivered(email, "门户注册验证码")
         result = call(self.b, "POST", ACCOUNT + "/registration/confirm",
                       body={"email": email, "code": code, "password": password}, expect=201)
         session = call(self.b, "POST", ACCOUNT + "/login", body={"login": email, "password": password})["sessionToken"]
@@ -102,7 +102,7 @@ class PortalRecovery(unittest.TestCase):
         call(self.a, "PUT", profile, session, {"email": changed}, expect=400)
         call(self.b, "POST", profile + "/email-verification", body={"email": changed}, expect=401)
         call(self.a, "POST", profile + "/email-verification", session, {"email": changed}, expect=202)
-        proof = self.delivered(changed)
+        proof = self.delivered(changed, "验证门户联系邮箱")
         payload = {"email": changed, "code": proof, "newPassword": replacement}
         call(self.b, "POST", ACCOUNT + "/password-reset/confirm", body=payload, expect=400)
         call(self.b, "PUT", profile, session, {"email": changed, "code": proof}, expect=204)
@@ -116,7 +116,7 @@ class PortalRecovery(unittest.TestCase):
         for address in (email, "sso@example.test", "disabled@example.test", "absent@example.test"):
             self.assertIsNone(self.send_reset(address))
         self.assertIsNone(self.send_reset(changed))
-        payload["code"] = self.delivered(changed)
+        payload["code"] = self.delivered(changed, "门户密码重置验证码")
         call(self.b, "POST", ACCOUNT + "/password-reset/confirm", body=payload, expect=204)
         call(self.a, "POST", ACCOUNT + "/password-reset/confirm", body=payload, expect=400)
         for port in (self.a, self.b):
@@ -140,7 +140,7 @@ class PortalRecovery(unittest.TestCase):
         password = secrets.token_urlsafe(22)
         self.private.add(password)
         call(self.b, "POST", ACCOUNT + "/password-reset/confirm", body={"email": address,
-             "code": self.delivered(address), "newPassword": password}, expect=204)
+             "code": self.delivered(address, "门户密码重置验证码"), "newPassword": password}, expect=204)
         self.assertEqual(original, self.sql(read))
         call(self.b, "GET", SETTINGS, self.admin)
         call(self.a, "POST", "/admin/v1/api/auth/login", body={"login": "fixture-operator", "password": password}, expect=401)

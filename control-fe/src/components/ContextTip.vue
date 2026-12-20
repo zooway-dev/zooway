@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../i18n/index.js'
 import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Info } from 'lucide-vue-next'
 
@@ -11,7 +12,7 @@ const props = defineProps({
   },
   note: { type: String, default: '' },
   tone: { type: String, default: 'info' }, // 'info' | 'warn'
-  label: { type: String, default: '查看说明' },
+  label: { type: String, default: '' },
   width: { type: Number, default: 380 },
 })
 
@@ -145,7 +146,7 @@ onBeforeUnmount(() => {
       type="button"
       class="ctip-btn"
       :class="[tone === 'warn' ? 'tone-warn' : 'tone-info', { active: open }]"
-      :aria-label="title || label"
+      :aria-label="title || label || tr('查看说明')"
       :aria-expanded="open"
       @mouseenter="openPopover"
       @mouseleave="scheduleClose"

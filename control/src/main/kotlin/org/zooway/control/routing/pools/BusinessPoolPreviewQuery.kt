@@ -1,5 +1,6 @@
 package org.zooway.control.routing.pools
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.BusinessPool
 import org.zooway.common.access.BusinessPoolGrants
 import org.zooway.common.catalog.ChatApi
@@ -45,7 +46,7 @@ internal class BusinessPoolPreviewQuery(private val db: JdbcTemplate) {
 
     private fun exists(query: String, id: Any) = db.queryForObject("SELECT EXISTS($query)", Boolean::class.java, id) == true
 
-    private fun published(model: String, api: String) = db.queryForList("""SELECT endpoint_id FROM $AVAILABLE_ENDPOINTS available
+    fun published(model: String, api: String) = db.queryForList("""SELECT endpoint_id FROM $AVAILABLE_ENDPOINTS available
         JOIN catalog_publication_endpoint link USING(public_model,endpoint_id)
         WHERE public_model=? AND ?=ANY(protocols) AND NOT link.deleted
         ORDER BY link.route_order,endpoint_id""", String::class.java, model, api).filterNotNull().toSet()
@@ -60,7 +61,7 @@ internal class BusinessPoolPreviewQuery(private val db: JdbcTemplate) {
         val others = rows.filterNot { it.id() == id }
         if (others.any { it.publicModel() == pool.publicModel && it.api() == pool.api &&
                 it.teamId() == pool.teamId && it.groupId() == pool.groupId && it.businessId() == pool.businessId })
-            badInput("此模型和协议下已有相同受众与业务标识的池，请编辑现有业务池。")
+            badInput(uiText("routing.duplicate"))
         val draft = BusinessPool(id, pool.teamId, pool.groupId, pool.publicModel, pool.api, pool.businessId, pool.endpoints, pool.routing)
         // Member preferences only change weights. Pool grants and ordering do not depend on those weights.
         val before = BusinessPoolGrants(rows, emptyList())

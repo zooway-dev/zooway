@@ -1,0 +1,58 @@
+name: Publish handbook and demos
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zooway-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'zooway-dev/zooway' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            site/package-lock.json
+            portal-fe/package-lock.json
+            control-fe/package-lock.json
+      - name: Build the public guides and static demos
+        run: |
+          test -f docs/README.zh-CN.md
+          test ! -e public-docs
+          for app in site portal-fe control-fe; do npm --prefix "$app" ci; done
+          npm --prefix site run build
+      - name: Verify links, local search and demo routes offline
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pages"
+          python="$RUNNER_TEMP/pages/bin/python"
+          "$python" -m pip install --quiet playwright==1.60.0
+          CHROMIUM_BIN="$(command -v google-chrome)" "$python" -B site/check.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site/dist
+
+  deploy:
+    needs: build
+    if: github.repository == 'zooway-dev/zooway' && github.event.repository.private == false && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

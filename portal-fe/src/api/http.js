@@ -1,3 +1,4 @@
+import { locale, tr } from '../i18n/index.js'
 import { reactive } from 'vue'
 import { browserTimeZone, parseNativeDownloadError, resolveEffectiveMode, sanitizeSiteSettings } from '../utils/format.js'
 
@@ -49,7 +50,8 @@ export function createHttp(demo) {
     activeTeamId: '',
     timeZone: browserTimeZone(),
     modelApiBase: '/gateway/',
-    siteSettings: sanitizeSiteSettings({}),
+    // Until this site's public policy loads, offer only in-page help.
+    siteSettings: sanitizeSiteSettings({ hideTenantGuide: true }),
     publicTurnstile: {
       enabled: false,
       siteKey: '',
@@ -76,7 +78,8 @@ export function createHttp(demo) {
       }
     } else if (changed || !session.token) {
       session.timeZone = browserTimeZone()
-      session.modelApiBase = '/gateway/'
+      // Live sign-in reselects the current mode before it has a token. The public base belongs to the site.
+      if (changed) session.modelApiBase = '/gateway/'
       session.user = null
       session.activeTeamId = ''
     }
@@ -90,7 +93,7 @@ export function createHttp(demo) {
   }
 
   async function liveFetch(path, options = {}, token = session.token) {
-    const headers = { ...options.headers }
+    const headers = { ...options.headers, 'Accept-Language': locale.value }
     const revision = session.authRevision
     if (token) headers.Authorization = `Bearer ${token}`
     if (options.body && !headers['Content-Type']) headers['Content-Type'] = 'application/json'
@@ -109,14 +112,14 @@ export function createHttp(demo) {
       const problem = await res.json().catch(() => null)
       const fallback = [502, 503, 504].includes(res.status)
         ? (demoEnabled
-            ? `无法连接后端 Gateway（HTTP ${res.status}）：请确认 Gateway 与 Control 已启动，或切回「演示模式」。`
-            : `无法连接后端 Gateway（HTTP ${res.status}）：请确认后端服务运行正常。`)
+            ? tr('无法连接后端 Gateway（HTTP {0}）：请确认 Gateway 与 Control 已启动，或切回「演示模式」。', [res.status])
+            : tr('无法连接后端 Gateway（HTTP {0}）：请确认后端服务运行正常。', [res.status]))
         : `HTTP ${res.status}`
       fail(res.status, problem?.message || fallback)
     }
     const result = await res.json().catch(() => null)
     if (!Number.isInteger(result?.code) || typeof result.message !== 'string' || !Object.hasOwn(result, 'data'))
-      fail(502, '服务返回了无效的页面 API 响应。')
+      fail(502, tr('服务返回了无效的页面 API 响应。'))
     if (result.code !== 200) fail(result.code, result.message)
     return result.data
   }
@@ -136,7 +139,7 @@ export function createHttp(demo) {
   }
 
   async function liveDownload(path, options = {}) {
-    const headers = { ...options.headers }
+    const headers = { ...options.headers, 'Accept-Language': locale.value }
     const token = session.token
     const revision = session.authRevision
     if (token) headers.Authorization = `Bearer ${token}`

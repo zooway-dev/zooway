@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 // Older reports marked local rejections as failures. They contain no supplier verdict.
 export function localProbe(row) {
   return row.status === 'blocked' || Boolean(row.localProfile)
@@ -5,11 +6,11 @@ export function localProbe(row) {
 
 // Chat diagnostics use the original field names. Only Protocol prepares and transforms the request.
 export const chatRules = [
-  { field: 'role: developer', value: 'role: developer -> system', label: 'developer 角色转为 system' },
-  { field: 'max_completion_tokens', value: 'max_completion_tokens -> max_tokens', label: 'max_completion_tokens 改为 max_tokens' },
-  { field: 'response_format.json_schema', value: 'response_format', label: 'JSON Schema 改为 JSON 对象并附带提示，不保证严格匹配' },
-  { field: 'stream_options.include_usage', strip: true, value: 'stream_options', label: '移除 stream_options，可能拿不到流式用量' },
-  { field: 'reasoning_effort', strip: true, value: 'reasoning_effort', label: '移除 reasoning_effort' },
+  { field: 'role: developer', value: 'role: developer -> system', get label() { return tr('developer 角色转为 system') } },
+  { field: 'max_completion_tokens', value: 'max_completion_tokens -> max_tokens', get label() { return tr('max_completion_tokens 改为 max_tokens') } },
+  { field: 'response_format.json_schema', value: 'response_format', get label() { return tr('JSON Schema 改为 JSON 对象并附带提示，不保证严格匹配') } },
+  { field: 'stream_options.include_usage', strip: true, value: 'stream_options', get label() { return tr('移除 stream_options，可能拿不到流式用量') } },
+  { field: 'reasoning_effort', strip: true, value: 'reasoning_effort', get label() { return tr('移除 reasoning_effort') } },
 ]
 
 export function compatSettings(compat) {
@@ -18,20 +19,20 @@ export function compatSettings(compat) {
 }
 
 export function probeState(row, saved, verified = false) {
-  if (localProbe(row)) return { label: '本地拦截', badge: 'badge-warn' }
-  if (row.status === 'pass') return { label: '原生支持', badge: 'badge-ok' }
-  if (row.status !== 'fail') return { label: '效果未确认', badge: 'badge-warn' }
+  if (localProbe(row)) return { label: tr('本地拦截'), badge: 'badge-warn' }
+  if (row.status === 'pass') return { label: tr('原生支持'), badge: 'badge-ok' }
+  if (row.status !== 'fail') return { label: tr('效果未确认'), badge: 'badge-warn' }
   const rule = chatRules.find(r => r.field === row.field)
   const advised = rule && row.suggestion?.field === rule.value && row.suggestion.type === (rule.strip ? 'strip' : 'rewrite')
   if ((row.httpStatus && ![400, 422].includes(row.httpStatus)) || (!advised && row.supported !== false)) {
-    return { label: '上游报错', badge: 'badge-danger' }
+    return { label: tr('上游报错'), badge: 'badge-danger' }
   }
   if (!rule || !(rule.strip ? saved?.stripFields : saved?.rewriteRules)?.includes(rule.value)) {
-    return { label: '不支持', badge: 'badge-danger' }
+    return { label: tr('不支持'), badge: 'badge-danger' }
   }
   return verified
-    ? { label: '网关已适配', badge: 'badge-info', retry: true }
-    : { label: '已开启转换待复测', badge: 'badge-warn', retry: true }
+    ? { label: tr('网关已适配'), badge: 'badge-info', retry: true }
+    : { label: tr('已开启转换待复测'), badge: 'badge-warn', retry: true }
 }
 
 export function compatRequest(endpointId, field, publicModel) {
@@ -86,17 +87,17 @@ export function probeSummary(cases = []) {
     else if (row.status !== 'pass') uncertain++
   }
   const parts = []
-  if (failed) parts.push(`${failed} 项上游报错`)
-  if (blocked) parts.push(`${blocked} 项本地拦截`)
-  if (uncertain) parts.push(`${uncertain} 项效果未确认`)
-  if (!cases.length) parts.push('暂无结果')
-  return { text: parts.join(' · ') || '全部通过', passed: !parts.length }
+  if (failed) parts.push(tr('{0} 项上游报错', failed))
+  if (blocked) parts.push(tr('{0} 项本地拦截', blocked))
+  if (uncertain) parts.push(tr('{0} 项效果未确认', uncertain))
+  if (!cases.length) parts.push(tr('暂无结果'))
+  return { text: parts.join(' · ') || tr('全部通过'), passed: !parts.length }
 }
 
 export function probeLabel(row) {
-  if (row.field === 'tools') return '普通工具调用'
-  if (row.field === 'tool_choice.function') return '指定函数调用（关闭思考）'
-  if (row.capability === 'vision') return '图片理解'
+  if (row.field === 'tools') return tr('普通工具调用')
+  if (row.field === 'tool_choice.function') return tr('指定函数调用（关闭思考）')
+  if (row.capability === 'vision') return tr('图片理解')
   return row.label || row.field
 }
 
@@ -116,7 +117,7 @@ export function demoProbeEstimate(demo, id, protocol, publicModel) {
   const estimate = {
     endpointId: id, protocol, publicModel: publicModel || publicModels[0], providerId, region, media,
     providerModel: endpoint.upstreamModel || endpoint.modelId, currency: 'CNY',
-    spec: video ? '文生视频 1 条 · 480P · 2 秒' : media ? '文生图 1 张 · 1024x1024' : '每项输出 16 至 64 Token',
+    spec: video ? tr('文生视频 1 条 · 480P · 2 秒') : media ? tr('文生图 1 张 · 1024x1024') : tr('每项输出 16 至 64 Token'),
     calls: media ? 1 : demo.endpointProbes?.[id]?.cases?.length || 8,
     priceSource: 'CARD', amount: video ? '0.60' : media ? '0.10' : '0.0036',
   }
@@ -124,30 +125,30 @@ export function demoProbeEstimate(demo, id, protocol, publicModel) {
 }
 
 export function mediaStatus(state) {
-  return { processing: '处理中', pass: '已完成', fail: '未通过', unknown: '结果待确认' }[state] || '结果待确认'
+  return { processing: tr('处理中'), pass: tr('已完成'), fail: tr('未通过'), unknown: tr('结果待确认') }[state] || tr('结果待确认')
 }
 
 export function mergeProbeReceipt(report, receipt) {
   if (!receipt || !report.requestId || receipt.requestId !== report.requestId || (report.taskId && receipt.taskId !== report.taskId)) return report
   const statuses = { accepted: 'processing', queued: 'processing', running: 'processing', succeeded: 'pass', failed: 'fail', cancelled: 'fail', expired: 'fail', unknown: 'unknown', acceptance_unknown: 'unknown' }
   const state = statuses[receipt.taskStatus] || report.state
-  const detail = receipt.taskStatus === 'succeeded' ? '已按原任务 ID 收到完成回执。'
-    : state === 'fail' ? '供应商任务未成功，请凭请求 ID 核对详情。'
-      : state === 'processing' ? '已受理，正在按原任务 ID 回查。' : report.detail
+  const detail = receipt.taskStatus === 'succeeded' ? tr('已按原任务 ID 收到完成回执。')
+    : state === 'fail' ? tr('供应商任务未成功，请凭请求 ID 核对详情。')
+      : state === 'processing' ? tr('已受理，正在按原任务 ID 回查。') : report.detail
   return { ...report, state, receipt, detail, taskId: receipt.taskId, cases: [{ field: 'base_liveness', status: state, detail }] }
 }
 
 export function mediaUsage(usage = {}) {
   const parts = []
   const images = usage.output_image_count ?? usage.generated_images ?? (usage.duration == null ? usage.image_count : null)
-  if (images != null) parts.push(`${images} 张`)
-  if (usage.duration != null) parts.push(`${usage.duration} 秒`)
+  if (images != null) parts.push(tr('{0} 张', images))
+  if (usage.duration != null) parts.push(tr('{0} 秒', usage.duration))
   const tokens = usage.completion_tokens ?? usage.total_tokens
   if (tokens != null) parts.push(`${tokens} Token`)
-  return parts.join(' · ') || '等待用量回执'
+  return parts.join(' · ') || tr('等待用量回执')
 }
 
 export function probePrice(cost) {
-  if (!cost?.currency || cost.amount == null || cost.priceSource === 'DEFAULT_ZERO') return '费用未知，可能产生费用'
+  if (!cost?.currency || cost.amount == null || cost.priceSource === 'DEFAULT_ZERO') return tr('费用未知，可能产生费用')
   return `${cost.currency} ${cost.amount}`
 }

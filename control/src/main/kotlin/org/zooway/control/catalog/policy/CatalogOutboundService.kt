@@ -28,13 +28,26 @@ internal class CatalogOutboundService(
             value.extraBlockedUpstreamHeaders.any { !headerName(it) || it.lowercase() in reserved }) badInput("Invalid header policy")
         val policy = RuntimeCatalog.Isolation(value.defaultUserAgent, value.passthroughAnthropicBeta,
             value.hideProviderInErrors, value.extraBlockedUpstreamHeaders.distinctBy(String::lowercase))
-        revisions.change { repo.writeIsolation(policy) }
+        revisions.change {
+            repo.writeIsolation(policy)
+            repo.audit("catalog.outbound_security_updated", "outbound_security", "global", mapOf(
+                "hideProviderInErrors" to policy.hideProviderInErrors(),
+                "passthroughAnthropicBeta" to policy.passthroughAnthropicBeta(),
+                "blockedHeaderCount" to policy.extraBlockedUpstreamHeaders().size))
+        }
     }
 
     fun transport(kind: String, id: String, value: RuntimeCatalog.Transport) {
         val provider = when (kind) { "providers" -> true; "endpoints" -> false; else -> missing() }
         val body = verifyTransport(value)
-        revisions.change { repo.writeTransport(provider, catalogId(id), body) }
+        val target = catalogId(id)
+        revisions.change {
+            repo.writeTransport(provider, target, body)
+            repo.audit("catalog.outbound_transport_updated", if (provider) "provider" else "endpoint", target, mapOf(
+                "headerCount" to body.upstreamHeaders().orEmpty().size,
+                "generatorCount" to body.upstreamHeaderGenerators().orEmpty().size,
+                "proxyType" to body.proxy()?.type()))
+        }
     }
 
     fun transform(id: String, body: RuntimeCatalog.Compat) {

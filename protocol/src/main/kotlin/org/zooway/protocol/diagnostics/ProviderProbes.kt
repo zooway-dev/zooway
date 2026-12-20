@@ -1,5 +1,6 @@
 package org.zooway.protocol.diagnostics
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.common.delegation.ProbeDelegation
@@ -22,19 +23,19 @@ import tools.jackson.databind.node.ObjectNode
 class ProviderProbes internal constructor(private val registry: DiagnosticEndpointLookup, private val mapper: ObjectMapper,
                                          private val discovery: ProviderDiscovery, private val mediaProtocol: MediaProtocol,
                                          private val transports: List<ProviderTransportFactory>) : ProbeDelegation {
-    override fun discover(target: ProviderDiscoveryTarget) = discovery.discover(target)
+    override fun discover(target: ProviderDiscoveryTarget, language: UiLanguage) = discovery.discover(target, language)
 
-    override fun plan(target: ProbeTarget): ObjectNode {
+    override fun plan(target: ProbeTarget, language: UiLanguage): ObjectNode {
         val media = MediaApi.entries.firstOrNull { it.id == target.protocol }
         if (media != null) {
             val (revision, endpoint) = registry.diagnosticMedia(target.endpointId, media.id)
-                ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Endpoint does not support this media API")
-            return mediaProbePlan(mapper, revision, endpoint, mediaProtocol.handler(media), target.mediaLimits, transports)
+                ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, language.text("probe.unsupportedMedia"))
+            return mediaProbePlan(mapper, revision, endpoint, mediaProtocol.handler(media), target.mediaLimits, transports, language)
         }
         val api = ChatApi.entries.firstOrNull { it.profile == target.protocol && it != ChatApi.SYSTEM_ONE }
-            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Unsupported diagnostic protocol")
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("probe.unsupported"))
         val (revision, route) = registry.diagnostic(target.endpointId, api)
-            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Endpoint does not support the diagnostic protocol")
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, language.text("probe.unsupportedEndpoint"))
         val fields = probeCases(api, registry.diagnosticTransport(route.endpoint.providerId))
         val plan = mapper.createObjectNode().put("catalogRevision", revision).put("endpointId", target.endpointId)
             .put("protocol", target.protocol).put("probedAt", Instant.now().toString())
@@ -51,13 +52,13 @@ class ProviderProbes internal constructor(private val registry: DiagnosticEndpoi
                 else -> "Reply with JSON {\"ok\":true}."
             }
             val limit = if (field == "base_liveness") 16 else 64
-            val body = diagnosticBody(mapper, api, prompt, limit, setOf(field))
+            val body = diagnosticBody(mapper, api, prompt, limit, setOf(field), language)
             input += mapper.writeValueAsBytes(body).size + 128L
             output += limit
             cases.addObject().put("field", field).put("stream", field == "stream_options.include_usage").set("body", body)
         }
         val sample = plan.putObject("estimate").put("region", transports.probeRegion(route.endpoint.baseUrl.host))
-        sample.put("calls", fields.size).put("spec", "基础探测输出 16，其余每项 64 Token · 含协议兼容检查")
+        sample.put("calls", fields.size).put("spec", language.text("probe.chatSpec"))
         sample.putObject("usage").put("status", "consistent").put("inputTokens", input)
             .put("cacheHitTokens", 0).put("cacheMissTokens", input).put("outputTokens", output)
             .put("totalTokens", input + output).put("cacheWriteTokens", 0).put("cacheWrite1hTokens", 0)
@@ -88,7 +89,8 @@ internal fun localProbeRejection(mapper: ObjectMapper, field: String?, failure: 
     return result
 }
 
-internal fun probeVerdict(mapper: ObjectMapper, api: ChatApi, field: String, result: ObjectNode): ObjectNode {
+internal fun probeVerdict(mapper: ObjectMapper, api: ChatApi, field: String, result: ObjectNode,
+                          language: UiLanguage = UiLanguage.ZH_CN): ObjectNode {
     val ok = result.path("ok").asBoolean(false)
     val preview = result.path("bodyText").asString("")
     val reply = if (field != "stream_options.include_usage") try { mapper.readTree(preview) } catch (_: tools.jackson.core.JacksonException) { null } else null
@@ -105,7 +107,11 @@ internal fun probeVerdict(mapper: ObjectMapper, api: ChatApi, field: String, res
         else -> nativeProbeObserved(api, field, reply, mapper)
     }
     val status = when { !ok -> "fail"; observed -> "pass"; else -> "ignored" }
-    val detail = when { !ok -> preview.take(2048); observed -> "Observed in the provider response"; else -> "Accepted; effect not observable in this response" }
+    val detail = when {
+        !ok -> preview.take(2048)
+        observed -> language.text("probe.observed")
+        else -> language.text("probe.notObserved")
+    }
     val report = mapper.createObjectNode().put("field", field).put("label", field).put("status", status).put("detail", detail)
     probeCapability(field)?.let { name ->
         report.put("capability", name)

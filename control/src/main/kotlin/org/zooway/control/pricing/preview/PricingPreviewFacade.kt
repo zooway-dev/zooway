@@ -1,5 +1,6 @@
 package org.zooway.control.pricing.preview
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.BusinessPoolGrants
 import org.zooway.common.catalog.ChatApi
 import org.zooway.control.pricing.PricingQuery
@@ -48,14 +49,14 @@ internal class PricingPreviewFacade(
     private fun model(ctx: Context, name: String, publication: Publication?, routes: List<Route>): Model {
         val reasons = mutableListOf<String>()
         if (name !in ctx.subject.configured)
-            reasons += if (ctx.input.teamId == null) "未加入新用户默认模型" else "团队未授权此模型"
-        if (publication?.active != true) reasons += "模型未上架或已下架"
+            reasons += if (ctx.input.teamId == null) uiText("pricing.newUser") else uiText("pricing.unauthorized")
+        if (publication?.active != true) reasons += uiText("pricing.unpublished")
         else {
-            if (!publication.audience) reasons += "客户组与合同标签均不在上架受众中"
-            if (routes.isEmpty()) reasons += "没有已发布且校验通过的接入点"
+            if (!publication.audience) reasons += uiText("pricing.audience")
+            if (routes.isEmpty()) reasons += uiText("pricing.noEndpoints")
         }
         if (reasons.isNotEmpty() || name !in ctx.subject.granted)
-            return Model(name, false, reasons.ifEmpty { listOf("当前注册规则不会授予此模型") })
+            return Model(name, false, reasons.ifEmpty { listOf(uiText("pricing.registration")) })
 
         val byApi = routes.groupBy { it.api }
         val protocols = ctx.input.protocol()?.let { listOf(it) } ?: byApi.keys.toList()
@@ -65,14 +66,14 @@ internal class PricingPreviewFacade(
         val ids = selection.flatMap { it.routes }.map { it.endpoint }.toSet()
         val rates = pricing.previewRates(ctx.terms, name, ids, ctx.at)
         val rule = rates.rule
-        if (rule == null) reasons += "没有生效且匹配的对客报价规则"
-        else if (rates.discount == null) reasons += "客户组折扣尚未生效"
+        if (rule == null) reasons += uiText("pricing.noRule")
+        else if (rates.discount == null) reasons += uiText("pricing.discount")
         val apis = selection.map { selected ->
             val endpoints = selected.routes.map { route -> quote(ctx, name, rates, route, selected.priority(route)) }
             val issues = selected.reasons.toMutableList()
             if (selected.api in prepaidChatApis && endpoints.size > 1 && endpoints.any { it.admissionIssues.isNotEmpty() }) {
-                if (endpoints.mapNotNull { it.currency }.distinct().size > 1) issues += "候选渠道的对客币种不同，无法统一预授权"
-                else issues += "文本预授权需覆盖全部候选渠道，请处理下方准入缺项"
+                if (endpoints.mapNotNull { it.currency }.distinct().size > 1) issues += uiText("pricing.currencies")
+                else issues += uiText("pricing.allChannels")
             }
             Protocol(selected.api, selected.pool?.source()?.id(), endpoints, issues)
         }
@@ -89,7 +90,7 @@ internal class PricingPreviewFacade(
     }
 
     private fun select(ctx: Context, name: String, api: String, published: List<Route>, order: List<String>?): Selection {
-        if (published.isEmpty()) return Selection(api, null, emptyList(), listOf("协议未发布或尚未通过校验"))
+        if (published.isEmpty()) return Selection(api, null, emptyList(), listOf(uiText("pricing.protocol")))
         val team = ctx.input.teamId
         // The zero ID is forbidden for real teams. A null selector would match the platform as a team override.
         val selected = ctx.pools.select(name, api, team ?: UUID(0, 0), ctx.terms.groupId, ctx.input.businessId)
@@ -106,9 +107,9 @@ internal class PricingPreviewFacade(
         val routes = ids.mapNotNull(allowed::get)
         val reasons = buildList {
             if (selected != null && selected.source() == null)
-                add(if (ctx.input.businessId == null) "未传业务 ID 且没有匹配的默认业务池" else "没有匹配此业务 ID 的业务池")
-            if (allowed.isEmpty()) add(if (api == "openai-batch") "缺少预付批处理授权" else "团队未开启协议转换")
-            else if (routes.isEmpty() && selected?.source() != null) add("业务池与已授权渠道没有交集")
+                add(if (ctx.input.businessId == null) uiText("pricing.noDefaultPool") else uiText("pricing.noPool"))
+            if (allowed.isEmpty()) add(if (api == "openai-batch") uiText("pricing.batchGrant") else uiText("pricing.conversion"))
+            else if (routes.isEmpty() && selected?.source() != null) add(uiText("pricing.routes"))
         }
         val choice = Selection(api, selected, routes, reasons)
         // Equal-priority members are dynamic at runtime. Preserve their configured order without simulating a draw.
@@ -123,6 +124,7 @@ internal class PricingPreviewFacade(
         val usage = sample ?: SampleUsage()
         val purchase = usage.estimate(rates.purchases[id], BigDecimal.ONE, route.api)
         val tariff = rates.sales[id]
+        val saleMode = if (rates.rule?.mode == "ENDPOINT_LIST") cost["saleMode"] as String? else null
         val sale = usage.estimate(tariff, rates.discount, route.api)
         val admission = pricing.previewAdmission(ctx.subject, model, route, usage, tariff, rates.discount)
         val purchaseReady = source == "CARD" && purchase.ready
@@ -133,31 +135,32 @@ internal class PricingPreviewFacade(
         val profit = if (purchaseReady && saleReady && purchase.amount != null && sale.amount != null && sale.currency == purchase.currency)
             sale.amount - purchase.amount else null
         val reasons = buildList {
-            if (sample == null) add("示例用量与此协议不匹配，仅检查价格配置")
-            if (missingWallet) add("团队缺少预付钱包")
-            if (incompatible) add("对客报价币种与结算币种 $required 不匹配，无法预授权")
-            if (source == "DEFAULT_ZERO") add("缺少生效采购价卡，账务按零计，实际成本未知")
-            else if (!purchase.ready) add(missingRate("采购", purchase))
+            if (sample == null) add(uiText("pricing.sampleMismatch"))
+            if (missingWallet) add(uiText("pricing.noWallet"))
+            if (incompatible) add(uiText("pricing.currency", required))
+            if (source == "DEFAULT_ZERO") add(uiText("pricing.costUnknown"))
+            else if (!purchase.ready) add(missingRate(uiText("pricing.purchase"), purchase))
             if (rates.discount != null && tariff == null) add(when {
-                rates.rule?.mode != "ENDPOINT_LIST" -> "规则指定的对客价卡尚未生效"
-                cost["saleMode"] == "COST_PLUS" -> "成本加价币种与采购币种不匹配"
-                cost["saleMode"] == "CARD" -> "接入点的对客价卡尚未生效"
-                else -> "未绑定生效的接入点对客价格"
+                rates.rule?.mode != "ENDPOINT_LIST" -> uiText("pricing.ruleCard")
+                saleMode == "COST_PLUS" && source == "DEFAULT_ZERO" -> uiText("pricing.noMarkupBasis")
+                saleMode == "COST_PLUS" -> uiText("pricing.markup")
+                saleMode == "CARD" -> uiText("pricing.endpointCard")
+                else -> uiText("pricing.noSale")
             })
-            else if (tariff != null && rates.discount != null && !sale.ready) add(missingRate("对客", sale))
-            if (purchaseReady && sale.currency != null && sale.currency != purchase.currency) add("币种不同，不折算毛利")
+            else if (tariff != null && rates.discount != null && !sale.ready) add(missingRate(uiText("pricing.customer"), sale))
+            if (purchaseReady && sale.currency != null && sale.currency != purchase.currency) add(uiText("pricing.profit"))
         }
         return Endpoint(id, priority, !route.native, source, cost["cardId"] as String?, purchaseReady,
-            purchase.currency, purchase.amount, tariff?.versions?.get("saleBasis") as String?,
+            purchase.currency, purchase.amount, saleMode,
             tariff?.versions?.get("cardId") as String?, saleReady, sale.currency, sale.amount, profit, reasons, admission)
     }
 
     private fun missingRate(side: String, estimate: Estimate): String {
-        val issue = estimate.issue ?: return "${side}缺少该协议的生效单价"
+        val issue = estimate.issue ?: return uiText("pricing.noRate", side)
         return when {
-            issue.startsWith("missing_rate_") -> "${side}缺少费项 " + issue.removePrefix("missing_rate_")
-            issue == "missing_video_resolution" -> "${side}视频价格分档，请指定分辨率费项"
-            else -> "${side}示例缺少此计量方式所需的用量，无法试算"
+            issue.startsWith("missing_rate_") -> uiText("pricing.missingRate", side, issue.removePrefix("missing_rate_"))
+            issue == "missing_video_resolution" -> uiText("pricing.videoRate", side)
+            else -> uiText("pricing.usage", side)
         }
     }
 }

@@ -1,5 +1,6 @@
 package org.zooway.control.observability.external
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.config.InferenceRetention
 import org.zooway.control.http.ControlProblem
@@ -24,7 +25,7 @@ internal class ElasticStorageService(
             storage.inventory(indices)
         } catch (_: ResponseStatusException) {
             mapOf("enabled" to true, "inventoryStatus" to "unavailable", "code" to "STORAGE_ES_UNAVAILABLE",
-                "detail" to "无法读取 Elasticsearch 索引清单。恢复连接后重试。", "indices" to emptyList<Any>(),
+                "detail" to uiText("storage.elastic"), "indices" to emptyList<Any>(),
                 "disk" to mapOf("diskProbeStatus" to "unavailable", "availableDiskBytes" to -1L))
         }
     }

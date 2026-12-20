@@ -16,6 +16,8 @@ import org.zooway.control.accounts.store.OperatorAccountRepo
 import org.zooway.control.accounts.store.PortalPassword
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.http.badInput
+import org.zooway.control.http.importMessage
+import org.zooway.control.http.importReason
 import org.zooway.control.http.conflict
 import org.zooway.control.http.label
 import org.zooway.control.http.operatorPasswordConflict
@@ -51,7 +53,7 @@ internal class OperatorImportService(
         for (input in inputs) {
             if (!logins.add(input.login) || (input.user != null && !owners.add(input.user)) ||
                 (input.source != null && !subjects.add(input.source.provider to input.source.subject)))
-                badInput("Row ${input.row} repeats an operator, owner or external subject in this import")
+                badInput(importMessage("duplicateOperator", input.row))
         }
         val prepared = inputs.map { indexed(it.row) { prepare(it,dryRun) } }
         return changes.change {
@@ -155,6 +157,6 @@ internal class OperatorImportService(
     private inline fun <T> indexed(index: Int, action: () -> T): T = try {
         action()
     } catch (failure: ResponseStatusException) {
-        throw ResponseStatusException(failure.statusCode, "Row " + index + ": " + (failure.reason ?: "Account is unavailable"))
+        throw ResponseStatusException(failure.statusCode, failure.importReason(index))
     }
 }

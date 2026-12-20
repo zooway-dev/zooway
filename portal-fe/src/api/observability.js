@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 import { keyPrefix } from '../utils/modelKey.js'
 import { demoBuild, filterByWindow } from './http.js'
 
@@ -36,7 +37,7 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
         }
         const detail = session.demo.inferenceLogDetails?.[requestId]
         const row = session.demo.inferenceLogs?.[teamId]?.find(r => r.requestId === requestId)
-        if (!detail || !row) throw Object.assign(new Error('记录不存在。'), { status: 404 })
+        if (!detail || !row) throw Object.assign(new Error(tr('记录不存在。')), { status: 404 })
         const allEvents = detail.events || []
         const start = Math.max(0, Number(after) || 0)
         const cap = limit != null ? Math.max(1, Number(limit)) : 256
@@ -81,10 +82,10 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
     async downloadArchive(teamId, archiveId, { signal } = {}) {
       if (demoBuild && session.mode === 'demo') {
         if (!session.user?.showInferenceLogs) {
-          throw Object.assign(new Error('个人推理记录已关闭，无法下载原件归档。'), { status: 404 })
+          throw Object.assign(new Error(tr('个人推理记录已关闭，无法下载原件归档。')), { status: 404 })
         }
         const item = (session.demo.archives?.[teamId] || []).find(a => a.id === archiveId)
-        if (!item) throw Object.assign(new Error('归档记录不存在。'), { status: 404 })
+        if (!item) throw Object.assign(new Error(tr('归档记录不存在。')), { status: 404 })
         const blob = new Blob([item.demoContent || `Demo archive ${item.id}`], { type: item.mediaType || 'text/plain;charset=utf-8' })
         return { blob, contentType: item.mediaType || 'text/plain', filename: item.filename || `${item.id}.txt`, requestId: 'demo-download' }
       }
@@ -283,11 +284,11 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
 
         const denom = Math.max(1, totalRequests)
         const statusMeta = [
-          { code: '200', group: '2xx', label: '正常交付 (OK)' },
-          { code: '429', group: '4xx', label: '触发并发限额或速率限制' },
-          { code: '400', group: '4xx', label: '请求参数或 Schema 校验失败' },
-          { code: '401/403', group: '4xx', label: 'Key 无效或模型未在团队授权内' },
-          { code: '5xx', group: '5xx', label: '服务侧临时不可用或超时' },
+          { code: '200', group: '2xx', label: tr('正常交付 (OK)') },
+          { code: '429', group: '4xx', label: tr('触发并发限额或速率限制') },
+          { code: '400', group: '4xx', label: tr('请求参数或 Schema 校验失败') },
+          { code: '401/403', group: '4xx', label: tr('Key 无效或模型未在团队授权内') },
+          { code: '5xx', group: '5xx', label: tr('服务侧临时不可用或超时') },
         ]
         const statusBreakdown = statusMeta.map(m => ({
           ...m,

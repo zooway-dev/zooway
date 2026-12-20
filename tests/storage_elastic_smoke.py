@@ -85,9 +85,14 @@ class StorageManagement(unittest.TestCase):
                 return service("control",cfg,directory)
 
             day = (datetime.now(timezone.utc)-timedelta(days=2)).replace(hour=12,minute=0,second=0,microsecond=0)
-            def clean(port, family, expected=200):
+            def clean(port, family, expected=200, language=None):
                 return call(port,"POST",OPS + "/cleanup",admin,
-                            {"backend":"es","family":family,"day":str(day.date()),"confirm":True},expect=expected)
+                            {"backend":"es","family":family,"day":str(day.date()),"confirm":True},expect=expected,
+                            headers={"Accept-Language":language} if language else None)
+
+            def assert_blocked(port, family, chinese, english):
+                self.assertIn(chinese, clean(port, family, 409)["message"])
+                self.assertIn(english, clean(port, family, 409, "en")["message"])
 
             identity = dict(schemaVersion=2,service="gateway",requestId=v7(day),attemptId="original",
                             timestamp=day.isoformat(),userId=str(uuid.uuid4()),teamId=str(uuid.uuid4()),keyId=str(uuid.uuid4()))
@@ -128,7 +133,7 @@ class StorageManagement(unittest.TestCase):
                 self.assertEqual(raw,original(control,admin,item))
                 fixed_info = next(row for row in call(control,"GET",OPS,admin)["elasticsearch"]["indices"] if row["name"] == fixed)
                 self.assertEqual("STORAGE_FIXED_INDEX", fixed_info["blockedBy"])
-                self.assertIn("originals",clean(control,"inference",409)["message"])
+                assert_blocked(control, "inference", "媒体或文件原件", "originals")
                 self.assertEqual(raw,original(control,admin,item))
                 finished = dict(identity,event="gateway_request_finished",api="chat/completions",httpStatus=200)
                 report(control,token,[finished],"push-trace","trace")
@@ -156,7 +161,7 @@ class StorageManagement(unittest.TestCase):
                 single = dict(identity,requestId=v7(day),event="gateway_request_finished",api="chat/completions",httpStatus=200)
                 write_segment(producer/("trace."+str(uuid.uuid4())+".jsonl"),[single])
                 one = wait_for(positions,lambda group:len(group)==2 and lagging(group)==1,"exactly one lagging primary",timeout=40)
-                self.assertIn("primary shards",clean(paused,"audit",409)["message"])
+                assert_blocked(paused, "audit", "全部主分片", "primary shards")
                 self.assertTrue(is_writable(es,index))
                 print("One unconfirmed primary blocked deletion and the index accepted writes again:",one,flush=True)
                 traces = [dict(identity,requestId=v7(day),event="gateway_request_finished",api="chat/completions",httpStatus=200)
@@ -166,7 +171,7 @@ class StorageManagement(unittest.TestCase):
                 self.assertEqual(2,lagging(positions()))
                 pending = next(row for row in call(paused,"GET",OPS,admin)["elasticsearch"]["indices"] if row["family"] == "audit")
                 self.assertEqual("STORAGE_AUDIT_PENDING",pending["blockedBy"])
-                self.assertIn("primary shards",clean(paused,"audit",409)["message"])
+                assert_blocked(paused, "audit", "全部主分片", "primary shards")
                 topology = call(es,"GET",f"/{index}/_stats/docs?level=shards")["indices"][index]["shards"]
                 self.assertEqual(2,len(topology))
                 self.assertTrue(all(any(s["routing"]["primary"] and s["docs"]["count"]>0 for s in copies)
@@ -178,7 +183,7 @@ class StorageManagement(unittest.TestCase):
             with start("switched-push",family,"push","2s") as switched:
                 check = next(row for row in call(switched,"GET",OPS,admin)["elasticsearch"]["indices"] if row["name"] == index)
                 self.assertEqual("STORAGE_AUDIT_PENDING",check["blockedBy"])
-                self.assertIn("primary shards",clean(switched,"audit",409)["message"])
+                assert_blocked(switched, "audit", "全部主分片", "primary shards")
                 self.assertTrue(is_writable(es,index))
                 wait_for(positions,lambda group:len(group)==2 and lagging(group)==0,
                          "the push Control recovers the historical collector backlog",timeout=45)

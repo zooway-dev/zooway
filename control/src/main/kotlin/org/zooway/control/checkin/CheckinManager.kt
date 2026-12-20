@@ -1,5 +1,6 @@
 package org.zooway.control.checkin
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.audit.OperatorAuditRepo
@@ -38,12 +39,12 @@ internal class CheckinManager(private val checks: CheckinRepo, private val profi
     @Transactional
     fun claim(user: UUID): CheckinDay {
         val policy = policy()
-        if (!policy.enabled) conflict("每日签到尚未开启。")
-        val team = profiles.personalTeam(user) ?: conflict("需要已登记的个人预付钱包才能领取签到赠金。")
+        if (!policy.enabled) conflict(uiText("checkin.disabled"))
+        val team = profiles.personalTeam(user) ?: conflict(uiText("checkin.wallet"))
         teams.memberEmail(user,team)
-        if (team !in teams.lockPrepaidTeams(listOf(team))) conflict("签到赠金只能进入本人的预付钱包。")
+        if (team !in teams.lockPrepaidTeams(listOf(team))) conflict(uiText("checkin.personal"))
         // As in recharge, pin the team mode before locking its wallet. Decide the business day after any wallet wait.
-        if (wallets.currencies(listOf(team))[team] != policy.currency) conflict("个人钱包与签到赠金币种不匹配。")
+        if (wallets.currencies(listOf(team))[team] != policy.currency) conflict(uiText("checkin.currency"))
         val day = LocalDate.now(DeploymentTime.zone)
         val ref = UuidV7.create()
         val amount = policy.draw()

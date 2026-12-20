@@ -1,5 +1,6 @@
 package org.zooway.control.billing.reports
 
+import org.zooway.control.http.validationMessage
 import org.zooway.control.billing.SupplierStatement
 import org.zooway.control.http.badInput
 import org.zooway.control.pricing.*
@@ -17,7 +18,7 @@ internal fun validateSupplierUnits(units: Map<String,BigDecimal>) {
     for ((name, value) in units) {
         if (name !in supportedUnits || value.signum()<0 || value.precision().toLong()-value.scale()>38 ||
             (name != "videoSeconds" && value.stripTrailingZeros().scale() > 0))
-            badInput("Invalid supplier unit or quantity: $name")
+            badInput(validationMessage("field.supplierUnit", name))
     }
     val audio = units["audioInputTokens"]
     if (audio != null && (units["cachedAudioInputTokens"] ?: BigDecimal.ZERO)>audio) badInput("Cached audio exceeds input audio")

@@ -3,6 +3,7 @@ package org.zooway.gateway.customerrate
 import org.zooway.common.access.AccessSnapshot
 import org.zooway.common.access.CustomerRates
 import org.zooway.common.billing.WalletReservation
+import org.zooway.gateway.http.CustomerRateDenied
 import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -34,6 +35,19 @@ internal class CustomerRateWindowTest {
         val rules=mapOf(CustomerRates.team(team) to CustomerRates.Limits(2,147),
             CustomerRates.member(team,user) to CustomerRates.Limits(1,147))
         window.install(CustomerRates.Snapshot(bucket,bucket*10000,rules,emptyMap()),System.nanoTime()+10_000_000_000L)
+    }
+
+    @Test fun `local rejections distinguish request and token rates without changing client errors`() {
+        install(9)
+        window.request(one)
+        val rpm = assertThrows(CustomerRateDenied::class.java) { window.request(one) }
+        val tpm = assertThrows(CustomerRateDenied::class.java) { window.tokens(one,listOf("cost")) { 148 } }
+        assertEquals(429, rpm.statusCode.value())
+        assertEquals(429, tpm.statusCode.value())
+        assertEquals("Customer request rate limit reached", rpm.reason)
+        assertEquals("Customer token limit reached", tpm.reason)
+        assertEquals("rpm_exhausted", rpm.failureCode)
+        assertEquals("tpm_exhausted", tpm.failureCode)
     }
 
     @Test fun `parallel keys cannot independently spend the same member share and a refusal consumes no team slot`() {

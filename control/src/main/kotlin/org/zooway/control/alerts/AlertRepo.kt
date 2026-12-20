@@ -1,6 +1,7 @@
 package org.zooway.control.alerts
 
 import org.zooway.common.routing.ChannelRouting.Cause
+import org.zooway.common.i18n.uiText
 import org.zooway.control.db.ReceiptRows
 import org.zooway.control.routing.scope.CHANNEL_TARGETS
 import org.zooway.control.routing.scope.ChannelCooldown
@@ -18,21 +19,21 @@ internal fun queueChannelAlerts(db: JdbcTemplate, changes: List<ChannelCooldown>
             Cause.PERMISSION -> "rule-provider-permission"
             else -> return@mapNotNull null
         }
-        listOf("$rule/${change.scope}/${change.epoch}",rule,alertMetrics.getValue(rule).first,
+        listOf("$rule/${change.scope}/${change.epoch}",rule,uiText(alertMetrics.getValue(rule).first),
             change.scope,Instant.ofEpochMilli(change.until).toString())
     }
     if (alerts.isEmpty()) return
     val rows = ReceiptRows("text,text,text,text,text",alerts)
     db.update("""WITH targets AS $CHANNEL_TARGETS
         INSERT INTO alert_delivery(event_key,rule_id,channel_id,severity,summary)
-        SELECT v.event_key,r.id,c.id,r.severity,concat(v.label, '，endpoint：',coalesce((
+        SELECT v.event_key,r.id,c.id,r.severity,format(?::text,v.label,coalesce((
             SELECT string_agg(id,', ' ORDER BY id) FROM (SELECT id FROM targets target
             WHERE credential_scope=v.scope OR endpoint_scope=v.scope ORDER BY id LIMIT 10) affected
-        ),v.scope), '，冷却至 ',v.until_text)
+        ),v.scope),v.until_text)
         FROM unnest(${rows.bindings}) v(event_key,rule,label,scope,until_text)
         JOIN alert_rule r ON r.id=v.rule AND r.enabled AND NOT r.deleted
         JOIN alert_channel c ON c.id=ANY(r.channel_ids) AND c.enabled AND NOT c.deleted
-        ON CONFLICT(event_key,channel_id) DO NOTHING""",*rows.args)
+        ON CONFLICT(event_key,channel_id) DO NOTHING""",uiText("alert.cooldown", "%s", "%s", "%s"), *rows.args)
 }
 
 internal fun JdbcTemplate.queueBatchTimeouts(events: Array<String>, messages: Array<String>) =

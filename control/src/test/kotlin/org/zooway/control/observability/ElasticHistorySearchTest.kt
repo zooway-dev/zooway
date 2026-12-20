@@ -8,6 +8,7 @@ import org.zooway.control.PostgresFixture
 import org.zooway.control.config.InferenceRetention
 import org.zooway.control.http.ControlProblem
 import org.zooway.control.observability.elastic.ElasticLogs
+import org.zooway.control.observability.elastic.archiveHeaders
 import org.zooway.control.observability.elastic.elasticBodyBytes
 import org.zooway.control.observability.elastic.frameAnchors
 import org.zooway.control.observability.elastic.frameParts
@@ -49,6 +50,35 @@ internal class ElasticHistorySearchTest {
         .put("requestId",request).put("attemptId","a").put("event","sse_chunk").put("eventIndex",i)
         .put("piece",0).put("storedBytes",text.toByteArray().size).put("complete",true)
         .put("timestamp",at.toString()).put("occurredMicros",at.epochMicros()).apply { setElasticBody(text.toByteArray(),true) }
+
+    @Test fun `admin archive team filter applies before Elasticsearch limit and search after`() {
+        assumeTrue(!System.getenv("CONTROL_TEST_ELASTICSEARCH_URL").isNullOrBlank(), "requires a dedicated Elasticsearch URL")
+        val team = UUID.randomUUID()
+        val other = UUID.randomUUID()
+        val index = logs.indices.name("archive", from)
+        logs.indices.prepare()
+        try {
+            val ids = listOf(other, team, other, team).mapIndexed { i, owner ->
+                val id = UUID.randomUUID()
+                val at = from.plusSeconds(i.toLong())
+                val record = mapOf("event" to "archive_manifest", "service" to "gateway", "kind" to "media_request",
+                    "archiveId" to id.toString(), "teamId" to owner.toString(), "userId" to UUID.randomUUID().toString(),
+                    "keyId" to UUID.randomUUID().toString(), "api" to "images", "requestId" to GatewayRequestId.create(at),
+                    "attemptId" to "a", "timestamp" to at.toString(), "archivedAt" to at.toString(), "occurredMicros" to at.epochMicros())
+                http.json("PUT", "/$index/_doc/$id", record)
+                id
+            }
+            http.json("POST", "/$index/_refresh")
+            fun page(after: ObservationCursor?) = logs.archiveHeaders(null, null, null, null, after, 1, from, teamId = team)
+            val first = page(null).single().header
+            assertEquals(ids[1], first.id)
+            val last = page(first.position()).single().header
+            assertEquals(ids[3], last.id)
+            assertTrue(page(last.position()).isEmpty())
+        } finally {
+            clean(setOf(index))
+        }
+    }
 
     @Test fun `date targets include late writes and phrase hits belong to the matching frame`() {
         assumeTrue(!System.getenv("CONTROL_TEST_ELASTICSEARCH_URL").isNullOrBlank(), "requires a dedicated Elasticsearch URL")

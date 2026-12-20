@@ -61,6 +61,8 @@ class RuntimeNodeSmoke(unittest.TestCase):
             protocol = launch("protocol","standalone-protocol",CONTROL_BASE_URL=control_url)
             gateway, process = launch("gateway","standalone-gateway",controlled_shutdown=True,GATEWAY_CONTROL_MODE="remote",GATEWAY_CONTROL_BASE_URL=control_url,
                              GATEWAY_PROTOCOL_MODE="remote",GATEWAY_PROTOCOL_BASE_URL=f"http://{HOST}:{protocol}",
+                             # The live view exposes only the last sample. Deliver four samples before the 3s pool timeout.
+                             ZOOWAY_NODE_SAMPLE_INTERVAL="500ms",
                              ZOOWAY_HTTP_INTERNAL_MAX_CONNECTIONS="1")
             key = issue_model_key(gateway, admin, ["deepseek-flash"])
             reply = call(gateway,"POST","/gateway/v1/chat/completions",key,{"model":"deepseek-flash","messages":[{"role":"user","content":"fixture"}]})

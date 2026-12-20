@@ -22,6 +22,12 @@ internal class BusinessPoolAdminController(
         return pools.list()
     }
 
+    @GetMapping("/endpoints")
+    fun endpoints(request: HttpServletRequest, @RequestParam publicModel: String, @RequestParam api: String): Set<String> {
+        credentials.admin(request)
+        return pools.endpoints(publicModel, api)
+    }
+
     @PostMapping("/{id}/preview")
     fun preview(request: HttpServletRequest, @PathVariable id: UUID, @RequestBody pool: BusinessPoolConfig) =
         pools.preview("pricing" in request.operator().permissions, id, pool)

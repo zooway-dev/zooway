@@ -1,5 +1,6 @@
 package org.zooway.control.referral
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.db.ControlListPage
 import org.zooway.control.db.listPage
 import org.zooway.control.http.badInput
@@ -21,7 +22,7 @@ internal class ReferralQuery(private val db: JdbcTemplate) {
 
     fun records(inviter:UUID?,number:Int,size:Int):Map<String,Any> {
         val page = ControlListPage(number,size)
-        if (page.offset>10000) badInput("翻页超过上限，请缩小查询范围。")
+        if (page.offset>10000) badInput(uiText("recharge.page"))
         val clause=" FROM referral_reward WHERE NOT deleted"+if(inviter==null) "" else " AND inviter_id=?"
         val fields="SELECT order_id,inviter_id,invitee_id,team_id,currency,amount,status,reason,create_time"
         return db.listPage(page,"SELECT count(*)"+clause,fields+clause+" ORDER BY create_time DESC,order_id DESC",listOfNotNull(inviter))

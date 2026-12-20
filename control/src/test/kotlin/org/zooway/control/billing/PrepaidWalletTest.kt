@@ -353,6 +353,35 @@ internal class PrepaidWalletTest {
         }
     }
 
+    @Test fun `each overdue request shows and releases only its own amount even on replay`() {
+        PostgresFixture.open().retainingOnFailure { pg ->
+            val f = Fixture(pg)
+            f.enable(BigDecimal.TEN)
+            val first = f.input(limit = 64, bytes = 286)
+            val second = f.input()
+            val small = BigDecimal("0.00052032")
+            f.wallets.admission.reserve(first)
+            f.wallets.admission.reserve(second)
+            val alerts = BillingAlertQuery(pg.db, BillingAlertSettings(Duration.ofMinutes(10), Duration.ofMinutes(2)))
+            val later = Instant.now().plusSeconds(601)
+            fun overdue() = alerts.snapshot(10, 0, later).frozenTeams
+            val both = overdue().single()
+            assertEquals(first.requestId(), both["oldestRequestId"])
+            assertEquals(0, small.compareTo(both["oldestHoldAmount"] as BigDecimal))
+            assertEquals(0, (small + f.hold).compareTo(both["overdueAmount"] as BigDecimal))
+            repeat(2) { f.wallets.admission.operatorRelease(f.team, first.requestId(), "verified first hold") }
+            f.balance(BigDecimal.TEN, f.hold)
+            assertEquals("released", f.account.reports.request(first.requestId())["hold_state"])
+            val remaining = overdue().single()
+            assertEquals(second.requestId(), remaining["oldestRequestId"])
+            assertEquals(0, f.hold.compareTo(remaining["oldestHoldAmount"] as BigDecimal))
+            assertEquals(0, f.hold.compareTo(remaining["overdueAmount"] as BigDecimal))
+            f.wallets.admission.operatorRelease(f.team, second.requestId(), "verified second hold")
+            f.balance(BigDecimal.TEN, BigDecimal.ZERO)
+            assertTrue(overdue().isEmpty())
+        }
+    }
+
     @Test fun `switching to postpaid preserves earlier holds until each original request is resolved`() {
         PostgresFixture.open().use { pg ->
             val f = Fixture(pg)
@@ -370,6 +399,7 @@ internal class PrepaidWalletTest {
                 Timestamp::class.java, first.requestId())!!.toInstant()
             val mixed = alerts.snapshot(10, 0, firstAt.plusSeconds(600)).frozenTeams.single()
             assertEquals(0, f.hold.compareTo(mixed["overdueAmount"] as BigDecimal))
+            assertEquals(0, f.hold.compareTo(mixed["oldestHoldAmount"] as BigDecimal))
             assertEquals(0, (f.hold * BigDecimal.TWO).compareTo(mixed["totalFrozen"] as BigDecimal))
             val later = Instant.now().plusSeconds(601)
             val row = alerts.snapshot(10, 0, later).frozenTeams.single()

@@ -1,4 +1,5 @@
 <script setup>
+import { tr, useMessage } from '../i18n/index.js'
 import { computed, reactive, ref, watch } from 'vue'
 import { RefreshCw } from 'lucide-vue-next'
 import PaginationBar from '../components/PaginationBar.vue'
@@ -22,7 +23,7 @@ const windowValid = computed(() => windowSpec.value.durationMs > 0 && windowSpec
 
 const loading = ref(false)
 const supported = ref(true)
-const error = ref('')
+const error = useMessage()
 const tasks = ref([])
 const total = ref(0)
 const kindFilter = ref('')
@@ -32,7 +33,7 @@ const pageSize = ref(10)
 let loadRevision = 0
 async function load() {
   if (!windowValid.value) {
-    error.value = '任务查询跨度需在 1 到 93 个自然日内'
+    error.value = () => tr('任务查询跨度需在 1 到 93 个自然日内')
     return
   }
   const revision = ++loadRevision
@@ -52,7 +53,7 @@ async function load() {
     tasks.value = res.items || []
     total.value = res.total || 0
   } catch (e) {
-    if (revision === loadRevision) error.value = e.message || '加载异步任务失败'
+    if (revision === loadRevision) error.value = e.message || (() => tr('加载异步任务失败'))
   } finally {
     if (revision === loadRevision) loading.value = false
   }
@@ -64,38 +65,38 @@ function onRangeChange() {
 }
 
 const kindLabels = {
-  media: '异步媒体',
-  media_batch: '媒体批次',
-  batch: '文件批处理',
+  get media() { return tr('异步媒体') },
+  get media_batch() { return tr('媒体批次') },
+  get batch() { return tr('文件批处理') },
 }
 
 const taskStatusLabels = {
-  accepted: '已受理',
-  queued: '排队中',
-  running: '执行中',
-  succeeded: '已完成',
-  failed: '已失败',
-  canceled: '已取消',
-  cancelled: '已取消',
-  rejected: '已拒绝',
-  retry_pending: '待重试',
-  acceptance_unknown: '受理待确认',
-  review: '待核查',
+  get accepted() { return tr('已受理') },
+  get queued() { return tr('排队中') },
+  get running() { return tr('执行中') },
+  get succeeded() { return tr('已完成') },
+  get failed() { return tr('已失败') },
+  get canceled() { return tr('已取消') },
+  get cancelled() { return tr('已取消') },
+  get rejected() { return tr('已拒绝') },
+  get retry_pending() { return tr('待重试') },
+  get acceptance_unknown() { return tr('受理待确认') },
+  get review() { return tr('待核查') },
 }
 
 const meterStatusLabels = {
-  pending: '待计量',
-  metered: '已计量',
-  collected: '已计量',
-  skipped: '无需计量',
-  not_billable: '无需计量',
-  failed: '计量待核',
-  review: '计量待核',
+  get pending() { return tr('待计量') },
+  get metered() { return tr('已计量') },
+  get collected() { return tr('已计量') },
+  get skipped() { return tr('无需计量') },
+  get not_billable() { return tr('无需计量') },
+  get failed() { return tr('计量待核') },
+  get review() { return tr('计量待核') },
 }
 
 function meterLabel({ taskStatus, meterStatus }) {
   if (meterStatus) return meterStatusLabels[meterStatus] || meterStatus
-  return ['rejected', 'failed', 'canceled', 'cancelled'].includes(taskStatus) ? '无计量' : '待受理'
+  return ['rejected', 'failed', 'canceled', 'cancelled'].includes(taskStatus) ? tr('无计量') : tr('待受理')
 }
 
 function badgeFor(status) {
@@ -113,8 +114,8 @@ watch([() => props.team.id, () => session.mode, kindFilter, page, pageSize], loa
   <div>
     <div class="page-head">
       <div>
-        <h1>异步任务中心</h1>
-        <p>集中跟踪团队提交的图片/视频异步生成、媒体批次与 Kimi 文件 Batch 的受理、补偿重试与计量进度（时区：{{ tz }}）。</p>
+        <h1>{{ tr('异步任务中心') }}</h1>
+        <p>{{ tr('集中跟踪团队提交的图片/视频异步生成、媒体批次与 Kimi 文件 Batch 的受理、补偿重试与计量进度（时区：{0}）。', [tz]) }}</p>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
         <TimeRangePicker
@@ -125,22 +126,20 @@ watch([() => props.team.id, () => session.mode, kindFilter, page, pageSize], loa
           :max-days="93"
           @change="onRangeChange"
         />
-        <select v-model="kindFilter" class="select" style="width: auto" aria-label="任务类型筛选">
-          <option value="">全部任务类型</option>
-          <option value="media">异步媒体</option>
-          <option value="media_batch">媒体批次</option>
-          <option value="batch">文件批处理</option>
+        <select v-model="kindFilter" class="select" style="width: auto" :aria-label="tr('任务类型筛选')">
+          <option value="">{{ tr('全部任务类型') }}</option>
+          <option value="media">{{ tr('异步媒体') }}</option>
+          <option value="media_batch">{{ tr('媒体批次') }}</option>
+          <option value="batch">{{ tr('文件批处理') }}</option>
         </select>
         <button class="btn" type="button" @click="load" :disabled="loading || !windowValid">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
-          <span>刷新</span>
+          <span>{{ tr('刷新') }}</span>
         </button>
       </div>
     </div>
 
-    <div v-if="!supported" class="alert alert-warn" style="margin-bottom: 16px">
-      当前后端暂未开放门户异步任务查询接口。
-    </div>
+    <div v-if="!supported" class="alert alert-warn" style="margin-bottom: 16px"> {{ tr('当前后端暂未开放门户异步任务查询接口。') }} </div>
     <div v-if="error" class="alert alert-danger" style="margin-bottom: 16px">{{ error }}</div>
 
     <div class="card">
@@ -148,21 +147,21 @@ watch([() => props.team.id, () => session.mode, kindFilter, page, pageSize], loa
         <table class="data-table tasks-table">
           <thead>
             <tr>
-              <th>任务 ID / Request ID</th>
-              <th>类型与协议</th>
-              <th>模型</th>
+              <th>{{ tr('任务 ID / Request ID') }}</th>
+              <th>{{ tr('类型与协议') }}</th>
+              <th>{{ tr('模型') }}</th>
               <th>
                 <span style="display: inline-flex; align-items: center; gap: 4px">
-                  <span>任务 / 计量状态</span>
+                  <span>{{ tr('任务 / 计量状态') }}</span>
                   <ContextTip
-                    title="异步任务如何完成计费与解冻？"
-                    summary="异步视频/图片或批处理任务提交时会按上限预扣钱包余额；后台轮询拿到上游终态后自动按实际产出（秒数/张数/行数）结算扣款并退回差额。"
+                    :title="tr('异步任务如何完成计费与解冻？')"
+                    :summary="tr('异步视频/图片或批处理任务提交时会按上限预扣钱包余额；后台轮询拿到上游终态后自动按实际产出（秒数/张数/行数）结算扣款并退回差额。')"
                   />
                 </span>
               </th>
-              <th>说明</th>
-              <th>提交时间</th>
-              <th style="text-align: right">关联</th>
+              <th>{{ tr('说明') }}</th>
+              <th>{{ tr('提交时间') }}</th>
+              <th style="text-align: right">{{ tr('关联') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -174,7 +173,7 @@ watch([() => props.team.id, () => session.mode, kindFilter, page, pageSize], loa
                   class="link-btn mono id-ellipsis"
                   style="font-size: 12px"
                   type="button"
-                  :title="`查看推理日志与归档原件：${t.requestId}`"
+                  :title="tr('查看推理日志与归档原件：{0}', [t.requestId])"
                   @click="emit('inspect-inference', t.requestId, { model: t.publicModel, from: windowSpec.from, to: windowSpec.to })"
                 >
                   {{ t.requestId }}
@@ -196,11 +195,11 @@ watch([() => props.team.id, () => session.mode, kindFilter, page, pageSize], loa
               <td class="task-summary-cell">{{ t.summary || '—' }}</td>
               <td class="num" style="white-space: nowrap">{{ formatTime(t.createdAt) }}</td>
               <td style="text-align: right; white-space: nowrap">
-                <button class="btn btn-sm" type="button" @click="emit('navigate', 'billing', { requestId: t.requestId, model: t.publicModel, from: windowSpec.from, to: windowSpec.to })">看账单</button>
+                <button class="btn btn-sm" type="button" @click="emit('navigate', 'billing', { requestId: t.requestId, model: t.publicModel, from: windowSpec.from, to: windowSpec.to })">{{ tr('看账单') }}</button>
               </td>
             </tr>
             <tr v-if="!tasks.length">
-              <td colspan="7" class="empty-state">选定区间内暂无异步任务记录。</td>
+              <td colspan="7" class="empty-state">{{ tr('选定区间内暂无异步任务记录。') }}</td>
             </tr>
           </tbody>
         </table>

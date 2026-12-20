@@ -1,5 +1,6 @@
 import { formatDecimalMoney, isUnknownSentinel, resolveDemoModeEnabled } from '../utils/format.js'
 import { createHttp } from './http.js'
+import { locale } from '../i18n/index.js'
 import { createAccountsApi } from './accounts.js'
 import { createCatalogApi } from './catalog.js'
 import { createObservabilityApi } from './observability.js'
@@ -37,7 +38,7 @@ export function formatInt(val, unknown = '—') {
   const n = Number(val)
   if (!Number.isFinite(n)) return String(val)
   if (isUnknownSentinel(val) && unknown !== '—') return unknown
-  return n.toLocaleString('zh-CN')
+  return n.toLocaleString(locale.value)
 }
 
 export function formatTime(iso, timeZone = session.timeZone) {
@@ -45,23 +46,23 @@ export function formatTime(iso, timeZone = session.timeZone) {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return String(iso)
   try {
-    return new Intl.DateTimeFormat('zh-CN', {
+    return new Intl.DateTimeFormat(locale.value, {
       timeZone: timeZone || undefined,
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(d)
   } catch {
-    return new Intl.DateTimeFormat('zh-CN', {
+    return new Intl.DateTimeFormat(locale.value, {
       month: '2-digit',
       day: '2-digit',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(d)
   }
 }

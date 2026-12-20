@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../i18n/index.js'
 import { computed, ref } from 'vue'
 
 const props = defineProps({
@@ -28,7 +29,7 @@ const model = computed(() => {
   const arcItems = list.slice(0, props.maxArcs)
   const restSum = list.slice(props.maxArcs).reduce((s, r) => s + Number(r.value || 0), 0)
   if (restSum > 0) {
-    arcItems.push({ _key: '__other__', label: '其他', value: restSum, pct: (restSum / total) * 100, color: '#cbd5e1' })
+    arcItems.push({ _key: '__other__', label: tr('其他'), value: restSum, pct: (restSum / total) * 100, color: '#cbd5e1' })
   }
 
   const cx = props.size / 2
@@ -75,7 +76,7 @@ const model = computed(() => {
     </div>
 
     <div class="dn-legend" :class="{ 'dn-scroll': scrollable }">
-      <div v-if="!model.list.length" class="dn-empty">暂无占比数据</div>
+      <div v-if="!model.list.length" class="dn-empty">{{ tr('暂无占比数据') }}</div>
       <div
         v-for="s in model.list"
         :key="s._key"

@@ -1,4 +1,6 @@
 <script setup>
+import LanguageSwitch from '../LanguageSwitch.vue'
+import { tr, useMessage } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { CheckCircle2, Copy, CreditCard, ExternalLink, Eye, RefreshCw, X } from 'lucide-vue-next'
 import PaginationBar from '../PaginationBar.vue'
@@ -39,7 +41,7 @@ const rechargeDialog = ref(null)
 const rechargeOptions = ref({ channels: [], offers: [] })
 const rechargeOptsLoading = ref(false)
 const rechargeSubmitting = ref(false)
-const rechargeError = ref('')
+const rechargeError = useMessage()
 const rechargeForm = reactive({
   channel: '',
   offerId: '',
@@ -94,10 +96,10 @@ const previewBonusAmount = computed(() => {
 })
 
 const payTypeLabels = {
-  alipay: '支付宝',
-  wxpay: '微信支付',
-  qqpay: 'QQ 钱包',
-  bank: '网银',
+  get alipay() { return tr('支付宝') },
+  get wxpay() { return tr('微信支付') },
+  get qqpay() { return tr('QQ 钱包') },
+  get bank() { return tr('网银') },
 }
 
 function fmtPayType(pt) {
@@ -160,19 +162,19 @@ async function readOrderStatus(orderId, silent) {
     }
     if (detail.status === 'paid') {
       const bonusPart = detail.bonusAmount && !isExactZero(detail.bonusAmount)
-        ? `（含赠金 ${formatMoney(detail.bonusAmount, detail.currency)}）`
+        ? tr('（含赠金 {0}）', [formatMoney(detail.bonusAmount, detail.currency)])
         : ''
-      emit('toast', `充值订单已到账：本金 ${formatMoney(detail.amount, detail.currency)}${bonusPart}`, 'ok')
+      emit('toast', tr('充值订单已到账：本金 {0}{1}', [formatMoney(detail.amount, detail.currency), bonusPart]), 'ok')
       await Promise.all([props.reloadWallet(), loadRechargeOrders()])
     } else if (detail.status === 'failed' || detail.status === 'expired') {
-      if (!silent) emit('toast', `订单状态已更新：${formatRechargeStatus(detail.status)}`, 'warn')
+      if (!silent) emit('toast', tr('订单状态已更新：{0}', [formatRechargeStatus(detail.status)]), 'warn')
       await loadRechargeOrders()
     } else if (!silent) {
-      emit('toast', '订单尚未完成支付，将继续监听到账通知', 'info')
+      emit('toast', tr('订单尚未完成支付，将继续监听到账通知'), 'info')
     }
     return detail
   } catch (e) {
-    if (!disposed && !silent) emit('toast', e.message || '查询订单状态失败', 'danger')
+    if (!disposed && !silent) emit('toast', e.message || tr('查询订单状态失败'), 'danger')
     return null
   }
 }
@@ -219,7 +221,7 @@ async function loadRechargeOrders() {
   } catch (e) {
     if (version !== ordersRevision) return
     ordersData.value = { items: [], total: 0 }
-    if (e.status !== 404) emit('toast', e.message || '加载充值订单失败', 'danger')
+    if (e.status !== 404) emit('toast', e.message || tr('加载充值订单失败'), 'danger')
   } finally {
     if (version === ordersRevision) ordersLoading.value = false
   }
@@ -255,7 +257,7 @@ async function openRechargeModal() {
     selectRechargeChannel(nextChannel)
   } catch (e) {
     if (version !== optionsRevision) return
-    rechargeError.value = e.message || '加载在线充值选项失败'
+    rechargeError.value = e.message || (() => tr('加载在线充值选项失败'))
   } finally {
     if (version === optionsRevision) rechargeOptsLoading.value = false
   }
@@ -288,11 +290,11 @@ async function submitRechargeOrder() {
   const offer = selectedOfferObj.value
   const ch = rechargeForm.channel
   if (!ch || !offer) {
-    rechargeError.value = '请先选择可用的支付渠道与充值档位'
+    rechargeError.value = () => tr('请先选择可用的支付渠道与充值档位')
     return
   }
   if (ch === 'creem' && !String(session.user?.email || '').trim()) {
-    rechargeError.value = '使用 Creem 收银台前，请先在「个人与团队设置」中绑定有效邮箱。'
+    rechargeError.value = () => tr('使用 Creem 收银台前，请先在「个人与团队设置」中绑定有效邮箱。')
     return
   }
   let payload
@@ -335,15 +337,15 @@ async function submitRechargeOrder() {
       window.open(res.checkoutUrl, '_blank', 'noopener')
     }
     startOrderPolling(res.orderId)
-    let message = '充值订单已创建，正在自动监听到账状态'
-    if (DEMO_MODE_ENABLED && session.mode === 'demo') message = '演示模式已创建待支付订单，可点击「模拟完成付款」体验到账'
-    else if (openCheckout) message = '充值订单已创建，已打开收银台并自动监听到账状态'
-    else if (res.checkoutUrl) message = '充值订单已创建，可从待支付订单打开收银台'
+    let message = tr('充值订单已创建，正在自动监听到账状态')
+    if (DEMO_MODE_ENABLED && session.mode === 'demo') message = tr('演示模式已创建待支付订单，可点击「模拟完成付款」体验到账')
+    else if (openCheckout) message = tr('充值订单已创建，已打开收银台并自动监听到账状态')
+    else if (res.checkoutUrl) message = tr('充值订单已创建，可从待支付订单打开收银台')
     emit('toast', message, 'info')
     if (props.active) await loadRechargeOrders()
   } catch (e) {
     if (disposed) return
-    const message = e.message || '创建充值订单失败'
+    const message = e.message || tr('创建充值订单失败')
     if (rechargeDialog.value?.open) rechargeError.value = message
     else emit('toast', message, 'danger')
   } finally {
@@ -359,7 +361,7 @@ async function demoCompleteActiveOrder() {
     await portalApi.simulateDemoRechargePaid(orderId)
     if (!disposed) await pollSingleOrder(orderId)
   } catch (e) {
-    if (!disposed) emit('toast', e.message || '模拟付款失败', 'danger')
+    if (!disposed) emit('toast', e.message || tr('模拟付款失败'), 'danger')
   } finally {
     demoPaying.value = false
   }
@@ -378,7 +380,7 @@ async function openOrderDetail(row) {
     orderDetail.value = detail
     orderDetailDialog.value?.showModal()
   } catch (e) {
-    if (version === detailRevision) emit('toast', e.message || '读取订单详情失败', 'danger')
+    if (version === detailRevision) emit('toast', e.message || tr('读取订单详情失败'), 'danger')
   }
 }
 
@@ -445,17 +447,16 @@ defineExpose({ openRechargeModal })
   <div v-if="activeCheckout && activeCheckout.status === 'pending'" class="recharge-banner" role="status">
     <div class="recharge-banner-main">
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-        <span class="badge badge-warn">待支付订单</span>
+        <span class="badge badge-warn">{{ tr('待支付订单') }}</span>
         <strong class="num" :title="formatExactDecimal(activeCheckout.amount, activeCheckout.currency)">{{ formatSummaryMoney(activeCheckout.amount, activeCheckout.currency) }}</strong>
         <span v-if="activeCheckout.bonusAmount && !isExactZero(activeCheckout.bonusAmount)" class="badge badge-ok"
-          :title="formatExactDecimal(activeCheckout.bonusAmount, activeCheckout.currency)">
-          赠 {{ formatSummaryMoney(activeCheckout.bonusAmount, activeCheckout.currency) }}
+          :title="formatExactDecimal(activeCheckout.bonusAmount, activeCheckout.currency)"> {{ tr('赠 {0}', [formatSummaryMoney(activeCheckout.bonusAmount, activeCheckout.currency)]) }}
         </span>
         <span class="badge">{{ formatRechargeChannel(activeCheckout.channel) }}</span>
         <span class="mono" style="font-size: 12px; color: var(--text-muted)">{{ activeCheckout.orderId }}</span>
       </div>
       <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px">
-        {{ pollingOrder ? '正在自动轮询支付结果，完成付款后将自动刷新余额与流水…' : '已完成付款？点击右侧立即查询到账状态。' }}
+        {{ pollingOrder ? tr('正在自动轮询支付结果，完成付款后将自动刷新余额与流水…') : tr('已完成付款？点击右侧立即查询到账状态。') }}
       </div>
     </div>
     <div class="recharge-banner-actions">
@@ -467,17 +468,17 @@ defineExpose({ openRechargeModal })
         class="btn btn-sm"
       >
         <ExternalLink :size="13" />
-        <span>打开收银台</span>
+        <span>{{ tr('打开收银台') }}</span>
       </a>
       <button v-if="demoEnabled && session.mode === 'demo'" class="btn btn-sm btn-primary" type="button" :disabled="demoPaying" @click="demoCompleteActiveOrder">
         <CheckCircle2 :size="13" />
-        <span>模拟完成付款</span>
+        <span>{{ tr('模拟完成付款') }}</span>
       </button>
       <button class="btn btn-sm" type="button" @click="pollSingleOrder(activeCheckout.orderId)">
         <RefreshCw :size="13" />
-        <span>查询状态</span>
+        <span>{{ tr('查询状态') }}</span>
       </button>
-      <button class="btn btn-ghost btn-sm btn-icon" type="button" title="隐藏提醒" aria-label="隐藏提醒" @click="stopOrderPolling(); savePendingCheckout(null)">
+      <button class="btn btn-ghost btn-sm btn-icon" type="button" :title="tr('隐藏提醒')" :aria-label="tr('隐藏提醒')" @click="stopOrderPolling(); savePendingCheckout(null)">
         <X :size="14" />
       </button>
     </div>
@@ -489,26 +490,26 @@ defineExpose({ openRechargeModal })
     <div class="card">
       <div class="card-header" style="flex-wrap: wrap; gap: 10px">
         <div>
-          <h2>在线充值订单</h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">记录本团队全部在线充值订单；收到支付机构签名回调并入账后状态更新为「已入账」。</div>
+          <h2>{{ tr('在线充值订单') }}</h2>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('记录本团队全部在线充值订单；收到支付机构签名回调并入账后状态更新为「已入账」。') }}</div>
         </div>
         <div class="filter-bar">
-          <select v-model="ordersFilter.channel" class="select" style="width: auto" aria-label="支付渠道筛选">
-            <option value="">全部渠道</option>
-            <option value="epay">易支付 (EPay)</option>
+          <select v-model="ordersFilter.channel" class="select" style="width: auto" :aria-label="tr('支付渠道筛选')">
+            <option value="">{{ tr('全部渠道') }}</option>
+            <option value="epay">{{ tr('易支付 (EPay)') }}</option>
             <option value="stripe">Stripe Checkout</option>
             <option value="creem">Creem</option>
           </select>
-          <select v-model="ordersFilter.status" class="select" style="width: auto" aria-label="订单状态筛选">
-            <option value="">全部状态</option>
-            <option value="pending">待支付</option>
-            <option value="paid">已入账</option>
-            <option value="failed">支付失败</option>
-            <option value="expired">已过期</option>
+          <select v-model="ordersFilter.status" class="select" style="width: auto" :aria-label="tr('订单状态筛选')">
+            <option value="">{{ tr('全部状态') }}</option>
+            <option value="pending">{{ tr('待支付') }}</option>
+            <option value="paid">{{ tr('已入账') }}</option>
+            <option value="failed">{{ tr('支付失败') }}</option>
+            <option value="expired">{{ tr('已过期') }}</option>
           </select>
           <button class="btn btn-sm" type="button" :disabled="ordersLoading" @click="loadRechargeOrders">
             <RefreshCw :size="13" :class="{ spin: ordersLoading }" />
-            <span>刷新</span>
+            <span>{{ tr('刷新') }}</span>
           </button>
         </div>
       </div>
@@ -516,12 +517,12 @@ defineExpose({ openRechargeModal })
         <table class="data-table orders-table">
           <thead>
             <tr>
-              <th>订单号 / 时间</th>
-              <th>渠道与商品</th>
-              <th>本金 / 赠金</th>
-              <th>实付 / 税额（回执）</th>
-              <th>状态 / 第三方流水</th>
-              <th style="text-align: right">操作</th>
+              <th>{{ tr('订单号 / 时间') }}</th>
+              <th>{{ tr('渠道与商品') }}</th>
+              <th>{{ tr('本金 / 赠金') }}</th>
+              <th>{{ tr('实付 / 税额（回执）') }}</th>
+              <th>{{ tr('状态 / 第三方流水') }}</th>
+              <th style="text-align: right">{{ tr('操作') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -529,7 +530,7 @@ defineExpose({ openRechargeModal })
               <td>
                 <div class="id-inline">
                   <span class="mono id-ellipsis order-id-ell" :title="o.orderId">{{ o.orderId }}</span>
-                  <button type="button" class="btn btn-ghost btn-sm btn-icon copy-inline-btn" title="复制订单号" @click="emit('copy', o.orderId, '订单号')">
+                  <button type="button" class="btn btn-ghost btn-sm btn-icon copy-inline-btn" :title="tr('复制订单号')" @click="emit('copy', o.orderId, tr('订单号'))">
                     <Copy :size="11" />
                   </button>
                 </div>
@@ -538,7 +539,7 @@ defineExpose({ openRechargeModal })
               <td>
                 <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap">
                   <span class="badge">{{ formatRechargeChannel(o.channel) }}</span>
-                  <span v-if="o.channel === 'creem' && o.creemTestMode" class="badge badge-warn">测试环境</span>
+                  <span v-if="o.channel === 'creem' && o.creemTestMode" class="badge badge-warn">{{ tr('测试环境') }}</span>
                 </div>
                 <div v-if="o.creemProductId" class="mono id-ellipsis prod-id-ell" style="font-size: 11px; color: var(--text-muted); margin-top: 2px" :title="o.creemProductId">
                   {{ o.creemProductId }}
@@ -546,17 +547,15 @@ defineExpose({ openRechargeModal })
               </td>
               <td class="num" style="white-space: nowrap">
                 <div style="font-weight: 600" :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</div>
-                <div v-if="o.bonusAmount && !isExactZero(o.bonusAmount)" style="font-size: 11.5px; color: var(--ok)" :title="formatExactDecimal(o.bonusAmount, o.currency)">
-                  + 赠 {{ formatSummaryMoney(o.bonusAmount, o.currency) }}
+                <div v-if="o.bonusAmount && !isExactZero(o.bonusAmount)" style="font-size: 11.5px; color: var(--ok)" :title="formatExactDecimal(o.bonusAmount, o.currency)"> {{ tr('+ 赠 {0}', [formatSummaryMoney(o.bonusAmount, o.currency)]) }}
                 </div>
               </td>
               <td class="num" style="font-size: 12px">
                 <template v-if="formatCreemReceiptSummary(o)">
-                  <span v-if="formatCreemReceiptSummary(o).pending" style="color: var(--text-muted)">待签名回执</span>
+                  <span v-if="formatCreemReceiptSummary(o).pending" style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
                   <div v-else>
-                    <div>实付 <strong :title="formatCreemReceiptSummary(o).paid">{{ formatSummaryMoney(minorToDecimalString(o.providerPaidMinor, o.currency), o.currency) }}</strong></div>
-                    <div style="font-size: 11.5px; color: var(--text-muted)" :title="formatCreemReceiptSummary(o).tax">
-                      含税 {{ formatSummaryMoney(minorToDecimalString(o.providerTaxMinor, o.currency) ?? '0', o.currency) }}
+                    <div>{{ tr('实付') }} <strong :title="formatCreemReceiptSummary(o).paid">{{ formatSummaryMoney(minorToDecimalString(o.providerPaidMinor, o.currency), o.currency) }}</strong></div>
+                    <div style="font-size: 11.5px; color: var(--text-muted)" :title="formatCreemReceiptSummary(o).tax"> {{ tr('含税 {0}', [formatSummaryMoney(minorToDecimalString(o.providerTaxMinor, o.currency) ?? '0', o.currency)]) }}
                     </div>
                   </div>
                 </template>
@@ -568,7 +567,7 @@ defineExpose({ openRechargeModal })
                 </div>
                 <div v-if="o.providerTradeNo" class="id-inline" style="margin-top: 2px">
                   <span class="mono id-ellipsis trade-id-ell" style="font-size: 11px; color: var(--text-muted)" :title="o.providerTradeNo">{{ o.providerTradeNo }}</span>
-                  <button type="button" class="btn btn-ghost btn-sm btn-icon copy-inline-btn" title="复制第三方流水号" @click="emit('copy', o.providerTradeNo, '第三方流水号')">
+                  <button type="button" class="btn btn-ghost btn-sm btn-icon copy-inline-btn" :title="tr('复制第三方流水号')" @click="emit('copy', o.providerTradeNo, tr('第三方流水号'))">
                     <Copy :size="11" />
                   </button>
                 </div>
@@ -577,18 +576,18 @@ defineExpose({ openRechargeModal })
                 <div style="display: inline-flex; gap: 4px">
                   <button v-if="o.status === 'pending'" class="btn btn-sm btn-soft" type="button" @click="pollSingleOrder(o.orderId)">
                     <RefreshCw :size="12" />
-                    <span>查状态</span>
+                    <span>{{ tr('查状态') }}</span>
                   </button>
                   <button class="btn btn-sm" type="button" @click="openOrderDetail(o)">
                     <Eye :size="12" />
-                    <span>详情</span>
+                    <span>{{ tr('详情') }}</span>
                   </button>
-                  <button class="btn btn-sm" type="button" @click="emit('navigate', 'billing', orderContext(o, tz))">当日账单</button>
+                  <button class="btn btn-sm" type="button" @click="emit('navigate', 'billing', orderContext(o, tz))">{{ tr('当日账单') }}</button>
                 </div>
               </td>
             </tr>
             <tr v-if="!ordersData.items.length && !ordersLoading">
-              <td colspan="6" class="empty-state">当前条件下暂无在线充值订单。</td>
+              <td colspan="6" class="empty-state">{{ tr('当前条件下暂无在线充值订单。') }}</td>
             </tr>
           </tbody>
         </table>
@@ -602,23 +601,21 @@ defineExpose({ openRechargeModal })
     <form class="modal-inner" @submit.prevent="submitRechargeOrder">
       <div class="modal-header">
         <div>
-          <h3><CreditCard :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />在线自助充值</h3>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
-            目标团队：<strong>{{ team.name }}</strong> · 预付钱包币种 <span class="badge badge-brand">{{ walletCurrency }}</span>
+          <h3><CreditCard :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />{{ tr('在线自助充值') }}</h3>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px"> {{ tr('目标团队：') }} <strong>{{ team.name }}</strong> {{ tr('· 预付钱包币种') }} <span class="badge badge-brand">{{ walletCurrency }}</span>
           </div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" aria-label="关闭" @click="rechargeDialog?.close()"><X :size="16" /></button>
+        <LanguageSwitch />
+        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="rechargeDialog?.close()"><X :size="16" /></button>
       </div>
       <div class="modal-body">
         <div v-if="modelWarning" class="alert alert-warn">{{ modelWarning }}</div>
-        <div v-if="rechargeOptsLoading" class="empty-state">正在加载可用支付渠道与满赠档位…</div>
+        <div v-if="rechargeOptsLoading" class="empty-state">{{ tr('正在加载可用支付渠道与满赠档位…') }}</div>
         <template v-else>
-          <div v-if="!availableChannels.length" class="alert alert-warn" style="margin: 0">
-            当前暂无支持 <strong>{{ walletCurrency }}</strong> 预付钱包的已启用在线支付渠道，可使用「兑换码充值」或联系平台财务配置渠道。
-          </div>
+          <div v-if="!availableChannels.length" class="alert alert-warn" style="margin: 0"> {{ tr('当前暂无支持') }} <strong>{{ walletCurrency }}</strong> {{ tr('预付钱包的已启用在线支付渠道，可使用「兑换码充值」或联系平台财务配置渠道。') }} </div>
           <template v-else>
             <div class="field">
-              <label>1. 选择支付渠道</label>
+              <label>{{ tr('1. 选择支付渠道') }}</label>
               <div class="channel-grid">
                 <button
                   v-for="ch in availableChannels"
@@ -630,23 +627,21 @@ defineExpose({ openRechargeModal })
                 >
                   <div class="choice-title">
                     <span>{{ formatRechargeChannel(ch.channel) }}</span>
-                    <span v-if="ch.channel === 'creem' && ch.testMode" class="badge badge-warn">测试环境</span>
+                    <span v-if="ch.channel === 'creem' && ch.testMode" class="badge badge-warn">{{ tr('测试环境') }}</span>
                   </div>
-                  <div class="choice-sub">支持币种：{{ (ch.currencies || []).join(' / ') }}</div>
+                  <div class="choice-sub">{{ tr('支持币种：{0}', [(ch.currencies || []).join(' / ')]) }}</div>
                 </button>
               </div>
             </div>
 
             <div v-if="rechargeForm.channel === 'creem'" class="alert" :class="selectedChannelObj?.testMode ? 'alert-warn' : 'alert-info'" style="margin: 0">
               <div>
-                <strong>Creem 收银台说明：</strong>仅展示与钱包同币种且已绑定 Creem 商品的固定档位，下单将使用当前账号邮箱
-                <code class="mono">{{ session.user?.email || '未绑定（请先在设置页补充）' }}</code>。
-                <template v-if="selectedChannelObj?.testMode"> 当前为 <strong>Creem 测试模式（testMode）</strong>，仅限隔离测试环境使用。</template>
+                <strong>{{ tr('Creem 收银台说明：') }}</strong> {{ tr('仅展示与钱包同币种且已绑定 Creem 商品的固定档位，下单将使用当前账号邮箱') }} <code class="mono">{{ session.user?.email || tr('未绑定（请先在设置页补充）') }}</code>{{ tr('。') }} <template v-if="selectedChannelObj?.testMode"> {{ tr('当前为') }} <strong>{{ tr('Creem 测试模式（testMode）') }}</strong>{{ tr('，仅限隔离测试环境使用。') }}</template>
               </div>
             </div>
 
             <div v-if="rechargeForm.channel === 'epay' && (selectedChannelObj?.payTypes || []).length" class="field">
-              <label>支付方式</label>
+              <label>{{ tr('支付方式') }}</label>
               <div style="display: flex; gap: 8px; flex-wrap: wrap">
                 <button
                   v-for="pt in selectedChannelObj.payTypes"
@@ -662,11 +657,11 @@ defineExpose({ openRechargeModal })
             </div>
 
             <div class="field">
-              <label>2. 选择充值档位</label>
+              <label>{{ tr('2. 选择充值档位') }}</label>
               <div v-if="!availableOffers.length" class="alert alert-warn" style="margin: 0">
                 {{ rechargeForm.channel === 'creem'
-                  ? `当前暂无币种为 ${walletCurrency} 且已绑定 Creem 商品 ID 的固定档位。`
-                  : `当前暂无币种为 ${walletCurrency} 的可用充值档位。` }}
+                  ? tr('当前暂无币种为 {0} 且已绑定 Creem 商品 ID 的固定档位。', [walletCurrency])
+                  : tr('当前暂无币种为 {0} 的可用充值档位。', [walletCurrency]) }}
               </div>
               <div v-else class="offer-grid">
                 <button
@@ -679,7 +674,7 @@ defineExpose({ openRechargeModal })
                 >
                   <div class="choice-title">
                     <span>{{ o.name }}</span>
-                    <span class="badge" :class="o.mode === 'custom' ? 'badge-info' : ''">{{ o.mode === 'fixed' ? '固定档' : '自定义' }}</span>
+                    <span class="badge" :class="o.mode === 'custom' ? 'badge-info' : ''">{{ o.mode === 'fixed' ? tr('固定档') : tr('自定义') }}</span>
                   </div>
                   <div class="offer-amount num">
                     <span :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</span>
@@ -687,10 +682,10 @@ defineExpose({ openRechargeModal })
                   </div>
                   <div class="choice-sub">
                     <template v-if="o.bonusAmount && !isExactZero(o.bonusAmount)">
-                      <span v-if="o.mode !== 'fixed'" style="color: var(--ok)" :title="formatExactDecimal(o.bonusThreshold, o.currency)">满 {{ formatSummaryMoney(o.bonusThreshold, o.currency) }} </span>
-                      <span style="color: var(--ok)" :style="{ fontWeight: o.mode === 'fixed' ? 600 : undefined }" :title="formatExactDecimal(o.bonusAmount, o.currency)">赠 {{ formatSummaryMoney(o.bonusAmount, o.currency) }}</span>
+                      <span v-if="o.mode !== 'fixed'" style="color: var(--ok)" :title="formatExactDecimal(o.bonusThreshold, o.currency)">{{ tr('满 {0}', [formatSummaryMoney(o.bonusThreshold, o.currency)]) }} </span>
+                      <span style="color: var(--ok)" :style="{ fontWeight: o.mode === 'fixed' ? 600 : undefined }" :title="formatExactDecimal(o.bonusAmount, o.currency)">{{ tr('赠 {0}', [formatSummaryMoney(o.bonusAmount, o.currency)]) }}</span>
                     </template>
-                    <span v-else>标准充值无额外赠金</span>
+                    <span v-else>{{ tr('标准充值无额外赠金') }}</span>
                   </div>
                   <div v-if="rechargeForm.channel === 'creem' && o.creemProductId" class="mono" style="font-size: 11px; color: var(--text-muted); margin-top: 2px">
                     {{ o.creemProductId }}
@@ -700,38 +695,34 @@ defineExpose({ openRechargeModal })
             </div>
 
             <div v-if="selectedOfferObj?.mode === 'custom'" class="field">
-              <label for="recharge-custom-amount">
-                输入自定义充值金额（{{ walletCurrency }}，范围 {{ selectedOfferObj.amount }} ～ {{ selectedOfferObj.maxAmount }}）
-              </label>
+              <label for="recharge-custom-amount"> {{ tr('输入自定义充值金额（{0}，范围 {1} ～ {2}）', [walletCurrency, selectedOfferObj.amount, selectedOfferObj.maxAmount]) }} </label>
               <input
                 id="recharge-custom-amount"
                 v-model="rechargeForm.customAmount"
                 class="input mono num"
                 inputmode="decimal"
-                :placeholder="`输入 ${selectedOfferObj.amount} 到 ${selectedOfferObj.maxAmount} 之间的金额`"
+                :placeholder="tr('输入 {0} 到 {1} 之间的金额', [selectedOfferObj.amount, selectedOfferObj.maxAmount])"
                 required
               />
               <div v-if="!customAmountCheck.ok" style="font-size: 12px; color: var(--danger); margin-top: 3px">{{ customAmountCheck.error }}</div>
               <div v-else-if="selectedOfferObj.bonusAmount && !isExactZero(selectedOfferObj.bonusAmount)" style="font-size: 12px; color: var(--text-secondary); margin-top: 3px">
-                <template v-if="!isExactZero(previewBonusAmount)">
-                  已达到满赠门槛，本次预计获赠 <strong style="color: var(--ok)" :title="formatExactDecimal(previewBonusAmount, walletCurrency)">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong>
+                <template v-if="!isExactZero(previewBonusAmount)"> {{ tr('已达到满赠门槛，本次预计获赠') }} <strong style="color: var(--ok)" :title="formatExactDecimal(previewBonusAmount, walletCurrency)">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong>
                 </template>
-                <template v-else>
-                  实付达到 <strong :title="formatExactDecimal(selectedOfferObj.bonusThreshold, walletCurrency)">{{ formatSummaryMoney(selectedOfferObj.bonusThreshold, walletCurrency) }}</strong> 即可获赠 <strong :title="formatExactDecimal(selectedOfferObj.bonusAmount, walletCurrency)">{{ formatSummaryMoney(selectedOfferObj.bonusAmount, walletCurrency) }}</strong>
+                <template v-else> {{ tr('实付达到') }} <strong :title="formatExactDecimal(selectedOfferObj.bonusThreshold, walletCurrency)">{{ formatSummaryMoney(selectedOfferObj.bonusThreshold, walletCurrency) }}</strong> {{ tr('即可获赠') }} <strong :title="formatExactDecimal(selectedOfferObj.bonusAmount, walletCurrency)">{{ formatSummaryMoney(selectedOfferObj.bonusAmount, walletCurrency) }}</strong>
                 </template>
               </div>
             </div>
 
             <div v-if="selectedOfferObj" class="recharge-summary">
               <div>
-                <span style="color: var(--text-secondary)">本金：</span>
+                <span style="color: var(--text-secondary)">{{ tr('本金：') }}</span>
                 <strong class="num" :title="formatExactDecimal(previewAmount, walletCurrency)">{{ formatSummaryMoney(previewAmount, walletCurrency) }}</strong>
               </div>
               <div>
-                <span style="color: var(--text-secondary)">预计赠金：</span>
+                <span style="color: var(--text-secondary)">{{ tr('预计赠金：') }}</span>
                 <strong class="num" style="color: var(--ok)" :title="formatExactDecimal(previewBonusAmount, walletCurrency)">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong>
               </div>
-              <div style="font-size: 12px; color: var(--text-muted)">金额与赠金由服务端下单时锁定</div>
+              <div style="font-size: 12px; color: var(--text-muted)">{{ tr('金额与赠金由服务端下单时锁定') }}</div>
             </div>
           </template>
 
@@ -739,13 +730,13 @@ defineExpose({ openRechargeModal })
         </template>
       </div>
       <div class="modal-footer">
-        <button class="btn" type="button" @click="rechargeDialog?.close()">取消</button>
+        <button class="btn" type="button" @click="rechargeDialog?.close()">{{ tr('取消') }}</button>
         <button
           class="btn btn-primary"
           type="submit"
           :disabled="rechargeSubmitting || rechargeOptsLoading || !selectedOfferObj || !rechargeForm.channel || !customAmountCheck.ok"
         >
-          {{ rechargeSubmitting ? '创建收银台…' : '前往收银台支付' }}
+          {{ rechargeSubmitting ? tr('创建收银台…') : tr('前往收银台支付') }}
         </button>
       </div>
     </form>
@@ -756,46 +747,45 @@ defineExpose({ openRechargeModal })
     <div v-if="orderDetail" class="modal-inner">
       <div class="modal-header">
         <div>
-          <h3>充值订单详情</h3>
+          <h3>{{ tr('充值订单详情') }}</h3>
           <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ orderDetail.orderId }}</div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" aria-label="关闭" @click="orderDetailDialog?.close()"><X :size="16" /></button>
+        <LanguageSwitch />
+        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="orderDetailDialog?.close()"><X :size="16" /></button>
       </div>
       <div class="modal-body">
         <div class="order-detail-grid">
-          <div class="od-cell"><div class="od-label">状态</div><div><span class="badge" :class="rechargeStatusBadge(orderDetail.status)">{{ formatRechargeStatus(orderDetail.status) }}</span></div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('状态') }}</div><div><span class="badge" :class="rechargeStatusBadge(orderDetail.status)">{{ formatRechargeStatus(orderDetail.status) }}</span></div></div>
           <div class="od-cell">
-            <div class="od-label">支付渠道</div>
+            <div class="od-label">{{ tr('支付渠道') }}</div>
             <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap">
               <span>{{ formatRechargeChannel(orderDetail.channel) }}</span>
-              <span v-if="orderDetail.channel === 'creem' && orderDetail.creemTestMode" class="badge badge-warn">测试环境</span>
+              <span v-if="orderDetail.channel === 'creem' && orderDetail.creemTestMode" class="badge badge-warn">{{ tr('测试环境') }}</span>
             </div>
           </div>
-          <div class="od-cell"><div class="od-label">锁定本金</div><div class="num" style="font-weight: 600">{{ formatExactDecimal(orderDetail.amount, orderDetail.currency) }}</div></div>
-          <div class="od-cell"><div class="od-label">锁定赠金</div><div class="num" style="color: var(--ok); font-weight: 600">{{ formatExactDecimal(orderDetail.bonusAmount, orderDetail.currency) }}</div></div>
-          <div v-if="orderDetail.channel === 'creem'" class="od-cell"><div class="od-label">Creem 商品快照</div><div class="mono">{{ orderDetail.creemProductId || '—' }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('锁定本金') }}</div><div class="num" style="font-weight: 600">{{ formatExactDecimal(orderDetail.amount, orderDetail.currency) }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('锁定赠金') }}</div><div class="num" style="color: var(--ok); font-weight: 600">{{ formatExactDecimal(orderDetail.bonusAmount, orderDetail.currency) }}</div></div>
+          <div v-if="orderDetail.channel === 'creem'" class="od-cell"><div class="od-label">{{ tr('Creem 商品快照') }}</div><div class="mono">{{ orderDetail.creemProductId || '—' }}</div></div>
           <div v-if="orderDetail.channel === 'creem'" class="od-cell">
-            <div class="od-label">签名回执实付 / 税额</div>
+            <div class="od-label">{{ tr('签名回执实付 / 税额') }}</div>
             <div class="num">
-              <template v-if="formatCreemReceiptSummary(orderDetail) && !formatCreemReceiptSummary(orderDetail).pending">
-                实付 {{ formatCreemReceiptSummary(orderDetail).paid }}（税 {{ formatCreemReceiptSummary(orderDetail).tax }}）
-              </template>
-              <span v-else style="color: var(--text-muted)">待签名回执</span>
+              <template v-if="formatCreemReceiptSummary(orderDetail) && !formatCreemReceiptSummary(orderDetail).pending"> {{ tr('实付 {0}（税 {1}）', [formatCreemReceiptSummary(orderDetail).paid, formatCreemReceiptSummary(orderDetail).tax]) }} </template>
+              <span v-else style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
             </div>
           </div>
           <div class="od-cell" style="grid-column: 1 / -1">
-            <div class="od-label">第三方流水号 (providerTradeNo)</div>
-            <div class="mono" style="word-break: break-all">{{ orderDetail.providerTradeNo || '尚未回填' }}</div>
+            <div class="od-label">{{ tr('第三方流水号 (providerTradeNo)') }}</div>
+            <div class="mono" style="word-break: break-all">{{ orderDetail.providerTradeNo || tr('尚未回填') }}</div>
           </div>
-          <div class="od-cell"><div class="od-label">创建时间</div><div class="num">{{ formatTime(orderDetail.createTime) }}</div></div>
-          <div class="od-cell"><div class="od-label">支付时间</div><div class="num">{{ orderDetail.paidAt ? formatTime(orderDetail.paidAt) : '—' }}</div></div>
-          <div class="od-cell"><div class="od-label">过期时间</div><div class="num">{{ orderDetail.expiresAt ? formatTime(orderDetail.expiresAt) : '—' }}</div></div>
-          <div class="od-cell"><div class="od-label">档位 ID</div><div class="mono" style="font-size: 11.5px; word-break: break-all">{{ orderDetail.offerId || '—' }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('创建时间') }}</div><div class="num">{{ formatTime(orderDetail.createTime) }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('支付时间') }}</div><div class="num">{{ orderDetail.paidAt ? formatTime(orderDetail.paidAt) : '—' }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('过期时间') }}</div><div class="num">{{ orderDetail.expiresAt ? formatTime(orderDetail.expiresAt) : '—' }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('档位 ID') }}</div><div class="mono" style="font-size: 11.5px; word-break: break-all">{{ orderDetail.offerId || '—' }}</div></div>
         </div>
       </div>
       <div class="modal-footer">
-        <button v-if="orderDetail.status === 'pending'" class="btn btn-soft" type="button" @click="refreshOrderDetail">刷新状态</button>
-        <button class="btn" type="button" @click="orderDetailDialog?.close()">关闭</button>
+        <button v-if="orderDetail.status === 'pending'" class="btn btn-soft" type="button" @click="refreshOrderDetail">{{ tr('刷新状态') }}</button>
+        <button class="btn" type="button" @click="orderDetailDialog?.close()">{{ tr('关闭') }}</button>
       </div>
     </div>
   </dialog>

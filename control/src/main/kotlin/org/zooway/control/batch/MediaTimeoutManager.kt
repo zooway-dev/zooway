@@ -1,5 +1,6 @@
 package org.zooway.control.batch
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.tasks.MediaBatchRepo
 import org.zooway.control.tasks.TaskReceiptRepo
 import java.util.UUID
@@ -38,8 +39,8 @@ internal class MediaTimeoutManager(
             if (request in recovered) continue
             val reason = when (recoverSyncReceipt(request)) {
                 MediaResultEvidence.REJECTION_RECOVERED -> continue
-                MediaResultEvidence.PROVIDER_ONLY -> "已收到供应商凭证，缺少可交付的媒体结果"
-                MediaResultEvidence.MISSING -> "媒体批次外发后未收到完整结果"
+                MediaResultEvidence.PROVIDER_ONLY -> uiText("media.noDelivery")
+                MediaResultEvidence.MISSING -> uiText("media.incomplete")
             }
             missing.add(Review(request,endpoint,reason))
         }
@@ -62,7 +63,7 @@ internal class MediaTimeoutManager(
         // The query receipt may settle the original request. Mark only tasks left unresolved after replay.
         for (job in sent) if (job.native.isNotEmpty()) receipts.replay(job.endpoint, job.native)
         val missing = repo.reviewExpiredMediaTasks(sent.map { it.request }.toTypedArray()) { r, _ ->
-            Review(r.getObject(1, UUID::class.java), r.getString(2), "异步媒体超过总执行期限，缺少最终结果或用量")
+            Review(r.getObject(1, UUID::class.java), r.getString(2), uiText("media.overdue"))
         }
         review(missing)
         return jobs.size
@@ -81,7 +82,7 @@ internal class MediaTimeoutManager(
         if (rows.isEmpty()) return
         repo.reviewTimedOutMedia(rows.map { it.request.toString() }.toTypedArray())
         repo.queueMediaTimeouts(rows.map { "media-timeout/${it.request}" }.toTypedArray(),
-            rows.map { "${it.reason}，已转待核。endpoint=${it.endpoint} requestId=${it.request}" }.toTypedArray())
+            rows.map { uiText("media.review", it.reason, it.endpoint, it.request) }.toTypedArray())
         rows.forEach { log.warn("media_result_timeout requestId={} endpoint={} reason={}",it.request,it.endpoint,it.reason) }
     }
 }

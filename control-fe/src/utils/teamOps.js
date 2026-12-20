@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 import { compareDecimalStrings, formatDateTimeLocal, formatExactDecimal, isUnknownSentinel, zonedDateTimeToIso } from './format.js'
 
 export function expiredTeam(team, now = Date.now()) {
@@ -5,9 +6,9 @@ export function expiredTeam(team, now = Date.now()) {
 }
 
 export function expiresLabel(team, timeZone) {
-  if (!team?.expiresAt) return '永不过期'
+  if (!team?.expiresAt) return tr('永不过期')
   const until = formatDateTimeLocal(team.expiresAt, timeZone, true).replace('T', ' ')
-  return `${expiredTeam(team) ? '已到期' : '有效至'} ${until}`
+  return `${expiredTeam(team) ? tr('已到期') : tr('有效至')} ${until}`
 }
 
 export function expiryPayload(form, timeZone, creating = false) {
@@ -16,7 +17,7 @@ export function expiryPayload(form, timeZone, creating = false) {
   const expiresAt = zonedDateTimeToIso(local, timeZone)
   // Reject a local clock time that falls in a daylight-saving gap.
   if (!expiresAt || formatDateTimeLocal(expiresAt, timeZone, true) !== (local.length === 16 ? local + ':00' : local)) {
-    throw new Error('请填写站点时区内有效的到期时间，或选择永不过期。')
+    throw new Error(tr('请填写站点时区内有效的到期时间，或选择永不过期。'))
   }
   return { expiresAt }
 }
@@ -36,50 +37,50 @@ export function publicAddress(baseUrl, siteOrigin) {
 }
 
 function limit(n) {
-  return n == null ? '待确认' : isUnknownSentinel(n) ? '未设上限' : String(n)
+  return n == null ? tr('待确认') : isUnknownSentinel(n) ? tr('未设上限') : String(n)
 }
 
 function settlement(team, wallet) {
-  if (!['PREPAID', 'POSTPAID'].includes(team.billingMode)) return '计费信息待确认'
+  if (!['PREPAID', 'POSTPAID'].includes(team.billingMode)) return tr('计费信息待确认')
   const prepaid = team.billingMode === 'PREPAID'
-  const mode = prepaid ? '预付' : '后付'
-  if (!wallet || wallet.billingMode !== team.billingMode) return `${mode} · 币种和额度待确认`
-  if (prepaid) return `预付 · ${wallet.currency || '币种待确认'} · 余额 ${formatExactDecimal(wallet.balance)} · 可用 ${formatExactDecimal(wallet.available)}`
-  const currency = wallet.creditCurrency || wallet.currency || '按账单币种结算'
-  const credit = wallet.creditLimit == null ? '待确认'
-    : compareDecimalStrings(wallet.creditLimit, '-1') === 0 ? '未设上限' : formatExactDecimal(wallet.creditLimit)
-  return `后付 · ${currency} · 授信 ${credit} · 已用 ${formatExactDecimal(wallet.creditUsed)}`
+  const mode = prepaid ? tr('预付') : tr('后付')
+  if (!wallet || wallet.billingMode !== team.billingMode) return tr('{0} · 币种和额度待确认', mode)
+  if (prepaid) return tr('预付 · {0} · 余额 {1} · 可用 {2}', wallet.currency || tr('币种待确认'), formatExactDecimal(wallet.balance), formatExactDecimal(wallet.available))
+  const currency = wallet.creditCurrency || wallet.currency || tr('按账单币种结算')
+  const credit = wallet.creditLimit == null ? tr('待确认')
+    : compareDecimalStrings(wallet.creditLimit, '-1') === 0 ? tr('未设上限') : formatExactDecimal(wallet.creditLimit)
+  return tr('后付 · {0} · 授信 {1} · 已用 {2}', currency, credit, formatExactDecimal(wallet.creditUsed))
 }
 
 function modelLines(team, preview, concurrency) {
-  if (!preview) return ['生效授权与协议待确认']
+  if (!preview) return [tr('生效授权与协议待确认')]
   const lines = []
   for (const model of preview.models) {
     if (!model.authorized || !team.models.includes(model.publicModel)) continue
     const protocols = model.apis.filter(p => p.endpoints.length).map(p => p.api)
     const rule = concurrency?.find(r => r.scope === 'public_model' && r.target === model.publicModel)
-    const quota = rule ? ` · 模型并发 ${limit(rule.limit)}` : ''
-    lines.push(`${model.publicModel} · ${protocols.join('、') || '默认路由待确认'}${quota}`)
+    const quota = rule ? tr(' · 模型并发 {0}', limit(rule.limit)) : ''
+    lines.push(`${model.publicModel} · ${protocols.join(tr('、')) || tr('默认路由待确认')}${quota}`)
   }
-  return lines.length ? lines : ['暂无已生效的模型授权']
+  return lines.length ? lines : [tr('暂无已生效的模型授权')]
 }
 
 // Allow-list each displayed field. Pricing previews also contain costs, upstream channels and contract details.
 export function deliveryText({ team, wallet, rates, limits, preview, members }, address, timeZone) {
   const rules = limits?.filter(r => r.teamId === team.id)
   const teamLimit = rules?.find(r => r.scope === 'team')
-  const concurrency = rules ? (teamLimit ? limit(teamLimit.limit) : '未设团队上限') : '待确认'
+  const concurrency = rules ? (teamLimit ? limit(teamLimit.limit) : tr('未设团队上限')) : tr('待确认')
   const admins = members.filter(m => m.teamAdmin && m.status !== 'disabled').map(m => m.login)
   return [
-    `客户交付单 · ${team.name}`,
-    `管理员账号　${admins.join('、') || '尚未指定可用管理员'}`,
-    `模型 API 地址　${address || '待确认'}`,
-    `结算　${settlement(team, wallet)}`,
-    `团队有效期　${expiresLabel(team, timeZone)}${team.expiresAt ? ' (' + timeZone + ')' : ''}`,
-    `团队限速　RPM ${limit(rates?.rpmLimit)} · TPM ${limit(rates?.tpmLimit)}`,
-    `团队并发　${concurrency}`,
-    '', '授权模型与协议',
+    tr('客户交付单 · {0}', team.name),
+    tr('管理员账号　{0}', admins.join(tr('、')) || tr('尚未指定可用管理员')),
+    tr('模型 API 地址　{0}', address || tr('待确认')),
+    tr('结算　{0}', settlement(team, wallet)),
+    tr('团队有效期　{0}{1}', expiresLabel(team, timeZone), team.expiresAt ? ' (' + timeZone + ')' : ''),
+    tr('团队限速　RPM {0} · TPM {1}', limit(rates?.rpmLimit), limit(rates?.tpmLimit)),
+    tr('团队并发　{0}', concurrency),
+    '', tr('授权模型与协议'),
     ...modelLines(team, preview, rules),
-    '', '具体调用还受成员、Key 和渠道限制。请由管理员在门户创建并妥善保管 API Key。',
+    '', tr('具体调用还受成员、Key 和渠道限制。请由管理员在门户创建并妥善保管 API Key。'),
   ].join('\n')
 }

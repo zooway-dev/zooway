@@ -12,8 +12,9 @@ export default defineConfig(({ command, mode }) => {
   const env = loadEnv(mode, process.cwd(), 'VITE_ENABLE_DEMO_MODE')
   const isProd = command === 'build' || mode === 'production'
   const demo = resolveDemoModeEnabled({ ...env, PROD: isProd, DEV: !isProd })
+  if (mode === 'pages' && !demo) throw new Error('Pages requires VITE_ENABLE_DEMO_MODE=true')
   return {
-    define: { __DEMO_BUILD__: demo },
+    define: { __DEMO_BUILD__: demo, __STATIC_DEMO__: mode === 'pages' },
     plugins: [vue()],
     // Coalesce shared icons without preloading icons used on just one route.
     build: {

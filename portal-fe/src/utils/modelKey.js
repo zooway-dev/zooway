@@ -11,6 +11,19 @@ export function keyPrefix(tag) {
   return tag ? `sk-${tag}-` : 'sk-'
 }
 
+export function personalKey(key, userId, teamId) {
+  return !!userId && key.teamId === teamId && (key.userId ?? key.ownerUserId) === userId
+}
+
+// The record also carries guardrails and activity. Keep the searchable projection narrow.
+export function keyOption({ id, name, keyPrefix, keyTag }) {
+  return {
+    id,
+    label: [name, keyPrefix].filter(Boolean).join(' · '),
+    detail: [id, keyTag].filter(Boolean).join(' · '),
+  }
+}
+
 export function validModelKey(key) {
   if (!key.startsWith('sk-')) return false
   const start = key.length - 43

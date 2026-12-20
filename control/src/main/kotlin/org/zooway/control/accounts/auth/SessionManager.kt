@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.auth
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.access.WebAudience
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.credentialDigest
@@ -14,8 +15,8 @@ import java.util.UUID
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
 
-internal const val LOGIN_FAILED = "账号或密码不正确，请核对后重试。"
-internal const val PASSWORD_CHANGE_FAILED = "账号或原密码不正确，请核对后重试。"
+internal val LOGIN_FAILED: String get() = uiText("auth.loginFailed")
+internal val PASSWORD_CHANGE_FAILED: String get() = uiText("auth.passwordChange")
 
 @Component
 internal class SessionManager(

@@ -1,5 +1,6 @@
 package org.zooway.control.reporting.export
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.billing.reports.CUSTOMER_BILLING_ROW
 import org.zooway.control.billing.reports.historyWeeks
 import org.zooway.control.billing.reports.walletHistory
@@ -30,7 +31,7 @@ internal class FinancialExportQuery(private val reporting: ReportingDatabase) {
             }
             val count = reporting.jdbc.queryForObject("SELECT count(*) FROM (SELECT 1 ${rows.source} LIMIT 50001) hit",
                 Long::class.java, *rows.args.toTypedArray())!!
-            if (count > 50000) badInput("导出超过 50,000 行，请缩小时间范围后重试。")
+            if (count > 50000) badInput(uiText("export.limit"))
             val creator = PreparedStatementCreator { conn ->
                 conn.prepareStatement("SELECT ${rows.columns} ${rows.source} ORDER BY ${rows.order}").apply {
                     fetchSize = 256
@@ -71,8 +72,8 @@ internal class FinancialExportQuery(private val reporting: ReportingDatabase) {
     }
 
     private fun orders(window: HistoryWindow, team: UUID?, status: String?, channel: String?): Selection {
-        if (status != null && status !in setOf("pending","paid","failed","expired")) badInput("未知订单状态。")
-        if (channel != null && channel !in setOf("epay","stripe","creem")) badInput("未知支付渠道。")
+        if (status != null && status !in setOf("pending","paid","failed","expired")) badInput(uiText("recharge.status"))
+        if (channel != null && channel !in setOf("epay","stripe","creem")) badInput(uiText("recharge.channel"))
         val where = mutableListOf("NOT deleted", "create_time>=?", "create_time<?")
         val args = mutableListOf<Any>(window.fromSql, window.toSql)
         if (team != null) { where += "team_id=?"; args += team }

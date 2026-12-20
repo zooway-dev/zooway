@@ -125,6 +125,63 @@ test('portalApi supports demo & live enterprise login, same-origin credentials, 
   assert.equal(audit.items[0].status, 200)
 })
 
+test('guest model API base survives live sign-in, sign-out and another login without a settings reload', async t => {
+  globalThis.localStorage = storage()
+  globalThis.sessionStorage = storage()
+  localStorage.setItem('llm_portal_mode', 'live')
+  const { portalApi, session, setMode } = await import('../src/api/client.js?model_base=login')
+  const baseUrl = 'https://inference.example.test/custom/'
+  let reads = 0
+  t.mock.method(globalThis, 'fetch', async path => {
+    if (path === '/portal/v1/api/settings/model-api-base') {
+      ++reads
+      return page({ baseUrl })
+    }
+    if (path.endsWith('/account/login') || path.endsWith('/account/identity/ldap/login')) return page({ sessionToken: 'fixture-session' })
+    if (path.endsWith('/account/me')) return page({ id: 'member', teams: [{ id: 'team' }] })
+    if (path.endsWith('/account/session')) return page(null)
+    assert.fail(path)
+  })
+
+  await portalApi.getModelApiBase()
+  assert.equal(session.modelApiBase, baseUrl)
+  setMode('live') // AuthModal selects live before it requests a token.
+  await portalApi.login('member', '<password>')
+  assert.equal(session.activeTeamId, 'team')
+  assert.equal(session.modelApiBase, baseUrl)
+  await portalApi.logout()
+  assert.equal(session.user, null)
+  assert.equal(session.modelApiBase, baseUrl)
+  setMode('live')
+  await portalApi.loginLdap('directory', 'member', '<password>')
+  assert.equal(session.modelApiBase, baseUrl)
+  assert.equal(reads, 1)
+})
+
+test('switching environments clears the previous model API base and ignores a late live response', async t => {
+  globalThis.localStorage = storage()
+  globalThis.sessionStorage = storage()
+  localStorage.setItem('llm_portal_mode', 'live')
+  const { portalApi, session, setMode } = await import('../src/api/client.js?model_base=switch')
+  session.demo.modelApiBase = '/sample/'
+  const baseUrl = 'https://inference.example.test/custom/'
+  let finish
+  const late = new Promise(resolve => { finish = resolve })
+  const fetch = t.mock.method(globalThis, 'fetch', async () => page({ baseUrl }))
+  await portalApi.getModelApiBase()
+  fetch.mock.mockImplementationOnce(() => late)
+  const pending = portalApi.getModelApiBase()
+  setMode('demo')
+  assert.equal(session.modelApiBase, '/sample/')
+  await portalApi.getModelApiBase()
+  setMode('live')
+  assert.equal(session.modelApiBase, '/gateway/')
+  await portalApi.getModelApiBase()
+  finish(page({ baseUrl: '/stale/' }))
+  await pending
+  assert.equal(session.modelApiBase, baseUrl)
+})
+
 test('resolveDemoModeEnabled & resolveEffectiveMode handle explicit flags and dev/prod defaults', () => {
   assert.equal(resolveDemoModeEnabled({ VITE_ENABLE_DEMO_MODE: 'true', DEV: false, PROD: true }), true)
   assert.equal(resolveDemoModeEnabled({ VITE_ENABLE_DEMO_MODE: '1', DEV: false, PROD: true }), true)

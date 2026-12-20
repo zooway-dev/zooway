@@ -1,13 +1,9 @@
 """Observe the private native PG and independently capped JVMs. Financial completion uses commit time."""
-import bisect
 import json
 import math
-import os
-import statistics
 import time
 import uuid
 from collections import Counter
-from contextlib import contextmanager
 from decimal import Decimal
 from pathlib import Path
 
@@ -63,17 +59,6 @@ def configure_groups(root, count, *, distributed=False, shared=False):
             (group / "memory.max").write_text(str(len(values) * 2 * 1024**3))
     return {role: {k: (root / role / k).read_text().strip()
                    for k in ("cpuset.cpus.effective", "cpu.max", "memory.max")} for role in sets}
-
-
-@contextmanager
-def start_in(root, role):
-    # Only launchers move. Their PG/JVM children stay in the target group, probes return to the driver.
-    pid = str(os.getpid())
-    (root / role / "cgroup.procs").write_text(pid)
-    try:
-        yield
-    finally:
-        (root / "driver/cgroup.procs").write_text(pid)
 
 
 def group_stat(directory):
@@ -174,54 +159,6 @@ def sample(groups, pids, sql, root):
                 pg=group_stat(groups / "pg"), app=group_stat(groups / "app"), jvmRss=resident(pids),hostSwapPages=swap)
 
 
-def top_sql(sql, leaf):
-    statements = json.loads(sql("""SELECT coalesce(json_agg(row_to_json(x)),'[]'::json) FROM (
-        SELECT queryid::text,calls,rows,round(total_exec_time::numeric,2) AS total_ms,
-          round((total_exec_time*100/nullif(sum(total_exec_time) OVER (),0))::numeric,2) AS share_pct,
-          sum(calls) OVER () AS all_calls,round(sum(total_exec_time::numeric) OVER (),2) AS all_elapsed_ms,
-          round(mean_exec_time::numeric,4) AS mean_ms,shared_blks_read,shared_blks_written,
-          round(blk_read_time::numeric,2) AS data_read_ms,round(blk_write_time::numeric,2) AS data_write_ms,
-          wal_bytes::text, left(translate(query,chr(10)||chr(13),'  '),1200) AS query
-        FROM pg_stat_statements WHERE dbid=(SELECT oid FROM pg_database WHERE datname=current_database())
-          AND query NOT LIKE '/*bench%' AND query NOT LIKE '%pg_stat_statements%'
-        ORDER BY total_exec_time DESC LIMIT 30) x"""))
-    save(leaf / "top-sql.json", statements)
-    return statements
-
-
-def jvm_samples(sql, started, ended):
-    # BufferPoolMXBean covers JDK direct buffers; Netty reports its own allocator separately.
-    # They can overlap and must not be added. The node reporter timestamps the original sample.
-    return json.loads(sql(f"""/*bench_jvm*/ SELECT coalesce(json_agg(row_to_json(x)),'[]') FROM (
-      SELECT module,count(*) AS samples,max((data#>>'{{jvm,heapUsedMb}}')::numeric) AS heap_used_mib,
-      max((data#>>'{{jvm,nonHeapUsedMb}}')::numeric) AS non_heap_used_mib,
-      max((data#>>'{{jvm,offHeap,direct,usedMb}}')::numeric) AS direct_mib,
-      max((data#>>'{{netty,allocator,usedDirectMb}}')::numeric) AS netty_direct_mib,
-      max((data#>>'{{control,hikariMain,active}}')::int) AS hikari_main_active_peak,
-      round(avg((data#>>'{{control,hikariMain,active}}')::numeric),2) AS hikari_main_active_mean
-      FROM runtime_node_sample WHERE sampled_at>=to_timestamp({float(started)})
-       AND sampled_at<to_timestamp({float(ended)}) AND NOT deleted GROUP BY module ORDER BY module) x"""))
-
-
-def upload_transactions(sql, start, duration, *, billing_shards=False):
-    # report_batch.accepted_at defaults to now() (transaction start in PostgreSQL). xmin
-    # gives its actual commit. The intersection is the portion of the measured plateau
-    # during which Control was in the database transaction serving this source.
-    left, right = start + duration*.35, start + duration
-    return json.loads(sql(f"""/*bench_postload_batchtime*/ WITH bounds AS (
-       SELECT to_timestamp({float(left)}) lo,to_timestamp({float(right)}) hi
-    ), tx AS MATERIALIZED (
-       SELECT s.role,s.stream,substr(s.segment,1,1) shard,b.complete_events,b.accepted_at began,pg_xact_commit_timestamp(b.xmin) AS committed
-         FROM report_batch b JOIN report_source s ON s.id=b.source_id,bounds
-        WHERE b.accepted_at<hi AND b.accepted_at>=lo-interval '30 minutes' AND NOT b.deleted
-    ) SELECT coalesce(json_agg(row_to_json(x)),'[]') FROM (
-       SELECT role,stream,{('shard,' if billing_shards else '')}count(*) batches,round(avg(complete_events),2) events_per_batch,
-          round((percentile_cont(0.95) WITHIN GROUP (ORDER BY extract(epoch FROM committed-began)*1000))::numeric,2) tx_p95_ms,
-          round(sum(extract(epoch FROM least(committed,hi)-greatest(began,lo)))/{float(right-left)},3) transaction_fraction
-       FROM tx,bounds WHERE committed>lo AND began<hi {"AND stream='billing'" if billing_shards else ''}
-       GROUP BY role,stream{',shard' if billing_shards else ''} ORDER BY role,stream{',shard' if billing_shards else ''}) x"""))
-
-
 def exact(sql, team, rows, label, trace, folder, *, require_diagnostics=True):
     ids = [str(uuid.UUID(x["id"])) for x in rows if x["ok"]]
     assert len(ids) == len(set(ids)) and label.isalnum()
@@ -276,52 +213,3 @@ def exact(sql, team, rows, label, trace, folder, *, require_diagnostics=True):
                          debited=str(Decimal(".000168")*len(ids)),evidence=evidence,requests=summaries,
                          bodyRequests=bodies,traceRequests=traces,diagnosticsComplete=diagnostics_complete,balance=str(balance),
                          reserved=str(reserved),remainingLeases=str(leases),unsettled=str(unsettled))
-
-
-def summarize(start, duration, rate, rows, commits, samples, interval=5):
-    good = [r for r in rows if r["ok"]]
-    responses = sorted(r["finished"] for r in good)
-    billed = sorted(commits.values())
-    offered = sorted(r["sent"] for r in rows if r["sent"] is not None)
-    end = max(start+duration, responses[-1], billed[-1])
-    curve = []
-    for sec in range(interval, math.ceil((end-start)/interval)*interval+1, interval):
-        t = start + sec
-        offered_n = bisect.bisect_right(offered,t)
-        resp = bisect.bisect_right(responses,t)
-        written = bisect.bisect_right(billed,t)
-        curve.append(dict(second=sec, offered=offered_n,responses=resp,commits=written,
-                          responseMinusCommitted=resp-written,
-                          httpTPS=round((resp-(curve[-1]["responses"] if curve else 0))/interval,2),
-                          ledgerTPS=round((written-(curve[-1]["commits"] if curve else 0))/interval,2)))
-    # Allow signed latency: the two machines are on one clock and a tiny fraction can bill before the client finishes reading.
-    delays = [(commits[r["id"]] - r["finished"])*1000 for r in good]
-    late_tail = [s for s in curve if duration * .35 <= s["second"] <= duration]
-    saturated = [s["ledgerTPS"] for s in curve if s["responseMinusCommitted"] > rate*2 and s["commits"]]
-    begin, finish = samples[0], samples[-1]
-    seconds = finish["time"]-begin["time"]
-    resources = {}
-    for role in ("pg","app"):
-        first, last = begin[role], finish[role]
-        resources[role] = dict(avgCores=round((last["cpuUsec"]-first["cpuUsec"])/seconds/1e6,3),
-                               peakCgroupMiB=round(max(s[role]["memoryBytes"] for s in samples)/2**20,1),
-                               writtenMiB=round((last["writeBytes"]-first["writeBytes"])/2**20,2))
-    resources["pg"]["peakProcessPssMiB"] = round(max(s["pg"]["processPssBytes"] for s in samples)/2**20,1)
-    steady = sum(s["ledgerTPS"] for s in late_tail)/len(late_tail)
-    return dict(offeredTPS=len(rows)/duration, httpByDeadlineTPS=round(bisect.bisect_right(responses,start+duration)/duration,2),
-                hostSwapPageDelta={k:finish["hostSwapPages"][k]-v for k,v in begin["hostSwapPages"].items()},
-                submitted=len(offered), generatorMissed=len(rows)-len(offered),
-                successful=len(good), failed=len(rows)-len(good), target=rate, seconds=duration,
-                httpTPSWhileOffered=round(sum(s["httpTPS"] for s in late_tail)/len(late_tail),2),
-                ledgerTPSWhileOffered=round(steady,2), saturatedLedgerTPS=round(statistics.median(saturated),2) if saturated else None,
-                finalFiveSecondWindows=late_tail[-4:], catchupAfterLastResponseSeconds=round(max(0,billed[-1]-responses[-1]),3),
-                allStreamsObservedCaughtUpSeconds=round(max(0,samples[-1]["time"]-responses[-1]),3),
-                responseMs={p:qvalue([1000*(r["finished"]-r["sent"]) for r in good],p) for p in (50,95,99)},
-                responseToCommitMs={p:qvalue(delays,p) for p in (50,95,99)},
-                launchDelayMsP99=qvalue([(r["sent"]-r["planned"])*1000 for r in rows if r["sent"] is not None],99),
-                httpErrors=Counter(r["error"] for r in rows if not r["ok"]),
-                pgWalMiB=round((finish["db"]["wal"]-begin["db"]["wal"])/2**20,2),
-                resources=resources, peakPGConnections=max(s["db"]["backends"] for s in samples),
-                peakPGActive=max(s["db"]["active"] for s in samples), peakPGWaitingLock=max(s["db"]["lockWait"] for s in samples),
-                peakJvmRssMiB={role:round(max(s["jvmRss"][role] for s in samples)/2**20,1) for role in begin["jvmRss"]},
-                maxJsonlBacklogBytes=max(sum(s["backlogBytes"].values()) for s in samples),curve=curve)

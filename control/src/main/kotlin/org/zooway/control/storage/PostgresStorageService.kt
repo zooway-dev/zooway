@@ -1,5 +1,6 @@
 package org.zooway.control.storage
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.ControlProblem
 import java.time.LocalDate
 import org.springframework.http.HttpStatus
@@ -27,6 +28,6 @@ internal class PostgresStorageService(
     }
 
     private fun requireConfirmation(confirmed: Boolean, field: String) {
-        if (!confirmed) throw ControlProblem(HttpStatus.BAD_REQUEST,"STORAGE_CONFIRMATION_REQUIRED",field,"此操作需要显式确认")
+        if (!confirmed) throw ControlProblem(HttpStatus.BAD_REQUEST,"STORAGE_CONFIRMATION_REQUIRED",field,uiText("storage.confirm"))
     }
 }

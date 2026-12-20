@@ -29,5 +29,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check production environment variable documentation (warn-only)
-        run: python3 -B tools/check_env_docs.py --warn-only
+      - name: Check production environment variable documentation
+        run: python3 -B tools/check_env_docs.py --strict

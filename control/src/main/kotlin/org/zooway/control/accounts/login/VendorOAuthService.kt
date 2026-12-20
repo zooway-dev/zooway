@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.login
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.idp.ExternalPrincipal
 import org.zooway.control.accounts.idp.IdentityNetworkClient
 import org.zooway.control.accounts.idp.LoginProvider
@@ -119,8 +120,8 @@ internal class VendorOAuthService(private val network: IdentityNetworkClient, pr
         val silenced = profile.path("silenced")
         val trust = profile.number("trust_level")?.takeIf { it in 0..4 } ?: unusable()
         if (!active.isBoolean || !silenced.isBoolean) unusable()
-        if (!active.booleanValue() || silenced.booleanValue()) forbidden("Linux.do 账号未激活或已被禁言，请核对账号状态。")
-        if (trust < minimum) forbidden("Linux.do 账号未达到本门户要求的信任等级 $minimum。")
+        if (!active.booleanValue() || silenced.booleanValue()) forbidden(uiText("auth.linuxDoStatus"))
+        if (trust < minimum) forbidden(uiText("auth.linuxDoTrust", minimum))
         return ExternalPrincipal.fromProviderProfile(profile.subjectId(),profile.memberId("username",254),null,profile.text("name"))
     }
 

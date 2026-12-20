@@ -1,5 +1,6 @@
 package org.zooway.control.storage
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.id.UuidV7
 import org.zooway.control.http.ControlProblem
 import org.zooway.control.billing.ledger.ledgerLeafNames
@@ -39,10 +40,10 @@ internal class LedgerRepackService(
         val extension = query.extension()
         val cli = client.cliVersion()
         val reason = when {
-            extension.isEmpty() -> "数据库未安装 pg_repack 扩展"
-            cli.isEmpty() -> "Control 上没有可用的 pg_repack 可执行文件"
-            extension != cli -> "pg_repack 客户端和数据库扩展版本不同"
-            !client.supportedConnection() -> "JDBC 自定义驱动连接方式不能安全传递给 libpq，请使用手工命令"
+            extension.isEmpty() -> uiText("repack.extension")
+            cli.isEmpty() -> uiText("repack.executable")
+            extension != cli -> uiText("repack.version")
+            !client.supportedConnection() -> uiText("repack.manual")
             else -> ""
         }
         val disk = availableDisk()
@@ -61,13 +62,13 @@ internal class LedgerRepackService(
         // During a leaf swap, even sizing that relation can wait behind an exclusive lock.
         // The unique index below still arbitrates simultaneous submits to an empty slot.
         if (query.busy())
-            storageConflict("REPACK_BUSY","已有重排任务占用执行名额，请刷新任务进度")
+            storageConflict("REPACK_BUSY",uiText("repack.busy"))
         val capabilities = probe()
         val id = UuidV7.create()
         val result = ledger.onCompletedOnlineWeek(week) {
             checkPrerequisites(week,capabilities,acknowledgeExtraDisk)
             val inserted = jobs.enqueue(id, week, operatorId, acknowledgeExtraDisk)
-            if (inserted!=1) storageConflict("REPACK_BUSY","已有重排任务占用执行名额，请刷新任务进度")
+            if (inserted!=1) storageConflict("REPACK_BUSY",uiText("repack.busy"))
             job(id)
         }
         wake()
@@ -78,7 +79,7 @@ internal class LedgerRepackService(
         val inventory = weeks.inventory(week).single()
         val leaves = inventory.getValue("leaves") as List<*>
         if (leaves.any { (it as Map<*,*>)["attached"] != true })
-            storageConflict("LEDGER_REPACK_WEEK_INELIGIBLE","本周全部账务叶表须在线，请核对分区")
+            storageConflict("LEDGER_REPACK_WEEK_INELIGIBLE",uiText("repack.online"))
         val required = inventory.getValue("requiredExtraBytes") as Long
         if (capabilities["repackSupported"]!=true) {
             val error = ControlProblem(HttpStatus.CONFLICT,"REPACK_UNSUPPORTED","repackSupported",capabilities.getValue("reason").toString())
@@ -154,16 +155,16 @@ internal class LedgerRepackService(
         val exit = client.repack(before.qualified, id, connected)
         if (exit == null) {
             result["status"] = "failed"
-            result["detail"] = "pg_repack 未能启动"
+            result["detail"] = uiText("repack.start")
             result["afterBytes"] = before.bytes
             return
         }
         val after = query.leaf(name)
         result["afterBytes"] = after.bytes
         val (status, detail) = when {
-            exit.lockTimeout -> "skipped_lock_timeout" to "等待叶表锁超时，已跳过"
-            exit.code != 0 -> "failed" to "pg_repack 退出码 ${exit.code}"
-            before.node == after.node -> "failed" to "pg_repack 没有完成目标叶表切换"
+            exit.lockTimeout -> "skipped_lock_timeout" to uiText("repack.lock")
+            exit.code != 0 -> "failed" to uiText("repack.exit", exit.code)
+            before.node == after.node -> "failed" to uiText("repack.switch")
             else -> "completed" to ""
         }
         result["status"] = status
@@ -177,7 +178,7 @@ internal fun requireRepackSpace(available: Long, required: Long, acknowledge: Bo
     val unknown = available < 0
     val failure = ControlProblem(HttpStatus.CONFLICT, if (unknown) "REPACK_DISK_ACK_REQUIRED" else "REPACK_INSUFFICIENT_DISK",
         if (unknown) "acknowledgeExtraDisk" else "availableDiskBytes",
-        if (unknown) "无法查到 PG 宿主机余量，请人工核对额外磁盘后确认" else "PG 目标磁盘空间不足")
+        if (unknown) uiText("repack.spaceUnknown") else uiText("repack.space"))
     failure.body.setProperty("requiredExtraBytes",required)
     failure.body.setProperty("availableDiskBytes",available)
     failure.body.setProperty("shortfallBytes",if (unknown) -1L else required-available)

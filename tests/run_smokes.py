@@ -75,9 +75,11 @@ def main():
     parser.add_argument("--full-files", action="store_true", help="run every case in the six core files")
     parser.add_argument("--workers", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--origin", help="isolated Nginx origin for standalone_smoke")
+    parser.add_argument("--output-root", type=Path, default=ROOT / "logs" / "smoke-runs",
+                        help="parent of per-run logs and temporary files; use a short path for PostgreSQL sockets")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    output = ROOT / "logs" / "smoke-runs" / (time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
+    output = args.output_root.resolve() / (time.strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:8])
     jobs = plan(parser, args, output)
     parallel = [name for name in jobs if name in CORE]
     serial = [name for name in jobs if name not in CORE]
@@ -86,7 +88,7 @@ def main():
             print("pool" if name in CORE else "serial", *jobs[name])
         return 0
 
-    output.mkdir(parents=True)
+    output.mkdir(mode=0o700, parents=True)
     # Each handler writes a whole line, even when workers start at the same time.
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stdout)
     logging.info("Smoke logs %s", output)

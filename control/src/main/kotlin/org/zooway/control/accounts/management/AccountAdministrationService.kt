@@ -1,5 +1,6 @@
 package org.zooway.control.accounts.management
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.Contacts
 import org.zooway.control.accounts.auth.PasswordHashClient
@@ -27,9 +28,9 @@ internal class AccountAdministrationService(
     data class TeamExpiry(val expiresAt: Instant? = null, val neverExpires: Boolean? = null) {
         fun validate() {
             if (expiresAt == null) return
-            if (neverExpires == true) badInput("请在团队到期时间和永不过期中选择一项。")
+            if (neverExpires == true) badInput(uiText("team.expiryChoice"))
             if (expiresAt < Instant.parse("0001-01-01T00:00:00Z") || expiresAt > Instant.parse("9999-12-31T23:59:59.999999Z"))
-                badInput("团队到期时间的年份须在 0001 至 9999 之间。")
+                badInput(uiText("team.expiryYear"))
         }
     }
 
@@ -38,6 +39,8 @@ internal class AccountAdministrationService(
     data class Models(val models: Set<String>)
 
     data class MemberRole(val teamAdmin: Boolean?)
+
+    data class KeyOptions(val page: Int = 1, val size: Int = 50, val q: String? = null)
 
     fun createUser(user: NewUser): Map<String, UUID> {
         val id = UuidV7.create()
@@ -48,7 +51,8 @@ internal class AccountAdministrationService(
 
     fun users(): List<Map<String, Any?>> = teamQuery.users()
 
-    fun usersPage(page: Int, size: Int): Map<String, Any> = teamQuery.usersPage(page, size)
+    fun usersPage(page: Int, size: Int, q: String? = null, availableForTeam: UUID? = null): Map<String, Any> =
+        teamQuery.usersPage(page, size, q, availableForTeam)
 
     fun createTeam(team: NewTeam, mayGrantCredit: Boolean): CreatedTeam {
         val mode = team.billingMode ?: "PREPAID"
@@ -63,15 +67,18 @@ internal class AccountAdministrationService(
         change.validate()
         manager.updateTeam(id, change.expiresAt, change.neverExpires == true) { requested ->
             if (!requested && !teamQuery.exists(id)) missing()
-            if (requested && system.usesDiagnosticTeam(id, id)) forbidden("系统诊断团队由平台维护，不能设置试用截止时间。")
+            if (requested && system.usesDiagnosticTeam(id, id)) forbidden(uiText("team.diagnosticExpiry"))
         }
     }
 
     fun teams(): List<Map<String, Any?>> = teamQuery.teams()
 
-    fun teamsPage(page: Int, size: Int): Map<String, Any> = teamQuery.page(page, size)
+    fun teamsPage(page: Int, size: Int, q: String? = null): Map<String, Any> = teamQuery.page(page, size, q)
 
     fun team(team: UUID): Map<String, Any?> = teamQuery.team(team)
+
+    fun keyOptions(team: UUID, options: KeyOptions): Map<String, Any> =
+        teamQuery.keyOptions(team, options.page, options.size, options.q)
 
     fun addMember(team: UUID, user: UUID, role: MemberRole? = null) {
         val teamAdmin = role?.let { it.teamAdmin ?: badInput("Missing teamAdmin") }

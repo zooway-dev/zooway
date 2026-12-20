@@ -1,5 +1,6 @@
 package org.zooway.control.walletalerts
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.credentials.ManagedCredentials
 import org.zooway.control.credentials.StoredCredential
@@ -28,7 +29,7 @@ internal class LowBalanceManager(private val teams: TeamRepo, private val repo: 
         teams.requirePrepaidAdmin(user, team, locking=true)
         val old = repo.lock(team)
         val hook = when {
-            input.clearWebhook && input.webhookUrl != null -> badInput("清除与设置 webhookUrl 须分别提交。")
+            input.clearWebhook && input.webhookUrl != null -> badInput(uiText("balance.conflict"))
             input.clearWebhook -> null
             input.webhookUrl != null -> {
                 val sealed = keys.seal(LOW_BALANCE_CREDENTIAL, team.toString(), input.webhookUrl)
@@ -39,8 +40,8 @@ internal class LowBalanceManager(private val teams: TeamRepo, private val repo: 
         val rule = old.copy(enabled=input.enabled ?: old.enabled,threshold=input.checkedThreshold() ?: old.threshold,
             cooldown=input.cooldownMinutes ?: old.cooldown,notifyEmail=input.notifyEmail ?: old.notifyEmail,
             recipients=input.recipients() ?: old.recipients,hook=hook)
-        if (rule.cooldown !in 60..43200) badInput("cooldownMinutes 须为 60 至 43200 的整数。")
-        if (rule.enabled && !rule.notifyEmail && hook == null) badInput("启用通知前请至少设置邮件或 Webhook。")
+        if (rule.cooldown !in 60..43200) badInput(uiText("balance.cooldown"))
+        if (rule.enabled && !rule.notifyEmail && hook == null) badInput(uiText("balance.delivery"))
         repo.save(user, rule)
         return rule.view()
     }
@@ -49,8 +50,8 @@ internal class LowBalanceManager(private val teams: TeamRepo, private val repo: 
     fun claimTest(user: UUID, team: UUID): LowBalanceDelivery {
         teams.requirePrepaidAdmin(user, team, locking=true)
         val rule = repo.read(team)
-        if (!rule.notifyEmail && rule.hook == null) badInput("请先设置邮件或 Webhook。")
-        if (!repo.hasWalletRule(team)) badInput("请先初始化同币种钱包并保存低余额通知配置。")
-        return repo.claim(team) ?: throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,"测试通知每个团队每 5 分钟可发送一次。")
+        if (!rule.notifyEmail && rule.hook == null) badInput(uiText("balance.configure"))
+        if (!repo.hasWalletRule(team)) badInput(uiText("balance.wallet"))
+        return repo.claim(team) ?: throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS,uiText("balance.limit"))
     }
 }

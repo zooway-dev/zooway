@@ -1,30 +1,34 @@
 # 环境变量参考
 
-[English](configuration.md) · 简体中文 · [部署指南](deployment.zh-CN.md) · [文档导航](README.zh-CN.md)
+[English](configuration.md) · 简体中文 · [部署指南](deployment.zh-CN.md) · [使用手册](README.zh-CN.md)
 
-单机合设版首次运行 `install.sh` 时会生成四项基础密钥。按[部署形态](deployment.zh-CN.md#quick-install)进入对应目录，编辑 `.env` 后运行 `docker compose up -d --wait` 应用配置。
+首次安装会自动在对应部署目录生成四项核心密钥。按[部署形态](deployment.zh-CN.md#quick-install)进入安装目录，编辑 `.env` 后运行 `docker compose up -d --wait` 即可生效。
 
 ## 按场景快速跳转
 
 | 你想做什么 | 跳转章节 |
 | --- | --- |
-| 改端口、换镜像、指定 PostgreSQL 数据盘 | [1. 部署、端口、镜像与持久化](#deploy-and-storage) |
-| 接外部 PostgreSQL、配只读报表从库、轮换主密钥 | [2. 数据库、读从库与核心凭据](#database-and-secrets) |
-| 开箱白牌、开启门户注册邮件、调登录限流 | [3. 品牌白牌、登录风控与注册邮件](#branding-and-mail) |
-| 切计费模式、调预付租约并发、改图视与语音超时 | [4. 计费、预付租约与多模态配额](#billing-and-media) |
-| 关正文留存、接 Elasticsearch 全文检索或 Prometheus | [5. 正文留存、日志采集与可观测性](#observability) |
-| 拆分为微服务独立扩缩、配反向代理可信 IP | [6. 微服务拆分与网关路由](#microservices-and-routing) |
-| 多副本无状态部署接入共享 NFS 槽位或 Kafka | [7. 多副本账务通道：NFS 与 Kafka](#scale-out-storage) |
-| 通过环境变量兜底注入上游 API Key 或云厂商鉴权 | [8. 上游供应商环境变量兜底](#provider-env) |
-| 固定堆内存、压榨纯转发吞吐、调 Netty 连接池 | [9. 性能、连接池与 JVM 调优](#performance-and-jvm) |
+| 改端口、换镜像、指定 PostgreSQL 数据盘 | [部署、端口、镜像与持久化](#deploy-and-storage) |
+| 接外部 PostgreSQL、配只读报表从库、轮换主密钥 | [数据库、读从库与核心凭据](#database-and-secrets) |
+| 开箱白标、开启门户注册邮件、调登录限流 | [品牌白标、登录风控与注册邮件](#branding-and-mail) |
+| 切计费模式、调预付租约并发、改图视与语音超时 | [计费、预付租约与多模态配额](#billing-and-media) |
+| 关正文留存、接 Elasticsearch 全文检索或 Prometheus | [正文留存、日志采集与可观测性](#observability) |
+| 拆分为微服务独立扩缩、配反向代理可信 IP | [微服务拆分与网关路由](#microservices-and-routing) |
+| 多副本无状态部署接入共享 NFS 槽位或 Kafka | [多副本账务通道：NFS 与 Kafka](#scale-out-storage) |
+| 通过环境变量兜底注入上游 API Key 或云厂商鉴权 | [上游供应商环境变量兜底](#provider-env) |
+| 固定堆内存、压榨纯转发吞吐、调 Netty 连接池 | [性能、连接池与 JVM 调优](#performance-and-jvm) |
+| 直接抄常见生产配置 | [常见 `.env` 场景配置模板](#env-recipes) |
 
-> **作用域与生效范围说明**：`Compose` = 仅安装脚本或 Docker Compose 编排读取；`Gateway` / `Protocol` / `Control` = 对应后端服务读取，单机一体模式下均写入同一容器；`全节点` = Gateway、Protocol、Control 三个服务必须保持一致。
-> **Compose 透传提示**：本参考覆盖后端应用与配套编排的全部可配变量；常用变量已在默认 `compose.yaml` 的 `environment` 中透传（改 `.env` 直接生效），若在 Docker Compose 中使用未列在默认 `environment` 里的高级项（如企业 IdP 密钥或精细连接池参数），请在同目录新增 `compose.override.yaml` 追加对应变量名，或在 Kubernetes / 裸机环境中直接注入。
+> [!NOTE]
+> **作用域说明**：`Compose` 仅由安装脚本或 Docker Compose 编排读取；`Gateway` / `Protocol` / `Control` 由对应后端服务读取（单机一体模式均写入同一 `app` 容器）；`全节点` 表示三服务必须保持一致。
+
+> [!TIP]
+> **Compose 透传提示**：常用变量已在默认 `compose.yaml` 的 `environment` 中预置，改 `.env` 即生效。若需在 Docker Compose 中启用未预置的高级项（如企业 IdP 密钥或自定义连接池参数），请在同目录新增 `compose.override.yaml` 追加变量名，或在 Kubernetes / 裸机环境中直接注入。
 
 ---
 
 <a id="deploy-and-storage"></a>
-## 1. 部署、端口、镜像与持久化
+## 部署、端口、镜像与持久化
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
@@ -33,8 +37,8 @@
 | `ZOOWAY_HTTP_PORT` | `Compose` | `8080` | 宿主机对外映射的统一 HTTP 端口，对应容器内 Nginx `8088`。 |
 | `ZOOWAY_PG_DATA` | `Compose` | `pg-data`（Docker 命名卷） | PostgreSQL 15 持久化路径。留空使用 Docker 命名卷；挂载宿主机独立数据盘时填绝对路径，例如 `/data/zooway-pg`。 |
 | `TZ` | `Compose` / `全节点` | 宿主机时区或 `UTC` | 统一应用与 PostgreSQL 日分区、账单统计的业务时区，例如 `Asia/Shanghai`。 |
-| `ZOOWAY_IMAGE_TAG` | `Compose` 预构建镜像 | `latest` | 在 `.env` 中设为 `v0.0.1` 可统一固定所有 Zooway 镜像的版本。显式指定的完整镜像地址优先。 |
-| `ZOOWAY_IMAGE` | `Compose` 单机 | `ghcr.io/zooway-dev/zooway:latest` | 单机一体镜像地址，可锁定特定版本标签如 `:v0.0.1`。 |
+| `ZOOWAY_IMAGE_TAG` | `Compose` 预构建镜像 | `latest` | 在 `.env` 中统一锁定已发布版本。完整镜像地址优先。参见[升级与回退](upgrade.zh-CN.md)。 |
+| `ZOOWAY_IMAGE` | `Compose` 单机 | `ghcr.io/zooway-dev/zooway:latest` | 单机一体镜像的完整地址，可指定版本标签或摘要。 |
 | `ZOOWAY_GATEWAY_IMAGE` | `Compose` 微服务 | `ghcr.io/zooway-dev/zooway-gateway:latest` | 微服务模式下的 Gateway 镜像。 |
 | `ZOOWAY_PROTOCOL_IMAGE` | `Compose` 微服务 | `ghcr.io/zooway-dev/zooway-protocol:latest` | 微服务模式下的 Protocol 镜像。 |
 | `ZOOWAY_CONTROL_IMAGE` | `Compose` 微服务 | `ghcr.io/zooway-dev/zooway-control:latest` | 微服务模式下的 Control 镜像。 |
@@ -43,7 +47,7 @@
 ---
 
 <a id="database-and-secrets"></a>
-## 2. 数据库、读从库与核心凭据
+## 数据库、读从库与核心凭据
 
 `init-env.sh` 首次运行会自动生成 `CONTROL_ACCOUNTS_DB_PASSWORD`、`CONTROL_ACCOUNTS_ADMIN_TOKEN`、`ZOOWAY_CREDENTIAL_KEY` 与 `CONTROL_ACCOUNTS_SERVICE_TOKEN` 四项强随机密钥并写入 `.env`。
 
@@ -68,7 +72,7 @@
 ---
 
 <a id="branding-and-mail"></a>
-## 3. 品牌白牌、登录风控与注册邮件
+## 品牌白标、登录风控与注册邮件
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
@@ -90,7 +94,7 @@
 ---
 
 <a id="billing-and-media"></a>
-## 4. 计费、预付租约与多模态配额
+## 计费、预付租约与多模态配额
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
@@ -118,7 +122,7 @@
 ---
 
 <a id="observability"></a>
-## 5. 正文留存、日志采集与可观测性
+## 正文留存、日志采集与可观测性
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
@@ -163,7 +167,7 @@
 ---
 
 <a id="microservices-and-routing"></a>
-## 6. 微服务拆分与网关路由
+## 微服务拆分与网关路由
 
 单机一体模式（`deploy/standalone/compose.yaml`）下，Gateway 进程内嵌 Protocol 与 Control，以下拆分变量全部保持默认即可。使用微服务模式（`deploy/cluster/compose.yaml`）或 Kubernetes 独立部署时按需配置：
 
@@ -191,7 +195,7 @@
 ---
 
 <a id="scale-out-storage"></a>
-## 7. 多副本账务通道：NFS 与 Kafka
+## 多副本账务通道：NFS 与 Kafka
 
 单机与 K8s `StatefulSet` 保持默认 `local` 即可。在 K8s 无状态 `Deployment` 多副本场景下，可二选一开启 **共享 NFS 槽位** 或 **Kafka 异步事件总线**。
 
@@ -199,18 +203,20 @@
 | --- | --- | --- | --- |
 | `ZOOWAY_STORAGE_MODE` | `全节点` | `local`（枚举：`local` \| `nfs-slot` \| `mq`） | `local` = 本机卷落盘直传；`nfs-slot` = 共享 NFS 槽位落盘直传（支持无状态 Pod 宕机后由存活节点补账）；`mq` = 走异步 Kafka 总线，停用本地 JSONL。 |
 
-### 7.1 共享 NFS 槽位模式（`ZOOWAY_STORAGE_MODE=nfs-slot`）
+### 共享 NFS 槽位模式（`ZOOWAY_STORAGE_MODE=nfs-slot`）
 
 | 变量名 | 作用域 | 默认值 / 范围 | 作用与使用方式 |
 | --- | --- | --- | --- |
 | `ZOOWAY_SLOT_SCOPE` | `Gateway` / `Protocol` | **该模式必填** | 集群命名空间标识，如 `east-prod`，隔离不同集群共享同一 NFS 时的目录。 |
 | `ZOOWAY_NFS_BILLING_DIR` | `Gateway` / `Protocol` | **该模式必填** | 容器内挂载的 RWX 共享 NFS 账务根目录，如 `/nfs/billing`。 |
+| `POD_UID` | `Gateway` / `Protocol` | **该模式必填** | 由 Kubernetes Downward API 注入 `metadata.uid`，每个 Pod 都有独立标识。 |
 | `ZOOWAY_SLOT_COUNT` | `Control` | `128`（范围 `1..1024`） | 可轮转分配的写入工位总数。 |
 | `ZOOWAY_SLOT_TTL`、`ZOOWAY_SLOT_GRACE`、`ZOOWAY_SLOT_RENEW_INTERVAL` | `Control` / `全节点` | `20s` / `2m` / `5s` | 槽位租期、宕机尾段宽限期与客户端续租间隔。 |
 | `ZOOWAY_SLOT_AUDIT_INTERVAL`、`ZOOWAY_SLOT_ARCHIVE_RETENTION_DAYS` | `Control` | `5m` / `14` 天 | 异常尾段巡检周期与 `.retained` 快照保留天数。 |
 
-### 7.2 Kafka 异步总线模式（`ZOOWAY_STORAGE_MODE=mq`）
+### Kafka 异步总线模式（`ZOOWAY_STORAGE_MODE=mq`）
 
+> [!WARNING]
 > 启用 `mq` 前须保持 `ZOOWAY_LOG_REPORT_MODE=push`，不可与 `pull` 混用。
 
 | 变量名 | 作用域 | 默认值 / 范围 | 作用与使用方式 |
@@ -230,9 +236,10 @@
 ---
 
 <a id="provider-env"></a>
-## 8. 上游供应商环境变量兜底
+## 上游供应商环境变量兜底
 
-> **推荐使用运营后台托管加密密钥**（使用 `ZOOWAY_CREDENTIAL_KEY` 落库加密，无需重启即可轮换）。仅在自动化 CI/CD 或希望把上游密钥交给外部 Secret Manager 注入容器时使用下方环境变量，均由 `Protocol`（单机模式下即 `app` 容器）读取。
+> [!TIP]
+> **推荐使用运营后台托管加密密钥**（通过 `ZOOWAY_CREDENTIAL_KEY` 加密落库，无需重启即可轮换）。仅在自动化 CI/CD 或希望把上游密钥交给外部 Secret Manager 注入容器时使用下方环境变量，均由 `Protocol`（单机模式下即 `app` 容器）读取。
 
 | 变量名 | 默认值 / 枚举值 | 适用上游与作用 |
 | --- | --- | --- |
@@ -250,7 +257,7 @@
 ---
 
 <a id="performance-and-jvm"></a>
-## 9. 性能、连接池与 JVM 调优
+## 性能、连接池与 JVM 调优
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
@@ -269,9 +276,13 @@
 
 ---
 
+<a id="env-recipes"></a>
 ## 常见 `.env` 场景配置模板
 
-### 场景 A：企业内部自建（外置 PG / RDS、关闭正文留存、白牌、固定 2560m 堆）
+<a id="recipe-enterprise-host"></a>
+### 场景 A1：企业内部自建 · 单机 / 裸机（外置 PG / RDS、关闭正文留存、2560m 固定堆）
+
+沿用外置库安装时的数据库密码与核心密钥。若在裸机上直接执行 `java -jar`，请在 `-jar` 前加 `-Xms2560m -Xmx2560m`，`ZOOWAY_DEFAULT_HEAP` 由镜像启动脚本读取。
 
 ```dotenv
 TZ=Asia/Shanghai
@@ -279,9 +290,36 @@ ZOOWAY_SITE_NAME='Acme AI Gateway'
 CONTROL_ACCOUNTS_JDBC_URL=jdbc:postgresql://your-rds-host:5432/zooway
 CONTROL_ACCOUNTS_DB_USER=zooway
 CONTROL_INFERENCE_CAPTURE=none
-ZOOWAY_JVM_OPTS=-Xms2560m -Xmx2560m
+ZOOWAY_DEFAULT_HEAP=2560m
 ```
 
+<a id="recipe-enterprise-k8s"></a>
+### 场景 A2：企业内部自建 · Kubernetes 无状态多副本（外置 PG + 共享 NFS 槽位）
+
+适用于 Kubernetes `Deployment` 多副本部署：各 Pod 挂载同一 RWX NFS 卷（如 `/nfs/billing`），并通过 `ZOOWAY_STORAGE_MODE=nfs-slot` 开启宕机尾段自动补账；数据库密码与密钥通过 Secret 注入。
+
+```dotenv
+TZ=Asia/Shanghai
+ZOOWAY_SITE_NAME='Acme AI Gateway'
+CONTROL_ACCOUNTS_JDBC_URL=jdbc:postgresql://your-rds-host:5432/zooway
+CONTROL_ACCOUNTS_DB_USER=zooway
+CONTROL_INFERENCE_CAPTURE=none
+ZOOWAY_STORAGE_MODE=nfs-slot
+ZOOWAY_SLOT_SCOPE=prod-k8s
+ZOOWAY_NFS_BILLING_DIR=/nfs/billing
+ZOOWAY_DEFAULT_HEAP=2560m
+```
+
+在写入账务的容器中，按 [Deployment 示例](../deploy/nfs-deployment/kubernetes.yaml)将下面这项加入 `env`。每个 Pod 启动时都需要自己的 `POD_UID`，请勿在共享配置中写死。
+
+```yaml
+- name: POD_UID
+  valueFrom:
+    fieldRef:
+      fieldPath: metadata.uid
+```
+
+<a id="recipe-commercial"></a>
 ### 场景 B：对外商业中转站（公网反代后、开启邮箱注册、高并发租约）
 
 ```dotenv
@@ -299,7 +337,10 @@ CONTROL_SIGNUP_SMTP_PASSWORD=your-smtp-app-password
 GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8
 ```
 
+<a id="recipe-observability"></a>
 ### 场景 C：接入 Elasticsearch 与 Prometheus 观测
+
+请先准备可访问的 Elasticsearch 和 Prometheus。单机 Compose 的 `ZOOWAY_METRICS_TOKEN` 由[监控叠加编排](../deploy/monitoring/compose.yaml)传入应用，单独写进基础编排的 `.env` 不会生效。
 
 ```dotenv
 CONTROL_OBSERVABILITY_MODE=elk-prometheus

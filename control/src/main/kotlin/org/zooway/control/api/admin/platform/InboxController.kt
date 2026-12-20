@@ -14,9 +14,11 @@ internal class InboxController(
 ) {
     @GetMapping("/admin/inbox/targets")
     fun targets(request: HttpServletRequest, @RequestParam(defaultValue = "1") page: Int,
-                @RequestParam(defaultValue = "50") size: Int): PublishingPage {
+                @RequestParam(defaultValue = "50") size: Int,
+                @RequestParam(defaultValue = "") kind: String = "",
+                @RequestParam(defaultValue = "") q: String = ""): PublishingPage {
         credentials.admin(request)
-        return inbox.destinations(page, size)
+        return inbox.destinations(page, size, kind, q)
     }
 
     @GetMapping("/admin/inbox")

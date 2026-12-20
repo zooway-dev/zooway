@@ -16,6 +16,8 @@ from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from page_api import bootstrap_session, page_path, page_reply
+
 
 class Supplier(BaseHTTPRequestHandler):
     def log_message(self, *_):
@@ -88,6 +90,11 @@ def json_call(base, method, path, token=None, body=None, status=200):
     conn, res = open_request(base, method, path, token, body)
     try:
         data = res.read()
+        if page_path(path):
+            result = page_reply(res, data)
+            code = 200 if status in (201, 204) else status
+            assert result["code"] == code, (method, path, code, result["code"], result["message"])
+            return result["data"]
         if res.status != status:
             raise AssertionError((path, res.status, data[:400]))
         return json.loads(data) if data else None
@@ -122,7 +129,8 @@ class TwoGateways(unittest.TestCase):
         cls.gateways = os.environ["CHAT_TEST_GATEWAYS"].split(",")
         assert len(set(cls.gateways)) == 2
         cls.mock = os.environ["CHAT_TEST_MOCK"]
-        cls.admin = os.environ["CONTROL_ACCOUNTS_ADMIN_TOKEN"]
+        control = urlsplit(cls.control)
+        cls.admin = bootstrap_session(control.hostname, control.port, os.environ["CONTROL_ACCOUNTS_ADMIN_TOKEN"])
         def put(path, body):
             json_call(cls.control, "PUT", path, cls.admin, body, 204)
         put("/admin/catalog/vendors/fixture", {"name": "Fixture"})
@@ -434,7 +442,7 @@ class TwoGateways(unittest.TestCase):
                   {"currency": "CNY", "rates": {"cacheHit": "1000000", "cacheMiss": "1000000", "output": "1000000"}}, 201)
         json_call(base, "POST", "/admin/pricing/models?id=two", self.admin,
                   {"rules": [{"id": "default", "mode": "FIXED_LIST", "cardId": "wallet-card"}]}, 201)
-        json_call(base, "PUT", wallet_path, self.admin, {"currency": "CNY"}, 204)
+        json_call(base, "PUT", wallet_path, self.admin, {"billingMode": "PREPAID", "currency": "CNY"}, 204)
         self.customer_limit("api_key", self.key_ids[0], limit=0)
         self.denied_to_customer(0, "blocked-key-before-wallet", "api_key", key=0)
         self.wallet_state(0, 0)

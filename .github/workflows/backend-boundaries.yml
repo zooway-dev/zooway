@@ -11,7 +11,8 @@ jobs:
           POSTGRES_HOST_AUTH_METHOD: trust
         ports:
           - 127.0.0.1:5432:5432
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+        # Disposable schemas dominate this suite. Keep real PostgreSQL but avoid container volume I/O.
+        options: --tmpfs /var/lib/postgresql/data:rw --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       CONTROL_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/postgres
       CONTROL_TEST_DB_USER: postgres
@@ -26,14 +27,24 @@ jobs:
           cache: maven
       - name: Check the single SQL baseline
         run: test "$(git ls-files -- '*.sql')" = "control/src/main/resources/db/postgresql/V1__init.sql"
-      - name: Warn on undocumented environment variables
-        run: python3 -B tools/check_env_docs.py --warn-only
+      - name: Check production environment variables and public distribution
+        run: |
+          python3 -B tools/check_env_docs.py --strict
+          python3 -B -m unittest discover -s tests -p public_tree_test.py
+          python3 -B tools/check_public_tree.py
+      - name: Check bilingual responses and documentation screenshots
+        run: |
+          python3 -B -m unittest discover -s tests -p i18n_guard_test.py
+          python3 -B tools/check_i18n.py
+          python3 -B tools/check_screenshots.py
       - name: Test offline installation and image release
         run: python3 -B -m unittest discover -s tests -p 'release_*_test.py'
       - name: Test service boundaries and controller package placement
         run: python3 -m unittest discover -s tests -p service_boundaries_test.py
       - name: Test layer, ownership and package width rules
         run: python3 -B -m unittest discover -s tests -p architecture_guard_test.py
+      - name: Test capacity CLI, scoring and reconciliation rules
+        run: python3 -B -m unittest discover -s tests -p capacity_bench_test.py
       - name: Verify backend rules and shrink-only baselines
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -49,10 +60,8 @@ jobs:
           else
             python3 -B tools/check_architecture.py --no-cache
           fi
-      - run: >-
-          sh mvnw -B -pl gateway -am clean package
-          -Dtest=PortalMailboxTest,TurnstileTest,OpsWalletTest,PriceSyncTest,FinancialExportTest,LowBalanceAlertTest,RechargeSettlementTest,PaymentChannelTest,SocialSignupTest,ProviderDiscoveryTest,ControlApiBoundaryTest,PageHttpContractTest,FinancialResponseTest,NativePricingTest,ProviderPoolTransactionTest,PostgresRowFieldsTest,PublicationRoutesTest,RuntimeCatalogTest,ReportingDatabaseTest,ReportBodyRetentionTest,EmailRegistrationRetentionTest,KeyTokenWindowRetentionTest,PartitionMaintenanceTest,CustomerRateLimitsTest,CustomerRateWindowTest,BatchUploadFilesTest,BatchMeteringTest,KeyInventoryTest,HttpClientPoolsTest,WalletReserveDatabaseTest,WalletReserveGateTest,PrepaidLeaseTest,PrepaidLeaseBoundaryTest,LocalPrepaidLeaseTest,PrepaidWalletTest,ReactorConcatOverlayTest,ProtocolReactorConcatOverlayTest,AuditOriginTest,PublicLoginAttemptsTest,OperationAuditTest,AggregateOperationAuditTest,AuditReportingTest,PortalAuditTransactionTest,UserLifecycleTest,AccountCredentialsTest,OperatorAccountsTest,AccountImportInputTest,OrganizationImportTest,MemberSourcesTest,OrganizationCostTest,OperatorImportTest,ExternalSessionsTest,IdentityNetworkTest,LdapLoginTest,OidcLoginTest,OidcTokensTest,VendorOAuthTest,CorporateProviderSettingsTest,DirectoryChangesTest,DirectoryLdapRunTest,DirectoryStorageTest,LdapDirectorySyncTest,ScimProtocolTest,FeishuDirectoryTest,DingTalkDirectoryTest,WeComDirectoryTest,CloudDirectoryNetworkTest,CloudDirectoryChangesTest,CloudDirectoryRunTest,SlowElasticReportTest,AccessSnapshotCapacityTest,RuntimeSlotsTest,LogReportRecoveryTest,PortalLookupTest,BillingOutboxTest,BatchTimeoutsTest,CredentialKeyringTest,ManagedCatalogKeysTest,FundedRealtimeTest,PrepaidTextRequestTest,NativeProbeFieldsTest,InferencePageUsageTest,BailianChatTest,BillingShardsTest,UsageBackpressureTest,LocalBillingSpoolTest,InstanceLogIsolationTest,RealtimeBillingSpoolTest
-          -Dsurefire.failIfNoSpecifiedTests=false
+      - name: Compile once and run the full JUnit suite
+        run: sh mvnw -B -Dmaven.build.cache.enabled=false -pl gateway -am clean package
       - run: python3 tools/check_service_boundaries.py --bytecode --packaged
       - run: python3 tools/protocol_dependencies.py --module control --forbid-cycles packages
       - run: python3 tools/protocol_dependencies.py --module control --forbid-cycles files

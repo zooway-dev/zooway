@@ -1,5 +1,7 @@
 package org.zooway.control.registration
 
+import org.zooway.common.i18n.uiText
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.control.accounts.auth.PasswordHashClient
 import org.zooway.control.accounts.Contacts
 import org.zooway.control.accounts.recovery.AccountRecoveryQuery
@@ -37,17 +39,18 @@ internal class MailboxCodesService(private val repo: SignupRepo, private val pas
 
     fun requestReset(input: String) {
         val email = signupMailbox(input)
+        val language = UiLanguage.current()
         try {
             resetMail.execute {
                 try {
                     val account = accounts.forRecovery(email) ?: return@execute
-                    send(email, MailPurpose.RESET, MailSubject(account.id, account.epoch))
+                    language.inContext { send(email, MailPurpose.RESET, MailSubject(account.id, account.epoch)) }
                 } catch (failure: Exception) {
                     log.warn("password_reset_mail_unavailable reason={}", failure.javaClass.simpleName)
                 }
             }
         } catch (_: RejectedExecutionException) {
-            throw ControlProblem(HttpStatus.TOO_MANY_REQUESTS, "MAILBOX_BUSY", "email", "请求过于频繁，请稍后重试。")
+            throw ControlProblem(HttpStatus.TOO_MANY_REQUESTS, "MAILBOX_BUSY", "email", uiText("page.429"))
         }
     }
 
@@ -80,15 +83,13 @@ internal class MailboxCodesService(private val repo: SignupRepo, private val pas
         try {
             when (purpose) {
                 MailPurpose.SIGNUP -> mail.send(email, token)
-                MailPurpose.RESET -> mail.sendMessage(email, "Portal password reset code",
-                    "Your password reset code (valid for 10 minutes):\n$token\n\nIf you did not request a reset, ignore this message.")
-                MailPurpose.CONTACT -> mail.sendMessage(email, "Verify your portal contact email",
-                    "Your contact email code (valid for 10 minutes):\n$token\n\nIf you did not request this change, ignore this message.")
+                MailPurpose.RESET -> mail.sendMessage(email, uiText("mail.reset.subject"), uiText("mail.reset.body", token))
+                MailPurpose.CONTACT -> mail.sendMessage(email, uiText("mail.contact.subject"), uiText("mail.contact.body", token))
             }
         } catch (_: IOException) {
             repo.failedDelivery(email, purpose, day, digest)
             log.warn("verification_mail_failed purpose={}", purpose.key)
-            throw ControlProblem(HttpStatus.SERVICE_UNAVAILABLE, "SIGNUP_MAIL_UNAVAILABLE", "email", "验证码邮件暂时无法送达，请稍后重试。")
+            throw ControlProblem(HttpStatus.SERVICE_UNAVAILABLE, "SIGNUP_MAIL_UNAVAILABLE", "email", uiText("mail.unavailable"))
         }
     }
 

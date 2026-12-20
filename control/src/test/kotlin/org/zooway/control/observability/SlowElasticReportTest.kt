@@ -61,9 +61,10 @@ internal class SlowElasticReportTest {
         override fun close() { release.countDown(); server.stop(0) }
     }
 
-    private fun store(pg: PostgresFixture, es: Elastic): ReportIngestionFacade {
+    private fun store(pg: PostgresFixture, es: Elastic, prepareIndices: Boolean = false): ReportIngestionFacade {
         val history = InferenceRetention(Duration.ofDays(30), keywordSearch = false)
         val ext = ExternalObservability(es.env, pg.mapper, history)
+        if (prepareIndices) checkNotNull(ext.elastic).indices.prepare()
         return reportIngestion(pg.db, pg.tx, pg.mapper, traceService(pg.db, pg.mapper, ext.elastic),
             { error("unexpected billing") }, inferenceRecords(pg.db, pg.mapper, history, pg.tx, ext),
             RequestHistoryFixture(pg.db, history, pg.tx, ext), requestArchives(pg.db, history, pg.tx, ext))
@@ -135,7 +136,8 @@ internal class SlowElasticReportTest {
     @Test fun `slow external PUT releases the JDBC connection and row lock and only acknowledges successful storage`() {
         PostgresFixture.open().use { pg ->
             Elastic("/_bulk").use { es ->
-                val store = store(pg, es)
+                // Keep cold index setup outside the timeout for reaching the blocked bulk write.
+                val store = store(pg, es, prepareIndices = true)
                 val line = """{"schemaVersion":2,"service":"gateway","event":"counter","timestamp":"${Instant.now()}"}"""+"\n"
                 val segment = "c".repeat(64)
                 fun send(body: String) = store.receive("gateway","one","trace",segment,0,body.toByteArray())

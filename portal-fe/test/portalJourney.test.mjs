@@ -222,6 +222,28 @@ test('Playground 默认不查 Key，按登录团队流式直聊并查本人费�
   assert.equal(stored.length, 0)
 })
 
+test('Playground localizes a declined balance check while keeping the exact raw reply and other turns', async t => {
+  const { locale, setLocale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  const original = locale.value
+  t.after(() => setLocale(original))
+  const { page } = await render('PlaygroundView', { chatModels: [model] })
+  const raw = 'Insufficient available spending amount'
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: { message: raw } }, { status: 402 }))
+  Object.assign(page.form, { publicModel: model.publicModel, userPrompt: 'Reply OK', maxTokens: '16' })
+  await page.runTest()
+  const answer = page.messages.at(-1)
+  assert.equal(answer.issue.httpStatus, 402)
+  assert.equal(JSON.parse(answer.rawEvents).error.message, raw)
+  for (const [lang, title] of [['zh-CN', '可用额度不足'], ['en', 'Insufficient credit']]) {
+    setLocale(lang)
+    const other = { ...answer, rawEvents: '', issue: { httpStatus: 502 }, content: 'Upstream detail' }
+    const { html } = await render('PlaygroundView', { chatModels: [model], messages: [answer, other] })
+    const bodies = html.split('class="msg-body"').slice(1).map(part => part.slice(part.indexOf('>') + 1, part.indexOf('</div>')))
+    assert.deepEqual(bodies, [title, 'Upstream detail'])
+    assert.ok(html.split('class="raw-sse-pre mono"')[1].split('</pre>')[0].includes(raw))
+  }
+})
+
 test('Playground 仅在该轮因长度用尽且无可见正文时提示提高上限，保留思考、用量与下一轮输出', async t => {
   const { page } = await render('PlaygroundView', { chatModels: [model] })
   const responses = [
@@ -341,10 +363,11 @@ test('卡片和详情都只显示一个主角标，离线卡继承主角标且�
   const [cards, dialog] = html.split('<dialog')
   assert.equal(cards.split('model-badge').length - 1, 2)
   assert.equal(cards.split('>荐</span>').length - 1, 2)
-  assert.equal(cards.split('title="推荐"').length - 1, 2)
+  assert.equal(cards.split('aria-label="推荐"').length - 1, 2)
+  assert.ok(!cards.includes('title="推荐"'))
   assert.equal(dialog.split('model-badge').length - 1, 1)
   assert.ok(dialog.includes('>推荐</span>'))
-  assert.ok(cards.includes('含协议转换'))
+  assert.ok(cards.includes('aria-label="协议转换"'))
   assert.ok(cards.includes('合同净价'))
   assert.ok(cards.includes('8 折'))
   for (const value of ['recommended', 'newest', 'price_asc', 'context_desc']) assert.ok(cards.includes(`value="${value}"`))
@@ -644,16 +667,16 @@ test('模型卡仅占四槽，私有嵌角、标题尾标与价格条款各自�
   assert.ok(cards[2][3].includes('未公开报价') && cards[3][3].includes('重试报价'))
   for (const [index, label, short] of [[1, '新', '新'], [2, '推荐', '荐'], [4, '新', '新'], [7, '热门', '热']]) {
     assert.equal(titles[index].split('>' + short + '</span>').length - 1, 1)
-    assert.ok(titles[index].includes('title="' + label + '"') && titles[index].includes('aria-label="' + label + '"'))
+    assert.ok(titles[index].includes('aria-label="' + label + '"') && !titles[index].includes('title="' + label + '"'))
   }
   assert.ok(titles[7].includes('title="' + items[7].displayName + '"'))
   assert.ok(!heads[4].includes('私有'))
   assert.ok(!cards[6][3].includes('mc-pill'))
   for (const head of [heads[3], heads[6]]) assert.ok(!head.includes('class="badge'))
-  const hint = '含协议转换：支持将入站协议转换为上游原生协议，需在团队设置与 API Key 双级开启'
   for (const title of [titles[1], titles[5]]) {
     assert.ok(title.includes('lucide-arrow-left-right') && !title.includes('>含协议转换<'))
-    assert.ok(title.includes('title="' + hint + '"') && title.includes('aria-label="' + hint + '"'))
+    assert.ok(title.includes('aria-label="协议转换"') && title.includes('aria-expanded="false"'))
+    assert.ok(!title.includes('title="协议转换') && !title.includes('title="含协议转换'))
   }
   for (const [head, desc, tags, price] of cards) {
     assert.ok(head.includes('mc-title') && tags.includes('mc-tag-cat'))
@@ -662,6 +685,33 @@ test('模型卡仅占四槽，私有嵌角、标题尾标与价格条款各自�
   }
   assert.ok(titles.every(title => !title.includes('private-badge')))
   assert.ok(!html.includes('mc-badges'))
+})
+
+test('卡片气泡在两种语言下保留转换条件、完整角标和折叠能力，原始文案不变', async t => {
+  const language = await vite.ssrLoadModule('/src/i18n/index.js')
+  t.after(() => language.setLocale('zh-CN'))
+  const tip = (await vite.ssrLoadModule('/src/components/ContextTip.vue')).default
+  // Render the open state in SSR so the assertions cover the actual slot and description.
+  const setup = tip.setup
+  t.mock.method(tip, 'setup', (props, context) => {
+    const bindings = setup(props, context)
+    bindings.open.value = true
+    return bindings
+  })
+  const item = { ...model, tags: ['recommended'], displayName: '自定义 A', description: '说明 B',
+    capabilities: ['reasoning', 'vision', 'tool-calling'], protocolSupport: [{ mode: 'converted' }] }
+  for (const [lang, words] of [
+    ['zh-CN', ['协议转换', '可将客户端请求转换为上游支持的原生协议。', '请在团队设置和 API Key 上同时开启协议转换。', '推荐', '更多特性', '工具调用']],
+    ['en', ['Protocol conversion', 'The gateway can convert client requests to the provider’s native protocol.',
+      'Enable protocol conversion for both your team and your API key.', 'Recommended', 'More features', 'Tools']],
+  ]) {
+    language.setLocale(lang)
+    const { html } = await render('ModelsView', { items: [item] })
+    const card = html.split('<article')[1].split('</article>')[0]
+    assert.equal(card.split('role="tooltip"').length - 1, 3)
+    assert.ok(card.includes('lucide-arrow-left-right') && card.includes('aria-describedby='))
+    for (const text of [...words, '自定义 A', '说明 B']) assert.ok(card.includes(text), text)
+  }
 })
 
 test('模型详情副标题将模型 ID 与分类和许可放在同一行，底栏保留管理员只读提示', async t => {
@@ -675,7 +725,7 @@ test('模型详情副标题将模型 ID 与分类和许可放在同一行，底�
   assert.ok(subtitle.includes('class="mono"') && subtitle.includes(selected.publicModel))
   assert.ok(subtitle.includes('对话与推理') && subtitle.includes('Apache-2.0'))
   const footer = dialog.split('class="modal-footer"')[1].split('</div>')[0]
-  assert.ok(footer.includes('复制模型名') && footer.includes('全站目录仅供查看'))
+  assert.ok(footer.includes('复制模型名') && footer.includes('全站模型仅供查看，调用权限以团队授权为准。'))
   const { default: css } = await vite.ssrLoadModule('/src/styles/base.css?inline')
   assert.ok(css.split('.modal-footer {')[1].split('}')[0].includes('align-items: center'))
 })
@@ -703,6 +753,15 @@ test('空简介留空槽，详情仍可打开官方文档和离线说明，只�
   await page.copyModelId(selected.aliases[0].publicModel)
   assert.deepEqual(clipboard.writeText.mock.calls.map(call => call.arguments), [['channel/a']])
   assert.equal(page.copiedModel, 'channel/a')
+  const footer = async () => (await render('ModelsView', { selected, copiedModel: page.copiedModel }))
+    .html.split('class="modal-footer"')[1]
+  assert.ok((await footer()).includes('复制模型名'))
+  await page.copyModelId(selected.publicModel)
+  assert.deepEqual(clipboard.writeText.mock.calls.at(-1).arguments, [selected.publicModel])
+  assert.ok((await footer()).includes('已复制'))
+  clipboard.writeText.mock.mockImplementation(async () => { throw new Error('Clipboard unavailable') })
+  await page.copyModelId(selected.publicModel)
+  assert.ok((await footer()).includes('复制模型名'))
 })
 
 test('只有原生费项收费时隐藏详情中的补零文本表，混合计价仍显示两张表', async () => {
@@ -785,12 +844,36 @@ test('离线分类按协议取下一页，未授权的首批候选不占展示�
   assert.deepEqual(requests, [[null, ['openai-batch'], team.id, 0], [null, ['openai-batch'], team.id, 1]])
 })
 
+test('主动隐藏的公开价在卡片和详情均无重试，团队仍按合同报价', async t => {
+  const { demo, mode } = session
+  t.after(() => { session.demo = demo; session.mode = mode })
+  const price = { mode: 'CONTRACT_NET', rates: { output: '1.25' } }
+  const hidden = { ...model, guestVisible: true, price, guestPrice: { mode: 'NONE' } }
+  session.mode = 'demo'
+  session.demo = { me: { teams: [team] }, models: [hidden] }
+  const { items } = await portalApi.listModels()
+  const selected = await portalApi.getModelDetail(model.publicModel)
+  assert.deepEqual(items[0], selected)
+  assert.equal(selected.priceHidden, true)
+  assert.equal(selected.price, null)
+  const { html } = await render('ModelsView', { items, selected }, { team: null })
+  const [card, dialog] = html.split('<dialog')
+  for (const area of [card, dialog]) {
+    assert.ok(area.includes('价格未公开'))
+    assert.ok(!area.includes('重试报价') && !area.includes('¥1.25'))
+  }
+  const signed = await portalApi.getModelDetail(model.publicModel, team.id)
+  assert.equal(signed.priceHidden, false)
+  assert.deepEqual(signed.price, price)
+})
+
 test('私有签约卡片和详情同时保留主角标，未公开报价不提示重试，有团队价仍展示原价', async () => {
   const contract = { ...model, guestVisible: false, tags: ['recommended'] }
   const hint = '私有签约模型 · 未公开报价'
   const { html } = await render('ModelsView', { items: [contract], selected: contract })
   const [card, dialog] = html.split('<dialog')
-  assert.ok(card.includes('>荐</span>') && card.includes('title="推荐"'))
+  assert.ok(card.includes('>荐</span>') && card.includes('aria-label="推荐"'))
+  assert.ok(!card.includes('title="推荐"'))
   assert.ok(dialog.includes('>推荐</span>'))
   for (const part of [card, dialog]) {
     assert.ok(part.includes('private-badge') && part.includes('私有</span>'))
@@ -807,13 +890,13 @@ test('私有签约卡片和详情同时保留主角标，未公开报价不提�
   assert.ok(open.html.includes('重试报价'))
 })
 
-test('无团队目录管理员默认只读全站，含没有公开价的纯离线模型，同名普通用户不可切换', async t => {
+test('无团队的模型管理员默认只读全站，含没有公开价的纯离线模型，同名普通用户不可切换', async t => {
   const old = session.user
   t.after(() => { session.user = old })
   const offline = { ...model, guestVisible: false, protocols: ['openai-batch'], price: null }
   session.user = { id: 'reader', catalogOperator: true }
   const { page, html } = await render('ModelsView', { items: [offline], selected: model }, { team: null })
-  assert.ok(html.includes('当前以目录管理员视角展示全站已上架模型（含私有签约模型）'))
+  assert.ok(html.includes('你拥有模型管理权限，可查看全站已上架模型，包括私有签约模型。'))
   for (const text of ['全站全部模型', '签发 API Key', '在线体验']) assert.ok(!html.includes(text))
   assert.equal(page.siteView, true)
   assert.equal(page.pricedItems[0].item.category, 'batch')
@@ -826,12 +909,13 @@ test('无团队目录管理员默认只读全站，含没有公开价的纯离�
   assert.equal(regular.page.directoryTeam.id, team.id)
 })
 
-test('目录视角切换只改变目录请求，清理详情和筛选，过期列表与重试响应均不能跨视角回填', async t => {
+test('模型可见范围切换只改变模型查询，清理详情和筛选，过期列表与重试响应均不能跨视角回填', async t => {
   const old = session.user
   t.after(() => { session.user = old })
   session.user = { id: 'reader', catalogOperator: true, teams: [team] }
   const { page, html } = await render('ModelsView', { selected: model, items: [model] })
   assert.ok(html.includes('当前团队') && html.includes('全站全部模型'))
+  assert.ok(html.includes('aria-label="模型可见范围"'))
   assert.equal(page.siteView, false)
   const calls = []
   const incoming = []
@@ -964,6 +1048,39 @@ test('请求行展示单笔精度，展开和回执悬停仍可核对完整出�
   assert.equal(afterTitle(answer.html, exact).split('<')[0].trim(), '实扣 ¥0.000076 · 原冻结 ¥0.01 · 已释放 ¥0.0099')
 })
 
+test('首笔核账直接显示精确费用和已知用量，原生计费不换算 Token，报障只复制可核对信息', async t => {
+  const originalSite = session.siteSettings
+  t.after(() => { session.siteSettings = originalSite })
+  const { sanitizeSiteSettings } = await vite.ssrLoadModule('/src/utils/format.js')
+  session.siteSettings = sanitizeSiteSettings({})
+  const requestId = '018b160e-05d1-7ac0-bb95-a11123456789'
+  const props = { initialFilter: { requestId }, guide: { hidden: false } }
+  const paid = {
+    ...charge, requestId, publicModel: model.publicModel, acceptedAt: '2026-03-01T13:01:39Z',
+    holdAmount: '0.0100000000', saleAmount: '0.0000000001',
+    cacheHitTokens: 0, cacheMissTokens: 19, cacheWriteTokens: -1, outputTokens: 7,
+    raw: key, message: login,
+  }
+  const { page, html } = await render('BillingView', { linkedReceipt: paid }, props)
+  assert.ok(html.includes('实扣 ¥0.0000000001 · 原冻结 ¥0.0100000000 · 已释放 ¥0.0099999999'))
+  assert.ok(html.includes('命中 0 · 未命中 19 · 缓存写入 未知 · 输出 7 Token'))
+  assert.ok(html.includes('确认已核对') && html.includes('quickstart-api.zh-CN.md#support'))
+  const previous = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+  t.after(() => {
+    if (previous) Object.defineProperty(navigator, 'clipboard', previous)
+    else delete navigator.clipboard
+  })
+  const clipboard = { writeText: async text => { clipboard.text = text } }
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: clipboard })
+  await page.copyLinkedReport()
+  assert.ok(clipboard.text.includes(requestId) && clipboard.text.includes(model.publicModel))
+  assert.ok(clipboard.text.includes('2026-03-01T13:01:39.000Z'))
+  for (const value of [login, key, paid.saleAmount]) assert.ok(!clipboard.text.includes(value))
+  const native = await render('BillingView', { linkedReceipt: { ...charge, requestId } }, props)
+  assert.ok(native.html.includes('暂无可核对的 Token 用量'))
+  assert.ok(!native.html.includes('确认已核对'))
+})
+
 test('个人团队无模型时提示授权原因，隐藏示例，后付按团队与币种区分已出账和已收', async t => {
   for (const name of ['OverviewView', 'PlaygroundView', 'ModelsView', 'BillingView']) {
     const { html } = await render(name, {}, { team: { ...team, models: [] } })
@@ -993,7 +1110,7 @@ test('别名详情按段编码，团队查询独立于模型路径，拒绝空�
   await portalApi.getModelDetail('bailian/kimi-k3')
   await portalApi.getModelDetail('channel/a b?#', team.id)
   for (const invalid of ['../model', 'a/./x', 'a//b', '/model', 'a/']) {
-    await assert.rejects(portalApi.getModelDetail(invalid), { message: '目录标识包含无效路径段' })
+    await assert.rejects(portalApi.getModelDetail(invalid), { message: '模型 ID 包含无效路径段' })
   }
   assert.deepEqual(calls, [
     `${api}/catalog/models/bailian/kimi-k3`,

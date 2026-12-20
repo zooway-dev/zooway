@@ -1,5 +1,6 @@
 package org.zooway.control.turnstile
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.credentials.ManagedCredentials
 import org.zooway.control.http.badInput
 import org.springframework.stereotype.Service
@@ -15,8 +16,8 @@ internal class TurnstileService(private val manager: TurnstileManager,
         val settings = manager.read()
         if (!settings.protects(scene)) return
         if (token.isNullOrBlank() || token.length > 2048 || token.any { it.code !in 33..126 })
-            badInput("请先完成人机验证再试。")
+            badInput(uiText("turnstile.verify"))
         val secret = keys.open(TURNSTILE_CREDENTIAL_SCOPE, "1", checkNotNull(settings.secret))
-        if (!client.verify(secret, token, settings.hostnames)) badInput("人机验证无效，请刷新后重试。")
+        if (!client.verify(secret, token, settings.hostnames)) badInput(uiText("turnstile.failed"))
     }
 }

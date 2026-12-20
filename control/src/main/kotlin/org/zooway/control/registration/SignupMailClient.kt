@@ -1,6 +1,7 @@
 package org.zooway.control.registration
 
 import org.zooway.common.id.UuidV7
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.SignupMailSettings
 import org.zooway.control.http.ControlProblem
 import org.springframework.http.HttpStatus
@@ -19,7 +20,7 @@ import javax.net.ssl.SSLSocketFactory
 /** A single ASCII mailbox. Both the SMTP envelope and the generated message use this same address. */
 internal fun signupMailbox(input: String): String {
     fun invalid(): Nothing = throw ControlProblem(HttpStatus.BAD_REQUEST, "SIGNUP_EMAIL_INVALID", "email",
-        "Enter a single valid email address.")
+        uiText("mail.invalid"))
     if (input.length > 254 || input.any { it.code !in 32..126 }) invalid()
     val address = input.trim().lowercase()
     val local = address.substringBefore('@')
@@ -40,11 +41,10 @@ internal class SignupMailClient(private val settings: SignupMailSettings) {
 
     fun requireConfigured() {
         if (settings.host.isBlank() || sender == null) throw ControlProblem(HttpStatus.SERVICE_UNAVAILABLE,
-            "SIGNUP_MAIL_UNAVAILABLE", "email", "The registration mailbox is unavailable.")
+            "SIGNUP_MAIL_UNAVAILABLE", "email", uiText("mail.notConfigured"))
     }
 
-    fun send(to: String, token: String) = sendMessage(to, "Portal registration verification code",
-        "Your registration code (valid for 10 minutes):\n$token\n\nIf you did not request registration, you can ignore this message.")
+    fun send(to: String, token: String) = sendMessage(to, uiText("mail.signup.subject"), uiText("mail.signup.body", token))
 
     fun sendMessage(to: String, subject: String, text: String) {
         requireConfigured()

@@ -1,5 +1,6 @@
 package org.zooway.control.diagnostics
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.delegation.ProbeEstimate
 import org.zooway.common.delegation.ProbeLimits
 import org.zooway.common.media.MediaApi
@@ -22,13 +23,13 @@ internal class EndpointProbeFacade(private val endpoints: EndpointProbeQuery, pr
             ProbeLimits(quote.limits)
         } catch (e: ResponseStatusException) {
             if (e.statusCode != HttpStatus.SERVICE_UNAVAILABLE) throw e
-            ProbeLimits(blocked = "诊断团队需要预授权，请核对该接入点的媒体预付限制、计费单位和销售价卡。")
+            ProbeLimits(blocked = uiText("probe.prepaid"))
         }
     }
 
     fun estimate(id: String, sample: ProbeEstimate): Map<String, Any?> {
         val target = endpoints.target(id, sample)
-        if (target.revision != sample.catalogRevision) conflict("目录同步中，请刷新后重新预估。")
+        if (target.revision != sample.catalogRevision) conflict(uiText("probe.refresh"))
         val at = Instant.now()
         val cost = costs.costs(id, at).single()
         val media = MediaApi.entries.any { it.id == sample.protocol }

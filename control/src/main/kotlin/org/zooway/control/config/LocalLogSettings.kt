@@ -1,5 +1,6 @@
 package org.zooway.control.config
 
+import org.zooway.common.i18n.uiText
 import org.zooway.common.config.inferenceCaptureEnabled
 import java.time.Duration
 import java.time.LocalDate
@@ -7,7 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import org.springframework.util.unit.DataSize
 
 internal const val INFERENCE_CAPTURE_DISABLED = "INFERENCE_CAPTURE_DISABLED"
-internal const val CAPTURE_DISABLED_DETAIL = "推理正文留存已关闭。"
+internal val CAPTURE_DISABLED_DETAIL: String get() = uiText("inference.captureDisabled")
 
 @ConfigurationProperties("control.local-observability")
 class LocalLogSettings(

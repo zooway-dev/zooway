@@ -1,5 +1,6 @@
 package org.zooway.common.delegation
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.InferenceApi
@@ -48,11 +49,11 @@ interface InferenceDelegation {
 }
 
 interface DiagnosticDelegation {
-    fun prepare(call: DiagnosticCall): ObjectNode
-    fun execute(call: DiagnosticCall, attempt: AttemptRef, deadline: Long): Mono<ObjectNode>
+    fun prepare(call: DiagnosticCall, language: UiLanguage = UiLanguage.ZH_CN): ObjectNode
+    fun execute(call: DiagnosticCall, attempt: AttemptRef, deadline: Long, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode>
 }
 
 interface ProbeDelegation {
-    fun plan(target: ProbeTarget): ObjectNode
-    fun discover(target: ProviderDiscoveryTarget): Mono<ObjectNode>
+    fun plan(target: ProbeTarget, language: UiLanguage = UiLanguage.ZH_CN): ObjectNode
+    fun discover(target: ProviderDiscoveryTarget, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode>
 }

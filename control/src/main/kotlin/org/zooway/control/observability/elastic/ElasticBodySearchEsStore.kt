@@ -1,5 +1,6 @@
 package org.zooway.control.observability.elastic
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.http.HistoryWindow
 import org.zooway.control.observability.epochMicros
 import org.zooway.control.observability.inference.model.FrameKey
@@ -37,7 +38,7 @@ internal fun ElasticLogs.matchingRequests(word: String, from: Instant, to: Insta
         "aggs" to mapOf("ids" to mapOf("terms" to mapOf("field" to "requestId", "size" to MAX_SEARCH_REQUESTS + 1)))))
     val ids = result.path("aggregations").path("ids")
     if (ids.path("sum_other_doc_count").asLong() != 0L || ids.path("buckets").size() > MAX_SEARCH_REQUESTS)
-        searchTooBroad("正文命中超过 $MAX_SEARCH_REQUESTS 个请求。")
+        searchTooBroad(uiText("inference.matches", MAX_SEARCH_REQUESTS))
     val matches = ids.path("buckets").mapTo(mutableSetOf()) { it.path("key").asString() }
     if (requests != null && matches.size == requests.size) return matches.toTypedArray()
 
@@ -49,7 +50,7 @@ internal fun ElasticLogs.matchingRequests(word: String, from: Instant, to: Insta
     val edgeQuery = mapOf("query" to edge, "highlight" to highlight, "size" to LEGACY_SEARCH_EVENTS + 1,
         "_source" to listOf("requestId","frames.t","frames.logText"),"track_total_hits" to false)
     val boundary = indices.search(target, edgeQuery).path("hits").path("hits")
-    if (boundary.size() > LEGACY_SEARCH_EVENTS) searchTooBroad("跨时间边界的匹配分片块过多。")
+    if (boundary.size() > LEGACY_SEARCH_EVENTS) searchTooBroad(uiText("inference.boundary"))
     for (hit in boundary) {
         val doc = hit.path("_source")
         val texts = hit.path("highlight").path("frames.bodyPhrase").mapTo(hashSetOf()) { it.asString() }
@@ -58,7 +59,7 @@ internal fun ElasticLogs.matchingRequests(word: String, from: Instant, to: Insta
     }
     if (requests != null && matches.size == requests.size) return matches.toTypedArray()
     legacyMatches(target, allOf(events, possible, without(ready), mapOf("exists" to mapOf("field" to "requestId"))), word, time, micros, matches)
-    if (matches.size > MAX_SEARCH_REQUESTS) searchTooBroad("正文命中超过 $MAX_SEARCH_REQUESTS 个请求。")
+    if (matches.size > MAX_SEARCH_REQUESTS) searchTooBroad(uiText("inference.matches", MAX_SEARCH_REQUESTS))
     return matches.toTypedArray()
 }
 
@@ -77,7 +78,7 @@ private fun ElasticLogs.legacyMatches(target: String, filter: Map<String,Any>, w
     val metadata = listOf("requestId","attemptId","event","eventIndex","storedBytes","sseBlock","frames.n")
     val candidates = indices.search(target, mapOf("query" to filter, "size" to LEGACY_SEARCH_EVENTS + 1,
         "track_total_hits" to false,"_source" to metadata)).path("hits").path("hits")
-    if (candidates.size() > LEGACY_SEARCH_EVENTS) searchTooBroad("此时间段尚有过多未建立短语索引的历史正文。")
+    if (candidates.size() > LEGACY_SEARCH_EVENTS) searchTooBroad(uiText("inference.legacy"))
     val singles = mutableSetOf<Pair<String,FrameKey>>()
     var remaining = LEGACY_SEARCH_BYTES
     for (hit in candidates) {
@@ -89,7 +90,7 @@ private fun ElasticLogs.legacyMatches(target: String, filter: Map<String,Any>, w
             continue
         }
         remaining -= doc.path("frames").sumOf { it.path("n").asLong() }
-        if (remaining < 0) searchTooBroad("旧正文的精确补查超过 8 MiB。")
+        if (remaining < 0) searchTooBroad(uiText("inference.legacySize"))
         val row = indices.http.json("POST","/${hit.path("_index").asString()}/_mget",
             mapOf("ids" to listOf(hit.path("_id").asString()))).path("docs").single().path("_source")
         if (row.path("frames").any { it.path("t").asLong() in micros &&
@@ -102,9 +103,9 @@ private fun ElasticLogs.legacyMatches(target: String, filter: Map<String,Any>, w
             time)
         val hits = indices.search(target,mapOf("size" to LEGACY_SEARCH_EVENTS+1, "query" to filter,
             "_source" to listOf("piece","storedBytes"),"track_total_hits" to false)).path("hits").path("hits").toList()
-        if (hits.size > LEGACY_SEARCH_EVENTS) searchTooBroad("一条旧版正文的未索引分片过多。")
+        if (hits.size > LEGACY_SEARCH_EVENTS) searchTooBroad(uiText("inference.fragments"))
         remaining -= hits.sumOf { it.path("_source").path("storedBytes").asLong(192L * 1024) }
-        if (remaining < 0) searchTooBroad("旧正文的精确补查超过 8 MiB。")
+        if (remaining < 0) searchTooBroad(uiText("inference.legacySize"))
         if (hits.isNotEmpty() && legacyFrameContains(hits,key,word)) matches += request
     }
 }

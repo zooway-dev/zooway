@@ -1,5 +1,6 @@
 package org.zooway.control.billing
 
+import org.zooway.common.billing.WalletReservation
 import org.zooway.control.PostgresFixture
 import org.zooway.control.accounts.AccountFixture
 import org.zooway.control.accounts.CatalogTokens
@@ -193,6 +194,56 @@ internal class BillingLedgerTest {
             assertMoney("4", rows[1]["purchase_amount"] as BigDecimal)
             assertMoney("0.96", a.reports.request(id)["sale_amount"] as BigDecimal)
             assertTrue(a.reports.pending(10,0).isEmpty())
+        }
+    }
+
+    @Test fun `a personal receipt shows only the delivered attempt and preserves unknown usage until it arrives`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val a = Accounts(pg)
+            val key = pg.apiKey(a.team)
+            val id = UUID.randomUUID().toString()
+            val http = MockMvcBuilders.standaloneSetup(TeamBillingController(a.credentials, a.reports)).pageApi(pg.mapper).build()
+            fun session(keyId: UUID): String {
+                val user = pg.db.queryForObject("SELECT user_id FROM account_api_key WHERE id=?", UUID::class.java, keyId)!!
+                return a.fixture.sessionManager.loginPortal(user, "user-$user", "test")
+            }
+            val owner = session(key)
+            val peer = session(pg.apiKey(a.team))
+            fun receipt(token: String) = http.perform(get("/account/teams/{team}/billing/requests/{requestId}", a.team, id)
+                .header("Authorization", "Bearer $token")).andReturn().response.pageResult(pg.mapper)["data"]
+            val counts = listOf("cacheHitTokens", "cacheMissTokens", "cacheWriteTokens", "outputTokens")
+            val invisible = pg.mapper.readTree("""{"ready":false}""")
+            assertEquals(invisible, receipt(owner))
+
+            a.fixture.wallets.funding.configure(a.team, "POSTPAID", "CNY", BigDecimal.TEN)
+            pg.db.update("UPDATE catalog_model SET context_window=1000000,max_output_tokens=100000,last_update_time=clock_timestamp() WHERE id='type'")
+            a.fixture.wallets.admission.reserve(WalletReservation.Request(a.team, id, a.customer, "openai-chat",
+                listOf("A", "B"), a.accepted, "test-node", key))
+            val held = receipt(owner)
+            assertEquals("held", held["holdState"].asString())
+            assertEquals(a.customer, held["publicModel"].asString())
+            assertTrue(held["acceptedAt"].isNull)
+            assertEquals(invisible, receipt(peer))
+            a.events.accept(a.finish("another-request", "second", "A", 52, 22, 10))
+            a.events.accept(a.finish(id, "first", "A", 19, 89, 40))
+            a.events.accept(a.outcome(id, "second").put("keyId", key.toString()).put("attemptCount", 2))
+            val waiting = receipt(owner)
+            assertEquals("-1", waiting["saleAmount"].asString())
+            assertEquals(listOf(-1L, -1L, -1L, -1L), counts.map { waiting[it].longValue() })
+
+            val second = a.finish(id, "second", "B", 0, 80, 5)
+            second.withObjectProperty("reconciliation").put("cacheWriteTokens", 40)
+            a.events.accept(second)
+            val paid = receipt(owner)
+            assertEquals(setOf("ready", "requestId", "publicModel", "acceptedAt", "saleStatus", "saleAmount", "saleCurrency",
+                "holdState", "holdAmount", "holdCurrency", "holdWalletBacked", "holdReason") + counts, paid.propertyNames().toSet())
+            assertEquals(a.customer, paid["publicModel"].asString())
+            assertEquals(pg.mapper.valueToTree<JsonNode>(java.sql.Timestamp.from(a.accepted)), paid["acceptedAt"])
+            assertEquals(listOf(0L, 80L, 40L, 5L), counts.map { paid[it].longValue() })
+            assertMoney("0.0000864", paid["saleAmount"].asString().toBigDecimal())
+            assertEquals(invisible, receipt(peer))
+            pg.db.update("UPDATE account_api_key SET deleted=true,last_update_time=clock_timestamp() WHERE id=?", key)
+            assertEquals(paid, receipt(owner))
         }
     }
 

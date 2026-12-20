@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { CalendarCheck2, Save, Share2 } from 'lucide-vue-next'
 import PaginationBar from '../PaginationBar.vue'
@@ -77,7 +78,7 @@ async function loadReferralPolicyAndRecords() {
     }
     if (records === recordsRevision) referralRecords.value = recs || { items: [], total: 0 }
   } catch (e) {
-    if (revision === policyRevision) emit('toast', e.message || '加载返佣配置失败', 'danger')
+    if (revision === policyRevision) emit('toast', e.message || tr('加载返佣配置失败'), 'danger')
   } finally {
     if (revision === policyRevision) referralLoading.value = false
   }
@@ -97,7 +98,7 @@ async function loadReferralRecordsOnly() {
   } catch (e) {
     if (revision !== recordsRevision) return
     referralRecords.value = { items: [], total: 0 }
-    emit('toast', e.message || '加载返佣明细失败', 'danger')
+    emit('toast', e.message || tr('加载返佣明细失败'), 'danger')
   } finally {
     if (revision === recordsRevision) referralRecordsLoading.value = false
   }
@@ -115,10 +116,10 @@ async function saveReferralPolicy() {
   referralSaving.value = true
   try {
     await controlApi.saveReferralPolicy(payload)
-    emit('toast', '邀请返佣策略已保存')
+    emit('toast', tr('邀请返佣策略已保存'))
     if (props.tab === 'referrals') await loadReferralPolicyAndRecords()
   } catch (e) {
-    emit('toast', e.message || '保存返佣策略失败', 'danger')
+    emit('toast', e.message || tr('保存返佣策略失败'), 'danger')
   } finally {
     referralSaving.value = false
   }
@@ -139,7 +140,7 @@ async function loadCheckinPolicy() {
       checkinPolicyForm.maxAmount = String(pol.maxAmount ?? '1.00')
     }
   } catch (e) {
-    if (revision === checkinRevision) checkinPolicyError.value = e.message || '加载签到赠金策略失败'
+    if (revision === checkinRevision) checkinPolicyError.value = e.message || tr('加载签到赠金策略失败')
   } finally {
     if (revision === checkinRevision) checkinPolicyLoading.value = false
   }
@@ -158,10 +159,10 @@ async function saveCheckinPolicy() {
   checkinPolicySaving.value = true
   try {
     await controlApi.saveCheckinPolicy(payload)
-    emit('toast', '每日签到赠金策略已保存')
+    emit('toast', tr('每日签到赠金策略已保存'))
     if (props.tab === 'checkinPolicy') await loadCheckinPolicy()
   } catch (e) {
-    checkinPolicyError.value = e.message || '保存签到赠金策略失败'
+    checkinPolicyError.value = e.message || tr('保存签到赠金策略失败')
   } finally {
     checkinPolicySaving.value = false
   }
@@ -180,35 +181,35 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
     <form class="card" @submit.prevent="saveReferralPolicy">
       <div class="card-header">
         <div>
-          <h2 style="display: inline-flex; align-items: center; gap: 6px"><Share2 :size="15" style="color: var(--accent)" /><span>邀请返佣全局策略</span></h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">返佣比例与金额上限按十进制字符串存储；勾选「不限」时向后端传 <code class="mono">-1</code> 哨兵。</div>
+          <h2 style="display: inline-flex; align-items: center; gap: 6px"><Share2 :size="15" style="color: var(--accent)" /><span>{{ tr('邀请返佣全局策略') }}</span></h2>
+          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('返佣比例与金额上限按十进制字符串存储；勾选「不限」时向后端传') }} <code class="mono">-1</code> {{ tr('哨兵。') }}</div>
         </div>
         <button class="btn btn-sm btn-primary" type="submit" :disabled="referralSaving || referralLoading">
-          <Save :size="13" /><span>{{ referralSaving ? '保存中…' : '保存返佣策略' }}</span>
+          <Save :size="13" /><span>{{ referralSaving ? tr('保存中…') : tr('保存返佣策略') }}</span>
         </button>
       </div>
       <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
         <label class="switch-row-inline">
-          <span><strong>启用邀请返佣</strong>（关闭后新充值订单不再发放邀请返佣）</span>
+          <span><strong>{{ tr('启用邀请返佣') }}</strong>{{ tr('（关闭后新充值订单不再发放邀请返佣）') }}</span>
           <input v-model="referralPolicyForm.enabled" type="checkbox" class="switch" />
         </label>
-        <div class="form-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr))">
+        <div class="form-grid">
           <div class="field">
-            <label>返佣触发模式 (mode)</label>
+            <label>{{ tr('返佣触发模式 (mode)') }}</label>
             <select v-model="referralPolicyForm.mode" class="select">
-              <option value="first_recharge">first_recharge · 仅被邀请人首笔充值返佣</option>
-              <option value="every_recharge">every_recharge · 被邀请人每笔充值均返佣</option>
+              <option value="first_recharge">{{ tr('仅被邀请人首笔充值') }}</option>
+              <option value="every_recharge">{{ tr('被邀请人每笔充值') }}</option>
             </select>
           </div>
           <div class="field">
-            <label>返佣比例 (rate，0 ～ 1 十进制小数，如 0.10 代表 10%)</label>
+            <label>{{ tr('返佣比例 (rate，0 ～ 1 十进制小数，如 0.10 代表 10%)') }}</label>
             <input v-model="referralPolicyForm.rate" class="input mono num" inputmode="decimal" placeholder="0.10" required />
           </div>
           <div class="field">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-              <label>单笔返佣上限 (perOrderCap)</label>
+              <label>{{ tr('单笔返佣上限 (perOrderCap)') }}</label>
               <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer">
-                <input v-model="referralPolicyForm.perOrderUnlimited" type="checkbox" /> 不限 (-1)
+                <input v-model="referralPolicyForm.perOrderUnlimited" type="checkbox" /> {{ tr('不限 (-1)') }}
               </label>
             </div>
             <input
@@ -216,14 +217,14 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
               class="input mono num"
               inputmode="decimal"
               :disabled="referralPolicyForm.perOrderUnlimited"
-              :placeholder="referralPolicyForm.perOrderUnlimited ? '不限 (-1)' : '例如 50.00'"
+              :placeholder="referralPolicyForm.perOrderUnlimited ? tr('不限 (-1)') : tr('例如 50.00')"
             />
           </div>
           <div class="field">
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-              <label>邀请人累计上限 (lifetimeCap，按币种累计)</label>
+              <label>{{ tr('邀请人累计上限 (lifetimeCap，按币种累计)') }}</label>
               <label style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; cursor: pointer">
-                <input v-model="referralPolicyForm.lifetimeUnlimited" type="checkbox" /> 不限 (-1)
+                <input v-model="referralPolicyForm.lifetimeUnlimited" type="checkbox" /> {{ tr('不限 (-1)') }}
               </label>
             </div>
             <input
@@ -231,7 +232,7 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
               class="input mono num"
               inputmode="decimal"
               :disabled="referralPolicyForm.lifetimeUnlimited"
-              :placeholder="referralPolicyForm.lifetimeUnlimited ? '不限 (-1)' : '例如 1000.00'"
+              :placeholder="referralPolicyForm.lifetimeUnlimited ? tr('不限 (-1)') : tr('例如 1000.00')"
             />
           </div>
         </div>
@@ -240,24 +241,24 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
 
     <div class="card">
       <div class="card-header" style="flex-wrap: wrap; gap: 8px">
-        <h2>邀请返佣发放与跳过明细</h2>
+        <h2>{{ tr('邀请返佣发放与跳过明细') }}</h2>
         <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <input v-model="referralInviterFilter" class="input mono" style="width: 240px" placeholder="按邀请人 inviterId UUID 筛选（可选）" @keydown.enter="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1" />
-          <button class="btn btn-primary btn-sm" type="button" :disabled="referralRecordsLoading" @click="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1">检索</button>
+          <input v-model="referralInviterFilter" class="input mono inviter-filter" style="width: 240px" :aria-label="tr('邀请人 UUID（可选）')" :placeholder="tr('邀请人 UUID（可选）')" @keydown.enter="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1" />
+          <button class="btn btn-primary btn-sm" type="button" :disabled="referralRecordsLoading" @click="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1">{{ tr('检索') }}</button>
         </div>
       </div>
       <div class="table-wrap">
         <table class="data-table commerce-table">
           <thead>
             <tr>
-              <th>来源订单号</th>
-              <th>邀请人 ID</th>
-              <th>被邀请人 ID</th>
-              <th>入账团队</th>
-              <th style="text-align: right">返佣金额</th>
-              <th>状态</th>
-              <th>跳过原因</th>
-              <th>时间</th>
+              <th>{{ tr('来源订单号') }}</th>
+              <th>{{ tr('邀请人 ID') }}</th>
+              <th>{{ tr('被邀请人 ID') }}</th>
+              <th>{{ tr('入账团队') }}</th>
+              <th style="text-align: right">{{ tr('返佣金额') }}</th>
+              <th>{{ tr('状态') }}</th>
+              <th>{{ tr('跳过原因') }}</th>
+              <th>{{ tr('时间') }}</th>
             </tr>
           </thead>
           <tbody>
@@ -268,13 +269,13 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
               <td class="mono"><span class="id-ellipsis team-id-ell" :title="r.teamId">{{ r.teamId }}</span></td>
               <td class="num" style="text-align: right; white-space: nowrap; font-weight: 600" :title="formatExactDecimal(r.amount, r.currency)">{{ formatChargeMoney(r.amount, r.currency) }}</td>
               <td style="white-space: nowrap">
-                <span class="badge" :class="r.status === 'credited' ? 'badge-ok' : 'badge-warn'">{{ r.status === 'credited' ? '已入账' : r.status === 'skipped' ? '已跳过' : r.status }}</span>
+                <span class="badge" :class="r.status === 'credited' ? 'badge-ok' : 'badge-warn'">{{ r.status === 'credited' ? tr('已入账') : r.status === 'skipped' ? tr('已跳过') : r.status }}</span>
               </td>
               <td style="font-size: 12px" :title="r.reason || ''">{{ r.status === 'skipped' ? formatReferralSkipReason(r.reason) : '—' }}</td>
               <td class="num" style="white-space: nowrap">{{ fmtTime(r.createTime) }}</td>
             </tr>
             <tr v-if="!referralRecords.items.length && !referralRecordsLoading">
-              <td colspan="8" class="empty-state">暂无邀请返佣记录。</td>
+              <td colspan="8" class="empty-state">{{ tr('暂无邀请返佣记录。') }}</td>
             </tr>
           </tbody>
         </table>
@@ -290,43 +291,49 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
         <div>
           <h2 style="display: inline-flex; align-items: center; gap: 6px">
             <CalendarCheck2 :size="15" style="color: var(--accent)" />
-            <span>个人钱包每日签到赠金策略</span>
+            <span>{{ tr('个人钱包每日签到赠金策略') }}</span>
           </h2>
           <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
-            按部署时区自然日防重，赠金直接入账至用户同币种个人预付钱包并写入 <code class="mono">checkin_bonus</code> 流水；可配合 Turnstile 防刷。
+            {{ tr('按部署时区自然日防重，赠金直接入账至用户同币种个人预付钱包并写入') }} <code class="mono">checkin_bonus</code> {{ tr('流水；可配合 Turnstile 防刷。') }}
           </div>
         </div>
         <button class="btn btn-sm btn-primary" type="submit" :disabled="checkinPolicySaving || checkinPolicyLoading">
           <Save :size="13" />
-          <span>{{ checkinPolicySaving ? '保存中…' : '保存签到策略' }}</span>
+          <span>{{ checkinPolicySaving ? tr('保存中…') : tr('保存签到策略') }}</span>
         </button>
       </div>
       <div class="card-body" style="display: flex; flex-direction: column; gap: 14px; max-width: 760px">
         <label class="switch-row-inline">
-          <span><strong>启用每日签到送赠金</strong>（关闭后门户将禁止新的签到领取，历史签到记录保留）</span>
+          <span><strong>{{ tr('启用每日签到送赠金') }}</strong>{{ tr('（关闭后门户将禁止新的签到领取，历史签到记录保留）') }}</span>
           <input v-model="checkinPolicyForm.enabled" type="checkbox" class="switch" />
         </label>
-        <div class="form-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr))">
+        <div class="form-grid checkin-fields">
           <div class="field">
-            <label>赠金币种 (ISO 3 位)</label>
+            <label>{{ tr('赠金币种 (ISO 3 位)') }}</label>
             <select v-model="checkinPolicyForm.currency" class="select">
               <option v-for="c in SUPPORTED_PAYMENT_CURRENCIES" :key="c" :value="c">{{ c }}</option>
             </select>
           </div>
           <div class="field">
-            <label>单日下限 (minAmount)</label>
-            <input v-model="checkinPolicyForm.minAmount" class="input num" type="text" inputmode="decimal" placeholder="如 1.00" required />
+            <label>{{ tr('单日下限 (minAmount)') }}</label>
+            <input v-model="checkinPolicyForm.minAmount" class="input num" type="text" inputmode="decimal" :placeholder="tr('如 1.00')" required />
           </div>
           <div class="field">
-            <label>单日上限 (maxAmount)</label>
-            <input v-model="checkinPolicyForm.maxAmount" class="input num" type="text" inputmode="decimal" placeholder="与下限相同即固定赠金" required />
+            <label>{{ tr('单日上限 (maxAmount)') }}</label>
+            <input v-model="checkinPolicyForm.maxAmount" class="input num" type="text" inputmode="decimal" :placeholder="tr('与下限相同即固定赠金')" required />
           </div>
         </div>
         <div class="alert alert-info" style="margin: 0">
-          当下限等于上限时每日固定发放该金额；下限小于上限时在闭区间内按币种最小单位随机抽取。JPY / KRW / VND 仅支持整数金额，其他币种最多 2 位小数。
+          {{ tr('当下限等于上限时每日固定发放该金额；下限小于上限时在闭区间内按币种最小单位随机抽取。JPY / KRW / VND 仅支持整数金额，其他币种最多 2 位小数。') }}
         </div>
         <p v-if="checkinPolicyError" class="alert alert-danger" style="margin: 0">{{ checkinPolicyError }}</p>
       </div>
     </form>
   </div>
 </template>
+
+<style scoped>
+@media (min-width: 961px) {
+  .checkin-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+</style>

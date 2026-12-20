@@ -1,6 +1,7 @@
 package org.zooway.control.api.admin.accounts
 
 import org.zooway.control.config.DeploymentTime
+import org.zooway.control.config.site.SiteService
 
 import org.zooway.control.accounts.auth.AccountCredentialsService
 import org.zooway.control.accounts.PasswordLogin
@@ -22,6 +23,7 @@ import org.springframework.web.bind.annotation.RestController
 
 @RestController
 internal class AdminSessionController(private val accounts: AccountCredentialsService,
+                                      private val site: SiteService,
                                       private val mq: org.zooway.common.billing.mq.BillingMqStatusSource? = null,
                                       private val attempts: PublicLoginAttempts = PublicLoginAttempts()) {
     class ChangePassword(val login: String, val currentPassword: String, val newPassword: String)
@@ -44,7 +46,8 @@ internal class AdminSessionController(private val accounts: AccountCredentialsSe
 
     @GetMapping("/admin/auth/session")
     fun session(request: HttpServletRequest): ResponseEntity<Map<String, Any?>> {
-        val current = request.operator().sessionDetails() + mapOf("timeZone" to DeploymentTime.zone.id, "mqStatus" to mq?.status())
+        val current = request.operator().sessionDetails() + mapOf("timeZone" to DeploymentTime.zone.id,
+            "mqStatus" to mq?.status(), "sitePreset" to site.sitePreset())
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(current)
     }
 

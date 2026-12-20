@@ -1,3 +1,4 @@
+import { tr } from '../i18n/index.js'
 import { computeOfferBonusPreview, addDecimalStrings } from '../utils/format.js'
 import { demoBuild, filterByWindow } from './http.js'
 
@@ -62,7 +63,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
     },
 
     async getBillingPage(teamId, resource, { page, size, from, to, state = '' }) {
-      if (!['wallet/entries', 'wallet/reservations', 'billing/requests'].includes(resource)) throw new Error('Unknown billing resource')
+      if (!['wallet/entries', 'wallet/reservations', 'billing/requests'].includes(resource)) throw new Error(tr('未知账单资源'))
       if (demoBuild && session.mode === 'demo') {
         let items = resource === 'billing/requests'
           ? (session.demo.billingRequests[teamId] || [])
@@ -90,21 +91,27 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
         const detail = session.demo.inferenceLogDetails?.[requestId]
         if (detail?.teamId === teamId && detail.charge) return Promise.resolve(detail.charge)
         const row = session.demo.billingRequests?.[teamId]?.find(r => r.requestId === requestId)
-        return Promise.resolve(row ? { ready: true, saleStatus: row.status, saleAmount: row.amount, saleCurrency: row.currency } : { ready: false })
+        if (!row) return Promise.resolve({ ready: false })
+        return Promise.resolve({
+          ready: true, requestId, publicModel: row.publicModel, acceptedAt: row.acceptedAt,
+          saleStatus: row.status, saleAmount: row.amount, saleCurrency: row.currency, holdState: row.holdState,
+          cacheHitTokens: row.cacheHitTokens ?? -1, cacheMissTokens: row.cacheMissTokens ?? -1,
+          cacheWriteTokens: row.cacheWriteTokens ?? -1, outputTokens: row.outputTokens ?? -1,
+        })
       }
       return liveFetch(`/account/teams/${encodeURIComponent(teamId)}/billing/requests/${encodeURIComponent(requestId)}`, { signal })
     },
 
     async redeemCode(teamId, rawCode) {
       const code = String(rawCode || '').trim().toUpperCase()
-      if (!code) throw new Error('请输入兑换码')
+      if (!code) throw new Error(tr('请输入兑换码'))
       if (demoBuild && session.mode === 'demo') {
         const entry = session.demo.redemptionCodes?.[code]
         if (!entry) {
           const { welcome, vip } = session.demo.redemptionExamples
-          throw new Error(`兑换码 ${code} 不存在或已过期（演示可用：${welcome} / ${vip}）`)
+          throw new Error(tr('兑换码 {0} 不存在或已过期（演示可用：{1} / {2}）', [code, welcome, vip]))
         }
-        if (entry.used) throw new Error(`兑换码 ${code} 已被核销`)
+        if (entry.used) throw new Error(tr('兑换码 {0} 已被核销', [code]))
         entry.used = true
         const w = session.demo.wallets[teamId]
         if (w) {
@@ -116,7 +123,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
             reference: code,
             requestId: null,
             amount: entry.amount.toFixed(4),
-            reason: `兑换码核销 · ${entry.label}`,
+            get reason() { return tr('兑换码核销 · {0}', [entry.label]) },
             createdAt: new Date().toISOString(),
           })
         }
@@ -131,7 +138,8 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
     // [EXISTING] B2C Online Recharge & Referral Center
     async getRechargeOptions() {
       if (demoBuild && session.mode === 'demo') {
-        return JSON.parse(JSON.stringify(session.demo.rechargeOptions || { channels: [], offers: [] }))
+        // The form owns its selected IDs and amounts. Leave the demo offer labels reactive.
+        return session.demo.rechargeOptions || { channels: [], offers: [] }
       }
       return liveFetch('/billing/recharge/options')
     },
@@ -140,7 +148,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
         const opts = session.demo.rechargeOptions || { channels: [], offers: [] }
         const offer = opts.offers.find(o => o.id === payload.offerId)
         const ch = opts.channels.find(c => c.channel === payload.channel)
-        if (!offer || !ch) throw Object.assign(new Error('充值档位或支付渠道不可用'), { status: 400 })
+        if (!offer || !ch) throw Object.assign(new Error(tr('充值档位或支付渠道不可用')), { status: 400 })
         const amount = offer.mode === 'fixed' ? String(offer.amount) : String(payload.amount || '').trim()
         const bonusAmount = computeOfferBonusPreview(offer, amount)
         const orderId = `demo-ord-${Date.now().toString(36)}`
@@ -184,7 +192,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
       const p = Math.max(1, Number(page) || 1)
       const s = Math.max(1, Math.min(200, Number(size) || 20))
       if ((p - 1) * s > 10000) {
-        throw Object.assign(new Error('翻页超过 10,000 条上限，请增加筛选条件。'), { status: 400 })
+        throw Object.assign(new Error(tr('翻页超过 10,000 条上限，请增加筛选条件。')), { status: 400 })
       }
       if (demoBuild && session.mode === 'demo') {
         let rows = (session.demo.rechargeOrders || []).filter(r => r.teamId === teamId)
@@ -205,7 +213,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
     async getRechargeOrder(orderId) {
       if (demoBuild && session.mode === 'demo') {
         const found = (session.demo.rechargeOrders || []).find(r => r.orderId === orderId)
-        if (!found) throw Object.assign(new Error('充值订单不存在'), { status: 404 })
+        if (!found) throw Object.assign(new Error(tr('充值订单不存在')), { status: 404 })
         return JSON.parse(JSON.stringify(found))
       }
       return liveFetch(`/billing/recharge/orders/${encodeURIComponent(orderId)}`)
@@ -213,7 +221,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
     async simulateDemoRechargePaid(orderId) {
       if (!demoBuild || session.mode !== 'demo') return null
       const target = (session.demo.rechargeOrders || []).find(r => r.orderId === orderId)
-      if (!target) throw Object.assign(new Error('充值订单不存在'), { status: 404 })
+      if (!target) throw Object.assign(new Error(tr('充值订单不存在')), { status: 404 })
       if (target.status !== 'paid') {
         target.status = 'paid'
         target.paidAt = new Date().toISOString()
@@ -241,7 +249,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
             requestId: null,
             amount: String(target.amount),
             currency: target.currency,
-            reason: `在线充值（${target.channel}）`,
+            get reason() { return tr('在线充值（{0}）', [target.channel]) },
             createdAt: target.paidAt,
           })
           if (target.bonusAmount && target.bonusAmount !== '0' && target.bonusAmount !== '0.00') {
@@ -251,7 +259,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
               requestId: null,
               amount: String(target.bonusAmount),
               currency: target.currency,
-              reason: '充值满赠奖励',
+              get reason() { return tr('充值满赠奖励') },
               createdAt: target.paidAt,
             })
           }
@@ -294,9 +302,9 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
     async claimCheckin(turnstileToken = '') {
       if (demoBuild && session.mode === 'demo') {
         const st = session.demo.checkin
-        if (!st?.enabled) throw Object.assign(new Error('平台当前未开启每日签到赠金。'), { status: 409 })
-        if (st.signedToday) throw Object.assign(new Error('今天已经领取过签到赠金。'), { status: 409 })
-        if (!st.currencyMatches) throw Object.assign(new Error('个人预付钱包币种与签到策略不一致。'), { status: 409 })
+        if (!st?.enabled) throw Object.assign(new Error(tr('平台当前未开启每日签到赠金。')), { status: 409 })
+        if (st.signedToday) throw Object.assign(new Error(tr('今天已经领取过签到赠金。')), { status: 409 })
+        if (!st.currencyMatches) throw Object.assign(new Error(tr('个人预付钱包币种与签到策略不一致。')), { status: 409 })
         const amount = st.minAmount || '1.00'
         const nextStreak = Number(st.streak || 0) + 1
         const rec = { day: st.today, currency: st.currency, amount, streak: nextStreak }
@@ -314,7 +322,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
             requestId: null,
             amount,
             currency: st.currency,
-            reason: `每日签到赠金（连续第 ${nextStreak} 天）`,
+            get reason() { return tr('每日签到赠金（连续第 {0} 天）', [nextStreak]) },
             createdAt: new Date().toISOString(),
           })
         }
@@ -433,7 +441,7 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
       if (demoBuild && session.mode === 'demo') {
         const cur = await this.getLowBalanceAlert(teamId)
         if (!cur.notifyEmail && !cur.webhookConfigured) {
-          throw Object.assign(new Error('请先设置邮件或 Webhook。'), { status: 400 })
+          throw Object.assign(new Error(tr('请先设置邮件或 Webhook。')), { status: 400 })
         }
         const nowIso = new Date().toISOString()
         const eventId = `evt-demo-${Date.now().toString(36)}`

@@ -39,12 +39,14 @@ internal class FinancialResponseTest {
         val body = financialDecimals(json.readTree("""{
             "rates":{"min":{"output":0,"native":{"audioInput":1E-18}}}, "card_id":"price", "cache_hit":-1,
             "attempts":[{"cache_hit":19,"output_tokens":2}],
+            "frozenTeams":[{"oldestHoldAmount":0.00054000000000000001,"overdueAmount":0.02102000000000000001,"totalFrozen":1,"requestCount":2}],
             "nativeLines":{"video":{"unit":"PER_SECOND","quantity":2},"image":{"unit":"PER_IMAGE","quantity":2}},
             "nativeComparison":{"videoSeconds":{"observed":-1,"items":2},"inputImages":{"observed":0,"items":3}},
             "purchases":[{"amount":2.01,"attempts":1}],"saleAmount":null,"durationMs":123,"marginPct":2.5}"""))
         assertEquals(json.readTree("""{
             "rates":{"min":{"output":"0","native":{"audioInput":"0.000000000000000001"}}}, "card_id":"price", "cache_hit":"-1",
             "attempts":[{"cache_hit":19,"output_tokens":2}],
+            "frozenTeams":[{"oldestHoldAmount":"0.00054000000000000001","overdueAmount":"0.02102000000000000001","totalFrozen":"1","requestCount":2}],
             "nativeLines":{"video":{"unit":"PER_SECOND","quantity":"2"},"image":{"unit":"PER_IMAGE","quantity":2}},
             "nativeComparison":{"videoSeconds":{"observed":"-1","items":2},"inputImages":{"observed":0,"items":3}},
             "purchases":[{"amount":"2.01","attempts":1}],"saleAmount":null,"durationMs":123,"marginPct":2.5}"""), body)

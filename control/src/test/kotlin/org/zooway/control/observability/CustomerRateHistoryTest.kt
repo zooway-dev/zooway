@@ -1,5 +1,6 @@
 package org.zooway.control.observability
 
+import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.observability.GatewayRequestId
 import org.zooway.control.PostgresFixture
 import org.zooway.control.billing.ledger.openBillingRequest
@@ -49,7 +50,13 @@ internal class CustomerRateHistoryTest {
                 val end = Instant.parse("2026-11-04T07:59:50Z")
                 val history = CustomerRateHistoryQuery(pg.db)
                 assertEquals(start,history.forKey(key,start,end,end)["from"])
-                assertThrows(ControlProblem::class.java) { history.forKey(key,start.minusSeconds(10),end,end) }
+                val invalid = assertThrows(ControlProblem::class.java) { history.forKey(key,start.minusSeconds(10),end,end) }
+                assertEquals("KEY_RATE_WINDOW_INVALID", invalid.body.properties?.get("code"))
+                assertEquals("请按 America/Los_Angeles 时区选择今天和前两天内已结束的 10 秒时间窗", invalid.reason)
+                val english = assertThrows(ControlProblem::class.java) {
+                    UiLanguage.EN.inContext { history.forKey(key, start.minusSeconds(10), end, end) }
+                }
+                assertEquals("Use completed 10-second windows within today and the preceding two dates in America/Los_Angeles", english.reason)
             } finally {
                 TimeZone.setDefault(previous)
             }

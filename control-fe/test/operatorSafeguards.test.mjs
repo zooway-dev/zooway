@@ -108,6 +108,178 @@ for (const [mode, path, direction, amount] of [
   })
 }
 
+async function adjustmentPage(t) {
+  const billing = (await vite.ssrLoadModule('/src/views/BillingOpsView.vue')).default
+  const stored = new Map()
+  const previous = globalThis.sessionStorage
+  const user = client.adminSession.userId
+  t.after(() => {
+    globalThis.sessionStorage = previous
+    client.adminSession.userId = user
+  })
+  globalThis.sessionStorage = { getItem: key => stored.get(key), setItem: (key, value) => stored.set(key, value), removeItem: key => stored.delete(key) }
+  client.adminSession.userId = 'officer'
+  const { page } = await render(billing)
+  page.inspectDialog = { open: true, showModal() {} }
+  return { page, stored }
+}
+
+test('a lost adjustment response cannot double debit on retry, and a confirmed new entry gets its own ID', async t => {
+  const { page, stored } = await adjustmentPage(t)
+  const writes = []
+  const posted = new Set()
+  let drop
+  const lost = new Promise((resolve, reject) => { drop = reject })
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'GET') return response({ saleCurrency: 'CNY', adjustments: [...posted].map(id => ({ id })) })
+    const id = url.split('/').at(-1)
+    posted.add(id)
+    writes.push({ url, body: JSON.parse(init.body) })
+    if (writes.length === 1) return lost
+    return response(null)
+  })
+  await page.openInspect('bill-a')
+  const body = { currency: 'CNY', amount: '-0.00001001000000000001', attemptId: '', reason: 'original reason' }
+  Object.assign(page.adjForm, body)
+  const first = page.submitAdjustment()
+  await page.submitAdjustment()
+  assert.equal(writes.length, 1)
+  const [id] = posted
+  assert.deepEqual([...stored.values()], [id])
+  assert.equal(writes[0].url, api + '/billing/requests/bill-a/adjustments/' + id)
+  assert.deepEqual(writes[0].body, { ...body, attemptId: null })
+  drop(new Error('lost after commit'))
+  await first
+  assert.equal(page.pendingAdjustment.id, id)
+  page.adjForm.amount = '7'
+  window.confirm = () => false
+  page.resetAdjustment()
+  await page.submitAdjustment()
+  assert.deepEqual(writes[1], writes[0])
+  assert.equal(posted.size, 1)
+  assert.equal(page.pendingAdjustment, null)
+  assert.equal(page.adjForm.amount, '')
+  assert.equal(stored.size, 0)
+  Object.assign(page.adjForm, body)
+  await page.submitAdjustment()
+  assert.notEqual(writes[2].url, writes[0].url)
+  assert.equal(posted.size, 2)
+})
+
+test('invalid amounts and currency stay editable, and a first business rejection releases only its own reference', async t => {
+  const { page, stored } = await adjustmentPage(t)
+  const writes = []
+  const rejected = [400, 404, 422]
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'GET') return response({ saleCurrency: 'CNY', adjustments: [] })
+    writes.push(url)
+    return Response.json({ code: rejected.shift(), data: null, message: 'invalid charge' })
+  })
+  await page.openInspect('bill-a')
+  Object.assign(page.adjForm, { attemptId: 'mistyped', reason: 'correct charge' })
+  for (const amount of ['0', '-0.00', '1.2.3', '.', '1'.repeat(31)]) {
+    page.adjForm.amount = amount
+    await page.submitAdjustment()
+  }
+  Object.assign(page.adjForm, { amount: '-1.25', currency: 'C1Y' })
+  await page.submitAdjustment()
+  assert.equal(writes.length, 0)
+  assert.equal(stored.size, 0)
+  assert.equal(page.pendingAdjustment, null)
+  page.adjForm.currency = 'CNY'
+  for (let i = 0; i < 3; i++) {
+    await page.submitAdjustment()
+    assert.equal(page.pendingAdjustment, null)
+    assert.equal(stored.size, 0)
+    assert.equal(client.adminSession.pendingWalletEntries.size, 0)
+    assert.equal(page.adjForm.amount, '-1.25')
+    assert.equal(page.adjForm.attemptId, 'mistyped')
+    assert.equal(page.adjForm.reason, 'correct charge')
+  }
+  assert.equal(new Set(writes).size, 3)
+})
+
+test('a conflict, gateway error or business rejection after an unknown result cannot unlock an adjustment', async t => {
+  const { page, stored } = await adjustmentPage(t)
+  const writes = []
+  const failures = [[200, 409], [200, 500], [404, 404]]
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'GET') return response({ saleCurrency: 'CNY', adjustments: [] })
+    writes.push({ url, body: init.body })
+    const [status, code] = failures.shift() || [200, 400]
+    return Response.json({ code, data: null, message: 'not confirmed' }, { status })
+  })
+  for (const bill of ['conflict', 'internal', 'transport']) {
+    await page.openInspect(bill)
+    Object.assign(page.adjForm, { amount: '-0.00000123', reason: 'check' })
+    await page.submitAdjustment()
+    const id = page.pendingAdjustment.id
+    assert.ok([...stored.values()].includes(id))
+    failures.unshift([200, 400])
+    await page.submitAdjustment()
+    assert.equal(page.pendingAdjustment.id, id)
+    assert.deepEqual(writes.at(-1), writes.at(-2))
+    assert.ok([...stored.values()].includes(id))
+  }
+})
+
+test('pending adjustments are scoped by operator and request and reconciled after reload', async t => {
+  const { page, stored } = await adjustmentPage(t)
+  const writes = []
+  const adjustments = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    if (init.method === 'GET') return response({ saleCurrency: 'USD', adjustments })
+    writes.push({ url, body: JSON.parse(init.body) })
+    throw new Error('response missing')
+  })
+  await page.openInspect('bill-a')
+  const fields = { amount: '1.20', attemptId: 'provider-2', reason: 'correction' }
+  Object.assign(page.adjForm, fields)
+  await page.submitAdjustment()
+  const [id] = stored.values()
+  assert.ok(id)
+  await page.openInspect('bill-b')
+  assert.equal(page.pendingAdjustment, null)
+  await page.openInspect('bill-a')
+  assert.equal(page.adjForm.attemptId, fields.attemptId)
+  assert.equal(page.pendingAdjustment.id, id)
+  client.adminSession.userId = 'another'
+  await page.openInspect('bill-a')
+  assert.equal(page.pendingAdjustment, null)
+  assert.equal(page.adjForm.amount, '')
+  client.adminSession.userId = 'officer'
+  client.adminSession.pendingWalletEntries = new Map()
+  await page.openInspect('bill-a')
+  assert.equal(page.pendingAdjustment.id, id)
+  assert.equal(page.adjForm.reason, '')
+  Object.assign(page.adjForm, fields)
+  await page.submitAdjustment()
+  assert.deepEqual(writes[1], writes[0])
+  client.adminSession.pendingWalletEntries = new Map()
+  adjustments.push({ id })
+  await page.openInspect('bill-a')
+  assert.equal(page.pendingAdjustment, null)
+  assert.equal(page.adjForm.amount, '')
+  assert.equal(stored.size, 0)
+  assert.equal(writes.length, 2)
+})
+
+test('the release dialog targets only the oldest individual hold and fails closed on a missing amount', async () => {
+  const billing = (await vite.ssrLoadModule('/src/views/BillingOpsView.vue')).default
+  const { page } = await render(billing)
+  const row = { teamId: 'team', currency: 'CNY', oldestRequestId: 'one', requestCount: 2, overdueAmount: '0.021020' }
+  for (const oldestHoldAmount of [undefined, null, '0', '-1', 'invalid']) {
+    page.openReleaseModal({ ...row, oldestHoldAmount })
+    assert.equal(page.releaseForm, null)
+  }
+  page.openReleaseModal({ ...row, oldestHoldAmount: '0.000540' })
+  assert.equal(page.releaseForm.amount, '0.000540')
+  assert.equal(page.releaseForm.requestId, 'one')
+  page.openReleaseModal({ ...row, oldestHoldAmount: '0.020480', oldestRequestId: 'two', requestCount: 1, overdueAmount: '0.020480' })
+  assert.equal(page.releaseForm.amount, '0.020480')
+  assert.equal(page.releaseForm.requestId, 'two')
+})
+
 test('postpaid creation and credit edits distinguish zero, blank, keep and confirmed removal', async t => {
   const { page } = await render(accounts)
   const writes = []
@@ -315,7 +487,7 @@ test('cost-plus sales recheck scheduling and require confirmation only for a mis
   await page.loadCurrentCosts()
   const sale = { endpointId: 'ep-a', purpose: 'SALE', mode: 'COST_PLUS', currency: 'CNY', multiplier: '1.2001' }
   page.openPublish(sale)
-  const risk = '成本未知（可能导致零价出售）'
+  const risk = '成本未知，无法按采购加成报价'
   assert.ok(page.rowCostWarning(sale).includes(risk))
   assert.ok(page.formWarning.includes(risk))
   const policy = { publicModel: 'Model A', guestMode: 'FIXED_LIST', rules: [{ mode: 'ENDPOINT_LIST' }] }

@@ -1,5 +1,6 @@
 package org.zooway.control.walletalerts
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.teams.TeamEligibilityQuery
 import org.zooway.control.credentials.ManagedCredentials
 import org.zooway.control.http.outbound.PublicHttpsClient
@@ -65,8 +66,8 @@ internal class LowBalanceService(private val manager: LowBalanceManager, private
 
     private fun sendEmail(rule: LowBalanceRule, event: Map<String,String>): Pair<Int,Boolean> {
         val timeout = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        val subject = if (event["type"] == "wallet.low_balance.test") "预付钱包低余额通知测试" else "预付钱包余额提醒"
-        val message = "团队 ${rule.team} 可用余额 ${event["available"]} ${event["currency"]}，提醒阈值 ${event["threshold"]}。"
+        val subject = if (event["type"] == "wallet.low_balance.test") uiText("balance.test") else uiText("balance.reminder")
+        val message = uiText("balance.message", rule.team, event["available"], event["currency"], event["threshold"])
         var sent = 0
         var after = ""
         do {

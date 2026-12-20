@@ -1,5 +1,6 @@
 package org.zooway.control.payments.channel
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.config.PaymentCheckoutSettings
 import jakarta.annotation.PreDestroy
 import java.net.URI
@@ -46,7 +47,7 @@ internal class CheckoutClient(private val stripeEndpoint: URI, private val creem
             "client_reference_id" to order.orderId.toString(), "success_url" to order.success, "cancel_url" to order.cancel,
             "line_items[0][quantity]" to "1", "line_items[0][price_data][currency]" to order.currency.lowercase(),
             "line_items[0][price_data][unit_amount]" to PaymentAmounts.minor(order.amount,order.currency).toString(),
-            "line_items[0][price_data][product_data][name]" to "预付钱包充值")
+            "line_items[0][price_data][product_data][name]" to uiText("payment.item"))
         val request = HttpPost(stripeEndpoint)
         request.setHeader("Authorization","Bearer $secret")
         request.setHeader("Idempotency-Key",order.orderId.toString())
@@ -110,5 +111,5 @@ internal class CheckoutClient(private val stripeEndpoint: URI, private val creem
     }
 
     private fun unavailable(channel: String): Nothing = throw ResponseStatusException(HttpStatus.BAD_GATEWAY,
-        "$channel 收银台暂时无法使用，请稍后查看订单或联系运营。")
+        uiText("payment.checkout", channel))
 }

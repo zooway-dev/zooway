@@ -12,6 +12,9 @@ import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.zooway.control.http.ControlProblem
 import org.springframework.web.bind.annotation.*
+import org.springframework.web.bind.annotation.RequestMethod.POST
+import org.springframework.web.bind.annotation.RequestMethod.PUT
+import org.springframework.web.server.ResponseStatusException
 
 @RestController
 @RequestMapping("/admin/catalog")
@@ -21,50 +24,59 @@ internal class CatalogAdminController(
     private val listings: CatalogAdminQuery,
     private val publications: PublicationService,
 ) {
-    @PutMapping("/vendors/{*id}")
+    @RequestMapping("/vendors/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun vendor(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogParty) {
         credentials.admin(request)
-        catalog.vendor(id, body)
+        catalog.vendor(id, body, createOnly = request.method == "POST")
     }
 
-    @PutMapping("/providers/{*id}")
+    @RequestMapping("/providers/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun provider(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogParty) {
         credentials.admin(request)
-        catalog.provider(id, body)
+        catalog.provider(id, body, createOnly = request.method == "POST")
     }
 
-    @PutMapping("/models/{*id}")
+    @RequestMapping("/models/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun model(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogModel) {
         credentials.admin(request)
-        catalog.model(id, body)
+        catalog.model(id, body, createOnly = request.method == "POST")
     }
 
-    @PutMapping("/endpoints/{*id}")
+    // The catch-all accepts IDs with slashes. Never interpret an endpoint operation as a new ID.
+    @PostMapping("/endpoints/{id}/probe", "/endpoints/{id}/probe/receipt", "/endpoints/{id}/compat-transform")
+    fun reservedOperation(request: HttpServletRequest) {
+        credentials.admin(request)
+        throw ResponseStatusException(HttpStatus.METHOD_NOT_ALLOWED)
+    }
+
+    @RequestMapping("/endpoints/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun endpoint(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogEndpoint) {
         credentials.admin(request)
-        val written = catalog.endpoint(id, body)
+        val written = catalog.endpoint(id, body, createOnly = request.method == "POST")
         if (!written) {
             throw ControlProblem(HttpStatus.CONFLICT, "ENDPOINT_BINDING_IMMUTABLE", "endpointId",
                 "Create a new endpoint ID to change providerId or modelId. Historical purchases use the existing binding.")
         }
     }
 
-    @PutMapping("/publications/{*id}")
+    @RequestMapping("/publications/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun publication(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogPublication) {
         credentials.admin(request)
-        publications.save(id, body)
+        publications.save(id, body, createOnly = request.method == "POST")
     }
 
     @GetMapping("/{kind}")
     fun page(request: HttpServletRequest, @PathVariable kind: String, @RequestParam page: Int?,
-             @RequestParam size: Int?, @RequestParam q: String?): Any {
+             @RequestParam size: Int?, @RequestParam q: String?,
+             @RequestParam(required = false) vendorId: String? = null,
+             @RequestParam(required = false) kimiBatchModelId: String? = null): Any {
         credentials.admin(request)
-        return listings.page(kind, page, size, q)
+        return listings.page(kind, page, size, q, vendorId, kimiBatchModelId)
     }
 
     @DeleteMapping("/{kind}/{*id}")

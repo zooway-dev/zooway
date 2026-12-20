@@ -1,12 +1,12 @@
+import { tr } from '../i18n/index.js'
 import { compareDecimalStrings, formatNativeMetric, formatNativeUnit, formatPriceRate, isUnknownSentinel, stripTrailingZeros } from './format.js'
 
-const tokenUnit = '每百万 Token'
 const textRateLabels = [
-  { key: 'cacheHit', label: '缓存命中输入' },
-  { key: 'cacheMiss', label: '未命中输入' },
-  { key: 'cacheWrite', label: '缓存写入 (5m)' },
-  { key: 'cacheWrite1h', label: '缓存写入 (1h)' },
-  { key: 'output', label: '输出生成' },
+  { key: 'cacheHit', get label() { return tr('缓存命中输入') } },
+  { key: 'cacheMiss', get label() { return tr('未命中输入') } },
+  { key: 'cacheWrite', get label() { return tr('缓存写入 (5m)') } },
+  { key: 'cacheWrite1h', get label() { return tr('缓存写入 (1h)') } },
+  { key: 'output', get label() { return tr('输出生成') } },
 ]
 
 function unitPrice(raw, currency) {
@@ -33,17 +33,18 @@ function rateValue([lower, upper], currency, guestMode, suffix) {
   if (!lo && !hi) return null
   const withUnit = value => suffix && !value.includes('/') ? `${value} ${suffix}` : value
   if (lo && hi && compareDecimalStrings(lower, upper) !== 0) {
-    const summary = lo === '免费' ? '免费起' : `${withUnit(lo)} 起`
-    return { summary, detail: `${summary}（最高 ${withUnit(hi)}）` }
+    const summary = lo === tr('免费') ? tr('免费起') : tr('{0} 起', [withUnit(lo)])
+    return { summary, detail: tr('{0}（最高 {1}）', [summary, withUnit(hi)]) }
   }
   let summary = withUnit(lo || hi)
-  if (guestMode === 'MIN' && summary !== '免费') summary += ' 起'
-  if (guestMode === 'AVG') summary = `平均 ${summary}`
-  if (guestMode === 'MAX') summary = `最高 ${summary}`
+  if (guestMode === 'MIN' && summary !== tr('免费')) summary += tr(' 起')
+  if (guestMode === 'AVG') summary = tr('平均 {0}', [summary])
+  if (guestMode === 'MAX') summary = tr('最高 {0}', [summary])
   return { summary, detail: summary }
 }
 
 function priceTable(entry, nativeUnits, guestMode) {
+  const tokenUnit = tr('每百万 Token')
   const currency = entry.currency || 'CNY'
   const rates = entry.payableRates || entry.rates
   const row = (key, label, native = false) => {
@@ -62,7 +63,7 @@ function priceTable(entry, nativeUnits, guestMode) {
   const text = textRateLabels.map(({ key, label }) => row(key, label)).filter(r => r.payable)
   const keys = new Set([...Object.keys((rates?.min || rates)?.native || {}), ...Object.keys(rates?.max?.native || {})])
   const native = Array.from(keys, key => row(key, formatNativeMetric(key), true)).filter(r => r.payable)
-  const labels = { cacheMiss: '输入', cacheHit: '缓存命中', output: '输出' }
+  const labels = { cacheMiss: tr('输入'), cacheHit: tr('缓存命中'), output: tr('输出') }
   const main = Object.keys(labels).map(key => text.find(r => r.key === key)).filter(Boolean)
   // 成本加价会把缺失的文本费项补零。纯按量收费的摘要与详情都只展示原生费项。
   const paidNative = native.filter(r => r.paid)
@@ -70,7 +71,7 @@ function priceTable(entry, nativeUnits, guestMode) {
   const summary = useNative ? (paidNative.length ? paidNative : native).slice(0, 2) : (main.length ? main : text)
   const items = summary.map(r => ({ label: labels[r.key] || r.label, val: r.summary }))
   const search = useNative ? null : native.find(r => r.key === 'searchCall')?.summary
-  return { currency, text, native, items, search, useNative, unit: useNative ? '按量计费' : tokenUnit }
+  return { currency, text, native, items, search, useNative, unit: useNative ? tr('按量计费') : tokenUnit }
 }
 
 export function modelQuote(item, team) {
