@@ -173,7 +173,8 @@ class RemoteSseTailTest {
                 }
                 exchange.attributes[ServerWebExchangeUtils.GATEWAY_ROUTE_ATTR] = route
                 exchange.attributes[ServerWebExchangeUtils.GATEWAY_REQUEST_URL_ATTR] = url
-                writer.filter(exchange) { forward.filter(it) { Mono.empty() } }
+                val transfer = writer.filter(exchange) { forward.filter(it) { Mono.empty() } }
+                progress.trackPrivateResponse(transfer)
                     .timeout(deadline.asMono(), Mono.defer {
                         progress.deadlineReached = true
                         Mono.error(TimeoutException("Gateway request deadline reached"))

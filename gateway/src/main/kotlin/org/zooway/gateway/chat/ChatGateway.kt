@@ -412,7 +412,9 @@ internal class ChatGateway(
                 if (first && !attempts.beginDispatch()) Mono.empty()
                 else sendAttempt(this, attempt, endpoint, response, mayRetry, statuses, learn, permit, learnStream, billingKey)
             }
-            val execution = limited?.execute(send, cancelUpstream) ?: send
+            // A detached limited stream still owns its private read until that read is cancelled.
+            val transfer = progress?.trackPrivateResponse(send) ?: send
+            val execution = limited?.execute(transfer, cancelUpstream) ?: transfer
             val delivered = if (localComplete == null && (embedded == null || input == null)) execution.inAttempt(attempt)
             else execution.contextWrite {
                 val callback = exchange.getAttribute<Runnable>(PROVIDER_ACCEPTED_HEADER)

@@ -5,8 +5,10 @@ import org.zooway.control.PostgresFixture
 import org.zooway.control.accounts.AccountFixture
 import org.zooway.control.api.internal.tasks.BatchMeteringController
 import org.zooway.control.billing.ledger.recordRateTokens
+import org.zooway.control.billing.ledger.utcWeek
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.customerrate.customerRateService
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -61,7 +63,7 @@ internal class BatchMeteringTest {
             }
             assertEquals(1,pg.db.queryForObject("SELECT count(*) FROM customer_rate_token_window",Int::class.java))
             val partition = pg.db.queryForObject("SELECT tableoid::regclass::text FROM customer_rate_token_window",String::class.java)
-            seedReportedLines(pg,job)
+            seedReportedLines(pg,job,at)
             val rate = pg.customerRateService()
             val metering = batchMetering(pg.db,pg.tx,pg.mapper,pg.billingEvents())
             val ids = listOf(job.toString())
@@ -94,15 +96,18 @@ internal class BatchMeteringTest {
         }
     }
 
-    private fun seedReportedLines(pg: PostgresFixture, job: UUID) {
+    private fun seedReportedLines(pg: PostgresFixture, job: UUID, submitted: Instant) {
         // The first of the 9,999 already-booked lines has the historical unfunded bill ID.
+        // Replays use the submission week, even when the fixture runs in the following UTC week.
         pg.db.update("""WITH lines AS (SELECT 'batch-'||encode(sha256(convert_to(?,'UTF8')||
                 CASE WHEN i=1 THEN decode('00','hex') ELSE convert_to(':','UTF8') END||
                 convert_to(lpad(to_hex(i),64,'0'),'UTF8')),'hex') AS id FROM generate_series(1,9999) i),
-            bills AS (INSERT INTO billing_request(request_id,first_seen_at) SELECT id,now() FROM lines RETURNING request_id),
-            attempts AS (INSERT INTO billing_attempt(request_id,attempt_id,usage_status,cache_hit,cache_miss,output_tokens,purchase_status)
-                SELECT request_id,request_id,'consistent',1,1,1,'review' FROM bills RETURNING request_id)
-            INSERT INTO batch_meter_item(batch_id,request_id,delivered) SELECT ?,request_id,1 FROM attempts""",job.toString(),job.toString())
+            bills AS (INSERT INTO billing_request(ledger_week,request_id,first_seen_at)
+                SELECT ?,id,? FROM lines RETURNING ledger_week,request_id),
+            attempts AS (INSERT INTO billing_attempt(ledger_week,request_id,attempt_id,usage_status,cache_hit,cache_miss,output_tokens,purchase_status)
+                SELECT ledger_week,request_id,request_id,'consistent',1,1,1,'review' FROM bills RETURNING request_id)
+            INSERT INTO batch_meter_item(batch_id,request_id,delivered) SELECT ?,request_id,1 FROM attempts""",
+            job.toString(),submitted.utcWeek(),java.sql.Timestamp.from(submitted),job.toString())
     }
 
     @Test fun `a failed item rolls back both billing receipts and replay books it once`() {

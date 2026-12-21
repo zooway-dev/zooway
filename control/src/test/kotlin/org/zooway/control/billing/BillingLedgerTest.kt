@@ -11,6 +11,7 @@ import org.zooway.control.api.portal.catalog.CatalogDirectoryController
 import org.zooway.control.asTestOperator
 import org.zooway.control.billing.ledger.BillingEvidenceJournal
 import org.zooway.control.billing.ledger.ChatBillingFacts
+import org.zooway.control.billing.ledger.openBillingRequest
 import org.zooway.control.billing.ledger.readAttempts
 import org.zooway.control.billing.reports.BillingReportQuery
 import org.zooway.control.catalog.*
@@ -296,13 +297,15 @@ internal class BillingLedgerTest {
             val a = Accounts(pg)
             val key = pg.apiKey(a.team)
             val id = "posted-before-other-receipt"
+            val end = Instant.now().epochSecond / 10
+            val bucket = end - 120
+            val original = java.sql.Timestamp.from(Instant.ofEpochSecond(bucket*10))
+            // Bind this opaque ID to the original window's UTC week before either receipt arrives.
+            pg.tx.executeWithoutResult { pg.db.openBillingRequest(id,original.toInstant()) }
             a.events.accept(a.finish(id,"delivered","B",4,6,5))
             a.events.accept(a.outcome(id,"delivered").put("keyId",key.toString()).put("attemptCount",2))
             val amount = pg.db.queryForObject("SELECT sale_amount FROM billing_request WHERE request_id=?",BigDecimal::class.java,id)!!
             assertTrue(amount.signum() > 0)
-            val end = Instant.now().epochSecond / 10
-            val bucket = end - 120
-            val original = java.sql.Timestamp.from(Instant.ofEpochSecond(bucket*10))
             pg.db.update("UPDATE billing_request SET accepted_at=?, last_update_time=? WHERE request_id=?",original,original,id)
             val history = CustomerRateHistoryQuery(pg.db)
             fun changed() = history.exportWindows(bucket,end-1,end,Instant.now())

@@ -40,7 +40,7 @@ internal class RealtimeGateway(
         val name = exchange.request.queryParams["model"]?.singleOrNull()?.takeUnless { it.isBlank() }
             ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Expected one public model")
         accounts.authorize(exchange.request.headers, name, REALTIME_API)
-            .beforeDeadline(deadline).flatMap { access -> open(exchange, attempts, name, deadline, access) }
+            .beforeDeadline(exchange, deadline).flatMap { access -> open(exchange, attempts, name, deadline, access) }
     }
 
     private fun open(exchange: ServerWebExchange, attempts: GatewayAttempts, name: String, deadline: Long, access: ModelAccess): Mono<Void> {
@@ -59,10 +59,12 @@ internal class RealtimeGateway(
                 val delegation = call.copy(limits=limits)
                 embedded?.execute(exchange, endpoint, delegation) ?: RealtimeWebSocket.delegate(exchange, protocolUrl, endpoint, delegation, protocolToken,
                     pools.internal, slot?.let { RealtimeWebSocket.frameGuard(it::ready) })
-            }.admitBilling(endpoint).beforeDeadline(deadline)
+            }.admitBilling(endpoint).beforeDeadline(exchange, deadline)
         }
     }
 
-    private fun <T : Any> Mono<T>.beforeDeadline(deadline: Long): Mono<T> =
-        timeout(Duration.ofMillis((deadline - System.currentTimeMillis()).coerceAtLeast(0)), Mono.error { ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT) })
+    private fun <T : Any> Mono<T>.beforeDeadline(exchange: ServerWebExchange, deadline: Long): Mono<T> {
+        val remaining = Duration.ofMillis((deadline - System.currentTimeMillis()).coerceAtLeast(0))
+        return timeout(RealtimeWebSocket.deadlineSignal(exchange, remaining), Mono.error { ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT) })
+    }
 }

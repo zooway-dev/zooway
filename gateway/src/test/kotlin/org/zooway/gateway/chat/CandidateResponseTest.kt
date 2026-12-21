@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.reactivestreams.Publisher
+import org.reactivestreams.Subscription
 import org.springframework.core.io.buffer.DataBuffer
 import org.springframework.core.io.buffer.DataBufferUtils
 import org.springframework.core.io.buffer.DefaultDataBufferFactory
@@ -17,6 +18,49 @@ import reactor.core.publisher.Mono
 import reactor.core.publisher.SignalType
 
 class CandidateResponseTest {
+    @Test fun `cancellation before the first group wins over late completion`() {
+        val progress = GatewayAttempts(Instant.now())
+        val write = Mono.never<Void>().doOnCancel {
+            progress.observePrivateGroups(Flux.empty<Int>()).subscribe()
+        }
+        assertEquals(true, progress.trackPrivateResponse(write).toFuture().cancel(false))
+        assertEquals(true, progress.upstreamGroupsCancelled)
+        assertEquals(false, progress.upstreamGroupsCompleted)
+    }
+
+    @Test fun `completion during private cancellation cannot confirm the public body`() {
+        val progress = GatewayAttempts(Instant.now()).apply { streamBodyWritten = false }
+        val writer = PrefetchWriter(true)
+        val candidate = CandidateResponse(writer, progress) { progress.streamBodyWritten = true }
+        var cleaned = false
+        val groups = Publisher<Publisher<DataBuffer>> { subscriber ->
+            subscriber.onSubscribe(object : Subscription {
+                private var sent = false
+                override fun request(n: Long) {
+                    if (sent) return
+                    sent = true
+                    subscriber.onNext(Mono.fromSupplier { writer.bufferFactory().wrap(byteArrayOf(1)) })
+                }
+
+                override fun cancel() {
+                    // Model FluxReceive draining the final read while Spring cancels the writer.
+                    cleaned = true
+                    subscriber.onComplete()
+                }
+            })
+        }
+        val transfer = progress.trackPrivateResponse(candidate.writeAndFlushWith(groups)).toFuture()
+        assertEquals(1L, progress.upstreamGroupCount)
+        assertEquals(true, transfer.cancel(false))
+        assertEquals(true, cleaned)
+        assertEquals(true, progress.upstreamGroupsCancelled)
+        assertEquals(false, progress.upstreamGroupsCompleted)
+        assertEquals(false, progress.endOfBodyEmitted)
+        assertEquals(false, progress.endOfBodySubscribed)
+        assertEquals(false, progress.streamBodyWritten)
+        assertEquals(SignalType.CANCEL, progress.publicWriteSignal)
+    }
+
     @Test fun `prefetch of every flush group does not prove the client writer consumed every group`() {
         for (consumeAll in listOf(false, true)) {
             var consumed = 0

@@ -106,7 +106,9 @@ def timed_out_grant(cluster, container):
     query = cluster.query
     heartbeat = "SELECT extract(epoch FROM last_update_time) FROM provider_concurrency_pod WHERE pod_id LIKE 'quota-b-%' AND heartbeat_day=(SELECT max(heartbeat_day) FROM provider_concurrency_pod)"
     old = query(heartbeat)
-    recent = heartbeat + " AND last_update_time > clock_timestamp()-interval '4 seconds' AND extract(second FROM clock_timestamp())<50"
+    # A heartbeat a few seconds old can still belong to the previous grant round.
+    recent = (heartbeat + " AND last_update_time > clock_timestamp()-interval '4 seconds' AND extract(second FROM clock_timestamp())<50"
+              " AND seen_round=floor(extract(epoch FROM clock_timestamp())/60)")
     wait_for(lambda: query(recent), lambda stamp: bool(stamp) and stamp != old,
              "fresh B heartbeat before the replay window", timeout=25)
     # Normally a heartbeat can also recover the committed grant. Keep that path closed while exercising the HTTP replay.

@@ -27,6 +27,15 @@ import reactor.netty.http.server.WebsocketServerSpec
 /** Upgrade the caller only once its peer has accepted. The two directions have independent demand. */
 object RealtimeWebSocket {
     private const val PUBLIC_SESSION = "org.zooway.realtime.publicSession"
+    private const val DEADLINE_FIRED = "org.zooway.realtime.deadlineFired"
+
+    // timeout cancels the relay before invoking its fallback. The timer can win while the wall
+    // clock still reads the previous millisecond. Gateway and embedded Protocol share this exchange.
+    fun deadlineSignal(exchange: ServerWebExchange, remaining: Duration): Mono<Long> =
+        Mono.delay(remaining).doOnNext { exchange.attributes[DEADLINE_FIRED] = true }
+
+    fun deadlineReached(exchange: ServerWebExchange, deadline: Long): Boolean =
+        exchange.attributes[DEADLINE_FIRED] == true || System.currentTimeMillis() >= deadline
 
     fun decoratePublicSession(exchange: ServerWebExchange, decorate: (WebSocketSession) -> WebSocketSession) {
         exchange.attributes[PUBLIC_SESSION] = decorate
@@ -96,7 +105,7 @@ object RealtimeWebSocket {
                     .doOnSubscribe { NodeMetrics.socketOpened() }
                     .doFinally { NodeMetrics.socketClosed(); finished.tryEmitEmpty() }
             }.then(finished.asMono()).doFinally { stop.tryEmitEmpty() }
-        }.timeout(Duration.ofMillis(remaining)).onErrorMap(Exception::class.java) { failure ->
+        }.timeout(deadlineSignal(exchange, Duration.ofMillis(remaining))).onErrorMap(Exception::class.java) { failure ->
             when (failure) {
                 is ResponseStatusException -> failure
                 is TimeoutException -> ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, "Realtime deadline reached")

@@ -7,6 +7,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.stream.IntStream
 import org.junit.jupiter.api.Assertions.*
@@ -35,6 +36,36 @@ class ProviderConcurrencyAdmissionTest {
     private fun share(base: Int, target: Int, leases: List<Lease>) = Share(base, target, leases, Long.MAX_VALUE, 0)
     private fun deadline() = System.currentTimeMillis() + 30_000
     private fun gateway(control: ProviderConcurrencyControl, backoff: Long = 1_000) = ProviderConcurrencyAdmission(control, ProviderConcurrencySettings("pod", Duration.ofMillis(backoff)))
+
+    @Test
+    fun `readiness waits for local installation and the recovery tick shares the heartbeat`() {
+        val pending = Sinks.one<Snapshot>()
+        val control = Control({ pending.asMono() })
+        val gateway = gateway(control)
+        val tick = gateway.recoverSnapshot() // Spring resubscribes to the same publisher.
+        val heartbeat = gateway.refresh().toFuture()
+        val recovery = tick.toFuture()
+        assertFalse(gateway.snapshotReady)
+        assertEquals(1, control.refreshes.size)
+        pending.tryEmitValue(view(0)).orThrow()
+        heartbeat.get(2, TimeUnit.SECONDS)
+        recovery.get(2, TimeUnit.SECONDS)
+        assertTrue(gateway.snapshotReady)
+        tick.block()
+        assertEquals(1, control.refreshes.size)
+    }
+
+    @Test
+    fun `failed initial heartbeat stays unready and the recovery tick respects backoff`() {
+        val control = Control({ Mono.error(TimeoutException()) })
+        val gateway = gateway(control, backoff = 30_000)
+        gateway.refresh().block()
+        control.snapshot = { Mono.just(view(1)) }
+        gateway.recoverSnapshot().block()
+        assertFalse(gateway.snapshotReady)
+        assertSame(ProviderConcurrencyDecision.NoSnapshot, gateway.acquire("a", deadline()).block())
+        assertEquals(1, control.refreshes.size)
+    }
 
     @Test
     fun `one flight for competing endpoints and local reuse after exhaustion`() {

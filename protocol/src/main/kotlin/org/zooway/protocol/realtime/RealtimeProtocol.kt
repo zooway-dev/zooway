@@ -65,7 +65,7 @@ class RealtimeProtocol internal constructor(
         shutdown.track(incomingRequest = true, onFinish = {
             val reason = when {
                 shutdown.forcing -> "shutdown"
-                System.currentTimeMillis() >= deadline -> "deadline"
+                RealtimeWebSocket.deadlineReached(exchange, deadline) -> "deadline"
                 else -> "disconnected"
             }
             events.end(reason)

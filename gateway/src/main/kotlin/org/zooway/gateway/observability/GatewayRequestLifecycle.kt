@@ -102,9 +102,10 @@ internal class GatewayAttempts(val startedAt: Instant, initial: AttemptRef = Att
     @Volatile var streamAffinity: StreamAffinity? = null
     @Volatile var streamBodyWritten: Boolean? = null
     @Volatile var upstreamGroupCount = 0L
-    @Volatile var upstreamGroupsCompleted = false
-    @Volatile var upstreamGroupsErrored = false
-    @Volatile var upstreamGroupsCancelled = false
+    @Volatile private var privateEnd: AtomicReference<SignalType>? = null
+    val upstreamGroupsCompleted get() = privateEnd?.get() == SignalType.ON_COMPLETE
+    val upstreamGroupsErrored get() = privateEnd?.get() == SignalType.ON_ERROR
+    val upstreamGroupsCancelled get() = privateEnd?.get() == SignalType.CANCEL
     @Volatile var endOfBodyEmitted = false
     @Volatile var endOfBodySubscribed = false
     @Volatile var publicGroupsCompleted = -1L
@@ -124,15 +125,21 @@ internal class GatewayAttempts(val startedAt: Instant, initial: AttemptRef = Att
             runCatching { channel.eventLoop() === privateConnection.channel().eventLoop() }.getOrNull()
     }
 
-    // The outer publisher serializes onNext. Flux.doOnEach reuses its subscriber for onNext signals.
-    override fun <T : Any> observePrivateGroups(body: Publisher<out T>): Flux<T> = Flux.from<T>(body)
-        .doOnEach { signal ->
-            when {
-                signal.isOnNext -> upstreamGroupCount++
-                signal.isOnComplete -> upstreamGroupsCompleted = true
-                signal.isOnError -> upstreamGroupsErrored = true
-            }
-        }.doOnCancel { upstreamGroupsCancelled = true }
+    private fun beginPrivateRead() = AtomicReference<SignalType>().also { privateEnd = it }
+
+    // Spring cancels the private subscription before the writer. Netty can emit onComplete
+    // while draining that cancellation. Mark this attempt before entering the write barrier.
+    fun trackPrivateResponse(write: Mono<Void>): Mono<Void> {
+        val end = beginPrivateRead()
+        return write.doOnCancel { end.compareAndSet(null, SignalType.CANCEL) }
+    }
+
+    override fun <T : Any> observePrivateGroups(body: Publisher<out T>): Flux<T> {
+        val end = privateEnd ?: beginPrivateRead()
+        return Flux.from<T>(body).doOnEach { signal ->
+            if (signal.isOnNext) upstreamGroupCount++ else end.compareAndSet(null, signal.type)
+        }.doOnCancel { end.compareAndSet(null, SignalType.CANCEL) }
+    }
     @Volatile var current = initial
         private set
 

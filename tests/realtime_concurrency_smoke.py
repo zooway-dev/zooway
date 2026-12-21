@@ -12,9 +12,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from accounts_smoke import call, postgres, wait_for_catalog_revision, wait_for_model_key
-from bailian_media_smoke import launch
 from bailian_realtime_smoke import PLUS, handshake, path, read_frame, server
-from chat_chain_smoke import HOST
+from chat_chain_smoke import HOST, start_node
 from local_mode_smoke import wait_for
 from runtime_catalog_fixture import control_connection
 
@@ -76,7 +75,7 @@ class RealtimeConcurrency(unittest.TestCase):
         db, cls.pg_container, docker = stack.enter_context(postgres(retain_on_failure=root))
         cls.docker = staticmethod(docker)
         cls.admin, internal = (secrets.token_urlsafe(32) for _ in range(2))
-        cls.control = launch(stack, root, "control", "control", {
+        cls.control = start_node(stack, root, "control", "control", {
             **db, "CONTROL_ACCOUNTS_ENABLED": "true", "CONTROL_ACCOUNTS_ADMIN_TOKEN": cls.admin,
             "CONTROL_ACCOUNTS_SERVICE_TOKEN": internal,"CONTROL_REALTIME_PENDING_AUDIO_SECONDS":"10",
             "CONTROL_REALTIME_SESSION_AUDIO_SECONDS":"90","CONTROL_REALTIME_MAX_ROUNDS":"12"})
@@ -104,7 +103,7 @@ class RealtimeConcurrency(unittest.TestCase):
         catalog = {**control_connection(cls.control, internal), "ZOOWAY_LOG_REPORT_INTERVAL":"100ms",
                    "CONTROL_REALTIME_FUNDING_TIMEOUT": "2s"}
         vendor = {"BAILIAN_BASE_URL": vendor_url, "DASHSCOPE_API_KEY": secrets.token_urlsafe(30)}
-        protocol = launch(stack, root, "protocol", "protocol", {**catalog, **vendor})
+        protocol = start_node(stack, root, "protocol", "protocol", {**catalog, **vendor})
         gateway = {**catalog, "GATEWAY_ACCOUNTS_ENABLED": "true", "GATEWAY_ACCOUNTS_CONTROL_URL": f"http://{HOST}:{cls.control}",
                    "CONTROL_ACCOUNTS_SERVICE_TOKEN": internal, "GATEWAY_PROVIDER_CONCURRENCY_REFRESH_INTERVAL": "1s",
                    "GATEWAY_ACCOUNTS_REFRESH_INTERVAL": "100ms", "GATEWAY_ACCOUNTS_SNAPSHOT_TTL": "10s",
@@ -116,12 +115,12 @@ class RealtimeConcurrency(unittest.TestCase):
             "ZOOWAY_LOG_DIR":str(root/"embedded-volume"),"ZOOWAY_LOG_REPORT_URL":f"http://{HOST}:{cls.report_proxy.server_port}",
             "GATEWAY_PROVIDER_CONCURRENCY_POD_NAME": "embedded", "GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME": "embedded"}
         def boot(label):
-            cls.embedded,cls.process=launch(stack,root,"gateway",label,embedded_env,controlled_shutdown=True)
+            cls.embedded, cls.process = start_node(stack, root, "gateway", label, embedded_env, controlled_shutdown=True)
         cls.restart=staticmethod(boot)
         boot("embedded")
-        cls.remote = launch(stack, root, "gateway", "remote", {**gateway, "GATEWAY_PROTOCOL_MODE": "remote",
+        cls.remote = start_node(stack, root, "gateway", "remote", {**gateway, "GATEWAY_PROTOCOL_MODE": "remote",
             "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}", "ZOOWAY_INSTANCE_ID": "remote",
-            "GATEWAY_PROVIDER_CONCURRENCY_POD_NAME": "remote", "GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME": "remote"}, port=0)
+            "GATEWAY_PROVIDER_CONCURRENCY_POD_NAME": "remote", "GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME": "remote"})
         for port in (cls.embedded, cls.remote):
             wait_for(lambda: call(port, "GET", "/gateway/v1/models", cls.keys[0]["apiKey"]),
                      lambda row: TWO in [model["id"] for model in row["data"]], "Realtime publication")
@@ -494,6 +493,8 @@ class RealtimeConcurrency(unittest.TestCase):
             sql = "SELECT coalesce(sum(remaining),0) FROM provider_concurrency_grant WHERE NOT deleted"
             return int(self.docker("exec", self.pg_container, "psql", "-U", "postgres", "-d", "llm_gateway", "-Atc", sql))
         self.denied(self.embedded, METERED, self.prepaid, 403)
+        # The rejected wallet check already borrowed A. Its heartbeat may still be returning that loan.
+        wait_for(outstanding_provider_loans, lambda total: total == 0, "Return the rejected handshake's loan before testing A then B")
         with self.connected(self.embedded, METERED, key, METERED_A):
             with self.connected(self.remote, METERED, self.other, METERED_B):
                 self.denied(self.remote, METERED, self.other, 503)

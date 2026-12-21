@@ -17,8 +17,12 @@ from runtime_catalog_fixture import CatalogHandler
 class SnapshotHandler(CatalogHandler):
     def do_GET(self):
         if self.path in self.server.unavailable:
+            if self.command == "POST":
+                self.server.refresh_failed.set()
             return self.send_error(503)
         return self.dispatch()
+
+    do_POST = do_GET
 
 
 def probe(port):
@@ -55,7 +59,8 @@ def run(directory):
         server.accounts=None
         server.routing_targets={}
         server.report_offsets={}
-        server.unavailable={auth,catalog}
+        server.refresh_failed=threading.Event()
+        server.unavailable={auth,catalog,"/internal/provider-concurrency/refresh"}
         threading.Thread(target=server.serve_forever,daemon=True).start()
         stack.callback(server.shutdown)
         url=f"http://{HOST}:{server.server_port}"
@@ -66,6 +71,10 @@ def run(directory):
                  ZOOWAY_LOG_DIR=str(directory/"spool"))
         gateway=stack.enter_context(service("gateway",cfg,directory,real_catalog=True))
         protocol=stack.enter_context(service("protocol",cfg,directory,real_catalog=True))
+        assert server.refresh_failed.wait(5), "Gateway did not request provider concurrency"
+        expect(gateway,503,{"account_snapshot","model_catalog","provider_concurrency"})
+        # No model traffic to trigger recovery. Keep the regular one-minute heartbeat.
+        server.unavailable={auth,catalog}
         expect(gateway,503,{"account_snapshot","model_catalog"})
         expect(protocol,503,{"model_catalog"})
         server.unavailable={auth}
@@ -78,7 +87,7 @@ def run(directory):
         expect(protocol,200,set())
         server.unavailable=set()
         expect(gateway,200,set())
-        print("Readiness verified: missing catalog, valid empty snapshots, authorization expiry and recovery.")
+        print("Readiness verified: missing catalog, valid empty snapshots, provider recovery without traffic, authorization expiry and recovery.")
 
 
 if __name__ == "__main__":

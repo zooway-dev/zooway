@@ -60,6 +60,8 @@ class ProviderConcurrencyAdmission internal constructor(
 
     init { require(backoffMs > 0) { "Provider concurrency busy backoff must be positive" } }
 
+    internal val snapshotReady: Boolean get() = freshSnapshot() != null
+
     internal fun metrics(now: Long): Map<String,Long> {
         val published = freshSnapshot()?.resources().orEmpty()
         var base = 0L
@@ -93,6 +95,10 @@ class ProviderConcurrencyAdmission internal constructor(
         if (freshSnapshot() != null) return@defer admit(endpoint, deadline, 2)
         withinDeadline(refresh(), deadline).then(Mono.defer { admit(endpoint, deadline, 2) })
     }.doOnDiscard(ProviderConcurrencyDecision.Granted::class.java) { it.permit.release() }
+
+    // A pod kept out of traffic cannot rely on acquire() to retry a failed first heartbeat.
+    @Scheduled(initialDelay = 1, fixedRate = 1, timeUnit = TimeUnit.SECONDS)
+    fun recoverSnapshot(): Mono<Void> = Mono.defer { if (snapshotReady) Mono.empty() else refresh() }
 
     @Scheduled(fixedRateString = "\${gateway.provider-concurrency.refresh-interval}")
     fun refresh(): Mono<Void> = refreshing.run {

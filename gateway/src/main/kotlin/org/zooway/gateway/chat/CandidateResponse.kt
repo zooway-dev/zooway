@@ -103,7 +103,10 @@ internal class CandidateResponse(private val downstream: ServerHttpResponse, pri
             val completed = Runnable { state.publicGroupsCompleted++ }
             groups.map { group -> Flux.from(group).doOnComplete(completed) }
         } else groups
-        return observed.concatWith(Mono.just(tail)).doOnNext { if (it === tail) state.endOfBodyEmitted = true }
+        // Only a normal private end can authorize the final group, never cancellation cleanup.
+        return observed.concatWith(Mono.fromSupplier {
+            if (state.upstreamGroupsCompleted) tail.also { state.endOfBodyEmitted = true } else null
+        })
     }
 
     // Reactor Netty's sendGroups prefetches 32 groups. It subscribes to this empty final group only
