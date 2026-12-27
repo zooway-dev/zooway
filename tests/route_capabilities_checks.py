@@ -4,7 +4,7 @@ import secrets
 import threading
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from accounts_smoke import authorize_fixture_diagnostics, call, confirmed_probe, issue_model_key, wait_for_model_key
+from accounts_smoke import prepare_fixture_diagnostics, call, confirmed_probe, issue_model_key, wait_for_model_key
 from chat_chain_smoke import HOST, post
 from local_mode_smoke import wait_for
 from runtime_catalog_fixture import request_body
@@ -215,7 +215,7 @@ def native_probes(cluster):
                         "apiKeyEnv": "MOCK_ROUTING_KEY"})
             cluster.put("catalog/endpoints/field-check", {"providerId": "field-check", "modelId": "native", "protocols": list(apis)})
             cluster.publish("field-model", ["field-check"])
-            authorize_fixture_diagnostics(cluster.control, cluster.admin, ["field-model"])
+            prepare_fixture_diagnostics(cluster.control, cluster.admin)
             path = "/admin/catalog/endpoints/field-check"
             wait_for(lambda: call(cluster.control, "GET", path, cluster.admin)["validationStatus"], lambda x: x == "passed", "published probe endpoint")
             reports = {}

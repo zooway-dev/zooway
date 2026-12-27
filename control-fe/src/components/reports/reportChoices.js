@@ -1,9 +1,9 @@
 import { controlApi, hasAnyPerm, hasPerm } from '../../api/client.js'
 import { containsModelSecret } from '../catalog/catalogOptions.js'
-import { endpointPage, publicationPage, teamPage } from '../catalog/routingChoices.js'
+import { canSearchTeams, endpointPage, publicationPage, teamPage } from '../catalog/routingChoices.js'
 
 // Audit grants access to reports, but not to the live account or business pool lists.
-export const teamChoices = () => hasPerm('accounts') ? teamPage : undefined
+export const teamChoices = () => canSearchTeams() ? teamPage : undefined
 export const modelChoices = () => hasAnyPerm(['catalog', 'audit']) ? publicationPage : undefined
 export const endpointChoices = () => hasAnyPerm(['catalog', 'audit']) ? endpointPage : undefined
 
@@ -17,7 +17,10 @@ export function reportTeamItems(rows) {
 }
 
 export function userChoices(teamId) {
-  if (!hasPerm('accounts')) return
+  if (!hasPerm('accounts')) {
+    if (teamId && hasPerm('audit')) return filters => controlApi.searchAccountChoices('users', filters, teamId)
+    return
+  }
   return async ({ q, page, size }) => {
     if (!hasPerm('accounts')) return { items: [], total: 0 }
     const result = teamId
@@ -34,7 +37,7 @@ export function keyItems(rows) {
   return rows.filter(row => row.id && !row.playground && !row.diagnostic && !containsModelSecret(row.id))
     .map(({ id, name, prefix }) => ({
       id,
-      name: [name, prefix?.includes('••••') && prefix].filter(text => text && !containsModelSecret(text)).join(' · '),
+      name: [name, (prefix?.includes('••••') || prefix?.includes('****')) && prefix].filter(text => text && !containsModelSecret(text)).join(' · '),
     }))
 }
 

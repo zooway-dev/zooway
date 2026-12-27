@@ -33,7 +33,7 @@ REACTOR_RUNTIME_FORBIDDEN = (
     "META-INF/licenses/reactor-core/",
 )
 PROVIDER_PREFIXES = {name.lower(): name for name in (
-    "Ark", "Bailian", "Bedrock", "DeepSeek", "Kimi", "OpenRouter", "Vertex",
+    "Ark", "Azure", "Bailian", "Bedrock", "DeepSeek", "Kimi", "OpenRouter", "Vertex",
 )}
 PROVIDER_SUFFIXES = {
     "Settings", "Transport", "Auth", "PrepaidPolicy", "TokenUsage", "MediaAdapter", "MediaPrepaid",

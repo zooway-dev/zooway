@@ -18,6 +18,26 @@ import org.junit.jupiter.api.Test
 import tools.jackson.databind.json.JsonMapper
 
 class BailianRouteTest {
+    @Test fun mixedSnapshotKeepsPublishedOrderLimitsAndPrimaryModelBinding() {
+        val chat = "openai-chat"
+        val ids = listOf("main", "backup")
+        val endpoints = ids.map { RuntimeCatalog.Endpoint(it, it, it, it, null, setOf(chat), null, emptyMap(),
+            null, null, true, emptySet(), setOf(chat), "passed", "", emptyMap(), 8192L, emptyMap()) }
+        val mixed = RuntimeCatalog.MixedRoute(ids.reversed(), 32768L, 4096L)
+        val publication = RuntimeCatalog.Publication("alias", "main", ids, emptyMap(), mapOf(chat to emptyList()), mapOf(chat to mixed))
+        val catalog = RuntimeCatalog(20, emptyList(), endpoints, listOf(publication), emptyList(),
+            RuntimeCatalog.ChatFailover(setOf(503), emptyMap()))
+        val mapper = JsonMapper.shared()
+        val snapshot = mapper.readValue(mapper.writeValueAsBytes(catalog), RuntimeCatalog::class.java)
+        val models = GatewayModels(GatewaySettings("remote", URI("http://127.0.0.1"), Duration.ofSeconds(2)))
+        models.prepare(snapshot)()
+        val route = models.byName.getValue("alias")
+        assertEquals(20L, route.catalogRevision)
+        assertEquals(ids.reversed(), route.candidates(chat))
+        assertEquals(mixed, route.mixedRoutes[chat])
+        assertEquals(setOf("main"), route.primaryEndpoints)
+    }
+
     @Test fun flashAuthorizationFollowsCandidatesAcrossRetries() {
         val api = ChatApi.CHAT_COMPLETIONS
         val chat = setOf(api.profile)

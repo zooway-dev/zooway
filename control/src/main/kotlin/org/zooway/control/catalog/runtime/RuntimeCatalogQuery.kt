@@ -45,19 +45,45 @@ internal class RuntimeCatalogQuery(private val db: JdbcTemplate, tx: Transaction
                 r.getString(14), r.getString(15), catalogProfiles(r.getString(17)), r.getObject(18, Long::class.javaObjectType),
                 unsupportedCapabilities(r.getString(19), r.getString(20)), envelope(r.getString(21), r.getString(22)))
         }
-        val links = db.query("""SELECT public_model,endpoint_id FROM catalog_publication_endpoint
-            WHERE NOT deleted ORDER BY public_model,route_order, endpoint_id""") { r, _ -> r.getString(1) to r.getString(2) }
+        val links = db.query("""SELECT l.public_model,l.endpoint_id,l.model_id,m.context_window,m.max_output_tokens
+            FROM catalog_publication_endpoint l JOIN catalog_model m ON m.id=l.model_id
+            WHERE NOT l.deleted ORDER BY l.public_model,l.route_order,l.endpoint_id""") { r, _ ->
+            r.getString(1) to Link(r.getString(2), r.getString(3), r.getLong(4), r.getLong(5)) }
             .groupBy({ it.first }, { it.second })
-        val capabilities = endpoints.filter { it.enabled() && it.approvedProtocols().isNotEmpty() }.associate { it.id() to it.approvedProtocols() }
-        val publications = db.query("SELECT public_model,model_id,request_profiles,api_endpoints FROM catalog_publication WHERE active AND NOT deleted ORDER BY public_model") { r, _ ->
+        val enabled = endpoints.filter { it.enabled() && it.approvedProtocols().isNotEmpty() }.associateBy { it.id() }
+        val publications = db.query("""SELECT p.public_model,p.model_id,p.request_profiles,p.api_endpoints,p.allow_mixed_models
+            FROM catalog_publication p JOIN catalog_model m ON m.id=p.model_id AND NOT m.deleted
+            JOIN catalog_vendor v ON v.id=m.vendor_id AND NOT v.deleted
+            WHERE p.active AND NOT p.deleted ORDER BY p.public_model""") { r, _ ->
             val name = r.getString(1)
-            val linked = links[name].orEmpty().filter(capabilities::containsKey)
-            val routes = catalogRoutes(r.getString(4)).mapValues { (api, ids) -> ids.filter { it in linked && api in capabilities[it].orEmpty() } }
-            val effective = if (routes.isEmpty()) linked else linked.filter(routes.values.flatten().toSet()::contains)
-            RuntimeCatalog.Publication(name, r.getString(2), effective, catalogProfiles(r.getString(3)), routes)
+            publication(name, r.getString(2), catalogProfiles(r.getString(3)), catalogRoutes(r.getString(4)),
+                r.getBoolean(5), links[name].orEmpty(), enabled)
         }.filter { it.endpointIds().isNotEmpty() || it.apiEndpoints().isNotEmpty() }
         return RuntimeCatalog(revision, providers, endpoints, publications, taskRetryRules(), chatFailover(),
             outbound(), systemPromptPrefixes(), checks)
+    }
+
+    private data class Link(val id: String, val model: String, val context: Long, val output: Long)
+
+    private fun publication(name: String, model: String, profiles: Map<String, String>, configured: Map<String, List<String>>,
+                            allowMixed: Boolean, links: List<Link>, enabled: Map<String, RuntimeCatalog.Endpoint>): RuntimeCatalog.Publication {
+        val byId = links.associateBy { it.id }
+        val mixed = mutableMapOf<String, RuntimeCatalog.MixedRoute>()
+        val routes = configured.mapValues { (api, ids) ->
+            val ordered = ids.mapNotNull(byId::get)
+            val approved = ordered.filter { api in enabled[it.id]?.approvedProtocols().orEmpty() }
+            if (ordered.none { it.model != model }) return@mapValues approved.map { it.id }
+            // Keep these limits stable across transient outages. Reapproval as a conversion does not restore native consent.
+            if (allowMixed && ordered.any { it.model == model } && ordered.all { it.context > 0 && it.output > 0 }) {
+                val native = approved.filter { api in enabled.getValue(it.id).protocols() }.map { it.id }
+                mixed[api] = RuntimeCatalog.MixedRoute(native, ordered.minOf { it.context }, ordered.minOf { it.output })
+            }
+            emptyList()
+        }
+        val eligible = if (routes.isEmpty()) links.filter { it.model == model && it.id in enabled }.map { it.id }
+            else (routes.values.flatten() + mixed.values.flatMap { it.endpointIds() })
+        val selected = eligible.toSet()
+        return RuntimeCatalog.Publication(name, model, links.map { it.id }.filter(selected::contains), profiles, routes, mixed)
     }
 
     fun taskRetryRules(): List<TaskRetryRule> {

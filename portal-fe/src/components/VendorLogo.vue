@@ -1,4 +1,5 @@
 <script setup>
+import { ElTooltip } from '../../../common-fe/src/utils/ui.js'
 import { computed, ref, watch } from 'vue'
 import deepseekSvg from '../assets/vendors/deepseek.svg'
 import qwenSvg from '../assets/vendors/qwen.svg'
@@ -67,19 +68,20 @@ const pad = computed(() => Math.max(2, Math.round(props.size * 0.14)))
 </script>
 
 <template>
-  <span
-    class="vendor-logo"
-    :style="{
-      width: size + 'px',
-      height: size + 'px',
-      borderRadius: radius + 'px',
-      padding: pad + 'px',
-    }"
-    :title="vendorName || vendorId"
+  <ElTooltip :content="vendorName || vendorId">
+    <span
+      class="vendor-logo"
+      :style="{
+        width: size + 'px',
+        height: size + 'px',
+        borderRadius: radius + 'px',
+        padding: pad + 'px',
+      }"
     aria-hidden="true"
-  >
-    <img :src="logoSrc" :alt="vendorName || vendorId" class="vendor-img" @error="externalFailed = true" />
-  </span>
+    >
+      <img :src="logoSrc" :alt="vendorName || vendorId" class="vendor-img" @error="externalFailed = true" />
+    </span>
+  </ElTooltip>
 </template>
 
 <style scoped>

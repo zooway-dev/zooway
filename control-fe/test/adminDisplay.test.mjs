@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 import { createControlDemoState } from '../src/api/demoData.js'
 
@@ -12,7 +13,7 @@ before(async () => {
   globalThis.localStorage = { getItem: () => 'live', setItem() {} }
   globalThis.sessionStorage = { getItem: () => '' }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
 })
@@ -39,7 +40,11 @@ test('运营弹窗底栏将不同高度的按钮和说明垂直居中', async ()
   assert.ok(footer.includes('display: flex') && footer.includes('align-items: center'))
 })
 
-test('运营账单列表按单笔显示，详情应收和采购仍保留有效位及完整复制值', async () => {
+test('运营账单列表按单笔显示，详情应收和采购仍保留有效位及完整复制值', async t => {
+  const { adminSession } = await vite.ssrLoadModule('/src/api/client.js')
+  const permissions = adminSession.permissions
+  t.after(() => { adminSession.permissions = permissions })
+  adminSession.permissions = ['audit']
   const record = { requestId: 'money-one', saleCurrency: 'CNY', saleStatus: 'priced', saleAmount: '0.0000762000' }
   const attempts = [{ attemptId: 'first', purchaseStatus: 'priced', purchaseCurrency: 'CNY', purchaseAmount: '0.00006350' }]
   const { html } = await render('BillingOps', {
@@ -49,9 +54,25 @@ test('运营账单列表按单笔显示，详情应收和采购仍保留有效�
   assert.ok(html.includes('>¥0.0000762<'))
   assert.ok(html.includes('>¥0.0000635<'))
   for (const raw of [record.saleAmount, attempts[0].purchaseAmount]) {
-    assert.ok(html.includes('title="¥' + raw + '"'))
-    assert.ok(html.includes('title="复制完整精确值 ' + raw + '"'))
+    assert.ok(html.includes('data-el-tooltip="¥' + raw + '"'))
+    assert.ok(!html.includes('title="¥' + raw + '"'))
+    assert.ok(html.includes('aria-label="复制完整精确值 ' + raw + '"'))
+    assert.ok(!html.includes('title="复制完整精确值 ' + raw + '"'))
   }
+})
+
+test('仅运维权限即使保有旧的详情数据也不渲染金额和取证内容', async t => {
+  const { adminSession } = await vite.ssrLoadModule('/src/api/client.js')
+  const permissions = adminSession.permissions
+  t.after(() => { adminSession.permissions = permissions })
+  adminSession.permissions = ['operations']
+  const { html } = await render('BillingOps', {
+    tab: 'tasks', inspectId: 'prior-request', showRawEvidence: true,
+    inspectData: { saleCurrency: 'CNY', saleAmount: '0.0000762000', evidence: ['prior-evidence'] },
+  })
+  assert.ok(!html.includes('billing-dialog'))
+  assert.ok(!html.includes('0.0000762'))
+  assert.ok(!html.includes('prior-evidence'))
 })
 
 test('在线实例与历史 JVM 分开统计，历史状态可以查看且不会触发在线告警', async () => {
@@ -133,4 +154,49 @@ test('出站观测按尝试匹配选路，本次缺失时不借用故障换站�
   assert.deepEqual(page.outboundInspection.map(e => e.endpointId), ['—', '—'])
   await page.selectRequest(requestId, { requestId, events: [outbound], endpointId: 'last', truncated: true })
   assert.equal(page.outboundInspection[0].endpointId, '—')
+})
+
+test('审计清单和请求详情按所属请求下载，保留真实字节数、采集与入库时间和分片状态', async t => {
+  const { adminSession, controlApi, fmtTime } = await vite.ssrLoadModule('/src/api/client.js')
+  const original = adminSession.accountsToken
+  t.after(() => { adminSession.accountsToken = original })
+  adminSession.accountsToken = 'fixture-audit'
+  const item = {
+    id: 'file#1', requestId: 'req/1', filename: 'trace.json', contentType: 'application/json',
+    bytes: 0, byteSize: 99, sizeBytes: 88, complete: false,
+    timestamp: '2026-12-16T01:00:00Z', archivedAt: '2026-12-17T02:02:02Z',
+  }
+  const events = [{ requestId: item.requestId, timestamp: item.timestamp, event: 'gateway_route_selected' }]
+  const archive = await render('Observability', { mainTab: 'archives', archiveRows: [item] })
+  const linked = await render('Observability', {
+    rawEvents: events, selectedRequestId: item.requestId, selectedEvents: events, requestArchives: [item],
+  })
+  for (const { html } of [archive, linked]) {
+    assert.ok(html.includes('0 B') && html.includes('未收齐') && html.includes(item.filename))
+  }
+  assert.ok(archive.html.includes(fmtTime(item.timestamp)) && archive.html.includes(fmtTime(item.archivedAt)))
+  const url = '/admin/v1/api/observability/requests/req%2F1/archives/file%231/content'
+  const reads = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ code: 404, message: 'fixture-missing', data: null }, { headers: { 'X-Request-Id': 'download-check' } }))
+  await archive.page.downloadArchive(archive.page.archiveRows[0])
+  await linked.page.downloadArchive(linked.page.requestArchives[0])
+  assert.deepEqual(reads.mock.calls.map(call => call.arguments[0]), [url, url])
+  for (const call of reads.mock.calls) assert.equal(call.arguments[1].headers.Authorization, 'Bearer fixture-audit')
+  assert.equal(archive.page.downloadingArchiveId, '')
+  await assert.rejects(controlApi.downloadAdminArchive(item.requestId, item.id),
+    { status: 404, httpStatus: 200, requestId: 'download-check', message: 'fixture-missing' })
+  await assert.rejects(controlApi.downloadAdminArchive('', item.id))
+  assert.equal(reads.mock.callCount(), 3)
+  for (const complete of [false, true]) {
+    reads.mock.mockImplementationOnce(async () => new Response('abc', {
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Archive-Complete': String(complete) },
+    }))
+    const file = await controlApi.downloadAdminArchive(item.requestId, item.id)
+    assert.equal(file.archiveComplete, complete)
+    assert.equal(await file.blob.text(), 'abc')
+  }
+  reads.mock.mockImplementationOnce(async () => new Response('short', { headers: { 'X-Archive-Complete': 'true' } }))
+  const save = t.mock.method(URL, 'createObjectURL', () => '')
+  await archive.page.downloadArchive({ ...item, complete: true, bytes: 17 })
+  assert.equal(save.mock.callCount(), 0)
 })

@@ -62,7 +62,8 @@ class BodyTransition(unittest.TestCase):
             def launch(mode, label=None, **settings):
                 log = work / (label or mode)
                 log.mkdir()
-                return services.enter_context(service("control", config | {"CONTROL_OBSERVABILITY_MODE":mode} | settings, log))
+                return services.enter_context(service("control", config | {"CONTROL_OBSERVABILITY_MODE":mode} | settings,
+                                                      log, port=0, wait_ready=True))
             pg_control, es_control = launch("control"), launch("elk")
             def sql(statement):
                 return pg("exec", database, "psql", "-XAt", "-v", "ON_ERROR_STOP=1", "-U", "postgres", "-d", "llm_gateway",

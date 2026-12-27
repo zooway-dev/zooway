@@ -150,7 +150,9 @@ internal class ChatUsageLog(
         val fields = fields("attempt_finished", Instant.now())
         fields["startedAt"] = startedAt.toString()
         fields["durationMs"] = (System.nanoTime() - startedNanos) / 1_000_000
-        fields["reason"] = reason
+        // Preserve HTTP refusals for the existing undelivered-sale policy. A 2xx safety stop has its own reason.
+        fields["reason"] = if (snapshot.refusal == "CONTENT" &&
+            reason in listOf("complete", "done", "incomplete", "upstream_error")) "content_filter" else reason
         fields["httpStatus"] = snapshot.httpStatus
         snapshot.refusal?.let { fields["channelRefusal"] = it }
         fields["providerRequestId"] = snapshot.providerRequestId

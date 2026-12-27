@@ -7,7 +7,7 @@ import org.zooway.control.http.badInput
 import org.springframework.stereotype.Component
 import org.springframework.transaction.annotation.Transactional
 
-private val sitePresets = setOf("internal", "b2b", "b2c", "full", "")
+private val sitePresets = setOf("internal", "b2b", "b2c", "solo", "full", "")
 
 @Component
 internal class SiteManager(private val config: SystemConfigRepo, private val audit: OperatorAuditRepo) {
@@ -20,6 +20,11 @@ internal class SiteManager(private val config: SystemConfigRepo, private val aud
 
     @Transactional
     fun savePreset(preset: String) {
+        // A legacy client may echo the stored choice. Do not restore it over a concurrent change.
+        if (preset == "solo") {
+            if (sitePreset() == preset) return
+            badInput(uiText("site.preset"))
+        }
         if (preset !in sitePresets) badInput(uiText("site.preset"))
         val change = mapOf("sitePreset" to preset)
         config.patchSite(change)

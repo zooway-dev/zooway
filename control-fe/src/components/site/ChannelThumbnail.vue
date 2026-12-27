@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 import { Image, ImageOff } from 'lucide-vue-next'
 import { tr } from '../../i18n/index.js'
-import { loadSupportImage } from '../../utils/supportMedia.js'
+import { loadSupportImage } from '../../../../common-fe/src/utils/supportMedia.js'
 
 const props = defineProps({ value: { type: String, required: true } })
 const preview = ref('')

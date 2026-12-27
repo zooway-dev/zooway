@@ -2,17 +2,17 @@
 
 English · [简体中文](deployment.zh-CN.md) · [Documentation](README.md)
 
-Launch an all-in-one Zooway container (embedded Gateway, Protocol, Control, both web UIs, and Nginx) alongside a dedicated PostgreSQL 15 container via Docker Compose. By default everything binds to `127.0.0.1:8080` with no host Java, Node, or PostgreSQL installation required.
+The default Docker Compose stack runs one Zooway container (Gateway, Protocol, Control, both web interfaces and Nginx) alongside PostgreSQL 15. Only the web and API entry point is exposed on `127.0.0.1:8080`. You need no host installation of Java, Node or PostgreSQL.
 
-> [!TIP]
-> **Already running Zooway?** Follow the [Upgrade & rollback guide](upgrade.md) instead so you keep your existing database, credentials, and log volumes.
+> [!IMPORTANT]
+> **Existing v0.0.2 site?** Follow [Upgrade and rollback](upgrade.md) before starting a new image. For a **new v0.0.3 site**, give Control an empty database. Flyway runs V1, V2 and factory setup in one transaction. Do not run SQL manually.
 
 <a id="quick-install"></a>
 ## 1. Quick install
 
-Requirements: **Docker Engine 25.0+** and **Docker Compose v2.20.2+** on `linux/amd64` (the installer checks both versions; ARM64 support is on the roadmap).
+Use **Docker Engine 25.0+** and **Docker Compose v2.20.2+** with `linux/amd64` images. The installer checks both versions.
 
-Pick the topology that fits your host on Linux or macOS:
+For a fresh trial on Linux or macOS, choose **one** command below. These examples fetch files from `main` and use `latest`, which may still point to an earlier release. For production or to match this guide, [pin the files and images](#production-install) once your target version is available.
 
 ```bash
 # Option 1 (recommended · B co-located, single 2C4G host): app (1536m fixed heap) + local PG 15 in ~/.zooway
@@ -33,15 +33,17 @@ curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh |
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash -s -- --cluster
 ```
 
-Once healthy, Zooway exposes three endpoints on the host:
+Check that `curl -fsSi http://127.0.0.1:8080/readyz` returns HTTP 200 before using these default URLs.
 
-| Surface | Default URL | Purpose |
+| Surface | Default URL | Credential |
 | --- | --- | --- |
-| Admin console | `http://127.0.0.1:8080/control/` | Initial bootstrap, provider keys, pricing, routing, and reconciliation |
-| Tenant portal | `http://127.0.0.1:8080/portal/` | Model catalog, Playground, team API keys, and self-serve billing |
-| Unified API | `http://127.0.0.1:8080/gateway/v1` | OpenAI, Anthropic, and Gemini gateway base URL |
+| Admin console | `http://127.0.0.1:8080/control/` | Bootstrap token for setup, then a named admin account |
+| Tenant portal | `http://127.0.0.1:8080/portal/` | Portal account |
+| Model API | `http://127.0.0.1:8080/gateway` | Team API key |
 
-Local PostgreSQL 15 persists in a dedicated Docker volume across rebuilds. Set `ZOOWAY_PG_DATA=/data/zooway-pg` to mount a host directory, or `ZOOWAY_DIR=/srv/zooway` to customize the stack folder. Each topology uses its own directory and Compose project name to isolate database credentials and spool logs:
+Use `/gateway/v1` as an OpenAI-compatible base URL. For clients that append the API version, use `/gateway` so requests reach `/gateway/v1/messages` or `/gateway/v1beta/models/{model}:generateContent`. Preserve these paths, authentication headers, SSE and WebSocket upgrades at your reverse proxy.
+
+Local PostgreSQL 15 persists in a dedicated Docker volume across rebuilds. Set `ZOOWAY_PG_DATA=/data/zooway-pg` to mount a host directory, or `ZOOWAY_DIR=/srv/zooway` to customize the stack folder. Each topology uses its own directory and Compose project name to isolate database credentials and spool logs.
 
 | Deployment mode | Default directory & `.env` path |
 | --- | --- |
@@ -51,39 +53,47 @@ Local PostgreSQL 15 persists in a dedicated Docker volume across rebuilds. Set `
 
 ### Secrets & version pinning
 
-On first run, `init-env.sh` writes four generated secrets into your deployment's `.env`: the PostgreSQL password, the one-time setup token, the master key for managed provider credentials (`ZOOWAY_CREDENTIAL_KEY`), and the internal cluster service token.
+The installer saves the database password, bootstrap token, managed credential key (`ZOOWAY_CREDENTIAL_KEY`) and internal service token in `.env`. It generates missing secrets for a new local stack. External PostgreSQL requires the existing password and an empty database for a new site.
 
-- If any of these are exported in your shell on first install, `install.sh` persists them into `.env` and rejects conflicting shell overrides on subsequent runs.
-- The installer loads that directory's `.env`, `compose.yaml`, and optional `compose.override.yaml` (or `.yml`). The last assignment wins. Use literal values for secrets, external DB settings, and data paths (wrap literal `$` in single quotes).
-- For production, pin `ZOOWAY_IMAGE_TAG` in `.env` to a [published release](https://github.com/zooway-dev/zooway/releases) (default is `latest`; an explicit full image name takes precedence). `ZOOWAY_REF` only selects which Compose files and init script the installer downloads.
+- `install.sh` persists these four secrets if supplied in the shell and rejects conflicting values on later runs. Use literal values for secrets, external database settings and data paths. Single-quote values containing `$`.
+- Keep a private backup of `.env`. Replacing the password can break database access. Replacing the master key can make stored provider keys unreadable.
+- Use the original project name, `.env`, `compose.yaml` and any `compose.override.yaml` or `.yml` in the installer’s printed commands. `ZOOWAY_REF` selects downloaded files. Set `ZOOWAY_IMAGE_TAG` in `.env` to persist an image version. Full image names override it.
 
-> [!IMPORTANT]
-> **Back up `.env` separately and never regenerate it for an existing site.** A new password cannot open the existing PostgreSQL database, and a new `ZOOWAY_CREDENTIAL_KEY` cannot decrypt stored provider keys. After changing ports or startup flags, apply them in the original directory with `docker compose up -d --wait` (recreating containers briefly interrupts traffic).
+<a id="production-install"></a>
+### Production install, Windows and local builds
 
-### Manual install, Windows & local builds
-
-If you prefer to inspect files before running (for external PostgreSQL/RDS, edit `.env` with your real JDBC URL and password before `up`; for the 3-service stack, download `deploy/cluster/compose.yaml`):
+For a new site, confirm the [release](https://github.com/zooway-dev/zooway/releases) and all required images are available. Use the same tag for the files and images. Set `mode` to `standalone`, `external-pg` or `cluster` and start from a new directory with unused project volumes.
 
 ```bash
-# Manual standalone (co-located PG)
-mkdir -p ~/.zooway && cd ~/.zooway
-curl -fsSLO https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/init-env.sh
+set -eu
+version=v0.0.3
+mode=standalone
+case "$mode" in
+  standalone)  dir="$HOME/.zooway";             file=standalone/compose.yaml ;;
+  external-pg) dir="$HOME/.zooway-external-pg"; file=standalone/compose.external-pg.yaml ;;
+  cluster)     dir="$HOME/.zooway-cluster";     file=cluster/compose.yaml ;;
+  *) exit 1 ;;
+esac
+mkdir -m 700 "$dir"
+cd "$dir"
+base="https://raw.githubusercontent.com/zooway-dev/zooway/$version/deploy"
+curl -fsSL "$base/$file" -o compose.yaml
+curl -fsSLO "$base/standalone/init-env.sh"
 bash init-env.sh
-docker compose up -d --wait
-
-# Manual external PostgreSQL / RDS
-mkdir -p ~/.zooway-external-pg && cd ~/.zooway-external-pg
-curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/compose.external-pg.yaml -o compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/init-env.sh
-bash init-env.sh
-# Edit .env with your external JDBC URL, username, and actual database password before starting.
-docker compose up -d --wait
+printf 'ZOOWAY_IMAGE_TAG=%s\n' "$version" >> .env
 ```
 
-On Windows PowerShell, download `compose.yaml` and `init-env.ps1`, run `.\init-env.ps1`, then run `docker compose up -d --wait` (also recommended if a WSL mount cannot enforce `0600` file permissions).
+For external PostgreSQL 15+, edit `.env` before starting. Set `CONTROL_ACCOUNTS_JDBC_URL`, `CONTROL_ACCOUNTS_DB_USER` and replace the generated `CONTROL_ACCOUNTS_DB_PASSWORD`. Check for conflicting shell exports and confirm each Zooway image uses the chosen release.
 
-To build from a local Git checkout instead of pulling prebuilt GHCR images, run `build` before `up` (add `--build-arg ENABLE_AOT=false` for faster local dev iterations):
+```bash
+docker compose --env-file .env -f compose.yaml config --images
+docker compose --env-file .env -f compose.yaml pull
+docker compose --env-file .env -f compose.yaml up -d --wait
+```
+
+On Windows, download the matching Compose file as `compose.yaml` and [init-env.ps1](../deploy/standalone/init-env.ps1). Run `.\init-env.ps1` in PowerShell, set the image tag and database details in `.env`, then run the same three Compose commands. Use this option if a WSL mount cannot enforce `0600` permissions.
+
+For local builds, choose one example and run it from the repository root. Both examples use `deploy/standalone/.env`. To skip AOT training during development, append `--build-arg ENABLE_AOT=false` to the build command.
 
 ```bash
 # Standalone local build from repository root
@@ -100,11 +110,11 @@ docker compose --env-file deploy/standalone/.env -f deploy/cluster/compose.yaml 
 <a id="first-time-setup"></a>
 ## 2. First-time setup & provider keys
 
-Follow these five steps to create your initial admin, encrypt your first upstream provider key, set up a team, and issue a working API key.
+The operator completes steps 1–4. In step 5, a member makes a request from their team to verify delivery and billing.
 
-### Step 1: Read the active setup token
+### Step 1. Read the active setup token
 
-Run the commands printed at the end of installation in a private terminal (default standalone example below; for external PG or cluster, use the directory and project printed by the installer, and read from `control` in cluster mode):
+Use a private terminal. Follow the installer's printed command or use this standalone example. For external PostgreSQL use `~/.zooway-external-pg` and `-p zooway-external-pg`. For a cluster use `~/.zooway-cluster`, `-p zooway-cluster` and read from `control`.
 
 ```bash
 cd ~/.zooway
@@ -113,101 +123,110 @@ docker compose --env-file .env -p zooway-studio -f compose.yaml exec -T app prin
 
 Copy the token without sharing or logging it.
 
-### Step 2: Bootstrap the admin & linked portal accounts
+### Step 2. Create the first admin and sign in
 
-Open `http://127.0.0.1:8080/control/` and select **Initial setup**. Screenshots below show v0.0.2 (select **EN** at the top right of the sign-in form to switch languages; if you pinned v0.0.1, the interface is Simplified Chinese only — follow the [Chinese setup guide](deployment.zh-CN.md#first-time-setup) for those labels).
+Open `http://127.0.0.1:8080/control/` and choose **Initial setup**. Use the language switch at the top right of the sign-in form if needed.
 
-![Zooway first-time setup form](../assets/setup-bootstrap-en.png)
+![Initial setup form with a bootstrap token, admin username and admin password](../assets/setup-bootstrap-en.png)
 
-Fill in all four fields:
+[View full-size setup form](../assets/setup-bootstrap-en.png)
 
-1. **Bootstrap token**: paste the `CONTROL_ACCOUNTS_ADMIN_TOKEN` value from Step 1.
-2. **Initial admin username**: defaults to `admin` or any username you prefer.
-3. **Admin password**: at least 12 characters and at most 72 UTF-8 bytes.
-4. **Portal password**: at least 12 characters, and **must differ** from the console password.
+Enter the **Bootstrap token** and **Initial admin username** (default `admin`). Set an **Admin console password** of at least 12 characters and at most 72 UTF-8 bytes.
 
-Click **Complete setup**, then sign in as your new admin. Follow the first-login prompt to rotate the temporary console password; the linked portal account keeps its own password.
+**Complete setup** signs you in automatically. If setup is interrupted, try signing in with the admin password you just set before running setup again. Deployments that use environment variables or scripts that set both passwords prompt you to replace the temporary admin password.
 
-### Step 3: Add an upstream provider API key
+The linked portal account starts without a local password when you use this setup form. To use it later, select **Go to portal** in the top bar, verify your admin password and set a separate portal password.
 
-In the console sidebar, open **Models & Channels → Providers**:
+<a id="quick-upstream"></a>
+### Step 3. Connect a provider and optionally try a model
 
-- For a built-in provider (`deepseek-official`, `bailian-beijing`, `volcengine-ark-beijing`, `openrouter`, etc.), click **Edit** on that row.
-- For OpenAI, Anthropic, Gemini, or any self-hosted / compatible endpoint, click **Add provider** and set **Default base URL**.
+![Provider selection in the setup wizard with a configured DeepSeek key](../assets/setup-provider-key-en.png)
 
-Locate **Default provider credentials** inside **Edit Provider**:
+[View full-size provider selection](../assets/setup-provider-key-en.png)
 
-![Edit provider and save encrypted API key](../assets/setup-provider-key-en.png)
+1. **Select a provider.** A **Ready** card means a key was detected. Choosing it goes straight to model selection. Otherwise enter the key. For a **Custom provider**, supply its name, OpenAI-compatible chat API address including any version path, and key.
+2. **Fetch the model list.** **Save & fetch models** and **Save & continue** save the key and request the list without sending a chat message. Other routes that inherit this key will use it too. Select a chat model or enter its name manually.
+3. **Send test message** makes one real, site-funded call to the selected route. It can save a new model and endpoint. A short trial needs no customer price, deposit or credit. Each admin can make up to three trials per minute with at most 128 output tokens each. Zooway never publishes, grants access, retries or changes providers during the trial. If the result is unclear, check the request history before trying again. Select **Next step** to skip the call and keep your selection.
+4. Under **Choose audience**, select [Employees](#operator-internal), [Paying individuals](#operator-b2c) or [Contract customers](#operator-b2b), then **Go to workspace**. This sets the site-wide dashboard and menu. To decide later, choose **Skip to workspace**.
 
-1. Set **Credential action** to **Set managed API key** (or **Rotate managed API key** when replacing an existing key).
-2. Paste your upstream provider's plain API key into **New managed API key** (write-only; encrypted at rest with `ZOOWAY_CREDENTIAL_KEY` and cleared immediately on save).
-3. Click **Save changes**.
+In split deployments, Protocol reads provider environment variables. **Ready** reflects the responding instance only. The executing instance checks again. Managed keys are encrypted with `ZOOWAY_CREDENTIAL_KEY`. Before rotating a key, check the destination and affected routes under **Provider**. For Azure OpenAI or Microsoft Foundry, use **Quick connect** after all execution nodes are upgraded. Check the deployment name and configure [resource keys or identities](configuration.md#microservices-and-routing) on the appropriate instances.
 
-Before granting access to teams, verify three items:
-- **Endpoints**: confirm the endpoint is enabled and validated.
-- **Publications**: bind the endpoint to a public model name (leave **Routes by protocol** empty for the default order; once set, only listed protocols remain available).
-- **Rates & pricing**: review supplier purchase cost and customer selling price.
+> [!IMPORTANT]
+> **New sites** can use an unpublished route for this short trial only. **Sites upgraded from v0.0.2** must publish the name first, explicitly grant it to the diagnostic team and meet the publication's audience restrictions. Enabling access for all customer teams does not bypass this check.
 
-> [!NOTE]
-> Upgrading an existing site preserves your model categories. If `qwen-audio-3.1-realtime-flash` or `qwen-audio-3.1-realtime-plus` still appears under Audio, switch its category to **realtime · Live audio** in **Models & Channels → Models** so tenants can filter it under Realtime audio.
+<a id="publish-and-deliver"></a>
+### Step 4. Publish and grant access
 
-### Step 4: Create a team, grant models & fund it
+On the dashboard, choose **Continue connecting**, **Prepare to publish** or **Continue setup** to resume your selection. You can also open **Model publishing → Quick connect** and select a provider and model.
 
-Console permissions alone do not grant inference access — API calls are always billed and isolated per team. Open **Tenants & teams**, click **New team** to create a regular team, and open its management modal:
+1. **Confirm the route.** Choose an existing endpoint or create one. Wait for protocol validation. **Check again** verifies configuration without calling the model.
+2. **Confirm the public model name.** Reuse the existing name or enter a new one, select **Preview publication** and review the protocols before **Confirm publication**. New listings hide the model and its price from guests. Set customer prices and grants separately. **Confirm new candidate** adds a route to an existing name. Authorized teams may use it, so review affected protocols and costs first.
+3. **Check costs and limits.** Verify currency and rates per million tokens. A missing purchase price leaves the actual cost unknown. For prepaid chat or capped postpaid credit, set a positive context window and maximum output that every route supports under **Model onboarding → Model**. In the editor, 1 K Token means 1,024 tokens. Lists abbreviate exact multiples of either 1,000 or 1,024 as K. Switch to Token when entering an exact limit.
+4. **Choose who can use it.** Follow the [checklist for your business model](#operator-guide). When the scope selector is available, **Selected teams only** is the default. **All teams → Confirm access** requires both `catalog` and `accounts`. It covers eligible current and future ordinary teams. Group and contract restrictions still apply. Returning to selected teams preserves individual grants.
 
-![Team members and explicit model grants](../assets/setup-team-grant-en.png)
+   ![Team member roles, explicit grants and effective models for a sample team](../assets/setup-team-grant-en.png)
 
-1. **Fund the team**: top up a prepaid balance in **Wallet & settlement**, or switch to postpaid with a credit limit.
-2. **Add members**: in **Members & permissions**, look up a portal user by login, name, or ID (click **+** to create and select a new account inline), check **Make team admin** only if needed, and click **Add member**.
-3. **Grant models**: in **Explicit model grants**, search or filter by vendor, or use **Paste names → Add to selection** for exact public names (resolve unmatched entries first; without catalog browse permission, confirm names with the operator who published them). Click **Save grants** and verify **Effective models** (customer groups and contract tags can narrow access further).
+   [View full-size team access settings](../assets/setup-team-grant-en.png)
 
-### Step 5: Issue an API key in the tenant portal
+5. **Hand over access.** For a department or a customer team, select **Member instructions → Copy instructions** after the grant takes effect. Check the portal URL, team, public name and protocol before sharing. The instructions contain no keys.
 
-Sign in at `http://127.0.0.1:8080/portal/` with the **linked portal password** from Step 2. Click **Dashboard**, verify your team in the header, open **API Keys**, and click **Create API key**:
+#### Optional diagnostics
 
-![Create a scoped API key in the tenant portal](../assets/setup-portal-key-en.png)
+Admins with `catalog` permission use their own diagnostic keys and share **Operator diagnostics**. The team is hidden from the tenant portal and cannot be used with ordinary API keys. Its grants do not change customer access.
 
-Enter a **Key name**, optionally set expiration, budget caps, RPM/TPM limits, IP allowlists, or a model allowlist, and click **Issue API key**. Copy the `sk-...` secret immediately — it is shown only once — then plug it into your SDK or test in **Playground**. See [First API call & bill](quickstart-api.md) for SDK and multi-protocol curl examples.
+- On **new sites** the diagnostic team starts postpaid with no credit cap. All published names with usable endpoints are available to diagnostics by default. To exclude names, open **Teams & organization** (or **Departments & teams**) and select **Built-in teams → Diagnostic model access**. Upgraded sites edit explicit grants there and keep their existing billing mode.
+- **Full checkups and manual tests** bill the diagnostic team. Check the applicable quote and available balance or credit. The ordinary price rule takes precedence. Only if no rule matches can an admin with `pricing` set a separate diagnostic price for an authorized name. If the matching rule is unusable, correct it. Setting a diagnostic price grants no access and does not affect customers.
+- Expand **Full checkup (optional)**, choose the protocol if needed and select **Full checkup · Review cost**. Review the call count, estimated purchase cost, billed team and quote. An image hold covers just one check. Allow funds for earlier calls too. **Run probe** starts the calls. **Open test console** only opens the page.
+
+### Step 5. Verify access from the portal
+
+Have a member sign in to `http://127.0.0.1:8080/portal/`. If using the linked account from step 2, add it to the intended team first. Open **Dashboard → Overview**, check the selected team and choose the authorized model and protocol.
+
+- **Try in Playground** with a native protocol. Review any charges and send one message without a personal key.
+- **Set up my client** or open **API Keys → Create API key** to [issue a personal key](quickstart-api.md#personal-key).
+
+![New personal API key limited to studio-chat for one day](../assets/setup-portal-key-en.png)
+
+[View full-size key form](../assets/setup-portal-key-en.png)
+
+In **Advanced settings**, choose **1 hour** or **1 day** for a trial and review model, budget, IP and rate limits as applicable. The portal enables [Ordered failover and Endpoint affinity](quickstart-api.md#routing) for new keys. Department keys have no monetary budget. **Issue API key** shows the full secret only once. Store it privately, then [check access for free](quickstart-api.md#check-access) before [sending a request](quickstart-api.md#first-request).
 
 <a id="operator-guide"></a>
 ### Launch checklist by business model
 
-After signing in, choose a workspace preset on the dashboard or under **Settings & audit → Navigation**. Presets reorder the sidebar, dashboard priorities, and onboarding guide for all admins without changing permissions, routing, or prices. Choose **Set up later** to keep the current layout, **Full mode** for all authorized pages in default groups, or open **All features** to search, pin items, or reset your personal browser sidebar.
-
-> [!TIP]
-> Always verify access and billing with a **regular tenant team**. Calls from the admin Playground belong to the operator's diagnostic team and cannot confirm tenant access or customer billing. If an entry is hidden, ask a colleague with account, catalog, pricing, audit, or finance permissions.
+With `operations` permission, change the site preset at the bottom of the sidebar or in **Navigation & features**. Existing access and billing rules stay in effect. **Extensions** controls which advanced tools are visible. Open **All features** with Ctrl+K or ⌘K to find a page you can access.
 
 <a id="operator-internal"></a>
-#### Internal platform
+#### Employees
 
-Connect a provider, publish a model, and grant it to one department team. Select that team on the dashboard, have a member send an approved call with a team key, and [verify usage](#operator-bill). If a model is missing, compare effective team grants against the key's allowlist. Public sign-up and payments can remain off.
+Select an existing department or **Create internal department → Create and select**. Only internal sites can create departments. They track usage and purchase costs without customer pricing, wallets or credit, and cannot be converted into paying teams. If needed, choose **Grant team access → Save grants**. Select a portal user or **Create employee account**, then explicitly choose **Add member**. Have the employee make a request and [verify their usage](#operator-bill) for the selected model and protocol.
 
 <a id="operator-b2b"></a>
-#### Business customers (B2B)
+#### Contract customers
 
-Preview supplier cost and customer contract rate for the model, check prepaid balance or credit terms, deliver the customer's key securely, and confirm receipt. Open [the customer's bill](#operator-bill) and compare the single customer charge against the cost of each upstream attempt. Resolve pending usage or missing prices before reconciling.
+Choose a customer team or **New team → Create and select**. Prepaid teams start at zero. Opening a postpaid team also requires `finance`. For a new grant, choose **Review pricing and access**. Check the projected contract rate before selecting **Save grants**. If terms change, review again. Add members and use **Manage team funds** to verify the balance or credit limit. Compare the [customer charge](#operator-bill) with each supplier attempt.
 
 <a id="operator-b2c"></a>
-#### Retail service (B2C)
+#### Paying individuals
 
-Walk through sign-up and verify the models and prices visible to a new user. Match the original paid order to its wallet credit and [the request ID](#operator-bill) to its debit; check the original order if credit is missing. The dashboard inspects a bounded set of recent records — a pending check does not prove payment failure, and the guide never submits an order or calls a model.
+Preview the personal wallet price, set **Signup models** and recheck as a new user. The signup list applies to newly created personal teams. Verify top-ups and sign-up before opening the service. With `finance`, check that the same user funded their personal team through a real order and later used this public model name successfully with a positive debit in the same currency. The check uses the available billing history. It sends no email, payment or model request.
 
 <a id="operator-bill"></a>
 ### Verify one tenant charge
 
-1. Ask the user to [check access for free and send one approved request](quickstart-api.md#first-request), and collect only the [redacted issue report](quickstart-api.md#support) (keep the request ID even if the client disconnects).
-2. In **Billing & tasks → All bills**, search by request ID and confirm team, model, timestamp, and currency. Match the delivered attempt's usage against the tenant receipt — every upstream attempt logs its own purchase cost while the customer is billed once per original request.
-3. For prepaid accounts, reconcile the debit and released hold against wallet entries; for postpaid accounts, check amount due separately from payments received. Investigate missing or disputed records before retrying or adjusting.
-4. With audit access, open **Request diagnostics** to inspect the failure stage. For rejections, review balance/credit, key budget, rate limits, and concurrency (429s can also originate upstream). Route selection alone does not prove the upstream received the call — keep incomplete traces open until verified upstream.
+1. Have a member [send one approved request](quickstart-api.md#first-request) and save `X-Request-Id`. For troubleshooting, ask only for the [redacted issue report](quickstart-api.md#support).
+2. Open the request ID under **Member request and charges** on the dashboard or search **Cost center → All bills**. For department or customer delivery, the guide checks up to 50 matching bills from the past seven days. If the request is missing, search by its original ID.
+3. Confirm the team, model name, protocol, timestamp and currency. If A failed and B delivered the response, check the single customer charge against B’s usage and review A’s and B’s purchase records separately. B’s success leaves A unverified. A missing purchase rate means the cost is unknown. Do not assume zero cost when estimating margin.
+4. Match prepaid debits and released holds to wallet entries. For postpaid teams, check receivables separately from payments. Review adjustments on the original bill. If a record is missing, the client timed out or delivery is uncertain, inspect **Request diagnostics** before retrying. Selecting a route alone does not prove that the provider received the request.
 
 <a id="branding-and-config"></a>
 ## 3. Branding, retention & common settings
 
 ### White-labeling & prompt retention
 
-White-labeling **never requires a reinstall**: update site name, logo, and favicon live anytime under **Settings & audit → Site branding**, or set initial defaults via `.env`.
+Edit the site name, logo and favicon under **System settings → Site branding**. Changes take effect without a restart.
 
-By default, Zooway archives prompts and assembled answers for **30 days** (`CONTROL_INFERENCE_CAPTURE=answer`, `CONTROL_INFERENCE_RETENTION=30d`). To set an initial brand name or disable new body and media capture via environment variables, append to `~/.zooway/.env` and run `docker compose up -d --wait`:
+By default, Zooway retains requests and assembled answers for **30 days** (`CONTROL_INFERENCE_CAPTURE=answer`, `CONTROL_INFERENCE_RETENTION=30d`). Before sending sensitive traffic, decide whether to keep bodies and media. To set the initial site name and disable new body capture, edit the deployment's `.env` and use the original Compose project and files to run `docker compose up -d --wait`. Drain traffic first and use the same policy on all services and external collectors.
 
 ```dotenv
 ZOOWAY_SITE_NAME='Team AI'
@@ -219,27 +238,29 @@ CONTROL_INFERENCE_CAPTURE=none
 
 ### Tenant guide & support channels
 
-- **Tenant guide** (**Settings & audit → Site branding → Tenant guide**): keep the bilingual Zooway guide, link to your own public documentation, or hide the external link (never put credentials in URLs). The portal always keeps offline steps for a first call, billing check, and redacted report; admins always keep their deployment guide.
-- **Support channels** (**Site branding → Support channels**): configure up to eight contacts in display order with a name and optional note, image, or link. **Visible to guests** is enabled by default — turn it off for members-only channels. The portal displays **Support** in the header only when the visitor has at least one visible channel; details load on hover or tap with arrows/swipe navigation.
-  - **Direct upload (recommended)**: PNG, JPEG, or WebP up to 10 MiB. Keep the full card or select **Crop** to frame a QR code (leave a clean white margin); restore the full image anytime before saving. The browser uploads compressed images only (≤ 128 KiB each, ≤ 512 KiB total). Re-select the original file if you need to recover a cropped area after saving.
-  - **Image URL or site path**: external image URLs or `/` site paths up to 512 KiB each. External hosts must allow anonymous cross-origin reads from both admin console and portal; upload internal QR codes directly rather than hosting them publicly.
-  - **Click link**: leave blank for display only. Web links open in a new tab; mail and supported IM scheme links invoke the local app.
+Under **System settings → Site branding**, choose **Tenant guide** to retain the bilingual guide, replace it with your public documentation or hide the external link. Keep credentials out of URLs. Built-in first-call, billing and support instructions stay available, as does the admin deployment guide.
+
+In **Support channels**, add up to eight contacts and arrange them in display order. **Visible to guests** is on by default. Turn it off for members-only channels. The portal shows **Support** only to visitors who can see a channel.
+
+- Upload a PNG, JPEG or WebP up to 10 MiB. **Crop** can frame a QR code. Leave a white margin. The browser compresses images to 128 KiB each and 512 KiB in total. To change a saved crop, select the original again.
+- An external image URL or a site path beginning with `/` can serve an image up to 512 KiB. External hosts must support anonymous cross-origin reads from both interfaces. Upload private QR codes directly.
+- Leave the link blank for display only. Web links open in a new tab. Mail and supported messaging links open the corresponding app.
 
 ### Common standalone settings
 
-See the [Environment variables reference](configuration.md) for all 255 verified settings. The most frequently adjusted standalone options:
+See the [environment reference](configuration.md) for all settings. For commercial traffic, review [billing and per-request holds](configuration.md#billing-and-media) before opening access.
 
 | Setting | When to change it |
 | --- | --- |
 | `ZOOWAY_HTTP_PORT`, `ZOOWAY_BIND` | Change host port or bind address. Keep `127.0.0.1` behind an HTTPS reverse proxy and restrict `/control/` and `/admin/` access (on Docker 25–27, also block same-LAN bypass via host firewall). |
-| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | Comma-separated trusted proxy CIDRs for real client IP extraction. Because built-in Nginx connects over loopback, include `127.0.0.1/32` plus your outer proxy CIDR (e.g. `127.0.0.1/32,10.0.0.0/8`). |
-| `ZOOWAY_PG_DATA` | Optional host path for PostgreSQL 15 data (e.g. `/data/zooway-pg`); defaults to named volume `pg-data`. |
+| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | Comma-separated trusted proxy CIDRs for real client IP extraction. Because built-in Nginx connects over loopback, include `127.0.0.1/32` and only the trusted addresses in your actual proxy chain. |
+| `ZOOWAY_PG_DATA` | Optional host path for PostgreSQL 15 data (e.g. `/data/zooway-pg`). Defaults to named volume `pg-data`. |
 | `TZ` | Consistent business time zone for the app and PostgreSQL (e.g. `Asia/Shanghai` or `UTC`). |
-| `ZOOWAY_CREDENTIAL_KEY` | Master key for managed provider credentials; keep unchanged across upgrades and restores. |
-| `CONTROL_INFERENCE_CAPTURE`, `CONTROL_INFERENCE_RETENTION` | Body archive mode and retention window; set `none` to stop new body and media archives. |
-| `ZOOWAY_DEFAULT_HEAP`, `ZOOWAY_JVM_OPTS` | Override fixed heap or append JVM flags. Official images ship G1GC, `CompactObjectHeaders`, `G1HeapRegionSize=4m`, AOT, and fixed heaps; in cluster mode override per role via `ZOOWAY_{GATEWAY,PROTOCOL,CONTROL}_JVM_OPTS` (pass `-XX:AOTMode=off` to disable AOT explicitly). |
-| `SPRING_REACTOR_CONTEXT_PROPAGATION` | Defaults to `auto`; set `limited` when prioritizing peak pure-forwarding throughput. |
-| `CONTROL_SIGNUP_SMTP_HOST`, `CONTROL_SIGNUP_SMTP_FROM` | Enable self-serve email signup and password reset; add port, credentials, and TLS settings as needed. |
+| `ZOOWAY_CREDENTIAL_KEY` | Master key for managed provider credentials. Keep unchanged across upgrades and restores. |
+| `CONTROL_INFERENCE_CAPTURE`, `CONTROL_INFERENCE_RETENTION` | Body archive mode and retention window. Set `CONTROL_INFERENCE_CAPTURE=none` to stop new body and media archives. |
+| `ZOOWAY_DEFAULT_HEAP`, `ZOOWAY_JVM_OPTS` | Override fixed heap or append JVM flags. Official images ship G1GC, `CompactObjectHeaders`, `G1HeapRegionSize=4m`, AOT, and fixed heaps. In cluster mode override per role via `ZOOWAY_{GATEWAY,PROTOCOL,CONTROL}_JVM_OPTS` (pass `-XX:AOTMode=off` to disable AOT explicitly). |
+| `SPRING_REACTOR_CONTEXT_PROPAGATION` | Defaults to `auto`. Set `limited` when prioritizing peak pure-forwarding throughput. |
+| `CONTROL_SIGNUP_SMTP_HOST`, `CONTROL_SIGNUP_SMTP_FROM` | Enable self-serve email signup and password reset. Add port, credentials, and TLS settings as needed. |
 
 > [!WARNING]
 > Use `docker compose down` to stop containers while preserving persistent volumes. Never run `docker compose down -v` unless you intentionally want to wipe all data.
@@ -247,16 +268,18 @@ See the [Environment variables reference](configuration.md) for all 255 verified
 <a id="scale-out"></a>
 ## 4. Topologies & default heap profiles
 
-All four official `linux/amd64` images run `azul-zulu:25-jre-headless` (glibc) with pre-trained JDK 25 Leyden AOT caches (`-XX:AOTMode=auto`) and `-XX:G1HeapRegionSize=4m` (preventing 1 MiB billing batches from triggering G1 Humongous allocations while matching AOT region geometry). When you select another GC, legacy CDS flags, or custom AOT options, the entrypoint yields to your flags automatically.
+The [production Dockerfile](../deploy/standalone/Dockerfile) builds the backend with JDK 21. The four `linux/amd64` images use `azul-zulu:25-jre-headless` and ship with a JDK 25 AOT cache and `-XX:G1HeapRegionSize=4m`. Selecting another garbage collector or supplying custom AOT or legacy CDS options disables the bundled AOT defaults.
 
 | Topology | Target hardware | Images | Default heap (`-Xms = -Xmx`) | Notes |
 | --- | --- | --- | --- | --- |
-| **B · Co-located (default)** | Single 2C4G host | `ghcr.io/zooway-dev/zooway` + local PG 15 | **`1536m`** | Default `install.sh`; leaves ~1.15 GiB for local PG and OS page cache (on 2C2G hosts, set `ZOOWAY_JVM_OPTS="-Xms1024m -Xmx1024m"`) |
+| **B · Co-located (default)** | Single 2C4G host | `ghcr.io/zooway-dev/zooway` + local PG 15 | **`1536m`** | Allow memory for PostgreSQL, JVM overhead and the OS. On smaller hosts, adjust `ZOOWAY_DEFAULT_HEAP` and verify under load. |
 | **A · External PostgreSQL / RDS** | Dedicated 2C4G app host + separate PG / RDS | `ghcr.io/zooway-dev/zooway` (same image) | **`2560m`** | Activated by `install.sh --external-pg` or `compose.external-pg.yaml` with no local PG container |
-| **C · Multi-host / K8s microservices** | Dedicated 2C4G per service + separate PG / RDS | `zooway-gateway`, `zooway-protocol`, `zooway-control` | **`2560m` each** | Scale roles independently; optionally add shared NFS slots or Kafka for stateless multi-replica recovery (running `cluster/compose.yaml` on one host needs 12+ GiB RAM or smaller heaps) |
+| **C · Multi-host / K8s microservices** | Dedicated 2C4G per service + separate PG / RDS | `zooway-gateway`, `zooway-protocol`, `zooway-control` | **`2560m` each** | Scale roles independently. The [cluster Compose example](../deploy/cluster/compose.yaml) includes local PostgreSQL 15. For a single host, allow 12+ GiB RAM or reduce heaps. [NFS or Kafka](configuration.md#scale-out-storage) requires separate setup. |
 
 <a id="kubernetes-settings"></a>
 ## 5. Optional Kubernetes settings
+
+The rollout below changes configuration within one version. For a schema upgrade, [drain the old deployment and migrate one instance first](upgrade.md).
 
 The [standalone manifest](../deploy/standalone/kubernetes.yaml) reads two optional non-sensitive keys from the `zooway-settings` ConfigMap in its namespace (skip this step to keep defaults). Prepare the `zooway-credentials` Secret first and replace the local image reference with a pullable release image.
 
@@ -270,7 +293,7 @@ The [standalone manifest](../deploy/standalone/kubernetes.yaml) reads two option
 
 ### Apply and roll out
 
-Back up the previous ConfigMap file first. Running Pods require [replacement to pick up ConfigMap environment changes](https://kubernetes.io/docs/concepts/configuration/configmap/) (a single replica is briefly unavailable during restart):
+Back up the previous ConfigMap file first. Running Pods require [replacement to pick up ConfigMap environment changes](https://kubernetes.io/docs/concepts/configuration/configmap/) (a single replica is briefly unavailable during restart).
 
 ```sh
 kubectl -n zooway apply -f deploy/standalone/configmap.example.yaml
@@ -280,7 +303,7 @@ kubectl -n zooway rollout status statefulset/zooway
 
 ### Separate services
 
-When deploying Gateway, Protocol, and Control as separate workloads, copy the optional `configMapKeyRef` entries according to the table above and schedule a maintenance window for single-replica services (Gateway `/readyz` may return HTTP 503 while a dependency restarts):
+When deploying Gateway, Protocol, and Control as separate workloads, copy the optional `configMapKeyRef` entries according to the table above and schedule a maintenance window for single-replica services (Gateway `/readyz` may return HTTP 503 while a dependency restarts).
 
 1. Pause incoming traffic and drain in-flight requests before changing capture policy.
 2. Apply the ConfigMap, then roll out **Control → Protocol → Gateway** in order, waiting for each to become ready while keeping PostgreSQL running.
@@ -288,8 +311,8 @@ When deploying Gateway, Protocol, and Control as separate workloads, copy the op
 
 ### Rollback, verification & precedence
 
-- **Roll back**: reapply the previous ConfigMap file (or run `kubectl -n zooway delete configmap zooway-settings` if none existed before and no other workload uses it), then repeat Pod replacement and readiness checks. Rolling back the workload alone does not revert the ConfigMap.
-- **Verify**: under `none`, the inference detail API returns `INFERENCE_CAPTURE_DISABLED` without deleting earlier records; restoring `answer` makes retained bodies readable again. Billing continues throughout; bodies from the disabled window are not backfilled. Compare IDs and debits in [billing](#operator-bill).
-- **Precedence**: for [duplicate keys](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/), explicit `env` entries win, followed by the last matching `envFrom`, earlier sources, and image defaults. Keep these two keys out of Secrets to avoid conflicts.
+- To roll back, reapply the previous ConfigMap and replace the Pods again. If the ConfigMap was new and is unused elsewhere, remove it before replacing the Pods. Verify readiness. Rolling back the workload alone leaves the ConfigMap unchanged.
+- With `none`, the inference detail API returns `INFERENCE_CAPTURE_DISABLED`. Restoring `answer` makes unexpired records visible again. [Billing continues](#operator-bill) during the gap. Bodies from that period cannot be recovered.
+- For [duplicate keys](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/), explicit `env` entries win, followed by the last matching `envFrom`, earlier sources and image defaults. Keep these two keys out of Secrets to avoid conflicts.
 
 [Documentation](README.md) · [Environment variables](configuration.md) · [First API call & bill](quickstart-api.md) · [Security](../SECURITY.md)

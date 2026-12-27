@@ -1,9 +1,13 @@
 package org.zooway.control.billing.reports
 
+import org.zooway.common.catalog.ChatApi
+import org.zooway.common.catalog.GeminiAction
 import org.zooway.control.http.HistoryWindow
+import org.zooway.control.db.UNASSIGNED_UUID
 import org.zooway.control.http.badInput
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.util.UUID
 import org.springframework.jdbc.core.JdbcTemplate
 import tools.jackson.databind.JsonNode
@@ -14,6 +18,47 @@ import tools.jackson.databind.node.ObjectNode
 // The original request stays available for wallet reconciliation after its native bill takes over the sale.
 internal const val CUSTOMER_BILLING_ROW = "r.hold_native_billing_id=''"
 
+// A team can switch modes. Use the same historical evidence in single receipts and period totals.
+internal const val HISTORICAL_BILLING_MODE = """CASE WHEN e.reference IS NOT NULL THEN 'PREPAID'
+    WHEN r.hold_deleted THEN ''
+    WHEN r.hold_state<>'none' AND (r.hold_wallet_backed OR r.hold_lease_id<>'$UNASSIGNED_UUID') THEN 'PREPAID'
+    WHEN r.hold_state<>'none' THEN 'POSTPAID'
+    WHEN r.sale_status='priced' AND r.hold_native_billing_id='' AND NOT EXISTS (
+        SELECT FROM billing_native_usage n WHERE n.billing_id=r.request_id AND n.bound_hold_request<>'' AND NOT n.deleted
+    ) THEN 'POSTPAID' ELSE '' END"""
+
+// Keep the original request's statement window, even when the debit or a correction posts later.
+// A priced reservation alone does not prove payment. Corrections must have matching wallet entries.
+internal fun JdbcTemplate.teamSettlements(team: UUID, window: HistoryWindow, weeks: String) =
+    queryForList("""WITH evidence AS (
+        SELECT $HISTORICAL_BILLING_MODE AS mode,r.sale_status,r.sale_amount,r.sale_currency,
+            r.hold_state,r.hold_currency,-e.amount AS debit,w.currency AS wallet_currency,
+            x.correction,coalesce(x.backed,true) AS backed
+        FROM billing_request r
+        LEFT JOIN billing_wallet_entry e ON e.ledger_week IN $weeks AND e.ledger_week=r.ledger_week
+            AND e.kind='sale' AND e.reference=r.request_id AND e.team_id=r.team_id AND NOT e.deleted
+        LEFT JOIN billing_wallet w ON w.team_id=e.team_id AND NOT w.deleted
+        LEFT JOIN LATERAL (
+            SELECT sum(a.amount) AS correction,bool_and(p.amount IS NOT DISTINCT FROM -a.amount) AS backed
+            FROM billing_adjustment a LEFT JOIN billing_wallet_entry p ON p.kind='adjustment'
+                AND p.reference=a.id::text AND p.request_id=a.request_id AND p.team_id=r.team_id AND NOT p.deleted
+            WHERE a.request_id=r.request_id AND a.attempt_id='' AND NOT a.deleted
+        ) x ON true
+        WHERE NOT r.deleted AND r.ledger_week IN $weeks AND r.team_id=? AND r.accepted_at>=? AND r.accepted_at<?
+            AND r.sale_status<>'not_billable' AND $CUSTOMER_BILLING_ROW
+    ), charges AS (
+        SELECT coalesce(nullif(sale_currency,''),hold_currency) AS currency,
+            CASE WHEN sale_status<>'priced' OR sale_amount<0 OR sale_currency='' OR hold_state NOT IN ('none','settled')
+                    OR (hold_currency<>'' AND hold_currency<>sale_currency) THEN 'pending'
+                WHEN mode='POSTPAID' THEN 'receivable'
+                WHEN mode='PREPAID' AND debit=sale_amount AND wallet_currency=sale_currency AND backed THEN 'debited'
+                WHEN mode='PREPAID' AND sale_amount=0 AND correction IS NULL AND debit IS NULL THEN 'free'
+                ELSE 'pending' END AS kind,
+            CASE WHEN mode='PREPAID' THEN coalesce(debit,0) ELSE sale_amount END + coalesce(correction,0) AS amount
+        FROM evidence
+    ) SELECT currency,kind,count(*) AS requests,sum(amount) FILTER (WHERE kind<>'pending') AS amount
+        FROM charges GROUP BY currency,kind ORDER BY currency,kind""", team, window.fromSql, window.toSql)
+
 // Both the team bill and an individual receipt show only the attempt delivered to the customer.
 internal const val DELIVERED_ATTEMPT = """a.ledger_week=r.ledger_week AND a.request_id=r.request_id
     AND a.attempt_id=r.delivered_attempt_id AND NOT a.deleted"""
@@ -21,6 +66,35 @@ internal const val DELIVERED_TOKENS = """
     coalesce(a.cache_hit,-1) AS "cacheHitTokens",coalesce(a.cache_miss,-1) AS "cacheMissTokens",
     coalesce(a.cache_write,-1) AS "cacheWriteTokens",coalesce(a.output_tokens,-1) AS "outputTokens"
 """
+
+// Gateway records the inbound path. Holds use the published profile, including on converted requests.
+private val chatProfiles = ChatApi.entries.joinToString("\n") {
+    "WHEN '${it.path}' THEN '${it.profile}' WHEN '${it.profile}' THEN '${it.profile}'"
+}
+
+// Single-attempt sales can drop the receipt JSON. Do not use the recheck defaults as protocol evidence.
+// The fallback uses billing_evidence_pkey by request and active day, then the exact outcome fingerprint.
+internal fun customerDelivery(oldestDay: LocalDate) = """
+    CROSS JOIN LATERAL (SELECT
+        CASE WHEN k.playground THEN 'playground' WHEN NOT k.playground THEN 'personal' END AS credential_kind,
+        CASE coalesce(nullif(r.outcome_fact->>'api',''),nullif(a.finish_fact->>'api',''),
+            CASE WHEN r.hold_team_id=k.team_id AND r.hold_key_id=k.id AND NOT r.hold_deleted
+                AND (r.public_model='' OR r.hold_public_model=r.public_model) THEN nullif(r.hold_api,'') END,
+            nullif(a.ttft_api,''),
+            (SELECT e.payload->>'api' FROM billing_evidence e WHERE octet_length(r.outcome_fingerprint)>0
+                AND e.request_id=r.request_id
+                AND e.evidence_day>=DATE '$oldestDay' AND e.event='request_outcome' AND e.attempt_key=''
+                AND e.fingerprint=r.outcome_fingerprint AND NOT e.deleted LIMIT 1))
+            $chatProfiles
+            WHEN 'gemini/${GeminiAction.GENERATE.wire}' THEN '${ChatApi.GEMINI.profile}'
+            WHEN 'gemini/${GeminiAction.STREAM.wire}' THEN '${ChatApi.GEMINI.profile}'
+        END AS protocol,
+        coalesce(k.id IS NOT NULL AND r.accepted_at<>TIMESTAMPTZ 'epoch' AND r.public_model<>''
+            AND a.public_model=r.public_model AND a.endpoint_id<>'' AND a.usage_status NOT IN ('awaiting_usage','not_billable','conflicting_records')
+            AND octet_length(r.outcome_fingerprint)>0 AND octet_length(a.finish_fingerprint)>0
+            AND (r.sale_status='priced' OR (r.sale_status NOT IN ('unknown_delivery','conflicting_records')
+                AND r.outcome_fact->>'delivery'='delivered' AND r.outcome_fact->>'attemptId'=a.attempt_id)),false) AS delivered
+    ) facts"""
 
 internal fun checkBillingPage(limit: Int, offset: Int) {
     if (limit !in 1..200 || offset < 0) badInput("Expected limit 1..200 and a nonnegative offset")

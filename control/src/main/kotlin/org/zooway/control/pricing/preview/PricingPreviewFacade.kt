@@ -6,6 +6,8 @@ import org.zooway.common.catalog.ChatApi
 import org.zooway.control.pricing.PricingQuery
 import org.zooway.control.pricing.TeamTerms
 import org.zooway.control.pricing.lookup.EndpointCostsQuery
+import org.zooway.control.pricing.mediaLimitJson
+import org.zooway.control.http.conflict
 import org.zooway.control.pricing.prepaidChatApis
 import org.zooway.control.pricing.preview.PricingPreview.Endpoint
 import org.zooway.control.pricing.preview.PricingPreview.Model
@@ -14,7 +16,9 @@ import org.zooway.control.pricing.preview.PricingPreviewQuery.Publication
 import org.zooway.control.pricing.preview.PricingPreviewQuery.Route
 import org.zooway.control.pricing.preview.PricingPreviewQuery.Subject
 import java.math.BigDecimal
+import java.security.MessageDigest
 import java.time.Instant
+import java.util.HexFormat
 import java.util.UUID
 import org.springframework.stereotype.Component
 
@@ -26,7 +30,15 @@ internal class PricingPreviewFacade(
         val sample = input.sample()
         return query.snapshot {
             val at = input.at ?: Instant.now()
-            val subject = query.subject(input.teamId)
+            val current = query.subject(input.teamId)
+            val basis = if (input.proposedGrant) query.grantBasis(requireNotNull(input.teamId)) else null
+            if (basis != null && input.publicModel in current.configured) conflict(uiText("pricing.grantChanged"))
+            // Only project the requested direct grant. Publication audience, pools, routes and
+            // funding checks still use the real subject and the same snapshot as an ordinary quote.
+            val subject = if (input.proposedGrant || input.product) {
+                val name = requireNotNull(input.publicModel)
+                current.copy(configured = current.configured + name, granted = current.granted + name)
+            } else current
             val terms = input.teamId?.let { pricing.membership(it, at) } ?: TeamTerms()
             val names = input.publicModel?.let { setOf(it) } ?: subject.configured
             val result = if (names.isEmpty()) emptyList() else {
@@ -34,29 +46,39 @@ internal class PricingPreviewFacade(
                 val routes = query.routes(names)
                 val pools = query.pools(input.teamId)
                 val sources = costs.costs(null, at).associateBy { it["endpointId"] as String }
-                val context = Context(input, at, subject, terms, pools, sample, sources)
+                val context = Context(input, at, subject, terms, pools, sample, sources, basis)
                 names.sorted().map { name -> model(context, name, catalog[name], routes[name].orEmpty()) }
             }
-            PricingPreview(input.teamId, input.targetMode ?: "team", at, terms.groupId, terms.tags, result, subject.currency)
+            PricingPreview(input.teamId, input.targetMode ?: "team", at, terms.groupId, terms.tags,
+                result.map { it.model }, subject.currency, result.singleOrNull()?.revision,
+                if (input.product) query.catalogRevision() else null)
         }
     }
+
+    fun verifyGrant(team: UUID, model: String, api: String, revision: String) {
+        val result = preview(PricingPreviewInput(team, "proposed_team_grant", model, api))
+        if (revision != result.grantRevision) conflict(uiText("pricing.grantChanged"))
+    }
+
+    private data class Evaluated(val model: Model, val revision: String? = null)
 
     private data class Context(
         val input: PricingPreviewInput, val at: Instant, val subject: Subject, val terms: TeamTerms,
         val pools: BusinessPoolGrants, val sample: SampleUsage, val costs: Map<String, Map<String, Any?>>,
+        val grantBasis: String?,
     )
 
-    private fun model(ctx: Context, name: String, publication: Publication?, routes: List<Route>): Model {
+    private fun model(ctx: Context, name: String, publication: Publication?, routes: List<Route>): Evaluated {
         val reasons = mutableListOf<String>()
         if (name !in ctx.subject.configured)
             reasons += if (ctx.input.teamId == null) uiText("pricing.newUser") else uiText("pricing.unauthorized")
         if (publication?.active != true) reasons += uiText("pricing.unpublished")
         else {
-            if (!publication.audience) reasons += uiText("pricing.audience")
+            if (!ctx.subject.autoDiagnosticAccess && !publication.audience) reasons += uiText("pricing.audience")
             if (routes.isEmpty()) reasons += uiText("pricing.noEndpoints")
         }
         if (reasons.isNotEmpty() || name !in ctx.subject.granted)
-            return Model(name, false, reasons.ifEmpty { listOf(uiText("pricing.registration")) })
+            return Evaluated(Model(name, false, reasons.ifEmpty { listOf(uiText("pricing.registration")) }))
 
         val byApi = routes.groupBy { it.api }
         val protocols = ctx.input.protocol()?.let { listOf(it) } ?: byApi.keys.toList()
@@ -66,8 +88,10 @@ internal class PricingPreviewFacade(
         val ids = selection.flatMap { it.routes }.map { it.endpoint }.toSet()
         val rates = pricing.previewRates(ctx.terms, name, ids, ctx.at)
         val rule = rates.rule
-        if (rule == null) reasons += uiText("pricing.noRule")
-        else if (rates.discount == null) reasons += uiText("pricing.discount")
+        if (!ctx.terms.internalUse) {
+            if (rule == null) reasons += uiText("pricing.noRule")
+            else if (rates.discount == null) reasons += uiText("pricing.discount")
+        }
         val apis = selection.map { selected ->
             val endpoints = selected.routes.map { route -> quote(ctx, name, rates, route, selected.priority(route)) }
             val issues = selected.reasons.toMutableList()
@@ -77,7 +101,26 @@ internal class PricingPreviewFacade(
             }
             Protocol(selected.api, selected.pool?.source()?.id(), endpoints, issues)
         }
-        return Model(name, true, reasons, apis, rule?.id, rule?.mode, rule?.tag, rule?.groupId, rates.discount)
+        val mode = if (ctx.terms.internalUse) "INTERNAL" else rule?.mode
+        val model = Model(name, true, reasons, apis, rule?.id, mode, rule?.tag, rule?.groupId, rates.discount)
+        return Evaluated(model, grantRevision(ctx, model, rates))
+    }
+
+    private fun grantRevision(ctx: Context, model: Model, rates: PricingQuery.PreviewRates): String? {
+        val basis = ctx.grantBasis ?: return null
+        val route = model.apis.singleOrNull() ?: return null
+        if (model.reasons.isNotEmpty() || route.reasons.isNotEmpty() || route.endpoints.isEmpty() ||
+            route.endpoints.any { !it.purchaseReady || !it.saleReady || it.admissionIssues.isNotEmpty() }) return null
+        // Bind the review to stable source versions and the actual ordered candidate set.
+        // Localized explanations and sample timestamps are deliberately excluded.
+        val candidates = route.endpoints.map {
+            listOf(it.endpointId, it.priority, it.conversion, rates.purchases[it.endpointId]?.versions,
+                rates.sales[it.endpointId]?.versions)
+        }
+        val facts = listOf(ctx.input.teamId, model.publicModel, route.api, basis, ctx.subject.currency,
+            route.poolId, rates.evidence, candidates)
+        val bytes = mediaLimitJson.writeValueAsBytes(facts)
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
     }
 
     private data class Selection(
@@ -152,7 +195,8 @@ internal class PricingPreviewFacade(
         }
         return Endpoint(id, priority, !route.native, source, cost["cardId"] as String?, purchaseReady,
             purchase.currency, purchase.amount, saleMode,
-            tariff?.versions?.get("cardId") as String?, saleReady, sale.currency, sale.amount, profit, reasons, admission)
+            tariff?.versions?.get("cardId") as String?, saleReady, sale.currency, sale.amount, profit, reasons, admission,
+            rates.discount?.let { tariff?.effectiveRates()?.scaled(it)?.forDisplay() })
     }
 
     private fun missingRate(side: String, estimate: Estimate): String {

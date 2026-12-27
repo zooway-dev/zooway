@@ -60,4 +60,11 @@ test('changing region clears both key sources and saves only the selected worksp
   })
   const [row] = await controlApi.listCatalog('providers')
   assert.deepEqual(bailianLocation(row), { region: form.region, workspace: 'sg-one' })
+  // Returning to the generic provider form follows the same first-use default.
+  Object.assign(form, { credAction: 'env', apiKeyEnv: 'SG_FIXTURE', managedApiKey: '<temporary>' })
+  selectBailianRegion(form, null)
+  assert.equal(form.credAction, 'managed')
+  assert.equal(form.apiKeyEnv, '')
+  assert.equal(form.managedApiKey, '')
+  assert.equal(form.region, null)
 })

@@ -5,7 +5,6 @@ import json
 from decimal import Decimal
 import os
 import secrets
-import socket
 import subprocess
 import time
 import unittest
@@ -19,7 +18,7 @@ from pathlib import Path
 from urllib.parse import urlencode
 from accounts_smoke import call, history_bounds, postgres, wait_for_model_key
 from archive_checks import original
-from chat_chain_smoke import (HOST, PUBLIC_MODEL, ROOT, STREAM_USAGE, VENDOR_MODEL, fake_deepseek, jsonl_rows,
+from chat_chain_smoke import (HOST, PUBLIC_MODEL, ROOT, STREAM_USAGE, VENDOR_MODEL, PendingListener, fake_deepseek, jsonl_rows,
                               post, read_sse_frame, service, service_directory)
 from http_report_smoke import report_proxy, transfer
 from local_mode_smoke import wait_for
@@ -144,30 +143,43 @@ def start_collectors(stack, spool, es, password, *, capture="full", prefix="pull
                     CONTROL_INFERENCE_KEYWORD_SEARCH=str(keyword).lower(),
                     LS_JAVA_OPTS="-Xms256m -Xmx256m -XX:ActiveProcessorCount=2")
     es_container = es_container or os.environ.get("COLLECTOR_TEST_ES_CONTAINER")
-    def finish(exc_type, _exc, _tb):
-        if exc_type:
-            (spool.parent.parent / "collector-compose-project.txt").write_text(project + "\n", encoding="ascii")
-        with (spool.parent.parent / "logstash-filebeat.log").open("wb") as log:
-            try:
-                subprocess.run([*args,"logs","--no-color"], env=settings, stdout=log, stderr=subprocess.STDOUT, timeout=60)
-            except subprocess.TimeoutExpired:
-                log.write(b"\nDocker timed out collecting logs. Remaining logs are on the containers.\n")
+    evidence = spool.parent.parent
+    attached = False
+
+    def remove_project():
+        # Even a partial compose up can allocate a network. Stop alone leaks it.
         try:
-            if es_container:
-                subprocess.run(["docker","network","disconnect",network,es_container],capture_output=True,timeout=60)
+            if attached:
+                subprocess.run(["docker", "network", "disconnect", network, es_container], check=True, timeout=60)
+        finally:
+            subprocess.run([*args, "down", "--volumes", "--timeout", "3"], env=settings, check=True, timeout=90)
+        remaining = docker("network", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project)
+        if remaining:
+            raise RuntimeError(f"Collector network still active for {project}: {remaining}")
+
+    def finish(exc_type, _exc, _tb):
+        try:
             if exc_type:
-                subprocess.run([*args, "stop", "--timeout", "3"], env=settings, timeout=60)
-            else:
-                subprocess.run([*args, "down", "--volumes", "--timeout", "3"], env=settings, check=True, timeout=90)
-        except subprocess.SubprocessError as error:
-            if not exc_type:
-                raise
-            (spool.parent.parent / "collector-recovery.txt").write_text(f"Inspect compose project {project}: {error}\n", encoding="utf-8")
+                (evidence / "collector-compose-project.txt").write_text(project + "\n", encoding="ascii")
+            with (evidence / "logstash-filebeat.log").open("wb") as log:
+                try:
+                    subprocess.run([*args, "logs", "--no-color"], env=settings, stdout=log,
+                                   stderr=subprocess.STDOUT, timeout=60)
+                except subprocess.TimeoutExpired:
+                    log.write(b"\nDocker timed out collecting logs.\n")
+        finally:
+            try:
+                remove_project()
+            except (OSError, subprocess.SubprocessError, RuntimeError) as error:
+                (evidence / "collector-recovery.txt").write_text(f"Inspect compose project {project}: {error}\n", encoding="utf-8")
+                if not exc_type:
+                    raise
     stack.push(finish)
     if es_container:
         # Keep test ingestion inside the Docker bridge, including when Desktop's host DNS is unavailable.
         subprocess.run([*args,"create"],env=settings,check=True,timeout=180)
         subprocess.run(["docker","network","connect",network,es_container],check=True,timeout=60)
+        attached = True
         inspected = json.loads(subprocess.check_output(["docker","network","inspect",network],timeout=60))
         entry = next(item for item in inspected[0]["Containers"].values() if item["Name"] == es_container)
         settings["COLLECTOR_ELASTICSEARCH_URL"] = "http://" + entry["IPv4Address"].split("/")[0] + ":9200"
@@ -242,15 +254,13 @@ class PullCollector(unittest.TestCase):
                       "CONTROL_ELASTICSEARCH_URL": f"http://{HOST}:{es}", "CONTROL_ELASTICSEARCH_USERNAME": "elastic",
                       "CONTROL_ELASTICSEARCH_PASSWORD": password, "CONTROL_ELASTICSEARCH_INDEX_PREFIX":"pull-observe",
                       "CONTROL_ELASTICSEARCH_COLLECTOR_POLL_INTERVAL":"1s", "JAVA_TOOL_OPTIONS":"-Xms64m -Xmx320m -Duser.timezone=Asia/Shanghai"}
-            with socket.socket() as reserved:
-                reserved.bind((HOST, 0))
-                port = reserved.getsockname()[1]
+            control_listener = PendingListener(stack)
             volume = work / "volume"
             spool = volume / "pull"
             spool.mkdir(parents=True)
             start_collectors(stack, spool, es, password, es_container=elastic)
             producer = {"ZOOWAY_LOG_REPORT_MODE": "pull", "ZOOWAY_LOG_DIR": str(volume), "JAVA_TOOL_OPTIONS":"-Xms64m -Xmx320m",
-                        "ZOOWAY_LOG_REPORT_URL": f"http://{HOST}:{port}", "ZOOWAY_LOG_REPORT_TOKEN": token,
+                        "ZOOWAY_LOG_REPORT_URL": f"http://{HOST}:{control_listener.port}", "ZOOWAY_LOG_REPORT_TOKEN": token,
                         "ZOOWAY_LOG_REPORT_INTERVAL": "100ms"}
             protocol_port = stack.enter_context(service("protocol", {**producer, "ZOOWAY_INSTANCE_ID": "protocol-pod"}, work))
             stack.enter_context(service("gateway", {**producer, "ZOOWAY_INSTANCE_ID": "gateway-pod", "GATEWAY_PROTOCOL_MODE": "remote",
@@ -332,7 +342,7 @@ class PullCollector(unittest.TestCase):
                        "seenAt":{"type":"date"},"timestamp":{"type":"date"},"finished":{"type":"boolean"}}}})
             call(es, "PUT", f"/{prefix}requests/_doc/legacy-summary?refresh=true", headers=elastic_headers,
                  body={"requestId":"before-control-0","attemptId":"first","seenAt":first["timestamp"]}, expect=201)
-            control = stack.enter_context(service("control", config, work, port=port))
+            control = stack.enter_context(service("control", config, work, port=control_listener.handoff()))
             def retirement():
                 rows = call(es,"GET",f"/_resolve/index/{prefix}*",headers=elastic_headers)["indices"]
                 return [row["name"] for row in rows if row["name"].endswith(str(old.date())) or

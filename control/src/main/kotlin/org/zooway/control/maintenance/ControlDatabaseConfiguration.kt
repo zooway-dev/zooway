@@ -20,9 +20,11 @@ import org.springframework.transaction.support.TransactionTemplate
 
 internal fun migrateControlDatabase(source: DataSource) {
     // Hold the PostgreSQL advisory lock on the same session that adds the history table's audit fields.
-    Flyway.configure().dataSource(source)
+    // Keep V1, the current schema and factory rows atomic. A failed new install must not
+    // look like an existing v0.0.2 database on the next start.
+    Flyway.configure().dataSource(source).group(true)
         .configuration(mapOf("flyway.postgresql.transactional.lock" to "false"))
-        .locations("classpath:db/postgresql").callbacks(FactoryCatalogManager).load().migrate()
+        .locations("classpath:db/postgresql").callbacks(FactoryCatalogManager()).load().migrate()
 }
 
 @Configuration(proxyBeanMethods = false)

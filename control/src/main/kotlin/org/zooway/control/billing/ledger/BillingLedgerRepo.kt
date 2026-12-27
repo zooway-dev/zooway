@@ -117,12 +117,12 @@ internal class BillingLedgerRepo(private val db: JdbcTemplate) {
     ): Int =
         db.writeLedgerHistory("hold_created_at", """UPDATE billing_request SET hold_team_id=?,hold_public_model=?,hold_api=?,hold_endpoints=?::text[],
             hold_accepted_at=?,hold_amount=?,hold_max_input_tokens=?,hold_max_output_tokens=?,hold_gateway_instance=?,hold_media_limits=?::jsonb,
-            hold_state='held',hold_key_id=?,hold_wallet_backed=?,hold_currency=?,hold_tokens_only=?,
+            hold_state='held',hold_key_id=?,hold_wallet_backed=?,hold_currency=?,hold_tokens_only=?,hold_catalog_revision=?,
             hold_created_at=statement_timestamp(),hold_updated_at=statement_timestamp(),last_update_time=statement_timestamp()
             WHERE request_id=? AND ledger_week=? AND hold_state='none' AND NOT deleted""",
             team, model, api, endpoints.toTypedArray(), accepted, grant.amount(), inputLimit ?: -1L, grant.maxOutputTokens() ?: -1L,
             input.gatewayInstance().orEmpty(), grant.mediaLimits()?.let(mediaLimitJson::writeValueAsString) ?: "{}", key ?: UUID(0, 0),
-            prepaid,grant.currency().orEmpty(),tokensOnly,id,opened.week)
+            prepaid,grant.currency().orEmpty(),tokensOnly,input.catalogRevision() ?: -1L,id,opened.week)
 
     fun fenceRelease(team: UUID, prepaid: Boolean, id: String) =
         db.writeLedgerHistory("hold_created_at", """UPDATE billing_request SET hold_team_id=?,hold_state='released',hold_reason='not_dispatched',
@@ -652,7 +652,7 @@ private fun ObjectReader.nativeFacts(r: ResultSet) = NativeFacts(
     nativeObject(r.getString("conflict_payload")).takeUnless { it.isEmpty },
 )
 
-private const val HOLD_COLUMNS = """h.ledger_week,h.hold_team_id,h.hold_public_model,h.hold_api,h.hold_endpoints,h.hold_accepted_at,
+private const val HOLD_COLUMNS = """h.ledger_week,h.hold_team_id,h.hold_public_model,h.hold_api,h.hold_endpoints,h.hold_catalog_revision,h.hold_accepted_at,
     h.hold_amount,h.hold_max_input_tokens,h.hold_max_output_tokens,h.hold_state,h.hold_reason,h.hold_media_limits,h.hold_native_billing_id,
     h.hold_wallet_backed,h.hold_key_id,h.hold_tokens_only,h.sale_amount>=0 AS sale_posted,coalesce(nullif(h.hold_currency,''),w.currency,'') AS currency
     ,l.quote_at AS lease_quote_at"""

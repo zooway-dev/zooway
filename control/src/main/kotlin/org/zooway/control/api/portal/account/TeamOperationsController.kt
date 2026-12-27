@@ -20,6 +20,7 @@ internal class TeamOperationsController(
     @GetMapping("/tasks")
     fun tasks(request: HttpServletRequest, @PathVariable team: UUID, @RequestParam(defaultValue = "") kind: String,
               @RequestParam(defaultValue = "1") page: Int, @RequestParam(defaultValue = "25") size: Int,
-              @RequestParam from: Instant?, @RequestParam to: Instant?): Map<String, Any> =
-        operations.tasks(auth.user(request), team, kind, page, size, HistoryWindow.require(from,to))
+              @RequestParam from: Instant?, @RequestParam to: Instant?,
+              @RequestParam(defaultValue = "team") scope: String = "team"): Map<String, Any> =
+        operations.tasks(auth.user(request), team, kind, page, size, HistoryWindow.require(from,to), scope)
 }

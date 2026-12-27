@@ -1,8 +1,9 @@
 <script setup>
+import { ElButton, ElTable, ElTableColumn, ElTag, ElTooltip } from '../../../../common-fe/src/utils/ui.js'
 import { tr } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Copy, Link2, RefreshCw, Share2, Users } from 'lucide-vue-next'
-import PaginationBar from '../PaginationBar.vue'
+import PaginationBar from '../../../../common-fe/src/components/PaginationBar.vue'
 import { formatInt, formatTime, portalApi } from '../../api/client.js'
 import { formatChargeMoney, formatExactDecimal, formatReferralSkipReason, formatSummaryMoney } from '../../utils/format.js'
 
@@ -56,16 +57,18 @@ watch([() => props.active, refPage, refPageSize], () => {
         <div class="kpi-label">
           <span style="display: inline-flex; align-items: center; gap: 5px"><Share2 :size="14" :stroke-width="1.8" /><span>{{ tr('我的专属邀请码') }}</span></span>
         </div>
-        <div class="kpi-value mono invite-code-val" :title="referralData?.inviteCode || ''">{{ referralData?.inviteCode || '—' }}</div>
+        <ElTooltip :content="referralData?.inviteCode || ''"><div class="kpi-value mono invite-code-val">{{ referralData?.inviteCode || '—' }}</div></ElTooltip>
         <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px">
-          <button class="btn btn-sm" type="button" :disabled="!referralData?.inviteCode" @click="emit('copy', referralData.inviteCode, tr('邀请码'))">
+          <ElButton class="btn btn-sm" :disabled="!referralData?.inviteCode"
+            @click="emit('copy', referralData.inviteCode, tr('邀请码'))">
             <Copy :size="12" />
             <span>{{ tr('复制邀请码') }}</span>
-          </button>
-          <button class="btn btn-sm btn-primary" type="button" :disabled="!inviteShareUrl" @click="emit('copy', inviteShareUrl, tr('邀请链接'))">
+          </ElButton>
+          <ElButton class="btn btn-sm btn-primary" :disabled="!inviteShareUrl"
+            @click="emit('copy', inviteShareUrl, tr('邀请链接'))">
             <Link2 :size="12" />
             <span>{{ tr('复制邀请链接') }}</span>
-          </button>
+          </ElButton>
         </div>
       </div>
       <div class="kpi-card">
@@ -73,14 +76,14 @@ watch([() => props.active, refPage, refPageSize], () => {
           <span style="display: inline-flex; align-items: center; gap: 5px"><Users :size="14" :stroke-width="1.8" /><span>{{ tr('累计邀请人数') }}</span></span>
         </div>
         <div class="kpi-value num">{{ formatInt(referralData?.invitedCount ?? 0) }}</div>
-        <div class="kpi-sub">{{ tr('好友通过') }} <code class="mono">?ref=</code> {{ tr('链接邮箱或社交注册时自动绑定') }}</div>
+        <div class="kpi-sub">{{ tr('好友通过邀请链接用邮箱或社交账号注册后，系统会自动关联邀请关系。') }}</div>
       </div>
       <div class="kpi-card">
         <div class="kpi-label"><span>{{ tr('分币种累计返佣') }}</span></div>
         <div v-if="(referralData?.creditedByCurrency || []).length" class="ref-currency-list">
           <div v-for="item in referralData.creditedByCurrency" :key="item.currency" class="ref-currency-chip">
-            <span class="badge badge-brand">{{ item.currency }}</span>
-            <strong class="num" :title="formatExactDecimal(item.amount, item.currency)">{{ formatSummaryMoney(item.amount, item.currency) }}</strong>
+            <ElTag size="small" type="primary">{{ item.currency }}</ElTag>
+            <ElTooltip :content="formatExactDecimal(item.amount, item.currency)"><strong class="num">{{ formatSummaryMoney(item.amount, item.currency) }}</strong></ElTooltip>
           </div>
         </div>
         <div v-else class="kpi-value num" style="font-size: 20px; color: var(--text-muted)">{{ tr('暂无返佣') }}</div>
@@ -94,48 +97,53 @@ watch([() => props.active, refPage, refPageSize], () => {
           <h2>{{ tr('邀请返佣明细') }}</h2>
           <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('展示被邀请好友充值触发的返佣入账与跳过记录。') }}</div>
         </div>
-        <button class="btn btn-sm" type="button" :disabled="referralLoading" @click="loadReferrals">
+        <ElButton class="btn btn-sm" :disabled="referralLoading" @click="loadReferrals">
           <RefreshCw :size="13" :class="{ spin: referralLoading }" />
           <span>{{ tr('刷新') }}</span>
-        </button>
+        </ElButton>
       </div>
       <div class="table-wrap">
-        <table class="data-table ref-table">
-          <thead>
-            <tr>
-              <th>{{ tr('来源订单号') }}</th>
-              <th>{{ tr('被邀请人 ID') }}</th>
-              <th>{{ tr('入账团队') }}</th>
-              <th style="text-align: right">{{ tr('返佣金额') }}</th>
-              <th>{{ tr('状态') }}</th>
-              <th>{{ tr('说明 / 跳过原因') }}</th>
-              <th>{{ tr('时间') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in referralData?.records?.items || []" :key="`${r.orderId}-${r.createTime}`">
-              <td class="mono"><span class="id-ellipsis order-id-ell" :title="r.orderId">{{ r.orderId }}</span></td>
-              <td class="mono"><span class="id-ellipsis team-id-ell" :title="r.inviteeId">{{ r.inviteeId }}</span></td>
-              <td class="mono"><span class="id-ellipsis team-id-ell" :title="r.teamId">{{ r.teamId }}</span></td>
-              <td class="num" style="text-align: right; white-space: nowrap; font-weight: 600" :title="formatExactDecimal(r.amount, r.currency)">
-                {{ formatChargeMoney(r.amount, r.currency) }}
-              </td>
-              <td style="white-space: nowrap">
-                <span class="badge" :class="r.status === 'credited' ? 'badge-ok' : 'badge-warn'">
+        <ElTable class="zw-table ref-table" table-layout="auto" :data="referralData?.records?.items || []" :row-key="r => `${r.orderId}-${r.createTime}`">
+          <ElTableColumn :label="tr('来源订单号')">
+            <template #default="{ row: r }"><div class="mono"><ElTooltip :content="r.orderId"><span class="id-ellipsis order-id-ell">{{ r.orderId }}</span></ElTooltip></div></template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('被邀请人 ID')">
+            <template #default="{ row: r }"><div class="mono"><ElTooltip :content="r.inviteeId"><span class="id-ellipsis team-id-ell">{{ r.inviteeId }}</span></ElTooltip></div></template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('入账团队')">
+            <template #default="{ row: r }"><div class="mono"><ElTooltip :content="r.teamId"><span class="id-ellipsis team-id-ell">{{ r.teamId }}</span></ElTooltip></div></template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('返佣金额')">
+            <template #default="{ row: r }">
+              <ElTooltip :content="formatExactDecimal(r.amount, r.currency)">
+                <div class="num" style="white-space: nowrap; font-weight: 600">
+                  {{ formatChargeMoney(r.amount, r.currency) }}
+                </div>
+              </ElTooltip>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('状态')">
+            <template #default="{ row: r }">
+              <div style="white-space: nowrap">
+                <ElTag size="small" :type="r.status === 'credited' ? 'success' : 'warning'">
                   {{ r.status === 'credited' ? tr('已入账') : r.status === 'skipped' ? tr('已跳过') : r.status }}
-                </span>
-              </td>
-              <td style="font-size: 12.5px">
-                <span v-if="r.status === 'skipped'" :title="r.reason">{{ formatReferralSkipReason(r.reason) }}</span>
+                </ElTag>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('说明 / 跳过原因')">
+            <template #default="{ row: r }">
+              <div style="font-size: 12.5px">
+                <ElTooltip v-if="r.status === 'skipped'" :content="r.reason"><span>{{ formatReferralSkipReason(r.reason) }}</span></ElTooltip>
                 <span v-else style="color: var(--text-muted)">{{ tr('已自动计入个人预付钱包') }}</span>
-              </td>
-              <td class="num" style="white-space: nowrap">{{ formatTime(r.createTime) }}</td>
-            </tr>
-            <tr v-if="!(referralData?.records?.items || []).length && !referralLoading">
-              <td colspan="7" class="empty-state">{{ tr('暂无邀请返佣明细，分享上方邀请链接给好友即可开始获得返佣。') }}</td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('时间')">
+            <template #default="{ row: r }"><div class="num" style="white-space: nowrap">{{ formatTime(r.createTime) }}</div></template>
+          </ElTableColumn>
+          <template #empty><span v-if="!referralLoading">{{ tr('暂无邀请返佣明细，分享上方邀请链接给好友即可开始获得返佣。') }}</span></template>
+        </ElTable>
       </div>
       <PaginationBar v-model:page="refPage" v-model:page-size="refPageSize" :total="referralData?.records?.total || 0" />
     </div>
@@ -151,13 +159,6 @@ watch([() => props.active, refPage, refPageSize], () => {
   text-overflow: ellipsis;
   white-space: nowrap;
   text-align: left;
-}
-.ref-table th,
-.ref-table td {
-  padding: 9px 8px;
-}
-.ref-table th {
-  white-space: nowrap;
 }
 .order-id-ell { max-width: 150px; }
 .team-id-ell { max-width: 128px; }

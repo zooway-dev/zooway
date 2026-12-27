@@ -1,7 +1,7 @@
 import { tr } from '../i18n/demo.js'
 import { cleanupCandidates, closedOnlineWeek } from '../utils/storage.js'
 import { shiftDateString } from '../utils/format.js'
-import { uuid } from './http.js'
+import { demoListPage, uuid } from './http.js'
 
 const manual = name => 'pg_repack --table=public.' + name + ' --no-order --no-kill-backend --no-password'
 
@@ -99,6 +99,15 @@ export function repackWeek(state, week, acknowledge) {
   const job = { id, week, operatorId: 'ops.root', status: 'completed', tables, createdAt: now, startedAt: now, finishedAt: now }
   state.repackJobs[id] = job
   return job
+}
+
+export function listRepackJobs(state, { week, status, from, to, page, size }) {
+  const rows = Object.values(state.repackJobs)
+    .filter(job => (!week || job.week === week) && (!status || job.status === status)
+      && (!from || Date.parse(job.createdAt) >= Date.parse(from)) && (!to || Date.parse(job.createdAt) < Date.parse(to)))
+    .map(({ id, week, status, createdAt }) => ({ id, week, status, createdAt }))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))
+  return demoListPage(rows, page, size)
 }
 
 export function getRepackJob(state, id) {

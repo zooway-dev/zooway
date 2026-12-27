@@ -2,6 +2,11 @@ package org.zooway.control.audit
 
 import org.zooway.control.http.auditSourceIp
 import org.zooway.control.http.controlRequestId
+import org.zooway.control.events.id
+import org.zooway.control.events.string
+import org.zooway.control.events.time
+import tools.jackson.databind.JsonNode
+import java.sql.Timestamp
 import jakarta.servlet.http.HttpServletRequest
 import java.util.UUID
 import org.springframework.jdbc.core.JdbcTemplate
@@ -11,6 +16,22 @@ import tools.jackson.databind.json.JsonMapper
 
 @Repository
 internal class OperatorAuditRepo(private val db: JdbcTemplate) {
+    // Match the original authorization, even if the operator's key has since been revoked.
+    fun approvedTrial(trial: JsonNode, team: UUID, key: UUID, model: String): Boolean {
+        val authorizedAt = trial.time("authorizedAt") ?: return false
+        val parent = trial.id("requestId") ?: return false
+        val endpoint = trial.string("endpointId") ?: return false
+        return db.queryForObject("""SELECT EXISTS (SELECT FROM operator_audit
+            WHERE create_time=? AND request_id=? AND actor_type='operator' AND action='diagnostics.trial_authorized'
+            AND target_type='endpoint' AND target_id=? AND team_id=? AND summary->>'keyId'=? AND summary->>'publicModel'=?
+            AND NOT deleted)""", Boolean::class.java, Timestamp.from(authorizedAt), parent, endpoint, team, key.toString(), model) == true
+    }
+
+    fun trialLimitReached(user: UUID): Boolean = db.queryForObject("""SELECT EXISTS (
+        SELECT FROM operator_audit WHERE user_id=? AND action='diagnostics.trial_authorized'
+          AND last_update_time>statement_timestamp()-interval '1 minute' AND NOT deleted OFFSET 2)""",
+        Boolean::class.java, user) == true
+
     fun change(action: String, targetType: String, targetId: String, summary: Map<String, Any?>) =
         db.auditChange(action, targetType, targetId, summary = summary)
 

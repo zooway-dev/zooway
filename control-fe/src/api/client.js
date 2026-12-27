@@ -22,7 +22,9 @@ export const { adminSession, hasPerm, hasAnyPerm, setAdminMode, setAdminTokens, 
  * Endpoints tagged [PROPOSED] denote ideal aggregated views not yet provided by Control.
  */
 export const controlApi = {
+  canEditSiteNavigation: http.canEditSiteNavigation,
   saveSitePreset: http.saveSitePreset,
+  requestNavigation: http.requestNavigation,
   ...createAccountsApi(http, demo),
   ...createCatalogApi(http, demo),
   ...createBillingApi(http, demo),

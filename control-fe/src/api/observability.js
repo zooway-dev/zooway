@@ -1,7 +1,7 @@
 import { tr } from '../i18n/index.js'
 import { demoReadiness } from '../utils/storefront.js'
 import { demoBuild, uuid } from './http.js'
-import { validateStorageInventory, validateWeekCheck } from '../utils/storage.js'
+import { validateRepackHistory, validateStorageInventory, validateWeekCheck } from '../utils/storage.js'
 
 const weekUrl = (week, action) => `/operations/storage/weeks/${encodeURIComponent(week)}/${action}`
 
@@ -166,7 +166,7 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
             scopeLabel: tr('单渠道 / 上游范围'),
             headline: tr('渠道 {0} 当前影响 {1} 个团队（成功率 {2}% vs 全局 {3}%）', filter.endpointId, affectedTeams, (Number(ep?.successRate ?? 0.99) * 100).toFixed(2), (globalSuccessRate * 100).toFixed(2)),
             detail: ep?.failoverOut > 0
-              ? tr('该渠道期间已触发 {0} 次故障换站，其余备用渠道健康；若持续抖动建议降权或临时下线该 Endpoint。', ep.failoverOut)
+              ? tr('该渠道期间已触发 {0} 次故障换站，其余备用渠道健康；若持续抖动建议降权或临时下线该接入模型。', ep.failoverOut)
               : tr('该渠道整体指标与平台基线接近，无跨渠道扩散迹象。'),
             actionLabel: tr('前往路由池与容错'),
             actionRoute: 'routing',
@@ -295,6 +295,9 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
           base.orgTeamId = filter.orgTeamId
         }
         demo.demoCostKeys(base, filter, adminSession.demo.analytics.byKey)
+        for (const row of base.byProviderCost) {
+          row.providerName = adminSession.demo.providers.find(provider => provider.id === row.providerId)?.name
+        }
         for (const row of [...base.byKey, ...base.byUser]) {
           const team = base.byTeam.find(t => t.id === row.teamId)
           if (team) Object.assign(row, { orgAttribution: team.orgAttribution, parentTeamId: team.parentTeamId,
@@ -523,14 +526,15 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
       }
       return liveRequest(`/observability/requests/${encodeURIComponent(requestId)}/archives`, { scope: 'audit' })
     },
-    async downloadAdminArchive(archiveId) {
+    async downloadAdminArchive(requestId, archiveId) {
+      if (!requestId || !archiveId) throw new Error(tr('缺少请求号或归档 ID，请重新查询归档。'))
       if (demoBuild && adminSession.mode === 'demo') {
-        const item = (adminSession.demo.archives || []).find(a => a.id === archiveId)
+        const item = (adminSession.demo.archives || []).find(a => a.requestId === requestId && a.id === archiveId)
         if (!item) throw Object.assign(new Error(tr('归档记录不存在')), { status: 404 })
         const blob = new Blob([item.demoContent || `Demo ${item.id}`], { type: item.mediaType || 'text/plain;charset=utf-8' })
-        return { blob, contentType: item.mediaType || 'text/plain', filename: item.filename || `${item.id}.txt`, requestId: 'demo' }
+        return { blob, contentType: item.mediaType || 'text/plain', filename: item.filename || `${item.id}.txt`, requestId: 'demo', archiveComplete: item.complete !== false }
       }
-      return liveDownload(`/observability/archives/${encodeURIComponent(archiveId)}/content`, { scope: 'audit' })
+      return liveDownload(`/observability/requests/${encodeURIComponent(requestId)}/archives/${encodeURIComponent(archiveId)}/content`, { scope: 'audit' })
     },
 
     async getStorageInventory() {
@@ -560,6 +564,16 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
     async startStorageRepack(week, acknowledgeExtraDisk) {
       if (demoBuild && adminSession.mode === 'demo') return demo.repackWeek(adminSession.demo, week, acknowledgeExtraDisk)
       return liveRequest(weekUrl(week, 'repack'), { scope: 'operations', method: 'POST', body: { acknowledgeExtraDisk } })
+    },
+    async listStorageRepackJobs({ week, status, from, to, page = 1, size = 10 } = {}) {
+      if (demoBuild && adminSession.mode === 'demo') {
+        return demo.listRepackJobs(adminSession.demo, { week, status, from, to, page, size })
+      }
+      const params = new URLSearchParams({ page, size })
+      for (const [field, value] of Object.entries({ week, status, from, to })) {
+        if (value) params.set(field, value)
+      }
+      return validateRepackHistory(await liveRequest('/operations/storage/repack/jobs?' + params, { scope: 'operations' }))
     },
     async getStorageRepackJob(jobId) {
       if (demoBuild && adminSession.mode === 'demo') return demo.getRepackJob(adminSession.demo, jobId)

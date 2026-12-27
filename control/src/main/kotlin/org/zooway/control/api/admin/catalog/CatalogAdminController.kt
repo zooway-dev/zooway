@@ -33,16 +33,20 @@ internal class CatalogAdminController(
 
     @RequestMapping("/providers/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun provider(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogParty) {
+    fun provider(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogParty,
+                 @RequestParam(defaultValue = "false") onlyIfUnconfigured: Boolean = false,
+                 @RequestParam(required = false) expectedRevision: Long? = null) {
         credentials.admin(request)
-        catalog.provider(id, body, createOnly = request.method == "POST")
+        catalog.provider(id, body, request.method == "POST", onlyIfUnconfigured, expectedRevision)
     }
 
     @RequestMapping("/models/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun model(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogModel) {
-        credentials.admin(request)
-        catalog.model(id, body, createOnly = request.method == "POST")
+    fun model(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogModel,
+              @RequestParam(required = false) expectedRevision: Long? = null) {
+        val actor = credentials.admin(request)
+        catalog.model(id, body, createOnly = request.method == "POST", expectedRevision = expectedRevision,
+            canEditReference = actor.catalog && "pricing" in actor.permissions)
     }
 
     // The catch-all accepts IDs with slashes. Never interpret an endpoint operation as a new ID.
@@ -63,11 +67,18 @@ internal class CatalogAdminController(
         }
     }
 
+    @PostMapping("/publication-preview/{*id}")
+    fun preview(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogPublication): Map<String, Any> {
+        val actor = credentials.admin(request)
+        return publications.preview(id, body, actor.catalog && actor.accounts)
+    }
+
     @RequestMapping("/publications/{*id}", method = [POST, PUT])
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun publication(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogPublication) {
-        credentials.admin(request)
-        publications.save(id, body, createOnly = request.method == "POST")
+    fun publication(request: HttpServletRequest, @PathVariable id: String, @RequestBody body: CatalogPublication,
+                    @RequestParam(required = false) expectedRevision: Long? = null) {
+        val actor = credentials.admin(request)
+        publications.save(id, body, request.method == "POST", expectedRevision, actor.catalog && actor.accounts)
     }
 
     @GetMapping("/{kind}")
@@ -75,8 +86,8 @@ internal class CatalogAdminController(
              @RequestParam size: Int?, @RequestParam q: String?,
              @RequestParam(required = false) vendorId: String? = null,
              @RequestParam(required = false) kimiBatchModelId: String? = null): Any {
-        credentials.admin(request)
-        return listings.page(kind, page, size, q, vendorId, kimiBatchModelId)
+        val actor = credentials.admin(request)
+        return listings.page(kind, page, size, q, vendorId, kimiBatchModelId, "pricing" in actor.permissions)
     }
 
     @DeleteMapping("/{kind}/{*id}")
@@ -88,8 +99,8 @@ internal class CatalogAdminController(
 
     @GetMapping("/{kind}/{*id}")
     fun detail(request: HttpServletRequest, @PathVariable kind: String, @PathVariable id: String): Map<String, Any?> {
-        credentials.admin(request)
-        return listings.detail(kind, id)
+        val actor = credentials.admin(request)
+        return listings.detail(kind, id, "pricing" in actor.permissions)
     }
 
 }

@@ -64,14 +64,20 @@ private fun checkClientOptions(request: ObjectNode, api: ChatApi, headers: HttpH
     // Only native content scanned by Gateway for full-window funding can carry images. Batch stays text-only.
     val input = if (api == ChatApi.RESPONSES) "input" else "messages"
     if (request.has(if (input == "input") "messages" else "input")) reject("Unexpected prepaid input field for ${api.profile}")
-    for (message in request.path(input)) for (part in message.path("content")) {
-        val native = when (part.path("type").asString("")) {
-            "image_url" -> ChatApi.CHAT_COMPLETIONS
-            "input_image" -> ChatApi.RESPONSES
-            "image" -> ChatApi.MESSAGES
-            else -> continue
+    for (message in request.path(input)) {
+        // Some Chat clients replay assistant text as reasoning instead of reasoning_content.
+        if (message.has("reasoning") && (!foreground || api != ChatApi.CHAT_COMPLETIONS ||
+                message.path("role").asString("") != "assistant" || message.has("reasoning_content")))
+            reject("Prepaid reasoning history requires a single assistant field in foreground Chat")
+        for (part in message.path("content")) {
+            val native = when (part.path("type").asString("")) {
+                "image_url" -> ChatApi.CHAT_COMPLETIONS
+                "input_image" -> ChatApi.RESPONSES
+                "image" -> ChatApi.MESSAGES
+                else -> continue
+            }
+            if (!foreground || api != native) reject("This image requires a foreground ${native.profile} request")
         }
-        if (!foreground || api != native) reject("This image requires a foreground ${native.profile} request")
     }
 }
 

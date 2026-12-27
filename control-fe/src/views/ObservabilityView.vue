@@ -35,19 +35,45 @@ import {
   XCircle,
   Zap,
 } from 'lucide-vue-next'
-import TimeRangePicker from '../components/TimeRangePicker.vue'
+import TimeRangePicker from '../../../common-fe/src/components/TimeRangePicker.vue'
 import HistoryFilter from '../components/catalog/HistoryFilter.vue'
+import EntityFilterGroup from '../components/reports/EntityFilterGroup.vue'
 import RequestDiagnosis from '../components/reports/RequestDiagnosis.vue'
 import { useTeamLabels } from '../components/catalog/routingChoices.js'
-import { endpointChoices, keyChoices, keyItems, modelChoices, poolChoices, reportTeamItems, requestContext, teamChoices, updateFilter } from '../components/reports/reportChoices.js'
+import { keyItems, reportTeamItems, requestContext } from '../components/reports/reportChoices.js'
 import { adminSession, controlApi, fmtTime, hasPerm } from '../api/client.js'
 import { assembleInferenceAttempts, createRelativeRange, formatBytes, formatCount, formatDurationMs, requestOperation, resolveTimeRange } from '../utils/format.js'
 import { contextRange } from '../utils/routeContext.js'
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import { ElAlert, ElButton, ElInput, ElSegmented, ElTable, ElTableColumn, ElTag, ElTooltip } from '../utils/ui.js'
 
 const props = defineProps({
   initialFilter: { type: Object, default: () => ({}) },
 })
 const emit = defineEmits(['toast', 'navigate'])
+const moreFiltersOpen = ref(Boolean(
+  props.initialFilter?.requestId || props.initialFilter?.businessId || props.initialFilter?.endpointId,
+))
+const streamOptions = computed(() => [
+  { value: '', label: tr('全部') },
+  { value: 'true', label: tr('流式 SSE') },
+  { value: 'false', label: tr('非流') },
+])
+const outcomeOptions = computed(() => [
+  { value: '', label: tr('全部') },
+  { value: 'ok', label: tr('正常') },
+  { value: 'error', label: tr('报错') },
+])
+const sortOptions = computed(() => [
+  { value: 'time_desc', label: tr('时间') },
+  { value: 'duration_desc', label: tr('耗时') },
+  { value: 'ttft_desc', label: 'TTFT' },
+])
+const secondaryFilterCount = computed(() => [
+  filter.businessId.trim(), filter.requestId.trim(), filter.endpointId.trim(),
+  filter.durationMin !== '' ? String(filter.durationMin) : '',
+  filter.durationMax !== '' ? String(filter.durationMax) : '',
+].filter(Boolean).length)
 
 const mainTab = ref('requests') // requests | events | archives
 
@@ -59,7 +85,7 @@ let detailRevision = 0
 const listVisible = ref(true)
 const rawEvents = ref([])
 const rawSummaryItems = ref([])
-const { rememberTeam, teamLabel } = useTeamLabels()
+const { rememberTeam, teamLabel, isBuiltInTeam } = useTeamLabels()
 
 // Grafana-style absolute & relative time ranges (31d max; 7d max when keyword is present)
 const traceRange = ref(contextRange(props.initialFilter, '24h', adminSession.timeZone))
@@ -98,6 +124,7 @@ const selectedRequestId = ref('')
 const selectedEvents = ref([])
 const selectedMeta = ref({})
 const requestArchives = ref([])
+const requestArchivesError = ref('')
 
 // System Observability Events tab
 const evRange = ref(createRelativeRange('24h', adminSession.timeZone))
@@ -113,14 +140,34 @@ const archiveRows = ref([])
 const archiveNextCursor = ref(null)
 const archiveLoading = ref(false)
 const downloadingArchiveId = ref('')
-const poolPage = computed(() => poolChoices(filter.teamId, filter.publicModel))
-const keyPage = computed(() => keyChoices(filter.teamId))
-const archiveKeyPage = computed(() => keyChoices(archFilter.teamId))
+const tracePrimaryOverrides = computed(() => ({
+  team: { label: tr('所属团队'), lazy: true },
+  model: { label: tr('模型名称') },
+  key: { placeholder: tr('Key ID 或前缀') },
+}))
+const traceSecondaryOverrides = computed(() => ({
+  endpoint: { placeholder: tr('如 chat-a') },
+  business: { label: tr('业务 ID'), placeholder: tr('如 sales') },
+}))
+const archiveOverrides = computed(() => ({
+  request: { placeholder: 'Request ID' },
+  team: { lazy: true },
+  key: { label: 'Key ID', placeholder: 'Key ID' },
+}))
+function onEntitySelect({ kind, item }) {
+  if (kind === 'team') rememberTeam(item)
+}
 
 function seenKeys(rows, teamId) {
   const keys = new Map()
   for (const row of rows) {
-    if (row.keyId && (!teamId || row.teamId === teamId)) keys.set(row.keyId, { id: row.keyId, name: row.keyName })
+    if (!row.keyId || (teamId && row.teamId !== teamId)) continue
+    const prev = keys.get(row.keyId)
+    keys.set(row.keyId, {
+      id: row.keyId,
+      name: row.keyName || prev?.name,
+      prefix: row.authKeyShort || row.keyPrefix || prev?.prefix,
+    })
   }
   return keyItems([...keys.values()])
 }
@@ -452,6 +499,21 @@ function teamName(id) {
   return id ? teamLabel(id) : '—'
 }
 
+function logRowClass({ row }) {
+  const classes = []
+  if (row.ev.event === 'sse_chunk') classes.push('row-sse')
+  if (row.ev.httpStatus >= 400 || row.ev.failoverTriggered) classes.push('row-err')
+  if (row.ev.event === 'sse_downstream_detached') classes.push('row-detach')
+  if (highlightedRowIdx.value === row.origIdx) classes.push('row-highlight')
+  return classes.join(' ')
+}
+
+function logCellMenu(row, column, cell, event) {
+  if (column.columnKey !== 'content') return
+  event.preventDefault()
+  openContextMenu(event, row)
+}
+
 // Jump from Steps Overview to corresponding row in the log table
 function jumpToStep(step) {
   if (step.isSseGroup && logViewMode.value === 'stages') {
@@ -462,7 +524,7 @@ function jumpToStep(step) {
   highlightedRowIdx.value = step.targetEventIdx
   setTimeout(() => {
     const el = document.getElementById(`trace-row-${step.targetEventIdx}`)
-    el?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    el?.closest('tr')?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, 40)
 }
 
@@ -723,6 +785,7 @@ async function selectRequest(requestId, knownRes) {
   const current = ++detailRevision
   selectedEvents.value = []
   requestArchives.value = []
+  requestArchivesError.value = ''
   selectedMeta.value = {}
   selectedRequestId.value = requestId
   logViewMode.value = 'all'
@@ -733,7 +796,7 @@ async function selectRequest(requestId, knownRes) {
   try {
     const [res, arch] = await Promise.all([
       knownRes ? Promise.resolve(knownRes) : controlApi.getTraceRequest(requestId),
-      controlApi.listRequestArchives(requestId).catch(() => ({ items: [] })),
+      controlApi.listRequestArchives(requestId).catch(error => ({ error })),
     ])
     if (current !== detailRevision) return
     const events = (Array.isArray(res) ? res : (res?.events || [])).filter(event => event.requestId === requestId)
@@ -741,7 +804,8 @@ async function selectRequest(requestId, knownRes) {
       capture: res?.capture, code: res?.code, detail: res?.detail,
       attemptId: res?.attemptId, endpointId: res?.endpointId, truncated: res?.truncated,
     }
-    requestArchives.value = arch?.items || []
+    if (arch?.error) requestArchivesError.value = arch.error.message || tr('关联归档读取失败，请重试。')
+    requestArchives.value = (arch?.items || []).filter(item => item.requestId === requestId)
     selectedEvents.value = [...events].sort((a, b) => {
       if (a.event === 'sse_chunk' && b.event === 'sse_chunk' && a.attemptId === b.attemptId) return a.sseIndex - b.sseIndex
       return new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime()
@@ -863,17 +927,27 @@ async function loadArchives(append = false) {
     archiveRows.value = append ? [...archiveRows.value, ...list] : list
     archiveNextCursor.value = res?.nextCursor || null
   } catch (e) {
-    if (!append) archiveRows.value = []
+    if (!append) {
+      archiveRows.value = []
+      archiveNextCursor.value = null
+    }
     emit('toast', e.message, 'danger')
   } finally {
     archiveLoading.value = false
   }
 }
 
+function archiveSize(item) {
+  return formatBytes(item.bytes ?? item.byteSize ?? item.sizeBytes)
+}
+
 async function downloadArchive(item) {
+  if (downloadingArchiveId.value) return
   downloadingArchiveId.value = item.id
   try {
-    const { blob, filename } = await controlApi.downloadAdminArchive(item.id)
+    const { blob, filename, archiveComplete } = await controlApi.downloadAdminArchive(item.requestId, item.id)
+    if (archiveComplete == null || (item.complete === true && item.bytes != null && item.bytes >= 0 && Number(item.bytes) !== blob.size))
+      throw new Error(tr('无法确认归档内容完整性，请刷新清单后重试。'))
     const url = URL.createObjectURL(blob)
     const a = document.createElement('a')
     a.href = url
@@ -882,7 +956,8 @@ async function downloadArchive(item) {
     a.click()
     a.remove()
     setTimeout(() => URL.revokeObjectURL(url), 1000)
-    emit('toast', tr('已下载归档原件 {0}', a.download))
+    if (archiveComplete) emit('toast', tr('已下载归档原件 {0}', a.download))
+    else emit('toast', tr('归档尚未收齐，仅下载了已收到的部分。'), 'warn')
   } catch (e) {
     emit('toast', e.message, 'danger')
   } finally {
@@ -907,6 +982,9 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  // A new exact search can replace this view before the previous reply arrives.
+  ++listRevision
+  ++detailRevision
   window.removeEventListener('click', closeContextMenu)
   window.removeEventListener('keydown', handleGlobalKeydown)
 })
@@ -934,8 +1012,8 @@ watch(() => adminSession.mode, () => {
     </div>
 
     <template v-if="mainTab === 'requests'">
-    <p v-if="readError" class="alert alert-warn" role="alert">{{ readError }}</p>
-    <!-- Top Full 3-Row Search Bar -->
+    <ElAlert v-if="readError" type="warning" :closable="false" show-icon role="alert">{{ readError }}</ElAlert>
+    <!-- Compact 2-Row Search Bar + Collapsible Secondary Row -->
     <form class="card filter-panel" @submit.prevent="searchTraces()">
       <div class="fp-row">
         <div class="fp-field fp-fixed">
@@ -948,83 +1026,73 @@ watch(() => adminSession.mode, () => {
             :max-days="filter.keyword.trim() ? 7 : 31"
           />
         </div>
-        <div class="fp-field">
-          <label>API Key</label>
-          <HistoryFilter v-model="filter.authKey" label="API Key" :placeholder="tr('Key ID 或前缀')"
-            :load-page="keyPage" :items="requestKeys" @submit="searchTraces()" />
-        </div>
-        <div class="fp-field">
-          <label>{{ tr('模型名称') }}</label>
-          <HistoryFilter v-model="filter.publicModel" :label="tr('公开模型')" :placeholder="tr('全部模型')"
-            :load-page="modelChoices()" @submit="searchTraces()" />
-        </div>
-        <div class="fp-field">
-          <label>{{ tr('所属团队') }}</label>
-          <HistoryFilter :model-value="filter.teamId" :label="tr('团队')" :placeholder="tr('全部团队')" lazy
-            :load-page="teamChoices()" :items="requestTeams" @update:model-value="updateFilter(filter, 'teamId', $event)"
-            @select="rememberTeam" @submit="searchTraces()" />
-        </div>
+        <EntityFilterGroup
+          inline
+          field-class="fp-field"
+          :model="filter"
+          :fields="['team', 'model', 'key']"
+          :field-keys="{ key: 'authKey' }"
+          :overrides="tracePrimaryOverrides"
+          :items="{ team: requestTeams, key: requestKeys }"
+          @select="onEntitySelect"
+          @submit="searchTraces()"
+        />
       </div>
 
-      <div class="fp-row">
+      <div class="fp-tail" :class="{ expanded: moreFiltersOpen || secondaryFilterCount > 0 }">
         <div class="fp-field fp-fixed">
           <label>{{ tr('是否流式') }}</label>
-          <div class="tabs fp-tabs">
-            <button type="button" class="tab-btn" :class="{ active: filter.stream === '' }" @click="filter.stream = ''">{{ tr('全部') }}</button>
-            <button type="button" class="tab-btn" :class="{ active: filter.stream === 'true' }" @click="filter.stream = 'true'">{{ tr('流式 SSE') }}</button>
-            <button type="button" class="tab-btn" :class="{ active: filter.stream === 'false' }" @click="filter.stream = 'false'">{{ tr('非流') }}</button>
-          </div>
+          <ElSegmented v-model="filter.stream" size="small" :options="streamOptions" :aria-label="tr('是否流式')" />
         </div>
-        <div class="fp-field">
-          <label>{{ tr('业务 ID') }}</label>
-          <HistoryFilter v-model="filter.businessId" :label="tr('业务 ID')" :load-page="poolPage"
-            :placeholder="tr('如 sales')" @submit="searchTraces()" />
-        </div>
-        <div class="fp-field">
-          <label>{{ tr('请求 ID') }}</label>
-          <HistoryFilter v-model="filter.requestId" :label="tr('请求 ID')" :placeholder="tr('请求 ID')" @submit="searchTraces()" />
-        </div>
-        <div class="fp-field">
-          <label>{{ tr('接入点') }}</label>
-          <HistoryFilter v-model="filter.endpointId" :label="tr('接入点')" :load-page="endpointChoices()"
-            :placeholder="tr('如 chat-a')" @submit="searchTraces()" />
-        </div>
-      </div>
-
-      <div class="fp-row">
         <div class="fp-field fp-fixed">
           <label>{{ tr('是否报错') }}</label>
-          <div class="tabs fp-tabs">
-            <button type="button" class="tab-btn" :class="{ active: filter.outcome === '' }" @click="filter.outcome = ''">{{ tr('全部') }}</button>
-            <button type="button" class="tab-btn" :class="{ active: filter.outcome === 'ok' }" @click="filter.outcome = 'ok'">{{ tr('正常') }}</button>
-            <button type="button" class="tab-btn" :class="{ active: filter.outcome === 'error' }" @click="filter.outcome = 'error'">{{ tr('报错') }}</button>
-          </div>
+          <ElSegmented v-model="filter.outcome" size="small" :options="outcomeOptions" :aria-label="tr('是否报错')" />
         </div>
-        <div class="fp-field" style="flex: 1.5">
+        <div class="field fp-field fp-keyword">
           <label>{{ tr('日志内容') }}</label>
-          <input
+          <ElInput
             v-model="filter.keyword"
-            class="input"
             :placeholder="tr('搜索请求、响应或 SSE')"
-            :title="tr('ES 底层使用短语全文检索 (match_phrase)，PG 兜底按子串匹配；填写关键词时时间跨度上限自动收紧至 7 天')"
           />
+          <span class="field-focus-tip">{{ tr('ES 底层使用短语全文检索 (match_phrase)，PG 兜底按子串匹配；填写关键词时时间跨度上限自动收紧至 7 天') }}</span>
         </div>
-        <div class="fp-field fp-fixed">
-          <label>{{ tr('时长(ms)') }}</label>
-          <div style="display: flex; align-items: center; gap: 6px">
-            <input v-model="filter.durationMin" class="input num" type="number" :placeholder="tr('最小')" style="width: 78px" />
-            <span style="color: var(--text-muted)">-</span>
-            <input v-model="filter.durationMax" class="input num" type="number" :placeholder="tr('最大')" style="width: 78px" />
+        <ElButton class="btn btn-sm fp-more-btn" :aria-expanded="moreFiltersOpen || secondaryFilterCount > 0" aria-controls="trace-more-filters" @click="moreFiltersOpen = !moreFiltersOpen">
+          <span>{{ tr('更多筛选') }}</span>
+          <ElTag v-if="secondaryFilterCount" type="primary" effect="light" size="small" style="margin-left: 2px">{{ secondaryFilterCount }}</ElTag>
+          <ChevronUp v-if="moreFiltersOpen || secondaryFilterCount > 0" :size="13" />
+          <ChevronDown v-else :size="13" />
+        </ElButton>
+
+        <div id="trace-more-filters" v-show="moreFiltersOpen || secondaryFilterCount > 0" class="fp-secondary">
+          <EntityFilterGroup
+            inline
+            field-class="fp-field"
+            :model="filter"
+            :fields="['request', 'endpoint', 'business']"
+            :overrides="traceSecondaryOverrides"
+            @submit="searchTraces()"
+          />
+          <div class="field fp-field fp-fixed">
+            <label>{{ tr('耗时范围') }}</label>
+            <div style="display: flex; align-items: center; gap: 6px">
+              <ElInput v-model="filter.durationMin" class="num" type="number" :placeholder="tr('最小')" style="width: 78px" />
+              <span style="color: var(--text-muted)">-</span>
+              <ElInput v-model="filter.durationMax" class="num" type="number" :placeholder="tr('最大')" style="width: 78px" />
+            </div>
+            <span class="field-focus-tip">{{ tr('单位：毫秒 (ms)') }}</span>
           </div>
         </div>
+
         <div class="fp-actions">
-          <span v-if="filtersDirty" class="dirty-hint" :title="tr('筛选条件已变更，点击「开始查询」后生效')">{{ tr('条件待查询') }}</span>
-          <button class="btn btn-primary" type="submit" :disabled="loading">
+          <ElTooltip v-if="filtersDirty" :content="tr('筛选条件已变更，点击「开始查询」后生效')">
+            <span class="dirty-hint">{{ tr('条件待查询') }}</span>
+          </ElTooltip>
+          <ElButton class="btn btn-primary" native-type="submit" :disabled="loading">
             <Search :size="14" /> {{ tr('开始查询') }}
-          </button>
-          <button class="btn btn-ghost" type="button" @click="resetFilters" :title="tr('重置条件并刷新')">
+          </ElButton>
+          <ElButton class="btn btn-ghost" @click="resetFilters" :aria-label="tr('重置条件并刷新')">
             <RotateCcw :size="14" />
-          </button>
+          </ElButton>
         </div>
       </div>
       <div v-if="filter.requestId.trim()" class="hint">{{ tr('指定请求 ID 时仅按该 ID 查询，清除后再应用其余筛选。') }}</div>
@@ -1035,19 +1103,15 @@ watch(() => adminSession.mode, () => {
       <!-- Left Request List -->
       <aside v-if="listVisible" class="card req-sidebar">
         <div class="rs-head">
-          <select v-model="sortMode" class="select" style="height: 28px; font-size: 12px; width: auto; flex: 1">
-            <option value="time_desc">{{ tr('按时间倒序 ({0})', requestSummaries.length) }}</option>
-            <option value="duration_desc">{{ tr('按总耗时倒序') }}</option>
-            <option value="ttft_desc">{{ tr('按首响倒序') }}</option>
-          </select>
+          <ElSegmented v-model="sortMode" size="small" :options="sortOptions" :aria-label="tr('排序方式')" />
           <div class="rs-pager">
-            <button type="button" class="btn btn-ghost btn-sm btn-icon" :disabled="listPage <= 1" @click="changeListPage(listPage - 1)"><ChevronLeft :size="14" /></button>
+            <ElButton :aria-label="tr('上一页')" class="btn btn-ghost btn-sm btn-icon" :disabled="listPage <= 1" @click="changeListPage(listPage - 1)"><ChevronLeft :size="14" /></ElButton>
             <span class="num" style="font-size: 11.5px">{{ listPage }}/{{ totalListPages }}</span>
-            <button type="button" class="btn btn-ghost btn-sm btn-icon" :disabled="listPage >= totalListPages" @click="changeListPage(listPage + 1)"><ChevronRight :size="14" /></button>
+            <ElButton :aria-label="tr('下一页')" class="btn btn-ghost btn-sm btn-icon" :disabled="listPage >= totalListPages" @click="changeListPage(listPage + 1)"><ChevronRight :size="14" /></ElButton>
           </div>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" :title="tr('收起请求列表')" @click="listVisible = false">
+          <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('收起请求列表')" @click="listVisible = false">
             <PanelLeftClose :size="14" />
-          </button>
+          </ElButton>
         </div>
 
         <div class="rs-list">
@@ -1066,7 +1130,9 @@ watch(() => adminSession.mode, () => {
               · {{ fmtShortMs(s.startTime) }}
             </div>
             <div class="rc-path mono">{{ s.apiPath || tr('接口未记录') }}</div>
-            <div class="rc-key mono">{{ s.authKeyShort }} · {{ s.businessId || teamName(s.teamId) }}</div>
+            <div class="rc-key mono">{{ s.authKeyShort }} · {{ s.businessId || teamName(s.teamId) }}
+              <ElTag v-if="!s.businessId && isBuiltInTeam(s.teamId)" type="info" effect="light" size="small">{{ tr('内置') }}</ElTag>
+            </div>
             <div class="rc-status">
               <span :class="s.httpStatus >= 400 ? 'st-err' : s.httpStatus >= 100 ? 'st-ok' : 'st-warn'">
                 {{ s.httpStatus >= 100 ? `HTTP ${s.httpStatus}` : tr('待查') }}
@@ -1088,14 +1154,14 @@ watch(() => adminSession.mode, () => {
             class="trace-banner"
             :class="activeSummary.httpStatus >= 400 ? 'banner-err' : activeSummary.detached || activeSummary.httpStatus < 100 ? 'banner-warn' : 'banner-ok'"
           >
-            <button v-if="!listVisible" type="button" class="btn btn-sm" style="margin-right: 4px" @click="listVisible = true">
+            <ElButton v-if="!listVisible" class="btn btn-sm" style="margin-right: 4px" @click="listVisible = true">
               <PanelLeftOpen :size="14" /> {{ tr('列表') }}
-            </button>
+            </ElButton>
             <div class="tb-info mono">
               <span class="tb-kv"><strong>RequestID</strong> {{ activeSummary.requestId }}</span>
               <span v-if="activeSummary.publicModel" class="tb-kv"><strong>{{ tr('模型') }}</strong> {{ activeSummary.publicModel }}</span>
               <span class="tb-kv tb-route"><strong>{{ tr('API / 路径') }}</strong> {{ requestOperation(activeSummary).detail }}</span>
-              <span class="tb-kv"><strong>Endpoint</strong> {{ activeSummary.endpointId }}</span>
+              <span class="tb-kv"><strong>{{ tr('接入模型') }}</strong> {{ activeSummary.endpointId }}</span>
               <span class="tb-kv"><strong>{{ tr('开始时间') }}</strong> {{ fmtFullMs(activeSummary.startTime) }}</span>
               <span class="tb-kv"><strong>{{ tr('耗时') }}</strong> {{ activeSummary.durationMs != null ? `${activeSummary.durationMs}ms` : '—' }}</span>
               <span class="tb-kv"><strong>TTFT</strong> {{ activeSummary.ttftMs != null ? `${activeSummary.ttftMs}ms` : '—' }}</span>
@@ -1104,16 +1170,22 @@ watch(() => adminSession.mode, () => {
               </span>
             </div>
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
-              <button class="btn btn-sm" type="button" @click="copyReqId(activeSummary.requestId)">
+              <ElButton class="btn btn-sm" @click="copyReqId(activeSummary.requestId)">
                 <Check v-if="copiedId" :size="13" />
                 <Copy v-else :size="13" />
                 <span>{{ copiedId ? tr('已复制') : tr('复制 ID') }}</span>
-              </button>
-              <button class="btn btn-sm" type="button" :title="tr('前往账务与任务运维核查计费与冻结状态')" @click="openRelated('billing')">{{ tr('账务') }}</button>
-              <button class="btn btn-sm" type="button" :title="tr('前往「模型与渠道」查看该接入点的健康状态与配置')" @click="openRelated('catalog')">{{ tr('渠道') }}</button>
-              <button class="btn btn-sm" type="button" @click="openRelated('pricing')">{{ tr('定价') }}</button>
-              <button class="btn btn-sm" type="button" @click="openRelated('analytics')">{{ tr('流量') }}</button>
-              <button v-if="hasPerm('catalog')" class="btn btn-sm" type="button" :title="tr('前往运营调试台复现模型调用')" @click="openRelated('playground')">{{ tr('复现') }}</button>
+              </ElButton>
+              <ElTooltip :content="tr('前往账务与任务运维核查计费与冻结状态')">
+                <ElButton class="btn btn-sm" @click="openRelated('billing')">{{ tr('账务') }}</ElButton>
+              </ElTooltip>
+              <ElTooltip :content="tr('前往「模型与渠道」查看该接入点的健康状态与配置')">
+                <ElButton class="btn btn-sm" @click="openRelated('catalog')">{{ tr('渠道') }}</ElButton>
+              </ElTooltip>
+              <ElButton class="btn btn-sm" @click="openRelated('pricing')">{{ tr('定价') }}</ElButton>
+              <ElButton class="btn btn-sm" @click="openRelated('analytics')">{{ tr('流量') }}</ElButton>
+              <ElTooltip v-if="hasPerm('catalog')" :content="tr('前往运营调试台复现模型调用')">
+                <ElButton class="btn btn-sm" @click="openRelated('playground')">{{ tr('复现') }}</ElButton>
+              </ElTooltip>
             </div>
           </div>
 
@@ -1124,19 +1196,20 @@ watch(() => adminSession.mode, () => {
           <!-- Restored Interactive Lifecycle Steps Overview Strip -->
           <div v-if="overviewSteps.length" class="steps-strip" :aria-label="tr('链路阶段概要')">
             <template v-for="(st, sIdx) in overviewSteps" :key="st.key">
-              <button
-                type="button"
-                class="step-pill"
-                :class="[`step-${st.tone}`, { active: highlightedRowIdx === st.targetEventIdx }]"
-                @click="jumpToStep(st)"
-                :title="tr('点击定位至对应日志行')"
-              >
-                <span class="step-icon"><component :is="st.icon" :size="12" /></span>
-                <span class="step-text">
-                  <strong>{{ st.title }}</strong>
-                  <span class="num">{{ st.deltaText }}</span>
-                </span>
-              </button>
+              <ElTooltip :content="tr('点击定位至对应日志行')">
+                <button
+                  type="button"
+                  class="step-pill"
+                  :class="[`step-${st.tone}`, { active: highlightedRowIdx === st.targetEventIdx }]"
+                  @click="jumpToStep(st)"
+                >
+                  <span class="step-icon"><component :is="st.icon" :size="12" /></span>
+                  <span class="step-text">
+                    <strong>{{ st.title }}</strong>
+                    <span class="num">{{ st.deltaText }}</span>
+                  </span>
+                </button>
+              </ElTooltip>
               <span v-if="sIdx < overviewSteps.length - 1" class="step-arrow" aria-hidden="true">→</span>
             </template>
           </div>
@@ -1158,80 +1231,80 @@ watch(() => adminSession.mode, () => {
             <span class="hint-tip">{{ tr('右键任意日志内容可剥离') }} <code class="mono">data:</code> {{ tr('前缀并以 JSON / Markdown 渲染查看') }}</span>
 
             <div style="display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap">
-              <button
+              <ElButton
                 v-if="sseChunkEvents.length"
-                type="button"
                 class="btn btn-sm"
                 :class="{ 'btn-primary': showAssembledSse }"
-                @click="showAssembledSse = !showAssembledSse"
+                :aria-expanded="showAssembledSse" aria-controls="sse-preview" @click="showAssembledSse = !showAssembledSse"
               >
                 <Sparkles :size="13" />
                 <span>{{ showAssembledSse ? tr('收起拼装预览') : tr('拼装流式输出预览') }}</span>
-              </button>
-              <button type="button" class="btn btn-sm" @click="toggleExpandAll">
+              </ElButton>
+              <ElButton class="btn btn-sm" :aria-expanded="expandedRows.size > 0" aria-controls="request-events" @click="toggleExpandAll">
                 <FileText :size="13" />
                 <span>{{ expandedRows.size > 0 ? tr('全部收起') : tr('全部展开报文') }}</span>
-              </button>
+              </ElButton>
             </div>
           </div>
 
           <!-- Capture Mode / Errors-Only / Disabled Notice & Outbound / Archives Strips -->
-          <div v-if="selectedMeta.code === 'INFERENCE_ERRORS_ONLY' || selectedMeta.code === 'INFERENCE_CAPTURE_DISABLED' || selectedMeta.detail" class="alert alert-info" style="margin: 10px 16px 0">
+          <ElAlert v-if="selectedMeta.code === 'INFERENCE_ERRORS_ONLY' || selectedMeta.code === 'INFERENCE_CAPTURE_DISABLED' || selectedMeta.detail" type="info" :closable="false" show-icon style="margin: 10px 16px 0; width: auto">
             <strong>{{ tr('采集策略提示（{0}）：', selectedMeta.code || selectedMeta.capture) }}</strong>
             <span v-if="selectedMeta.code === 'INFERENCE_ERRORS_ONLY'">{{ tr('当前仅留存异常正文，此请求在保留期内没有可展示的异常正文。') }}</span>
             <span v-else-if="selectedMeta.code === 'INFERENCE_CAPTURE_DISABLED'">{{ tr('推理正文留存已关闭。') }}</span>
             <span v-else>{{ selectedMeta.detail }}</span>
-          </div>
+          </ElAlert>
 
           <div v-if="outboundInspection.length" style="padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px">
             <strong>{{ tr('出站请求') }}</strong>
-            <span v-for="(ob, idx) in outboundInspection" :key="idx" class="badge mono" style="white-space: normal; overflow-wrap: anywhere">
+            <ElTag v-for="(ob, idx) in outboundInspection" :key="idx" type="info" effect="light" size="small" class="mono outbound-tag">
               {{ ob.attemptId }} ({{ ob.endpointId === '—' ? tr('接入点未记录') : ob.endpointId }})
               <template v-if="ob.captureStatus"> · {{ ob.captureStatus }}</template>
               <template v-if="ob.complete === false"> {{ tr('· 截断') }}</template>
               <template v-if="ob.outboundChanges"> {{ tr('· 改写:{0}', typeof ob.outboundChanges === 'string' ? ob.outboundChanges : JSON.stringify(ob.outboundChanges)) }}</template>
-            </span>
+            </ElTag>
           </div>
 
+          <ElAlert v-if="requestArchivesError" type="warning" :closable="false" show-icon role="status" style="margin: 8px 16px 0; width: auto">{{ requestArchivesError }}</ElAlert>
           <div v-if="requestArchives.length" style="padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px">
             <strong><FileArchive :size="13" style="vertical-align: -2px; margin-right: 4px" />{{ tr('关联归档原件：') }}</strong>
-            <button
+            <ElButton
               v-for="arch in requestArchives"
               :key="arch.id"
-              type="button"
               class="btn btn-sm"
-              :disabled="downloadingArchiveId === arch.id"
+              :disabled="!!downloadingArchiveId"
               @click="downloadArchive(arch)"
             >
               <Download :size="12" />
-              <span class="mono">{{ arch.filename || arch.id }} ({{ formatBytes(arch.sizeBytes) }})</span>
-            </button>
+              <span class="mono">{{ arch.filename || arch.id }} ({{ archiveSize(arch) }})</span>
+              <span v-if="arch.complete === false">{{ tr('未收齐') }}</span>
+            </ElButton>
           </div>
 
           <!-- Optional Assembled SSE Text / Structured sse_answer Preview Card -->
-          <div v-if="showAssembledSse && sseChunkEvents.length" class="assembled-box" @contextmenu.prevent="openContextMenu($event, null, true)">
+          <div id="sse-preview" v-if="showAssembledSse && sseChunkEvents.length" class="assembled-box" @contextmenu.prevent="openContextMenu($event, null, true)">
             <div class="ab-head">
               <strong>{{ tr('SSE 回复还原') }}</strong>
               <div style="display: flex; gap: 6px">
-                <button type="button" class="btn btn-sm btn-ghost" @click="openViewer(null, 'markdown')"><BookOpen :size="12" /> {{ tr('Markdown 渲染') }}</button>
-                <button type="button" class="btn btn-sm btn-ghost" @click="copyText(assembledSseText, tr('完整回复文本'))"><Copy :size="12" /> {{ tr('复制全文') }}</button>
+                <ElButton class="btn btn-sm btn-ghost" @click="openViewer(null, 'markdown')"><BookOpen :size="12" /> {{ tr('Markdown 渲染') }}</ElButton>
+                <ElButton class="btn btn-sm btn-ghost" @click="copyText(assembledSseText, tr('完整回复文本'))"><Copy :size="12" /> {{ tr('复制全文') }}</ElButton>
               </div>
             </div>
             <div v-if="assembledAttempts.some(a => a.mode === 'sse_answer')" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 10px">
               <div v-for="att in assembledAttempts.filter(a => a.mode === 'sse_answer')" :key="att.attemptId" style="display: flex; flex-direction: column; gap: 6px">
                 <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px">
-                  <span class="badge mono">{{ att.attemptId }}</span>
-                  <span class="badge">{{ tr('{0} 段 sse_answer', att.answerSegments) }}</span>
-                  <span v-if="att.ttftMs != null" class="badge num">TTFT {{ att.ttftMs }}ms</span>
-                  <span v-if="att.interrupted" class="badge badge-warn">{{ tr('已中断') }}</span>
-                  <span v-if="att.downstreamDetached" class="badge badge-warn">{{ tr('客户端断连续读') }}</span>
-                  <span v-if="att.projectionIncomplete" class="badge badge-warn">{{ tr('投影不完整') }}</span>
-                  <span v-if="Object.keys(att.finishReasons).length" class="badge mono">finish: {{ JSON.stringify(att.finishReasons) }}</span>
+                  <ElTag type="info" effect="light" size="small" class="mono">{{ att.attemptId }}</ElTag>
+                  <ElTag type="info" effect="light" size="small">{{ tr('{0} 段 sse_answer', att.answerSegments) }}</ElTag>
+                  <ElTag v-if="att.ttftMs != null" type="info" effect="light" size="small" class="num">TTFT {{ att.ttftMs }}ms</ElTag>
+                  <ElTag v-if="att.interrupted" type="warning" effect="light" size="small">{{ tr('已中断') }}</ElTag>
+                  <ElTag v-if="att.downstreamDetached" type="warning" effect="light" size="small">{{ tr('客户端断连续读') }}</ElTag>
+                  <ElTag v-if="att.projectionIncomplete" type="warning" effect="light" size="small">{{ tr('投影不完整') }}</ElTag>
+                  <ElTag v-if="Object.keys(att.finishReasons).length" type="info" effect="light" size="small" class="mono">finish: {{ JSON.stringify(att.finishReasons) }}</ElTag>
                 </div>
                 <div v-for="cand in att.candidates" :key="cand.index" style="border: 1px solid var(--border-subtle); border-radius: 8px; background: #fff; padding: 8px 10px">
                   <div v-if="att.candidates.length > 1" class="mono" style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px">{{ tr('候选 #{0}', cand.index) }}</div>
                   <div v-for="(part, pIdx) in cand.parts" :key="pIdx" style="margin-bottom: 6px">
-                    <span class="badge mono" style="margin-bottom: 3px">{{ part.type }}<template v-if="part.at"> · {{ part.at }}</template></span>
+                    <ElTag type="info" effect="light" size="small" class="mono" style="margin-bottom: 3px">{{ part.type }}<template v-if="part.at"> · {{ part.at }}</template></ElTag>
                     <pre class="ab-text" style="padding: 4px 0">{{ part.value }}</pre>
                   </div>
                 </div>
@@ -1241,68 +1314,59 @@ watch(() => adminSession.mode, () => {
           </div>
 
           <!-- 3-Column Chronological Millisecond Log Table (时间 | 日志内容 | 阶段[中文]) -->
-          <div class="log-table-wrap">
-            <table class="data-table log-table">
-              <thead>
-                <tr>
-                  <th style="width: 202px">{{ tr('时间') }}</th>
-                  <th>{{ tr('日志内容') }}</th>
-                  <th style="width: 196px">{{ tr('阶段') }}</th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-for="row in displayedLogRows"
-                  :key="row.idx"
-                  :id="`trace-row-${row.origIdx}`"
-                  :class="{
-                    'row-sse': row.ev.event === 'sse_chunk',
-                    'row-err': row.ev.httpStatus >= 400 || row.ev.failoverTriggered,
-                    'row-detach': row.ev.event === 'sse_downstream_detached',
-                    'row-highlight': highlightedRowIdx === row.origIdx,
-                  }"
-                >
-                  <td class="col-time mono">
+          <div id="request-events" class="log-table-wrap">
+            <ElTable class="zw-table log-table" table-layout="fixed" :data="displayedLogRows" row-key="idx"
+              :row-class-name="logRowClass" @cell-contextmenu="logCellMenu">
+              <ElTableColumn width="168" :label="tr('时间')">
+                <template #default="{ row }">
+                  <div class="col-time mono" :id="`trace-row-${row.origIdx}`">
                     <div>{{ fmtFullMs(row.ev.timestamp) }}</div>
                     <div class="time-delta num">+{{ row.deltaMs }} ms</div>
-                  </td>
-
-                  <td class="col-content" @contextmenu.prevent="openContextMenu($event, row)">
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn column-key="content" :label="tr('日志内容')">
+                <template #default="{ row }">
+                  <div class="col-content">
                     <div v-if="row.ev.event === 'sse_chunk' && row.ev.sseDelta" class="sse-delta-pill">
                       <span class="sse-tag">{{ tr('片段文本') }}</span>
                       <span>{{ row.ev.sseDelta }}</span>
                     </div>
-
                     <div class="log-body-row" :class="{ expanded: expandedRows.has(row.idx) }">
-                      <pre v-if="expandedRows.has(row.idx)" class="log-expanded mono">{{ row.prettyPayload }}</pre>
-                      <div v-else class="log-clamped mono">{{ row.rawText }}</div>
-
+                      <div class="log-clamped mono">{{ row.rawText }}</div>
                       <div class="log-row-actions">
-                        <button v-if="row.isLong" type="button" class="link-btn" @click="toggleRowExpand(row.idx)">
+                        <button v-if="row.isLong" type="button" class="link-btn" @click="toggleRowExpand(row.idx)"
+                          :aria-expanded="expandedRows.has(row.idx)" :aria-controls="'log-body-' + row.idx">
                           <template v-if="expandedRows.has(row.idx)">{{ tr('收起') }} <ChevronUp :size="12" /></template>
                           <template v-else>{{ tr('展开') }} <ChevronDown :size="12" /></template>
                         </button>
-                        <button type="button" class="copy-mini" :title="tr('格式化查看 (JSON / Markdown)')" @click="openViewer(row, 'auto')">
+                        <button type="button" class="copy-mini" :aria-label="tr('格式化查看 (JSON / Markdown)')" @click="openViewer(row, 'auto')">
                           <Eye :size="13" />
                         </button>
-                        <button type="button" class="copy-mini" :title="tr('复制本行日志')" @click="copyText(row.prettyPayload, tr('该阶段日志'))">
+                        <button type="button" class="copy-mini" :aria-label="tr('复制本行日志')" @click="copyText(row.prettyPayload, tr('该阶段日志'))">
                           <Copy :size="12" />
                         </button>
                       </div>
                     </div>
-                  </td>
-
-                  <td class="col-stage">
+                    <pre v-if="expandedRows.has(row.idx)" :id="'log-body-' + row.idx" class="log-expanded mono">{{ row.prettyPayload }}</pre>
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn width="194" :label="tr('阶段')">
+                <template #default="{ row }">
+                  <div class="col-stage">
                     <div class="stage-name">{{ row.stageLabel }}</div>
                     <div class="stage-tags">
-                      <span class="badge" :class="row.ev.service === 'gateway' ? 'badge-brand' : 'badge-info'">{{ row.ev.service === 'gateway' ? tr('网关') : tr('协议') }}</span>
-                      <span v-if="row.ev.attemptId" class="badge mono">{{ row.ev.attemptId }}</span>
-                      <span v-if="row.ev.httpStatus != null" class="badge mono" :class="row.ev.httpStatus >= 400 ? 'badge-danger' : 'badge-ok'">{{ row.ev.httpStatus }}</span>
+                      <ElTag :type="row.ev.service === 'gateway' ? 'primary' : 'info'" effect="light" size="small">{{ row.ev.service === 'gateway' ? tr('网关') : tr('协议') }}</ElTag>
+                      <ElTooltip v-if="row.ev.attemptId" :content="row.ev.attemptId">
+                        <ElTag type="info" effect="light" size="small" class="mono attempt-id">{{ row.ev.attemptId }}</ElTag>
+                      </ElTooltip>
+                      <ElTag v-if="row.ev.httpStatus != null" :type="row.ev.httpStatus >= 400 ? 'danger' : 'success'" effect="light" size="small" class="mono">{{ row.ev.httpStatus }}</ElTag>
                     </div>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+                  </div>
+                </template>
+              </ElTableColumn>
+            </ElTable>
           </div>
         </template>
 
@@ -1325,31 +1389,46 @@ watch(() => adminSession.mode, () => {
             :time-zone="adminSession.timeZone"
             :max-days="31"
           />
-          <input v-model="evFilter.requestId" class="input mono" style="width: 190px" :placeholder="tr('Request ID（可选）')" @keydown.enter="loadSysEvents" />
-          <input v-model="evFilter.event" class="input mono" style="width: 180px" :placeholder="tr('事件名（如 failover）')" @keydown.enter="loadSysEvents" />
-          <button class="btn btn-primary btn-sm" type="button" :disabled="sysEventsLoading" @click="loadSysEvents">{{ tr('查询事件') }}</button>
+          <HistoryFilter kind="request" v-model="evFilter.requestId" :placeholder="tr('Request ID（可选）')" @submit="loadSysEvents" />
+          <ElInput v-model="evFilter.event" class="mono" style="width: 180px" :placeholder="tr('事件名（如 failover）')" @keydown.enter="loadSysEvents" />
+          <ElButton class="btn btn-primary btn-sm" :disabled="sysEventsLoading" @click="loadSysEvents">{{ tr('查询事件') }}</ElButton>
         </div>
       </div>
       <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>{{ tr('时间') }}</th><th>{{ tr('服务 / 事件') }}</th><th>Request ID</th><th>{{ tr('模型 / Endpoint') }}</th><th>{{ tr('内容摘要') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="(ev, idx) in sysEvents" :key="idx">
-              <td class="mono" style="white-space: nowrap">{{ fmtShortMs(ev.timestamp) }}</td>
-              <td>
-                <span class="badge" :class="ev.service === 'gateway' ? 'badge-brand' : 'badge-info'">{{ ev.service || 'sys' }}</span>
-                <span class="mono" style="margin-left: 5px; font-weight: 600">{{ ev.event }}</span>
-              </td>
-              <td class="mono">
+        <ElTable class="zw-table" table-layout="auto" :data="sysEvents"
+          :empty-text="sysEventsLoading ? tr('加载中…') : tr('该时间段内无观测事件。')">
+          <ElTableColumn :label="tr('时间')">
+            <template #default="{ row: ev }">
+              <span class="mono" style="white-space: nowrap">{{ fmtShortMs(ev.timestamp) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('服务 / 事件')">
+            <template #default="{ row: ev }">
+              <ElTag :type="ev.service === 'gateway' ? 'primary' : 'info'" effect="light" size="small">{{ ev.service || 'sys' }}</ElTag>
+              <span class="mono" style="margin-left: 5px; font-weight: 600">{{ ev.event }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn label="Request ID">
+            <template #default="{ row: ev }">
+              <div class="mono">
                 <button v-if="ev.requestId" class="link-btn mono" type="button" @click="mainTab = 'requests'; filter.requestId = ev.requestId; searchTraces()">{{ ev.requestId }}</button>
                 <span v-else>—</span>
-              </td>
-              <td class="mono">{{ ev.publicModel || '—' }} <span style="color: var(--text-muted)">{{ ev.endpointId || '' }}</span></td>
-              <td class="mono" style="font-size: 11.5px; max-width: 420px">{{ ev.logText || buildFallbackLogText(ev) }}</td>
-            </tr>
-            <tr v-if="!sysEvents.length && !sysEventsLoading"><td colspan="5" class="empty-state">{{ tr('该时间段内无观测事件。') }}</td></tr>
-          </tbody>
-        </table>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('模型 / 接入点')">
+            <template #default="{ row: ev }">
+              <div class="mono">
+                {{ ev.publicModel || '—' }} <span style="color: var(--text-muted)">{{ ev.endpointId || '' }}</span>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('内容摘要')">
+            <template #default="{ row: ev }">
+              <span class="mono" style="font-size: 11.5px; display: block; max-width: 420px">{{ ev.logText || buildFallbackLogText(ev) }}</span>
+            </template>
+          </ElTableColumn>
+        </ElTable>
       </div>
     </section>
 
@@ -1368,46 +1447,63 @@ watch(() => adminSession.mode, () => {
             :time-zone="adminSession.timeZone"
             :max-days="31"
           />
-          <input v-model="archFilter.requestId" class="input mono" style="width: 170px" placeholder="Request ID" @keydown.enter="loadArchives(false)" />
-          <HistoryFilter :model-value="archFilter.teamId" :label="tr('团队')" :placeholder="tr('全部团队')" lazy
-            :load-page="teamChoices()" :items="reportTeamItems(archiveRows)" @update:model-value="updateFilter(archFilter, 'teamId', $event)"
-            style="width: 198px" @select="rememberTeam" @submit="loadArchives(false)" />
-          <HistoryFilter v-model="archFilter.keyId" label="Key ID" :load-page="archiveKeyPage"
-            :items="archiveKeys" style="width: 184px" @submit="loadArchives(false)" />
-          <button class="btn btn-primary btn-sm" type="button" :disabled="archiveLoading" @click="loadArchives(false)">{{ tr('查询归档') }}</button>
+          <EntityFilterGroup
+            inline
+            :show-labels="false"
+            :model="archFilter"
+            :fields="['request', 'team', 'key']"
+            :overrides="archiveOverrides"
+            :items="{ team: reportTeamItems(archiveRows), key: archiveKeys }"
+            @select="onEntitySelect"
+            @submit="loadArchives(false)"
+          />
+          <ElButton class="btn btn-primary btn-sm" :disabled="archiveLoading" @click="loadArchives(false)">{{ tr('查询归档') }}</ElButton>
         </div>
       </div>
       <div class="table-wrap">
-        <table class="data-table">
-          <thead><tr><th>{{ tr('归档 ID / 文件名') }}</th><th>{{ tr('Request ID / 团队') }}</th><th>{{ tr('类型 / 大小') }}</th><th>{{ tr('时间') }}</th><th style="text-align: right">{{ tr('下载') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="a in archiveRows" :key="a.id">
-              <td>
-                <div class="mono" style="font-weight: 600">{{ a.filename || a.id }}</div>
-                <div class="mono" style="font-size: 11px; color: var(--text-muted)">{{ a.id }}</div>
-              </td>
-              <td>
-                <div class="mono">{{ a.requestId || '—' }}</div>
-                <div style="font-size: 11.5px; color: var(--text-muted)">{{ teamName(a.teamId) }}</div>
-              </td>
-              <td>
-                <span class="badge mono">{{ a.mediaType || a.contentType || 'binary' }}</span>
-                <span class="num" style="margin-left: 6px; font-size: 12px">{{ formatBytes(a.sizeBytes) }}</span>
-              </td>
-              <td class="num">{{ fmtTime(a.createdAt || a.timestamp) }}</td>
-              <td style="text-align: right">
-                <button class="btn btn-sm btn-primary" type="button" :disabled="downloadingArchiveId === a.id" @click="downloadArchive(a)">
-                  <Download :size="12" />
-                  <span>{{ downloadingArchiveId === a.id ? tr('下载中…') : tr('下载原件') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!archiveRows.length && !archiveLoading"><td colspan="5" class="empty-state">{{ tr('该筛选条件下无归档原件。') }}</td></tr>
-          </tbody>
-        </table>
+        <ElTable class="zw-table" table-layout="auto" :data="archiveRows" row-key="id"
+          :empty-text="archiveLoading ? tr('加载中…') : tr('该筛选条件下无归档原件。')">
+          <ElTableColumn :label="tr('归档 ID / 文件名')">
+            <template #default="{ row: a }">
+              <div class="mono" style="font-weight: 600">{{ a.filename || a.id }}</div>
+              <div class="mono" style="font-size: 11px; color: var(--text-muted)">{{ a.id }}</div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('Request ID / 团队')">
+            <template #default="{ row: a }">
+              <div class="mono">{{ a.requestId || '—' }}</div>
+              <div style="font-size: 11.5px; color: var(--text-muted)">{{ teamName(a.teamId) }}
+                <ElTag v-if="isBuiltInTeam(a.teamId)" type="info" effect="light" size="small">{{ tr('内置') }}</ElTag>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('类型 / 大小')">
+            <template #default="{ row: a }">
+              <ElTag type="info" effect="light" size="small" class="mono">{{ a.contentType || a.mediaType || 'binary' }}</ElTag>
+              <span class="num" style="margin-left: 6px; font-size: 12px">{{ archiveSize(a) }}</span>
+              <ElTag v-if="a.complete === false" type="warning" effect="light" size="small">{{ tr('未收齐') }}</ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('采集时间 / 入库时间')">
+            <template #default="{ row: a }">
+              <div class="num">
+                <div>{{ fmtTime(a.timestamp || a.createdAt) }}</div>
+                <div class="sub">{{ fmtTime(a.archivedAt) }}</div>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('下载')">
+            <template #default="{ row: a }">
+              <ElButton class="btn btn-sm btn-primary" :disabled="!!downloadingArchiveId" @click="downloadArchive(a)">
+                <Download :size="12" />
+                <span>{{ downloadingArchiveId === a.id ? tr('下载中…') : a.complete === false ? tr('下载已有部分') : tr('下载原件') }}</span>
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
       </div>
       <div v-if="archiveNextCursor" style="padding: 12px 16px; display: flex; justify-content: center; border-top: 1px solid var(--border-subtle)">
-        <button class="btn btn-sm" type="button" :disabled="archiveLoading" @click="loadArchives(true)">{{ tr('加载更多归档') }}</button>
+        <ElButton class="btn btn-sm" :disabled="archiveLoading" @click="loadArchives(true)">{{ tr('加载更多归档') }}</ElButton>
       </div>
     </section>
 
@@ -1442,7 +1538,7 @@ watch(() => adminSession.mode, () => {
     </div>
 
     <!-- Rich Content Viewer Modal (JSON Pretty / Markdown Rendered / Raw Text) -->
-    <dialog ref="viewerDialog" class="modal modal-lg" @click.self="viewerDialog?.close()">
+    <EditorDialog ref="viewerDialog" class="modal modal-lg">
       <div v-if="viewerData" class="modal-inner">
         <div class="modal-header">
           <div>
@@ -1457,9 +1553,9 @@ watch(() => adminSession.mode, () => {
               <button type="button" class="tab-btn" :class="{ active: viewerTab === 'markdown' }" @click="viewerTab = 'markdown'">{{ tr('Markdown 渲染') }}</button>
               <button type="button" class="tab-btn" :class="{ active: viewerTab === 'raw' }" @click="viewerTab = 'raw'">{{ tr('纯文本原文') }}</button>
             </div>
-            <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="viewerDialog?.close()">
+            <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="viewerDialog?.close()">
               <X :size="16" />
-            </button>
+            </ElButton>
           </div>
         </div>
 
@@ -1503,13 +1599,13 @@ watch(() => adminSession.mode, () => {
         </div>
 
         <div class="modal-footer">
-          <button class="btn" type="button" @click="copyText(viewerTab === 'raw' ? viewerData.rawText : viewerData.cleanedText, tr('当前视图内容'))">
+          <ElButton class="btn" @click="copyText(viewerTab === 'raw' ? viewerData.rawText : viewerData.cleanedText, tr('当前视图内容'))">
             <Copy :size="13" /> {{ tr('复制当前内容') }}
-          </button>
-          <button class="btn btn-primary" type="button" @click="viewerDialog?.close()">{{ tr('关闭') }}</button>
+          </ElButton>
+          <ElButton class="btn btn-primary" @click="viewerDialog?.close()">{{ tr('关闭') }}</ElButton>
         </div>
       </div>
-    </dialog>
+    </EditorDialog>
   </div>
 </template>
 
@@ -1517,15 +1613,29 @@ watch(() => adminSession.mode, () => {
 .trace-page { display: flex; flex-direction: column; gap: 14px; }
 
 .filter-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.fp-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
-.fp-field { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 190px; }
-.fp-field.fp-fixed { flex: 0 0 auto; min-width: auto; }
-.fp-field label { font-size: 12px; font-weight: 550; color: var(--text-secondary); white-space: nowrap; min-width: 54px; text-align: right; flex-shrink: 0; }
+.fp-row, .fp-tail { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
+.fp-field { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.fp-field.fp-fixed { flex: 0 0 auto; }
+.fp-field.fp-keyword :deep(.el-input) { width: 240px; }
+.fp-field label { font-size: 12px; font-weight: 550; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
 .fp-field .input, .fp-field .select { height: 34px; font-size: 12.5px; }
-.fp-field .history-filter { flex: 1; }
-.fp-field .history-filter :deep(.input) { height: 34px; font-size: 12.5px; }
-@media (max-width: 1440px) {
-  .fp-row { align-items: flex-end; }
+.fp-more-btn { flex-shrink: 0; }
+.fp-secondary {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px 12px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-subtle);
+}
+.fp-tail.expanded .fp-actions {
+  flex: 1 0 100%;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+@media (max-width: 760px) {
+  .fp-row, .fp-tail, .fp-secondary { align-items: flex-end; }
   .fp-field { flex-direction: column; align-items: stretch; gap: 4px; }
   .fp-field label { text-align: left; }
 }
@@ -1583,7 +1693,8 @@ watch(() => adminSession.mode, () => {
   flex-direction: column;
   height: clamp(580px, calc(100vh - 280px), 860px);
   min-width: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
 }
 .log-workspace > * { flex-shrink: 0; }
 @media (max-width: 1080px) {
@@ -1641,14 +1752,22 @@ watch(() => adminSession.mode, () => {
 .ab-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid rgba(0, 113, 227, 0.12); flex-wrap: wrap; gap: 8px; }
 .ab-text { margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; color: var(--text); font-family: inherit; }
 
-.log-table-wrap { width: 100%; flex: 1; min-height: 220px; overflow: auto; }
-.log-table { table-layout: fixed; }
-.log-table td { vertical-align: top; padding: 11px 14px; }
+.log-table-wrap { width: 100%; flex: 1; min-height: 220px; overflow-x: hidden; overflow-y: auto; }
+.log-table { width: 100%; min-width: 0; }
+.log-table :deep(td.el-table__cell) { vertical-align: top; padding: 10px 12px; }
+.log-table :deep(th.el-table__cell) { padding: 10px 13px; color: var(--text-muted); border-color: var(--border); }
+.log-table :deep(.cell) { padding: 0; line-height: inherit; word-break: normal; }
+.log-table :deep(tbody tr:last-child td) { border-bottom: 0; }
+.log-table :deep(.el-table__inner-wrapper::before) { display: none; }
+@media (max-width: 1360px) {
+  html:lang(en) .log-table :deep(:is(th, td).el-table__cell) { padding-inline: 8px; }
+}
+.fp-secondary { padding-top: 8px; border-top: 1px dashed var(--border-subtle); }
 
-.row-sse td { background: rgba(0, 113, 227, 0.018); }
-.row-err td { background: rgba(255, 59, 48, 0.045); }
-.row-detach td { background: rgba(255, 149, 0, 0.06); }
-.row-highlight td { background: rgba(0, 113, 227, 0.09) !important; }
+.log-table :deep(.row-sse td) { background: rgba(0, 113, 227, 0.018); }
+.log-table :deep(.row-err td) { background: rgba(255, 59, 48, 0.045); }
+.log-table :deep(.row-detach td) { background: rgba(255, 149, 0, 0.06); }
+.log-table :deep(.row-highlight td) { background: rgba(0, 113, 227, 0.09) !important; }
 
 .col-time { font-size: 12px; color: var(--text-secondary); white-space: normal; }
 .time-delta { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
@@ -1658,7 +1777,7 @@ watch(() => adminSession.mode, () => {
 .sse-tag { font-size: 10.5px; font-weight: 700; color: var(--accent); flex-shrink: 0; }
 
 .log-body-row { display: flex; align-items: flex-start; gap: 8px; }
-.log-body-row.expanded { flex-direction: column; gap: 6px; }
+.log-body-row.expanded { margin-bottom: 6px; }
 .log-clamped { flex: 1; min-width: 0; font-size: 12px; line-height: 1.55; color: var(--text); word-break: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .log-expanded { width: 100%; box-sizing: border-box; flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 8px; background: #f6f7f9; border: 1px solid var(--border-subtle); font-size: 11.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
 .log-row-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
@@ -1669,8 +1788,11 @@ watch(() => adminSession.mode, () => {
 
 .col-stage { vertical-align: top; overflow-wrap: anywhere; }
 .stage-name { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 5px; }
+.outbound-tag { height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
 .stage-tags { display: flex; gap: 4px; flex-wrap: wrap; }
-.stage-tags .badge { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.stage-tags :deep(.el-tag) { max-width: 100%; height: auto; min-height: 22px; padding-block: 2px; }
+.stage-tags :deep(.el-tag__content) { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; text-wrap: balance; }
+.stage-tags .attempt-id :deep(.el-tag__content) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Custom Context Menu */
 .ctx-menu {

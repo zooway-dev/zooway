@@ -71,7 +71,7 @@ internal class ExternalSessionsTest {
     }
 
     @Test fun `racing first callbacks with different profile hints yield one owner and one ordinary membership`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val people = listOf(f.alice, f.alice.copy(username="renamed",email="changed@example.org"))
             val owners = raceFirstCallbacks(f,people)
@@ -99,7 +99,7 @@ internal class ExternalSessionsTest {
     }
 
     @Test fun `unusable optional profile fields still allow a portal account and session`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val principal = ExternalPrincipal.fromProviderProfile("staff-id", "worker", "N/A", "x".repeat(121))
             val owner = f.portalOwner(f.issue("portal", principal))
@@ -111,7 +111,7 @@ internal class ExternalSessionsTest {
     }
 
     @Test fun `a new corporate OAuth2 source issues its own JIT binding and cannot inherit an OIDC account`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val oldOwner = f.portalOwner(f.issue("portal"))
             f.db.update("""INSERT INTO external_identity_provider(id,name,kind,preset,enabled,portal_enabled,admin_enabled,
@@ -132,7 +132,7 @@ internal class ExternalSessionsTest {
     }
 
     @Test fun `admin sessions require a live approved operator and keep their own token and response contract`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             denied("尚未获准登录运营后台") { f.issue("admin") }
             assertEquals(0,f.count("SELECT count(*) FROM account_user WHERE login='person'"))

@@ -14,6 +14,7 @@ internal const val STANDARD_MESSAGES_VERSION = "2023-06-01"
 class OutboundHeaders private constructor(private val fixed: HttpHeaders, private val clocks: Map<String, HeaderClock>,
                                            private val blocked: Set<String> = emptySet()) {
     internal fun blocking(names: Set<String>) = OutboundHeaders(fixed, clocks, names)
+    internal fun availableForCredential(name: String) = absentOrFixed(name) && blocked.none { it.equals(name, ignoreCase = true) }
     private enum class HeaderClock(val config: String) { HTTP_DATE("http-date"), SECONDS("unix-seconds"), MILLIS("unix-millis") }
 
     internal fun absentOrFixed(name: String, allowed: String? = null): Boolean {

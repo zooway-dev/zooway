@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 import { diagnoseRequest } from '../src/components/reports/requestDiagnosis.js'
 
@@ -110,7 +111,7 @@ before(async () => {
   globalThis.sessionStorage = { getItem: () => 'fixture-session' }
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
-    configFile: false, envDir: false, plugins: [vue()],
+    configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
   const client = await vite.ssrLoadModule('/src/api/client.js')
@@ -171,6 +172,42 @@ test('diagnosis keeps the charge and only counts recorded adjustments in either 
   }
 })
 
+test('billing and diagnosis distinguish a missing purchase price from an actual zero or a confirmed refusal', async t => {
+  const { locale, setLocale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  const original = locale.value
+  const permissions = session.permissions
+  t.after(() => { setLocale(original); session.permissions = permissions })
+  session.permissions = ['finance']
+  const placeholder = { priceSource: 'DEFAULT_ZERO' }
+  const attempt = { requestId, attemptId: 'one', usageStatus: 'consistent', purchaseStatus: 'priced',
+    purchaseCurrency: 'CNY', purchaseAmount: '0.00000', purchaseQuote: placeholder }
+  const bill = { requestId, saleStatus: 'not_billable', saleQuote: { reason: 'site_trial' }, holdState: 'none', saleAmount: '-1' }
+  for (const [lang, missing, unsettled] of [
+    ['zh-CN', '成本待补', '当前账单尚未最终结清'], ['en', 'Awaiting price', 'Unsettled bill'],
+  ]) {
+    setLocale(lang)
+    for (const [fields, pending, known] of [
+      [{}, true, false],
+      [{ purchaseQuote: { cardId: 'real-zero' } }, false, true],
+      [{ usageStatus: 'not_billable', purchaseQuote: { ...placeholder, reason: 'rejected_before_execution' } }, false, true],
+      [{ purchaseQuote: { ...placeholder, reason: 'rejected_before_execution' } }, true, false],
+      [{ purchaseStatus: 'missing_usage', purchaseAmount: '-1', purchaseQuote: {} }, false, false],
+    ]) {
+      const data = { ...bill, attempts: [{ ...attempt, ...fields }] }
+      const details = await render('views/BillingOpsView', { initialFilter: { tab: 'requests' } }, page => {
+        page.inspectData = data
+      })
+      const diagnosis = await render('components/reports/RequestDiagnosis', { exact: true, summary: summary(end(200)) },
+        page => { page.ledger = data })
+      assert.equal(details.html.includes(unsettled), false)
+      assert.equal(details.html.includes(missing), pending)
+      assert.equal(details.html.includes('copy-inline-btn'), known)
+      assert.equal(diagnosis.html.includes(missing), pending)
+      assert.equal(diagnosis.html.includes('ev-amount'), known)
+    }
+  }
+})
+
 test('history fields commit typed IDs without submitting an enclosing write form and block full key pastes', async () => {
   const ids = []
   const { page } = await render('components/catalog/HistoryFilter', {
@@ -193,8 +230,9 @@ test('history fields commit typed IDs without submitting an enclosing write form
 
 test('filter options respect permissions, paginate scoped lookups and keep only safe labels', async t => {
   session.permissions = ['audit']
-  assert.equal(choices.userChoices('team-b'), undefined)
-  assert.equal(choices.teamChoices(), undefined)
+  assert.equal(choices.userChoices(''), undefined)
+  assert.equal(typeof choices.userChoices('team-b'), 'function')
+  assert.equal(typeof choices.teamChoices(), 'function')
   assert.equal(choices.keyChoices('team-b'), undefined)
   assert.equal(choices.poolChoices('team-b'), undefined)
   assert.equal(typeof choices.modelChoices(), 'function')
@@ -225,6 +263,103 @@ test('filter options respect permissions, paginate scoped lookups and keep only 
   const active = { teamId: 'team-a', userId: 'user-a', keyId: 'old', businessId: 'other-business', publicModel: 'm', endpointId: 'retired' }
   choices.updateFilter(active, 'teamId', 'team-b')
   assert.deepEqual(active, { teamId: 'team-b', userId: '', keyId: '', businessId: '', publicModel: 'm', endpointId: 'retired' })
+})
+
+test('restricted roles search named teams without directory access and audit users require a team', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    assert.equal(init.method, 'GET')
+    calls.push(asUrl(url))
+    return response({ total: 79, items: [{ id: 'id-one', name: 'Lab A', email: 'omitted', balance: 'omitted', members: ['omitted'] }] })
+  })
+  const filters = { q: 'Lab', page: 2, size: 50 }
+  for (const role of ['catalog', 'pricing', 'finance', 'audit']) {
+    session.permissions = [role]
+    const search = choices.teamChoices()
+    const before = calls.length
+    for (const q of ['', 'a', 'lab@example.invalid', 'sk-' + 'x'.repeat(64)]) {
+      const empty = await search({ ...filters, q })
+      assert.deepEqual(empty.items, [])
+      assert.ok(empty.hint)
+    }
+    assert.equal(calls.length, before)
+    const result = await search(filters)
+    assert.deepEqual(result, { total: 79, items: [{ id: 'id-one', name: 'Lab A' }] })
+    assert.equal(calls.at(-1).pathname, '/admin/v1/api/accounts/choices/teams')
+    assert.deepEqual(Object.fromEntries(calls.at(-1).searchParams), { q: 'Lab', page: '2', size: '50' })
+    assert.equal(choices.keyChoices('team-a'), undefined)
+    assert.equal(choices.userChoices(), undefined)
+    if (role !== 'audit') assert.equal(choices.userChoices('team-a'), undefined)
+  }
+  const users = choices.userChoices('team-a')
+  assert.deepEqual((await users(filters)).items, [{ id: 'id-one', name: 'Lab A' }])
+  assert.equal(calls.at(-1).pathname, '/admin/v1/api/accounts/choices/users')
+  assert.equal(calls.at(-1).searchParams.get('teamId'), 'team-a')
+  for (const role of ['operations', 'security']) {
+    session.permissions = [role]
+    assert.equal(choices.teamChoices(), undefined)
+    await assert.rejects(users(filters), { status: 403 })
+  }
+  assert.equal(calls.length, 5)
+})
+
+test('remote choices distinguish denied, unavailable, empty and stale results while retaining the historical ID', async t => {
+  session.permissions = ['audit']
+  const { locale, setLocale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  const original = locale.value
+  t.after(() => setLocale(original))
+  let finish
+  const loadPage = async ({ q }) => {
+    if (q === 'stale') return new Promise(resolve => { finish = resolve })
+    if (q === 'deny') throw Object.assign(new Error(), { status: 403 })
+    if (q === 'offline') throw new Error()
+    return { items: [], total: 0 }
+  }
+  for (const [lang, denied, failed, empty] of [
+    ['zh-CN', '当前账号无权搜索这些选项。', '无法加载选项', '没有匹配项'],
+    ['en', 'Your account cannot search these options.', 'Could not load options.', 'No matches'],
+  ]) {
+    setLocale(lang)
+    const { page } = await render('components/catalog/HistoryFilter', { kind: 'team', modelValue: 'history', loadPage })
+    await page.fetchRemote('deny')
+    assert.equal(page.lookupHint, denied)
+    await page.fetchRemote('offline')
+    assert.equal(page.lookupHint, failed)
+    const stale = page.fetchRemote('stale')
+    await page.fetchRemote('valid')
+    finish({ items: [{ id: 'other' }], total: 1 })
+    await stale
+    assert.equal(page.lookupHint, empty)
+    assert.equal(page.lookupFailed, false)
+    assert.deepEqual(page.remoteItems, [])
+    assert.equal(page.draft, 'history')
+  }
+})
+
+test('operations direct links and manual reloads read only tasks, never billing or batch details', async t => {
+  session.permissions = ['operations']
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([init.method, asUrl(url).pathname])
+    return response({ items: [], total: 0 })
+  })
+  for (const tab of ['tasks', 'batches', 'rechargeChannels', 'holds', 'requests']) {
+    const { page, html } = await render('views/BillingOpsView', { initialFilter: { tab, requestId: 'other' } })
+    assert.equal(page.tab, 'tasks')
+    assert.ok(!html.includes('Batch 详情与补查'))
+    assert.ok(!html.includes('待核账单队列'))
+    assert.ok(!html.includes('上游说明'))
+    assert.ok(!html.includes('计量 / 并发状态'))
+    page.taskTabs = { load: () => api.getBillingOpsPage('tasks', 1, 10) }
+    await page.load()
+    await page.openInspect('other')
+  }
+  const { page } = await render('components/billing/TaskTabs', { tab: 'tasks' })
+  page.batchIdInput = 'known-id'
+  await page.queryBatch()
+  await page.openTaskAttempts({ submissionRequestId: 'requested' })
+  assert.deepEqual(calls, [...Array(5).fill(['GET', '/admin/v1/api/billing/tasks']),
+    ['GET', '/admin/v1/api/billing/tasks/requested/attempts']])
 })
 
 test('billing and analytics retain the same request context but never forward IDs between teams', async () => {
@@ -341,7 +476,7 @@ test('finance staff opening recharge orders from onboarding keep their team, que
   for (const allowed of [false, true]) {
     session.permissions = allowed ? ['finance'] : ['audit']
     const { page } = await render('views/BillingOpsView', { initialFilter })
-    assert.equal(page.initialOrderTeam, allowed ? 'from-guide' : '')
+    assert.deepEqual(page.orderFilter, allowed ? initialFilter : {})
     const orders = await render('components/billing/RechargeOrdersTab', {
       tab: initialFilter.tab, initialTeamId: initialFilter.teamId, canManageFinance: allowed,
     })

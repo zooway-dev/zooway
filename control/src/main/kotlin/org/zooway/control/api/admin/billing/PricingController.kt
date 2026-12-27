@@ -6,14 +6,17 @@ import org.zooway.control.accounts.auth.AccountCredentialsService
 import org.zooway.control.http.badInput
 import org.zooway.control.http.response.JdbcColumns
 import org.zooway.control.pricing.CardVersion
+import org.zooway.control.pricing.DiagnosticVersion
 import org.zooway.control.pricing.EndpointVersion
 import org.zooway.control.pricing.GroupVersion
 import org.zooway.control.pricing.PolicyVersion
 import org.zooway.control.pricing.admin.PricingAdminService
+import org.zooway.control.pricing.admin.PricePublicationGuard
 import org.zooway.control.pricing.TeamVersion
 import org.zooway.control.pricing.VersionStamp
 import jakarta.servlet.http.HttpServletRequest
 import org.zooway.control.pricing.lookup.EndpointCostsQuery
+import org.zooway.control.accounts.operator
 import java.time.Instant
 import java.util.UUID
 import org.springframework.http.HttpStatus
@@ -25,8 +28,8 @@ internal class PricingController(private val credentials: AccountCredentialsServ
                                  private val costs: EndpointCostsQuery) {
     @GetMapping("/endpoint-costs")
     fun endpointCosts(request: HttpServletRequest, @RequestParam id: String?, @RequestParam at: Instant?): List<Map<String,Any?>> {
-        credentials.admin(request)
-        return costs.costs(id, at ?: Instant.now())
+        val actor = request.operator()
+        return costs.costs(id, at ?: Instant.now(), includeReference = id != null && at == null && "pricing" in actor.permissions)
     }
 
     private fun mediaBinding(request: HttpServletRequest, binding: String): Pair<String, String> {
@@ -79,24 +82,34 @@ internal class PricingController(private val credentials: AccountCredentialsServ
 
     @PostMapping("/cards")
     @ResponseStatus(HttpStatus.CREATED)
-    fun card(request: HttpServletRequest, @RequestParam id: String, @RequestBody version: CardVersion): VersionStamp {
+    fun card(request: HttpServletRequest, @RequestParam id: String, @RequestBody version: CardVersion,
+             @ModelAttribute guard: PricePublicationGuard): VersionStamp {
         credentials.admin(request)
-        return admin.card(id, version)
+        return admin.card(id, version, guard = guard)
     }
 
     @PostMapping("/endpoints")
     @ResponseStatus(HttpStatus.CREATED)
     fun endpoint(request: HttpServletRequest, @RequestParam id: String, @RequestParam purpose: String,
-                 @RequestBody version: EndpointVersion): VersionStamp {
+                 @RequestBody version: EndpointVersion, @ModelAttribute guard: PricePublicationGuard): VersionStamp {
         credentials.admin(request)
-        return admin.endpoint(id, purpose, version)
+        return admin.endpoint(id, purpose, version, guard = guard)
+    }
+
+    @PostMapping("/diagnostics")
+    @ResponseStatus(HttpStatus.CREATED)
+    fun diagnostic(request: HttpServletRequest, @RequestParam id: String, @RequestBody version: DiagnosticVersion,
+                   @ModelAttribute guard: PricePublicationGuard): VersionStamp {
+        credentials.admin(request)
+        return admin.diagnostic(id, version, guard)
     }
 
     @PostMapping("/models")
     @ResponseStatus(HttpStatus.CREATED)
-    fun policy(request: HttpServletRequest, @RequestParam id: String, @RequestBody version: PolicyVersion): VersionStamp {
+    fun policy(request: HttpServletRequest, @RequestParam id: String, @RequestBody version: PolicyVersion,
+               @ModelAttribute guard: PricePublicationGuard): VersionStamp {
         credentials.admin(request)
-        return admin.policy(id, version)
+        return admin.policy(id, version, guard)
     }
 
     @FinancialResponse

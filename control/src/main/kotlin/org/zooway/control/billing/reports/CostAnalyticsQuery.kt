@@ -3,6 +3,8 @@ package org.zooway.control.billing.reports
 import org.zooway.common.i18n.uiText
 import org.zooway.common.access.ModelKeyFormat
 import org.zooway.control.accounts.auth.PORTAL_MEMBERS
+import org.zooway.control.accounts.store.DIAGNOSTIC_TEAM_IDS
+import org.zooway.control.catalog.CatalogLabels
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.db.UNASSIGNED_UUID
 import org.zooway.control.http.HistoryWindow
@@ -20,9 +22,15 @@ import org.springframework.stereotype.Component
 
 private typealias CostRow = Map<String,Any?>
 
+// A refusal before execution is evidence of zero spend, even without a price card.
+internal const val MISSING_PURCHASE_PRICE = """a.purchase_status='priced' AND a.purchase_quote->>'priceSource'='DEFAULT_ZERO'
+    AND a.purchase_quote->>'reason' IS DISTINCT FROM 'rejected_before_execution'"""
+
 private val zero = BigDecimal.ZERO
 
 private fun CostRow.money(field: String) = this[field] as? BigDecimal ?: zero
+private fun CostRow.missingPrices() = this["missing_prices"] as? Long ?: 0L
+private fun CostRow.purchaseTotal() = money("cost").takeIf { missingPrices() == 0L }
 
 private fun ratio(value: BigDecimal, total: BigDecimal) = if (total.signum()==0) null
     else value.divide(total,6,RoundingMode.HALF_UP).stripTrailingZeros()
@@ -85,9 +93,10 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
         val modelCounts = rows("user_model").groupBy(::userGroup)
         val teams = byTeam(rows("team"), windowDays)
         val users = rows("user").map { row ->
+            val top = modelCounts[userGroup(row)]?.maxWithOrNull(compareBy<CostRow>{ it["requests"] as Long }.thenBy { it["model"]?.toString() })
             metrics(row)+organization(row)+mapOf("userId" to row["user_id"],"user" to row["login"],"teamId" to row["team_id"],
                 "teamName" to row["team_name"],"tier" to row["team_tier"],"keyCount" to row["keys"],"tokens" to (row["tokens"] ?: -1),
-                "topModel" to modelCounts[userGroup(row)]?.maxWithOrNull(compareBy<CostRow>{ it["requests"] as Long }.thenBy { it["model"]?.toString() })?.get("model"))
+                "topModel" to top?.get("model"),"topTrialModel" to top?.get("trial_model"))
         }.sortedByDescending { it.money("revenue") }
         val keys = rows("key").map { row ->
             val id = row["key_id"]?.takeUnless { it.toString() == UNASSIGNED_UUID }
@@ -105,7 +114,7 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
         val models = rows("model").map { row ->
             val amounts = metrics(row)
             val profit = amounts["profit"] as? BigDecimal
-            amounts + mapOf("publicModel" to row["model"], "pricingMode" to row["price_mode"],
+            amounts + mapOf("publicModel" to row["model"], "trialModel" to row["trial_model"], "pricingMode" to row["price_mode"],
                 "inverted" to profit?.let { it.signum() < 0 },
                 "alert" to profit?.takeIf { it.signum() < 0 }?.let { uiText("cost.over", it.abs().stripTrailingZeros().toPlainString(), currency) })
         }.sortedByDescending { it.money("revenue") }
@@ -113,15 +122,19 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
         val summary = metrics(total)
         val previousRevenue = grouped["total"]?.firstOrNull { it["current_period"]==false }?.money("revenue")
         val revenue = total.money("revenue")
-        val costs = total.money("cost")
+        val costs = total.purchaseTotal()
         val byTier = teams.groupBy { it["tier"] as? String }.map { (name,group) ->
             val amount = group.sumOf { it.money("revenue") }
             mapOf("tier" to name,"label" to name,"teams" to group.distinctBy { it["id"] }.size,"revenue" to amount,"sharePct" to percent(amount,revenue))
         }
+        val names = providerNames(rows("provider"))
         val providers = rows("provider").map { row ->
-            mapOf("providerId" to row["provider"],"endpoints" to row["endpoint_names"],"requests" to row["attempts"],
-                "cost" to row["cost"],"sharePct" to percent(row.money("cost"),costs),"tokens" to (row["purchase_tokens"] ?: -1),
-                "avgCostPer1k" to (row["purchase_tokens"] as? BigDecimal)?.let { ratio(row.money("cost").movePointRight(3),it) })
+            val cost = row.purchaseTotal()
+            val tokens = row["purchase_tokens"] as? BigDecimal
+            mapOf("providerId" to row["provider"],"providerName" to names[row["provider"]],"endpoints" to row["endpoint_names"],
+                "requests" to row["attempts"],"defaultZeroAttempts" to row.missingPrices(),
+                "cost" to cost,"sharePct" to if (cost != null && costs != null) percent(cost,costs) else null,
+                "tokens" to (tokens ?: -1),"avgCostPer1k" to if (cost != null && tokens != null) ratio(cost.movePointRight(3),tokens) else null)
         }.sortedByDescending { it.money("cost") }
         val trend = rows("day").associateBy { it["day"].toString() }
         val days = generateSequence(from.atZone(zone).toLocalDate()) { it.plusDays(1) }
@@ -137,7 +150,18 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
                 "invertedModelCount" to models.count { (it["profit"] as? BigDecimal)?.signum()==-1 }))
     }
 
+    // Resolve current display names once per report. Grouping and historical filters still use stable IDs.
+    private fun providerNames(rows: List<CostRow>): Map<String,String> {
+        if (rows.isEmpty()) return emptyMap()
+        val labels = CatalogLabels()
+        val ids = rows.map { it.getValue("provider") as String }.toTypedArray()
+        return db.jdbcTemplate.query("""${labels.prefix}SELECT id,${labels.providerName} FROM catalog_provider
+            WHERE NOT deleted AND id=ANY(?::text[])""", { rs, _ -> rs.getString(1) to rs.getString(2) },
+            *labels.args.toTypedArray(), ids).toMap()
+    }
+
     private fun organization(row: CostRow): CostRow = mapOf(
+        "diagnosticTeam" to row["diagnostic_team"],
         "orgVersionId" to row["version_id"], "orgAttribution" to if (row["version_id"] == null) "missing" else "historical",
         "orgPath" to row["org_path"], "orgDepth" to row["org_depth"], "costCenter" to row["cost_center"],
         "parentTeamId" to row["parent_id"], "parentTeamName" to row["parent_name"], "active" to row["active"],
@@ -163,11 +187,11 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
 
     private fun metrics(row: CostRow): CostRow {
         val revenue = row.money("revenue")
-        val cost = row.money("cost")
+        val cost = row.purchaseTotal()
         val pending = row["pending"] as? Long ?: 0L
-        val profit = (revenue-cost).takeIf { pending==0L }
+        val profit = if (pending == 0L && cost != null) revenue - cost else null
         return mapOf("requests" to (row["requests"]?:0L),"revenue" to revenue,"cost" to cost,"profit" to profit,
-            "marginPct" to profit?.let { percent(it,revenue) },"pending" to pending)
+            "marginPct" to profit?.let { percent(it,revenue) },"pending" to pending,"defaultZeroAttempts" to row.missingPrices())
     }
 
     /** Sales live on original bills, costs on attempts. The attempt clock still selects its accounting
@@ -188,7 +212,8 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
         SELECT r.request_id,nullif(r.team_id,'$UNASSIGNED_UUID') AS team_id,r.key_id,r.public_model AS model,r.accepted_at,r.accepted_at AS at,'sale' AS side,r.sale_status AS status,
             r.sale_currency AS currency,nullif(r.sale_amount,-1)+coalesce(x.amount,0) AS amount,r.sale_quote->>'mode' AS price_mode,
             NULL::text AS provider,NULL::text AS endpoint,NULL::numeric AS cache_savings,
-            nullif(a.cache_hit,-1)::numeric+nullif(a.cache_miss,-1)+nullif(a.output_tokens,-1) AS tokens
+            nullif(a.cache_hit,-1)::numeric+nullif(a.cache_miss,-1)+nullif(a.output_tokens,-1) AS tokens,
+            false AS missing_price,true AS delivered_usage,NULL::text AS trial_model
         FROM billing_request r LEFT JOIN billing_attempt a ON a.ledger_week IN $weeks AND a.ledger_week=r.ledger_week AND a.request_id=r.request_id AND a.attempt_id=r.delivered_attempt_id AND NOT a.deleted
         LEFT JOIN LATERAL (SELECT sum(amount) AS amount FROM billing_adjustment WHERE request_id=r.request_id AND attempt_id='' AND NOT deleted) x ON true
         WHERE r.ledger_week IN $weeks AND r.accepted_at>=:previous AND r.accepted_at<:to AND NOT r.deleted AND $CUSTOMER_BILLING_ROW$scope
@@ -196,7 +221,10 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
         SELECT a.request_id,nullif(r.team_id,'$UNASSIGNED_UUID'),r.key_id,coalesce(nullif(a.public_model,''),r.public_model),r.accepted_at,a.started_at,'purchase',a.purchase_status,
             a.purchase_currency,nullif(a.purchase_amount,-1)+coalesce(x.amount,0),NULL,a.provider_id,a.endpoint_id,
             nullif(a.cache_hit,-1)*(nullif(card.cache_miss,-1)-nullif(card.cache_hit,-1))*card.multiplier/1000000,
-            nullif(a.cache_hit,-1)::numeric+nullif(a.cache_miss,-1)+nullif(a.output_tokens,-1)
+            nullif(a.cache_hit,-1)::numeric+nullif(a.cache_miss,-1)+nullif(a.output_tokens,-1),
+            ($MISSING_PURCHASE_PRICE),
+            r.sale_status='not_billable' AND r.sale_currency='' AND r.delivered_attempt_id=a.attempt_id,
+            CASE WHEN r.sale_quote->>'reason'='site_trial' THEN coalesce(nullif(a.start_fact->>'model',''),nullif(a.finish_fact->>'model','')) END
         FROM billing_attempt a JOIN billing_request r ON r.ledger_week=a.ledger_week AND r.request_id=a.request_id AND NOT r.deleted
         LEFT JOIN pricing_card_version card ON card.version_id=(a.purchase_quote->>'cardVersion')::uuid
         LEFT JOIN LATERAL (SELECT sum(amount) AS amount FROM billing_adjustment WHERE request_id=r.request_id AND attempt_id=a.attempt_id AND NOT deleted) x ON true
@@ -232,6 +260,7 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
             WHEN grouping(team_id)=0 THEN 'team' WHEN grouping(model)=0 THEN 'model'
             WHEN grouping(provider)=0 THEN 'provider' ELSE 'total' END AS dimension,
             current_period,day,team_id,user_id,key_id,model,provider,max(team_name) AS team_name,max(login) AS login,max(tier) AS team_tier,
+            team_id IN $DIAGNOSTIC_TEAM_IDS AS diagnostic_team,
             version_id,parent_name,max(org_path) AS org_path,max(org_depth) AS org_depth,max(cost_center) AS cost_center,
             max(parent_id)::uuid AS parent_id,bool_or(active) AS active,max(accepted_at) AS last_accepted,
             max(key_name) AS key_name,max(key_prefix) AS key_prefix,bool_or(playground) AS playground,
@@ -241,7 +270,9 @@ internal class CostAnalyticsQuery(private val db: NamedParameterJdbcTemplate) {
             count(DISTINCT key_id) FILTER (WHERE key_id<>'$UNASSIGNED_UUID') AS keys,string_agg(DISTINCT endpoint,', ' ORDER BY endpoint) AS endpoint_names,
             string_agg(DISTINCT price_mode,', ' ORDER BY price_mode) AS price_mode,
             sum(amount) FILTER(WHERE status='priced' AND side='sale') AS revenue,sum(amount) FILTER(WHERE status='priced' AND side='purchase') AS cost,
-            sum(tokens) FILTER(WHERE side='sale') AS tokens,sum(tokens) FILTER(WHERE side='purchase') AS purchase_tokens,
+            count(*) FILTER(WHERE missing_price) AS missing_prices,
+            CASE WHEN count(trial_model)=count(*) AND min(trial_model)=max(trial_model) THEN min(trial_model) END AS trial_model,
+            sum(tokens) FILTER(WHERE delivered_usage) AS tokens,sum(tokens) FILTER(WHERE side='purchase') AS purchase_tokens,
             sum(cache_savings) FILTER(WHERE status='priced') AS cache_savings,
             count(*) FILTER(WHERE status NOT IN ('priced','not_billable') OR other_currency) AS pending
         FROM enriched WHERE $where GROUP BY current_period,GROUPING SETS((),(day),(team_id,version_id,parent_name),

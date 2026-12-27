@@ -1,5 +1,6 @@
 package org.zooway.control
 
+import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.billing.ledger.reconcileChatTokens
 import org.zooway.control.pricing.GroupVersion
 import org.zooway.control.pricing.pricingAdmin
@@ -116,7 +117,7 @@ internal class PostgresRowFieldsTest {
     }
 
     @Test
-    fun `two Control starters apply a single V1 to an empty schema`() {
+    fun `two Control starters apply each migration exactly once to an empty schema`() {
         PostgresFixture.open { pg ->
             val start = CyclicBarrier(2)
             Executors.newFixedThreadPool(2).use { workers ->
@@ -127,7 +128,8 @@ internal class PostgresRowFieldsTest {
                 starts.forEach { it.get(45, TimeUnit.SECONDS) }
             }
         }.retainingOnFailure { pg ->
-            assertEquals(listOf("1"), pg.db.queryForList("SELECT version FROM flyway_schema_history WHERE success", String::class.java))
+            assertEquals(listOf("1", "2"), pg.db.queryForList(
+                "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank", String::class.java))
             checkTables(pg.db)
             assertEquals(1, pg.db.queryForObject("SELECT count(*) FROM operator_system_state", Int::class.java))
             assertEquals(1, pg.db.queryForObject("SELECT count(*) FROM catalog_provider WHERE id='kimi-official'", Int::class.java))
@@ -135,10 +137,38 @@ internal class PostgresRowFieldsTest {
     }
 
     @Test
+    fun `only a newly seeded diagnostic team starts postpaid and restarting preserves prepaid choices`() {
+        PostgresFixture.open().retainingOnFailure { pg ->
+            val db = pg.db
+            val id = db.queryForObject("SELECT diagnostic_team_id FROM operator_system_state WHERE singleton", UUID::class.java)!!
+            fun versions() = db.queryForList("""SELECT snapshot->>'billingMode' FROM account_team_version
+                WHERE team_id=? ORDER BY effective_at,version_id""", String::class.java, id)
+            assertEquals(listOf("POSTPAID"), versions())
+            assertEquals("POSTPAID", db.queryForObject("""SELECT t.billing_mode FROM account_team t
+                JOIN billing_wallet w ON w.team_id=t.id WHERE t.id=? AND t.credit_limit=-1
+                AND w.balance=0 AND w.reserved=0""", String::class.java, id))
+            val customer = UUID.randomUUID()
+            val parent = UUID.randomUUID()
+            db.update("INSERT INTO account_team(id,name) VALUES (?,'Customer organization')", parent)
+            db.update("""INSERT INTO account_team(id,name,parent_team_id,org_path,org_depth)
+                VALUES (?,'Operator diagnostics',?,?,1)""", customer, parent, "/$parent/")
+            pg.tx.executeWithoutResult { TeamRepo(db).applyBillingTerms(id, "PREPAID", null, null, null, true) }
+            fun state() = db.queryForMap("SELECT billing_mode,last_update_time FROM account_team WHERE id=?", id)
+            val prior = state()
+            pg.migrate()
+            assertEquals("PREPAID", prior["billing_mode"])
+            assertEquals(prior, state())
+            assertEquals(listOf("POSTPAID", "PREPAID"), versions())
+            assertEquals("PREPAID", db.queryForObject("SELECT billing_mode FROM account_team WHERE id=?", String::class.java, customer))
+        }
+    }
+
+    @Test
     fun `application tables preserve creation and refresh updates in one transaction`() {
         PostgresFixture.open().use { pg ->
             pg.migrate()
-            assertEquals(listOf("1"), pg.db.queryForList("SELECT version FROM flyway_schema_history WHERE success AND NOT deleted ORDER BY installed_rank", String::class.java))
+            assertEquals(listOf("1", "2"), pg.db.queryForList(
+                "SELECT version FROM flyway_schema_history WHERE success AND NOT deleted ORDER BY installed_rank", String::class.java))
             checkTables(pg.db)
             pg.tx.executeWithoutResult {
                 val id = "stamp-test"

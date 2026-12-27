@@ -19,12 +19,15 @@ class ProviderSettings(
     init {
         require(id.isNotBlank() && id.none(Char::isWhitespace)) { "Invalid provider ID" }
         require(protocols.isNotEmpty()) { "Provider '$id' needs transport protocols" }
+        require(protocols.none { it.auth == UpstreamAuth.NONE } && endpoints.none { it.auth == UpstreamAuth.NONE }) {
+            "Unauthenticated access requires an explicit custom provider in the catalog"
+        }
         requireBaseUrl(baseUrl, id)
         protocols.forEach { it.baseUrl?.let { url -> requireBaseUrl(url, id) } }
     }
 }
 
-enum class UpstreamAuth { BEARER, X_API_KEY, GOOGLE_KEY, GOOGLE_ADC, AWS_SIGV4 }
+enum class UpstreamAuth { BEARER, X_API_KEY, GOOGLE_KEY, GOOGLE_ADC, AWS_SIGV4, AZURE_KEY, AZURE_ENTRA, NONE }
 
 class ProviderProtocol(
     val id: String, val baseUrl: URI? = null, val usageFormat: String? = null, val requestProfile: String? = null,

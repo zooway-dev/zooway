@@ -74,6 +74,7 @@ internal class OperatorAudit(private val credentials: AccountCredentialsService,
     companion object {
         private val sessionRoutes = setOf("/admin/auth/login", "/admin/auth/bootstrap", "/admin/auth/change-password")
         private val auditedReadRoutes = setOf("/admin/accounts/keys/{keyId}/owner","/admin/accounts/users/{userId}",
+            "/admin/me/navigation-preferences","/admin/settings/site/navigation",
             "/admin/accounts/users/{userId}/key-impact")
         // A route can carry a redeemable code. Only existing business identifiers may enter permanent audit history.
         private val publicTargetVariables = setOf("id","binding","resource","team","teamId","user","userId","keyId","member",

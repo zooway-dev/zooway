@@ -9,6 +9,7 @@ import org.zooway.control.catalog.EFFECTIVE_TEAM_MODELS
 import org.zooway.control.catalog.publication.AVAILABLE_ENDPOINTS
 import org.zooway.control.catalog.publication.ModelFilter
 import org.zooway.control.catalog.publication.ProtocolSupport
+import org.zooway.control.catalog.protocolSupport
 import org.zooway.control.catalog.teamBatchEndpoints
 import org.zooway.control.http.badInput
 import org.zooway.control.http.label
@@ -31,7 +32,33 @@ private const val BY_RELEASE = """CASE
 // A model with several tags takes the highest promotion without duplicating its publication.
 private const val PROMOTION_TIER = """COALESCE((SELECT min(CASE lower(tag)
     WHEN 'recommended' THEN 0 WHEN 'featured' THEN 0 WHEN 'hot' THEN 1 WHEN 'new' THEN 2 END)
-    FROM unnest(m.tags) AS labels(tag)), 3)"""
+    FROM unnest(presentation.tags) AS labels(tag)), 3)"""
+
+// Only promotions are replaced. Keep other model tags for this alias, including in search and facets.
+private const val PUBLIC_DISPLAY = """CROSS JOIN LATERAL (
+    SELECT coalesce(p.display_lifecycle,m.lifecycle) AS lifecycle,
+        CASE WHEN p.badges IS NULL THEN m.tags ELSE
+            ARRAY(SELECT tag FROM unnest(m.tags) tag WHERE lower(tag) NOT IN ('recommended','featured','hot','new'))
+            || ARRAY(SELECT jsonb_array_elements_text(p.badges)) END AS tags
+) presentation"""
+
+// The card covers all published protocols. An outage, probe or pool filter cannot raise its advertised limits.
+private const val PUBLIC_SPECS = """CROSS JOIN LATERAL (
+    WITH others AS MATERIALIZED (
+        SELECT x.context_window,x.max_output_tokens,x.input_modalities,x.output_modalities,x.capabilities
+        FROM catalog_publication_endpoint l JOIN catalog_model x ON x.id=l.model_id
+        WHERE p.allow_mixed_models AND l.public_model=p.public_model AND NOT l.deleted AND l.model_id<>p.model_id
+    )
+    SELECT least(m.context_window,min(o.context_window)) AS context_window,
+        least(m.max_output_tokens,min(o.max_output_tokens)) AS max_output_tokens,
+        ARRAY(SELECT item FROM unnest(m.input_modalities) item WHERE NOT EXISTS
+            (SELECT FROM others x WHERE NOT item=ANY(x.input_modalities))) AS input_modalities,
+        ARRAY(SELECT item FROM unnest(m.output_modalities) item WHERE NOT EXISTS
+            (SELECT FROM others x WHERE NOT item=ANY(x.output_modalities))) AS output_modalities,
+        ARRAY(SELECT item FROM unnest(m.capabilities) item WHERE NOT EXISTS
+            (SELECT FROM others x WHERE NOT item=ANY(x.capabilities))) AS capabilities
+    FROM others o
+) guaranteed"""
 
 @Service
 internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: TransactionTemplate) {
@@ -40,7 +67,7 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
     /** Visibility, facets, eligible endpoints and viewer-specific prices must reflect the same publication. */
     fun <T : Any> consistent(block: ModelDirectoryQuery.() -> T): T = snapshot.execute { block() }
 
-    class Scope(val from: String, val args: List<Any>, val labels: CatalogLabels = CatalogLabels(),
+    class Scope(val from: String, val args: List<Any>, val labels: CatalogLabels = CatalogLabels(published = true),
                 val keyword: Boolean = false) {
         val vendorName = labels.vendor("v.id", "v.name")
     }
@@ -78,7 +105,8 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
             else -> "p.card_rank=1"
         }
         return Scope("""FROM (
-                SELECT p.model_id,p.public_model,p.guest_visible,p.guest_price_mode,
+                SELECT p.model_id,p.public_model,p.guest_visible,p.guest_price_mode,p.allow_mixed_models,
+                    p.metadata->'badges' AS badges,p.metadata->>'lifecycle' AS display_lifecycle,
                     row_number() OVER (PARTITION BY p.model_id ORDER BY (p.public_model=p.model_id) DESC,
                         p.guest_visible DESC,p.public_model) AS card_rank,
                     array_agg(p.public_model) OVER siblings AS names,
@@ -86,8 +114,9 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
                 FROM catalog_publication p WHERE ${conditions.joinToString(" AND ")}
                 WINDOW siblings AS (PARTITION BY p.model_id ORDER BY p.public_model
                     ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING)
-            ) p JOIN catalog_model m ON m.id=p.model_id
-            JOIN catalog_vendor v ON v.id=m.vendor_id WHERE $selection""", args)
+            ) p JOIN catalog_model m ON m.id=p.model_id AND NOT m.deleted
+            JOIN catalog_vendor v ON v.id=m.vendor_id AND NOT v.deleted
+            $PUBLIC_SPECS $PUBLIC_DISPLAY WHERE $selection""", args)
     }
 
     fun narrow(visible: Scope, filter: ModelFilter, except: String = ""): Scope {
@@ -107,24 +136,24 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
         }
         if (except != "vendors") multiple("v.id=ANY(?::text[])", filter.vendorIds + listOfNotNull(filter.vendorId), false)
         if (except != "categories") add("m.category=lower(?)", filter.category)
-        add("m.lifecycle=lower(?)", filter.lifecycle)
-        if (except != "modalities") multiple("m.input_modalities @> ?::text[]", filter.modalities + listOfNotNull(filter.inputModality))
-        add("lower(?)=ANY(m.output_modalities)", filter.outputModality)
-        if (except != "capabilities") multiple("m.capabilities @> ?::text[]", filter.capabilities + listOfNotNull(filter.capability))
+        add("lower(presentation.lifecycle)=lower(?)", filter.lifecycle)
+        if (except != "modalities") multiple("guaranteed.input_modalities @> ?::text[]", filter.modalities + listOfNotNull(filter.inputModality))
+        add("lower(?)=ANY(guaranteed.output_modalities)", filter.outputModality)
+        if (except != "capabilities") multiple("guaranteed.capabilities @> ?::text[]", filter.capabilities + listOfNotNull(filter.capability))
         if (except != "protocols") multiple("""EXISTS (SELECT FROM $AVAILABLE_ENDPOINTS e
             WHERE e.public_model=p.public_model AND e.protocols && ?::text[])""", filter.protocols)
-        filter.minContext?.let { conditions += "m.context_window>=?"; args += it }
-        add("lower(?)=ANY(m.tags)", filter.tag)
+        filter.minContext?.let { conditions += "guaranteed.context_window>=?"; args += it }
+        add("EXISTS (SELECT FROM unnest(presentation.tags) tag WHERE lower(tag)=lower(?))", filter.tag)
         val keyword = filter.q?.takeIf(String::isNotBlank)
         add("""strpos(lower(concat_ws(' ',array_to_string(p.names,' '),${visible.labels.displayName},m.model_code,
-                ${visible.vendorName},${visible.labels.description},array_to_string(m.tags,' '))),lower(?))>0""", keyword)
+                ${visible.vendorName},${visible.labels.description},array_to_string(presentation.tags,' '),presentation.lifecycle)),lower(?))>0""", keyword)
         val where = if (conditions.isEmpty()) "" else conditions.joinToString(" AND ", prefix=" AND ")
         return Scope(visible.from + where, args, visible.labels, keyword != null)
     }
 
     fun facets(visible: Scope, filter: ModelFilter): Map<String, Any> {
-        val groups = mapOf("vendors" to "v.id", "categories" to "m.category", "capabilities" to "unnest(m.capabilities)",
-            "modalities" to "unnest(m.input_modalities)", "protocols" to """unnest(ARRAY(SELECT DISTINCT api
+        val groups = mapOf("vendors" to "v.id", "categories" to "m.category", "capabilities" to "unnest(guaranteed.capabilities)",
+            "modalities" to "unnest(guaranteed.input_modalities)", "protocols" to """unnest(ARRAY(SELECT DISTINCT api
                  FROM $AVAILABLE_ENDPOINTS e,unnest(e.protocols) api WHERE e.public_model=p.public_model))""")
         val params = mutableListOf<Any>().apply { addAll(visible.labels.args) }
         val queries = groups.map { (kind, field) ->
@@ -154,12 +183,13 @@ internal class ModelDirectoryQuery(private val db: JdbcTemplate, transactions: T
         val order = when (sort) {
             "recommended" -> "$PROMOTION_TIER, $BY_RELEASE"
             "newest" -> BY_RELEASE
-            "context_desc" -> "m.context_window DESC NULLS LAST,p.public_model"
+            "context_desc" -> "guaranteed.context_window DESC NULLS LAST,p.public_model"
             else -> "p.public_model"
         }
         val args = scope.labels.args + scope.args + if (limit == null) emptyList() else listOf(limit, offset)
         val rows = db.query(scope.labels.prefix + """SELECT p.public_model AS "publicModel", v.id AS "vendorId", ${scope.vendorName} AS "vendorName",
             nullif(v.logo_url,'') AS "vendorLogo", p.guest_visible AS "guestVisible",
+            p.badges IS NULL AS "autoNew",
             p.guest_price_mode AS "guestMode", p.names, p.visibility, ${scope.labels.cardColumns},
             ARRAY(SELECT DISTINCT api FROM $AVAILABLE_ENDPOINTS e CROSS JOIN LATERAL unnest(e.protocols) a(api)
                   WHERE e.public_model=p.public_model ORDER BY api) AS protocols """ +

@@ -1,4 +1,5 @@
 <script setup>
+import { ElCheckbox } from '../../../common-fe/src/utils/ui.js'
 import { locale, tr, useMessage } from '../i18n/index.js'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ShieldCheck } from 'lucide-vue-next'
@@ -134,11 +135,10 @@ defineExpose({ reset, active })
 <template>
   <div v-if="active" class="turnstile-box">
     <div v-if="demoEnabled && isDemo" class="turnstile-demo">
-      <label class="turnstile-demo-label">
-        <input type="checkbox" :checked="demoChecked" @change="toggleDemoCheck($event.target.checked)" />
+      <ElCheckbox class="turnstile-demo-label" :model-value="demoChecked" @change="toggleDemoCheck($event)">
         <ShieldCheck :size="15" style="color: var(--accent)" />
         <span>{{ tr('演示模式 · 模拟通过 Cloudflare Turnstile 人机校验') }}</span>
-      </label>
+      </ElCheckbox>
     </div>
     <div v-else ref="containerRef" class="turnstile-mount" />
     <div v-if="loadError" class="turnstile-err" role="alert">{{ loadError }}</div>

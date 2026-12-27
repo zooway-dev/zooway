@@ -3,7 +3,9 @@ import { computed, ref, watch } from 'vue'
 import { adminSession, controlApi, hasPerm } from '../../api/client.js'
 import { tr } from '../../i18n/index.js'
 import { formatBillingStatus, formatChargeMoney, formatExactDecimal, isUnknownSentinel } from '../../utils/format.js'
+import { purchasePlaceholder } from '../../utils/guideReceipt.js'
 import { diagnoseRequest } from './requestDiagnosis.js'
+import { ElButton, ElDisclosure, ElTag, ElTooltip } from '../../utils/ui.js'
 
 const props = defineProps({
   summary: { type: Object, required: true },
@@ -58,12 +60,14 @@ function amountKnown(value, currency) {
 </script>
 
 <template>
-  <details class="request-diagnosis" :open="opened" @toggle="opened = $event.target.open">
-    <summary>
-      <strong>{{ tr('请求排障') }}</strong> · {{ cause(facts.problem) }}
-      <span v-if="facts.status >= 100"> · {{ `HTTP ${facts.status}` }}</span>
-      <span v-if="facts.partial"> · {{ tr('记录不完整') }}</span>
-    </summary>
+  <ElDisclosure v-model:open="opened" class="request-diagnosis">
+    <template #title>
+      <span class="diagnosis-title">
+        <strong>{{ tr('请求排障') }}</strong> · {{ cause(facts.problem) }}
+        <span v-if="facts.status >= 100"> · {{ `HTTP ${facts.status}` }}</span>
+        <span v-if="facts.partial"> · {{ tr('记录不完整') }}</span>
+      </span>
+    </template>
     <div v-if="opened" class="diagnosis-body">
       <div v-if="facts.partial || facts.conflict || bill?.evidenceExpired" class="notice">
         {{ tr('事件不完整、凭证已过期或存在冲突。仅展示已有证据，缺失环节待查。') }}
@@ -83,40 +87,46 @@ function amountKnown(value, currency) {
           </span>
           <span v-if="bill.adjustments?.length">{{ tr('调整记录 {0} 条', bill.adjustments.length) }}</span>
         </template>
-        <button v-if="hasPerm('accounts') && ['access','budget','rate'].includes(facts.problem)" type="button" class="btn btn-sm" @click="emit('navigate', 'accounts')">{{ tr('核对团队与 Key') }}</button>
-        <button v-if="hasPerm('catalog') && facts.problem === 'concurrency'" type="button" class="btn btn-sm" @click="emit('navigate', 'concurrency')">{{ tr('并发调度') }}</button>
+        <ElButton v-if="hasPerm('accounts') && ['access','budget','rate'].includes(facts.problem)" class="btn btn-sm" @click="emit('navigate', 'accounts')">{{ tr('核对团队与 Key') }}</ElButton>
+        <ElButton v-if="hasPerm('catalog') && facts.problem === 'concurrency'" class="btn btn-sm" @click="emit('navigate', 'concurrency')">{{ tr('并发调度') }}</ElButton>
       </div>
       <div v-if="facts.attempts.length" class="hint">{{ tr('选路和开始外发都不能证明上游已收到请求。以下记录按尝试 ID 匹配。') }}</div>
       <div v-for="a in facts.attempts" :key="a.attemptId" class="attempt">
-        <div class="evidence-line">
+        <div class="evidence-line attempt-head">
           <strong class="mono">{{ a.attemptId }}</strong>
-          <span v-if="a.endpointId" class="mono">{{ a.endpointId }}</span>
-          <span v-if="a.problem" class="notice">{{ cause(a.problem) }}</span>
-          <span v-if="a.evidence" class="mono">{{ a.evidence }}</span>
-          <span v-if="bill?.deliveredAttemptId === a.attemptId && facts.delivered === 'delivered'">{{ tr('已交付') }}</span>
+          <span v-if="a.endpointId" class="mono attempt-ep">{{ a.endpointId }}</span>
+          <ElTag v-if="a.problem" type="warning" effect="light" size="small">{{ cause(a.problem) }}</ElTag>
+          <span v-if="a.evidence" class="mono attempt-ep">{{ a.evidence }}</span>
+          <ElTag v-if="bill?.deliveredAttemptId === a.attemptId && facts.delivered === 'delivered'" type="success" effect="light" size="small">{{ tr('已交付') }}</ElTag>
         </div>
-        <div class="evidence-line">
-          <span>{{ tr('选路') }} · {{ a.routed ? tr('已选路') : tr('待查') }}</span>
-          <span>{{ tr('外发') }} · {{ a.started ? tr('已开始') : !facts.partial && !facts.conflict && (a.rejected || facts.notSent) ? tr('未外发') : tr('待查') }}</span>
-          <span>{{ tr('上游响应') }} · {{ a.status ? `HTTP ${a.status}` : a.replied ? tr('已收到') : tr('待查') }}</span>
-          <span>{{ tr('用量') }} · {{ a.usage ? tr('已确认') : tr('待查') }}</span>
-          <span>{{ tr('采购') }} · {{ a.entry?.purchaseStatus ? formatBillingStatus(a.entry.purchaseStatus) : tr('待查') }}</span>
-          <span v-if="amountKnown(a.entry?.purchaseAmount, a.entry?.purchaseCurrency)" class="num"
-            :title="formatExactDecimal(a.entry.purchaseAmount, a.entry.purchaseCurrency)">
-            {{ formatChargeMoney(a.entry.purchaseAmount, a.entry.purchaseCurrency) }}
-          </span>
+        <div class="evidence-line attempt-facts">
+          <span class="ev-item"><span class="ev-k">{{ tr('选路') }}</span> {{ a.routed ? tr('已选路') : tr('待查') }}</span>
+          <span class="ev-item"><span class="ev-k">{{ tr('外发') }}</span> {{ a.started ? tr('已开始') : !facts.partial && !facts.conflict && (a.rejected || facts.notSent) ? tr('未外发') : tr('待查') }}</span>
+          <span class="ev-item"><span class="ev-k">{{ tr('上游响应') }}</span> {{ a.status ? `HTTP ${a.status}` : a.replied ? tr('已收到') : tr('待查') }}</span>
+          <span class="ev-item"><span class="ev-k">{{ tr('用量') }}</span> {{ a.usage ? tr('已确认') : tr('待查') }}</span>
+          <span class="ev-item"><span class="ev-k">{{ tr('采购') }}</span> {{ purchasePlaceholder(a.entry) || (a.entry?.purchaseStatus ? formatBillingStatus(a.entry.purchaseStatus) : tr('待查')) }}</span>
+          <ElTooltip
+            v-if="!purchasePlaceholder(a.entry) && amountKnown(a.entry?.purchaseAmount, a.entry?.purchaseCurrency)"
+            :content="formatExactDecimal(a.entry.purchaseAmount, a.entry.purchaseCurrency)"
+            :disabled="!formatExactDecimal(a.entry.purchaseAmount, a.entry.purchaseCurrency)"
+          >
+            <span class="num ev-amount">{{ formatChargeMoney(a.entry.purchaseAmount, a.entry.purchaseCurrency) }}</span>
+          </ElTooltip>
         </div>
       </div>
     </div>
-  </details>
+  </ElDisclosure>
 </template>
 
 <style scoped>
-.request-diagnosis { flex: none; border-bottom: 1px solid var(--border-subtle); font-size: 12px; overflow-wrap: anywhere; }
-summary { padding: 9px 16px; cursor: pointer; color: var(--accent); }
-.diagnosis-body { display: grid; gap: 7px; padding: 0 16px 12px; }
-.evidence-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 5px 14px; }
-.attempt { padding: 8px 10px; border-radius: 8px; background: var(--surface-subtle); }
-.attempt > div + div { margin-top: 4px; }
+.request-diagnosis { flex: none; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
+.diagnosis-body { display: grid; gap: 10px; }
+.evidence-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; line-height: 1.55; }
+.attempt { padding: 10px 12px; border-radius: 9px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); display: grid; gap: 7px; }
+.attempt-ep { color: var(--text-secondary); }
+.attempt-facts { gap: 6px 16px; font-size: 12px; color: var(--text); }
+.ev-item { display: inline-flex; align-items: baseline; gap: 5px; }
+.ev-k { color: var(--text-muted); }
+.ev-amount { font-weight: 600; color: var(--text); }
 .notice { color: var(--warn); }
 </style>

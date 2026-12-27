@@ -4,12 +4,32 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { Archive, Copy, Database, HardDrive, Play, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { adminSession, controlApi, fmtTime, hasPerm } from '../api/client.js'
 import { formatBytes, shiftDateString } from '../utils/format.js'
-import { cleanupCandidates, closedOnlineWeek, groupPartitionDays } from '../utils/storage.js'
+import { cleanupCandidates, closedOnlineWeek, groupPartitionDays, repackStatusLabels as jobLabels } from '../utils/storage.js'
+import RepackHistory from '../components/RepackHistory.vue'
+import { ElAlert, ElButton, ElCheckbox, ElDatePicker, ElDisclosure, ElOption, ElSegmented, ElSelect, ElTable, ElTableColumn, ElTag, detailRowSpan, withDetailRows } from '../utils/ui.js'
 
+const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['toast'])
+const STORAGE_TABS = ['partitions', 'financial', 'repack']
+const resolveStorageTab = raw => STORAGE_TABS.includes(raw) ? raw : 'partitions'
 const inventory = ref(null)
 const error = ref('')
-const tab = ref('partitions')
+const tab = ref(resolveStorageTab(props.initialFilter?.tab))
+watch(() => props.initialFilter?.tab, next => { tab.value = resolveStorageTab(next) })
+const storagePageMeta = computed(() => ({
+  partitions: {
+    title: tr('日分区与 ES 清理'),
+    subtitle: tr('盘点 PostgreSQL 日分区与 Elasticsearch 索引，按数据类型与安全日期边界清理过期数据。'),
+  },
+  financial: {
+    title: tr('财务周分区归档'),
+    subtitle: tr('查看按 UTC 周一归集的财务账务周分区状态，执行已封账周期的归档操作。'),
+  },
+  repack: {
+    title: tr('表空间重组'),
+    subtitle: tr('核对磁盘余量与离线窗口条件，对已关闭在线周分区执行表空间整理并回看历史作业。'),
+  },
+}[tab.value]))
 const loading = ref(false)
 const action = ref('')
 const busy = computed(() => loading.value || !!action.value)
@@ -19,6 +39,14 @@ const days = computed(() => inventory.value ? groupPartitionDays(inventory.value
 const es = computed(() => inventory.value?.elasticsearch)
 const preflight = computed(() => inventory.value?.preflight)
 const esAvailable = computed(() => es.value?.enabled && es.value.inventoryStatus !== 'unavailable')
+const backendOptions = computed(() => [
+  { value: 'pg', label: 'PostgreSQL' },
+  { value: 'es', label: 'Elasticsearch', disabled: !esAvailable.value },
+])
+const modeOptions = computed(() => [
+  { value: 'before', label: tr('早于指定日期（不含当天）') },
+  { value: 'day', label: tr('仅指定当天') },
+])
 
 const familyNames = {
   get inference() { return tr('推理日志') },
@@ -50,6 +78,14 @@ const canClean = computed(() => !busy.value && canOperate.value && (cleanup.back
   && candidates.value.length > 0 && !protectedRows.value.length)
 const cleanupResult = ref(null)
 const expandedDay = ref('')
+const dayRows = computed(() => withDetailRows(days.value, day => day.day, day => expandedDay.value === day.day))
+const daySpan = detailRowSpan(6)
+const weekRows = computed(() => withDetailRows(
+  inventory.value?.weeks || [],
+  w => w.week,
+  w => w.lastCheck.checkedAt && w.state !== 'detached',
+))
+const weekSpan = detailRowSpan(5)
 watch(() => cleanup.backend, () => { cleanup.family = '' }, { flush: 'sync' })
 watch(() => [cleanup.backend, cleanup.family, cleanup.mode, cleanup.date], () => {
   cleanup.confirm = false
@@ -67,28 +103,10 @@ const canRepack = computed(() => canFinance.value && !busy.value && selectedWeek
   && (!diskUnknown.value || repack.acknowledge))
 const activeJob = ref(null)
 const stopped = ref(false)
-const jobLabels = {
-  get queued() { return tr('排队中') },
-  get running() { return tr('执行中') },
-  get completed() { return tr('已完成') },
-  get skipped_lock_timeout() { return tr('锁等待超时，已跳过') },
-  get failed() { return tr('失败') },
-  get interrupted() { return tr('执行中断') },
-}
-const historyKey = () => 'control.storage.repackJobIds' + (adminSession.mode === 'demo' ? '.demo' : '')
-const history = ref(loadJobIds())
 let pollTimer
 let revision = 0
 let pollRevision = 0
-
-function loadJobIds() {
-  try {
-    const ids = JSON.parse(localStorage.getItem(historyKey()) || '[]')
-    return Array.isArray(ids) ? ids.slice(0, 12) : []
-  } catch {
-    return []
-  }
-}
+const polling = ref(false)
 
 function resetConfirmations() {
   cleanup.confirm = false
@@ -104,10 +122,6 @@ function setJob(job) {
   if (!job?.id || !job.status || !Array.isArray(job.tables)) throw new Error(tr('重组任务缺少 id、status 或 tables'))
   activeJob.value = job
   stopped.value = false
-  if (!history.value.includes(job.id)) {
-    history.value = [job.id, ...history.value].slice(0, 12)
-    try { localStorage.setItem(historyKey(), JSON.stringify(history.value)) } catch {}
-  }
   if (['queued', 'running', 'interrupted'].includes(job.status)) {
     preflight.value.activeJobId = job.id
     if (job.status !== 'interrupted') pollTimer = setTimeout(() => pollJob(job.id), 3000)
@@ -119,12 +133,15 @@ function setJob(job) {
 async function pollJob(id) {
   if (!canFinance.value) return
   const current = ++pollRevision
+  polling.value = true
   clearTimeout(pollTimer)
   try {
     const job = await controlApi.getStorageRepackJob(id)
     if (current === pollRevision) setJob(job)
   } catch (e) {
     if (current === pollRevision) emit('toast', e.message, 'danger')
+  } finally {
+    if (current === pollRevision) polling.value = false
   }
 }
 
@@ -132,6 +149,7 @@ async function loadInventory() {
   const current = ++revision
   const requestedLanguage = locale.value
   ++pollRevision
+  polling.value = false
   clearTimeout(pollTimer)
   loading.value = true
   error.value = ''
@@ -229,6 +247,7 @@ async function runRepack(acknowledgeStop = false) {
   if (acknowledgeStop ? !stopped.value || activeJob.value?.status !== 'interrupted' : !canRepack.value) return
   action.value = 'repack'
   const current = ++pollRevision
+  polling.value = false
   try {
     const job = acknowledgeStop
       ? await controlApi.acknowledgeRepackStop(activeJob.value.id, stopped.value)
@@ -256,9 +275,8 @@ async function copyCmd(text) {
 
 onMounted(loadInventory)
 watch(locale, refreshExplanations)
-watch(() => adminSession.mode, () => {
+watch([() => adminSession.mode, () => adminSession.userId], () => {
   inventory.value = activeJob.value = cleanupResult.value = null
-  history.value = loadJobIds()
   loadInventory()
 })
 onBeforeUnmount(() => {
@@ -272,14 +290,14 @@ onBeforeUnmount(() => {
   <div class="storage">
     <div class="page-head">
       <div>
-        <h1>{{ tr('存储盘点与清理') }}</h1>
-        <p>{{ tr('查看日分区、财务周和存储余量。刷新只读取盘点结果。') }}</p>
+        <h1>{{ storagePageMeta.title }}</h1>
+        <p>{{ storagePageMeta.subtitle }}</p>
       </div>
-      <button type="button" class="btn" :disabled="busy" @click="loadInventory">
+      <ElButton class="btn" :disabled="busy" @click="loadInventory">
         <RefreshCw :size="14" :class="{ spin: loading }" /> {{ loading ? tr('读取中…') : tr('刷新盘点') }}
-      </button>
+      </ElButton>
     </div>
-    <div v-if="error" class="alert alert-danger" role="alert">{{ error }}</div>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon role="alert" style="margin-bottom: 16px">{{ error }}</ElAlert>
     <template v-if="inventory">
       <div class="kpi-grid">
         <div class="kpi-card">
@@ -305,12 +323,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div class="tabs">
-        <button type="button" class="tab-btn" :class="{ active: tab === 'partitions' }" @click="tab = 'partitions'">{{ tr('日分区与 ES 清理') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: tab === 'financial' }" @click="tab = 'financial'">{{ tr('财务周分区归档') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: tab === 'repack' }" @click="tab = 'repack'">{{ tr('表空间重组') }}</button>
-      </div>
-
       <template v-if="tab === 'partitions'">
         <section class="card cleanup">
           <div class="card-header">
@@ -318,46 +330,50 @@ onBeforeUnmount(() => {
               <h2>{{ tr('按范围清理') }}</h2>
               <div class="sub">{{ tr('每次只清理一种数据。归档清单与分片一同处理。清理后无法恢复。') }}</div>
             </div>
-            <span class="badge badge-warn">{{ tr('需确认') }}</span>
+            <ElTag type="warning" effect="light" size="small">{{ tr('需确认') }}</ElTag>
           </div>
           <div class="card-body stack">
-            <div class="inputs">
-              <label class="field">{{ tr('存储') }}
-                <select v-model="cleanup.backend" class="select" :disabled="busy">
-                  <option value="pg">PostgreSQL</option>
-                  <option value="es" :disabled="!esAvailable">Elasticsearch</option>
-                </select>
-              </label>
-              <label class="field">{{ tr('数据类型') }}
-                <select v-model="cleanup.family" class="select" :disabled="busy">
-                  <option value="">{{ tr('请选择数据类型') }}</option>
-                  <option v-for="family in families" :key="family" :value="family">{{ familyNames[family] }}</option>
-                </select>
-              </label>
-              <label class="field">{{ tr('范围') }}
-                <select v-model="cleanup.mode" class="select" :disabled="busy">
-                  <option value="before">{{ tr('早于指定日期（不含当天）') }}</option>
-                  <option value="day">{{ tr('仅指定当天') }}</option>
-                </select>
-              </label>
-              <label class="field">{{ cleanup.mode === 'day' ? tr('清理日期') : tr('截止日期') }}
-                <input v-model="cleanup.date" type="date" class="input" :disabled="busy" />
-              </label>
+            <div class="inputs form-grid">
+              <div class="field"><label>{{ tr('存储') }}</label>
+                <ElSegmented v-model="cleanup.backend" :options="backendOptions" :disabled="busy" :aria-label="tr('存储')" />
+              </div>
+              <div class="field field-family"><label>{{ tr('数据类型') }}</label>
+                <ElSelect
+                  v-model="cleanup.family"
+                  :disabled="busy"
+                  :placeholder="tr('请选择数据类型')"
+                  :aria-label="tr('数据类型')"
+                  clearable
+                  value-on-clear=""
+                  popper-class="zw-select-popper"
+                >
+                  <ElOption v-for="family in families" :key="family" :value="family" :label="familyNames[family]" />
+                </ElSelect>
+              </div>
+              <div class="field"><label>{{ tr('范围') }}</label>
+                <ElSegmented v-model="cleanup.mode" :options="modeOptions" :disabled="busy" :aria-label="tr('范围')" />
+              </div>
+              <div class="field field-date"><label>{{ cleanup.mode === 'day' ? tr('清理日期') : tr('截止日期') }}</label>
+                <ElDatePicker v-model="cleanup.date" type="date" value-format="YYYY-MM-DD" :placeholder="tr('选择日期')" :disabled="busy" />
+              </div>
             </div>
             <div v-if="cleanup.date && cleanup.family" class="sub" role="status">
               {{ tr('盘点匹配 {0} 个对象', candidates.length) }}
-              <span v-if="protectedRows.length" class="badge badge-warn">{{ tr('其中 {0} 个受保护，请缩小范围', protectedRows.length) }}</span>
+              <ElTag v-if="protectedRows.length" type="warning" effect="light" size="small">{{ tr('其中 {0} 个受保护，请缩小范围', protectedRows.length) }}</ElTag>
             </div>
             <div class="actions">
-              <label class="check"><input v-model="cleanup.confirm" type="checkbox" :disabled="!canClean" />{{ tr('确认清理所选数据，操作不可恢复') }}</label>
-              <button type="button" class="btn btn-danger" :disabled="!canClean || !cleanup.confirm" @click="runCleanup">
+              <ElCheckbox v-model="cleanup.confirm" :disabled="!canClean">{{ tr('确认清理所选数据，操作不可恢复') }}</ElCheckbox>
+              <ElButton class="btn btn-danger" :disabled="!canClean || !cleanup.confirm" @click="runCleanup">
                 <Trash2 :size="14" /> {{ action === 'cleanup' ? tr('清理中…') : tr('执行清理') }}
-              </button>
+              </ElButton>
             </div>
-            <details v-if="cleanupResult" class="sub">
-              <summary>{{ tr('已清理 {0} 个对象，释放 {1}', cleanupResult.objects.length, formatBytes(cleanupResult.releasedBytes)) }}</summary>
+            <ElDisclosure
+              v-if="cleanupResult"
+              class="sub"
+              :title="tr('已清理 {0} 个对象，释放 {1}', cleanupResult.objects.length, formatBytes(cleanupResult.releasedBytes))"
+            >
               <div v-for="row in cleanupResult.objects" :key="row.name">{{ row.name }} · {{ row.day }} · {{ formatBytes(row.releasedBytes ?? row.bytes) }}</div>
-            </details>
+            </ElDisclosure>
           </div>
         </section>
 
@@ -367,55 +383,88 @@ onBeforeUnmount(() => {
               <h2>{{ tr('PostgreSQL 日分区') }}</h2>
               <div class="sub">{{ tr('按分区日期汇总。展开可查看物理表、时区和保护原因。') }}</div>
             </div>
-            <span class="badge">{{ tr('{0} 个分区 · {1} 个日期', inventory.postgres.length, days.length) }}</span>
+            <ElTag type="info" effect="light" size="small">{{ tr('{0} 个分区 · {1} 个日期', inventory.postgres.length, days.length) }}</ElTag>
           </div>
           <div class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>{{ tr('日期') }}</th><th>{{ tr('分区数') }}</th><th>{{ tr('估算行数') }}</th><th>{{ tr('含索引占用') }}</th><th>{{ tr('受保护') }}</th><th>{{ tr('明细') }}</th></tr></thead>
-              <tbody>
-                <template v-for="day in days" :key="day.day">
-                  <tr>
-                    <td class="mono">{{ day.day }}</td>
-                    <td class="num">{{ day.members.length }}</td>
-                    <td class="num">{{ day.rows < 0 ? '—' : day.rows.toLocaleString(locale) }}</td>
-                    <td class="num">{{ formatBytes(day.bytes) }}</td>
-                    <td><span class="badge" :class="day.protected ? 'badge-warn' : 'badge-ok'">{{ day.protected }} / {{ day.members.length }}</span></td>
-                    <td><button type="button" class="btn btn-sm" :aria-expanded="expandedDay === day.day" @click="expandedDay = expandedDay === day.day ? '' : day.day">{{ expandedDay === day.day ? tr('收起') : tr('展开') }}</button></td>
-                  </tr>
-                  <tr v-if="expandedDay === day.day">
-                    <td colspan="6" class="detail">
-                      <div v-for="p in day.members" :key="p.name" class="line">
-                        <code>{{ p.name }}</code><span>{{ familyNames[p.family] || p.family }} · {{ p.zone === 'Z' ? 'UTC' : p.zone }}</span>
-                        <span>{{ formatBytes(Number(p.tableBytes) + Number(p.indexBytes)) }}</span>
-                        <span>{{ p.canClean ? tr('可清理') : protection[p.blockedBy] || p.blockedBy || tr('受保护') }}</span>
-                      </div>
-                    </td>
-                  </tr>
+            <ElTable class="zw-table" table-layout="auto" :data="dayRows" row-key="key"
+              :span-method="daySpan" :empty-text="tr('暂无 PostgreSQL 日分区。')">
+              <ElTableColumn :label="tr('日期')">
+                <template #default="{ row: { item: day, detail } }">
+                  <div v-if="detail" :id="'partition-' + day.day" class="detail">
+                    <div v-for="p in day.members" :key="p.name" class="line">
+                      <code>{{ p.name }}</code><span>{{ familyNames[p.family] || p.family }} · {{ p.zone === 'Z' ? 'UTC' : p.zone }}</span>
+                      <span>{{ formatBytes(Number(p.tableBytes) + Number(p.indexBytes)) }}</span>
+                      <span>{{ p.canClean ? tr('可清理') : protection[p.blockedBy] || p.blockedBy || tr('受保护') }}</span>
+                    </div>
+                  </div>
+                  <span v-else class="mono">{{ day.day }}</span>
                 </template>
-                <tr v-if="!days.length"><td colspan="6" class="empty-state">{{ tr('暂无 PostgreSQL 日分区。') }}</td></tr>
-              </tbody>
-            </table>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('分区数')">
+                <template #default="{ row: { item: day } }">
+                  <span class="num">{{ day.members.length }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('估算行数')">
+                <template #default="{ row: { item: day } }">
+                  <div class="num">
+                    {{ day.rows < 0 ? '—' : day.rows.toLocaleString(locale) }}
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('含索引占用')">
+                <template #default="{ row: { item: day } }">
+                  <span class="num">{{ formatBytes(day.bytes) }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('受保护')">
+                <template #default="{ row: { item: day } }">
+                  <ElTag :type="day.protected ? 'warning' : 'success'" effect="light" size="small">{{ day.protected }} / {{ day.members.length }}</ElTag>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('明细')">
+                <template #default="{ row: { item: day } }">
+                  <ElButton class="btn btn-sm" :aria-expanded="expandedDay === day.day" :aria-controls="'partition-' + day.day" @click="expandedDay = expandedDay === day.day ? '' : day.day">{{ expandedDay === day.day ? tr('收起') : tr('展开') }}</ElButton>
+                </template>
+              </ElTableColumn>
+            </ElTable>
           </div>
         </section>
 
         <section class="card">
-          <div class="card-header"><h2>{{ tr('Elasticsearch 索引') }}</h2><span v-if="esAvailable" class="badge">{{ tr('{0} 个', es.indices.length) }}</span></div>
+          <div class="card-header"><h2>{{ tr('Elasticsearch 索引') }}</h2><ElTag v-if="esAvailable" type="info" effect="light" size="small">{{ tr('{0} 个', es.indices.length) }}</ElTag></div>
           <div v-if="!es.enabled" class="card-body sub">{{ tr('未配置 Elasticsearch。') }}</div>
-          <div v-else-if="!esAvailable" class="card-body alert alert-warn">{{ es.detail || tr('无法读取索引，请稍后重试。') }}</div>
+          <div v-else-if="!esAvailable" class="card-body">
+            <ElAlert type="warning" :closable="false" show-icon>{{ es.detail || tr('无法读取索引，请稍后重试。') }}</ElAlert>
+          </div>
           <div v-else class="table-wrap">
-            <table class="data-table">
-              <thead><tr><th>{{ tr('索引名') }}</th><th>{{ tr('文档数') }}</th><th>{{ tr('分片数') }}</th><th>{{ tr('存储占用') }}</th><th>{{ tr('清理状态') }}</th></tr></thead>
-              <tbody>
-                <tr v-for="idx in es.indices" :key="idx.name">
-                  <td class="mono">{{ idx.name }}</td>
-                  <td class="num">{{ idx.documents < 0 ? '—' : Number(idx.documents).toLocaleString(locale) }}</td>
-                  <td class="num">{{ idx.totalShards }}</td>
-                  <td class="num">{{ formatBytes(idx.totalBytes) }}</td>
-                  <td>{{ idx.canClean ? tr('可清理') : protection[idx.blockedBy] || idx.blockedBy || tr('受保护') }}</td>
-                </tr>
-                <tr v-if="!es.indices.length"><td colspan="5" class="empty-state">{{ tr('暂无 Elasticsearch 索引。') }}</td></tr>
-              </tbody>
-            </table>
+            <ElTable class="zw-table" table-layout="auto" :data="es.indices" row-key="name" :empty-text="tr('暂无 Elasticsearch 索引。')">
+              <ElTableColumn :label="tr('索引名')">
+                <template #default="{ row: idx }">
+                  <span class="mono">{{ idx.name }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('文档数')">
+                <template #default="{ row: idx }">
+                  <div class="num">
+                    {{ idx.documents < 0 ? '—' : Number(idx.documents).toLocaleString(locale) }}
+                  </div>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('分片数')">
+                <template #default="{ row: idx }">
+                  <span class="num">{{ idx.totalShards }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('存储占用')">
+                <template #default="{ row: idx }">
+                  <span class="num">{{ formatBytes(idx.totalBytes) }}</span>
+                </template>
+              </ElTableColumn>
+              <ElTableColumn :label="tr('清理状态')">
+                <template #default="{ row: idx }">{{ idx.canClean ? tr('可清理') : protection[idx.blockedBy] || idx.blockedBy || tr('受保护') }}</template>
+              </ElTableColumn>
+            </ElTable>
           </div>
         </section>
       </template>
@@ -427,52 +476,58 @@ onBeforeUnmount(() => {
             <div class="sub">{{ tr('仅可归档已结束的在线周。先预检，再确认卸挂。卸挂后仍占用磁盘，核实外部备份后方可删除。') }}</div>
           </div>
         </div>
-        <div v-if="!canFinance" class="alert alert-warn">{{ tr('财务周操作需要财务和运维两项权限。') }}</div>
+        <ElAlert v-if="!canFinance" type="warning" :closable="false" show-icon class="card-alert">{{ tr('财务周操作需要财务和运维两项权限。') }}</ElAlert>
         <div class="table-wrap">
-          <table class="data-table">
-            <thead><tr><th>{{ tr('财务周（UTC）') }}</th><th>{{ tr('状态') }}</th><th>{{ tr('叶表') }}</th><th>{{ tr('含索引占用') }}</th><th>{{ tr('操作') }}</th></tr></thead>
-            <tbody>
-              <template v-for="w in inventory.weeks" :key="w.week">
-                <tr>
-                  <td class="mono">{{ tr('{0} 至 {1}', w.week, shiftDateString(w.week, 6)) }}</td>
-                  <td><span class="badge" :class="w.state === 'detached' ? 'badge-warn' : 'badge-info'">{{ w.state === 'current' ? tr('本周') : w.state === 'detached' ? tr('已卸挂') : tr('在线') }}</span></td>
-                  <td>
-                    <details>
-                      <summary>{{ tr('{0} / {1} 张', w.leaves.filter(l => l.present).length, w.leaves.length) }}</summary>
-                      <div v-for="leaf in w.leaves" :key="leaf.name" class="leaf">
-                        <code>{{ leaf.name }}</code>
-                        <div class="sub">{{ !leaf.present ? tr('不存在') : leaf.attached ? tr('已挂接') : tr('已卸挂') }} · {{ formatBytes(Number(leaf.tableBytes) + Number(leaf.indexBytes)) }}</div>
-                      </div>
-                    </details>
-                  </td>
-                  <td class="num">{{ formatBytes(w.totalBytes) }}</td>
-                  <td>
-                    <div v-if="w.state === 'detached'" class="actions">
-                      <template v-if="w.leaves.some(leaf => leaf.present)">
-                        <label class="check"><input type="checkbox" :checked="confirmedWeek === w.week" :disabled="busy || !canFinance" @change="confirmedWeek = $event.target.checked ? w.week : ''" />{{ tr('已核实外部备份') }}</label>
-                        <button class="btn btn-sm btn-danger" type="button" :disabled="busy || !canFinance || confirmedWeek !== w.week" @click="runWeek(w, 'drop')">{{ tr('永久删除') }}</button>
-                      </template>
-                      <span v-else class="sub">{{ tr('离线表已删除') }}</span>
-                    </div>
-                    <div v-else-if="closedOnlineWeek(w)" class="actions">
-                      <button class="btn btn-sm" type="button" :disabled="busy || !canFinance" @click="runWeek(w, 'precheck')">{{ tr('预检') }}</button>
-                      <label v-if="w.lastCheck.eligible" class="check"><input type="checkbox" :checked="confirmedWeek === w.week" :disabled="busy || !canFinance" @change="confirmedWeek = $event.target.checked ? w.week : ''" />{{ tr('确认卸挂') }}</label>
-                      <button class="btn btn-sm btn-primary" type="button" :disabled="busy || !canFinance || !w.lastCheck.eligible || confirmedWeek !== w.week" @click="runWeek(w, 'archive')">{{ tr('卸挂归档') }}</button>
-                    </div>
-                    <span v-else class="sub">{{ w.leaves.every(l => l.attached) ? tr('财务周未结束') : tr('请核对叶表挂接状态') }}</span>
-                  </td>
-                </tr>
-                <tr v-if="w.lastCheck.checkedAt && w.state !== 'detached'">
-                  <td class="detail" colspan="5">
-                    {{ tr('上次预检 {0}', fmtTime(w.lastCheck.checkedAt)) }}
-                    <span class="badge" :class="w.lastCheck.eligible ? 'badge-ok' : 'badge-danger'">{{ w.lastCheck.eligible ? tr('可归档，提交时复核') : tr('暂不可归档') }}</span>
-                    <div v-for="reason in w.lastCheck.reasons" :key="reason.code">{{ reason.detail || reason.code }}</div>
-                  </td>
-                </tr>
+          <ElTable class="zw-table" table-layout="auto" :data="weekRows" row-key="key"
+            :span-method="weekSpan" :empty-text="tr('暂无财务周分区。')">
+            <ElTableColumn :label="tr('财务周（UTC）')">
+              <template #default="{ row: { item: w, detail } }">
+                <div v-if="detail" class="detail">
+                  {{ tr('上次预检 {0}', fmtTime(w.lastCheck.checkedAt)) }}
+                  <ElTag :type="w.lastCheck.eligible ? 'success' : 'danger'" effect="light" size="small">{{ w.lastCheck.eligible ? tr('可归档，提交时复核') : tr('暂不可归档') }}</ElTag>
+                  <div v-for="reason in w.lastCheck.reasons" :key="reason.code">{{ reason.detail || reason.code }}</div>
+                </div>
+                <span v-else class="mono">{{ tr('{0} 至 {1}', w.week, shiftDateString(w.week, 6)) }}</span>
               </template>
-              <tr v-if="!inventory.weeks.length"><td colspan="5" class="empty-state">{{ tr('暂无财务周分区。') }}</td></tr>
-            </tbody>
-          </table>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('状态')">
+              <template #default="{ row: { item: w } }">
+                <ElTag :type="w.state === 'detached' ? 'warning' : 'primary'" effect="light" size="small">{{ w.state === 'current' ? tr('本周') : w.state === 'detached' ? tr('已卸挂') : tr('在线') }}</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('叶表')">
+              <template #default="{ row: { item: w } }">
+                <ElDisclosure :title="tr('{0} / {1} 张', w.leaves.filter(l => l.present).length, w.leaves.length)">
+                  <div v-for="leaf in w.leaves" :key="leaf.name" class="leaf">
+                    <code>{{ leaf.name }}</code>
+                    <div class="sub">{{ !leaf.present ? tr('不存在') : leaf.attached ? tr('已挂接') : tr('已卸挂') }} · {{ formatBytes(Number(leaf.tableBytes) + Number(leaf.indexBytes)) }}</div>
+                  </div>
+                </ElDisclosure>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('含索引占用')">
+              <template #default="{ row: { item: w } }">
+                <span class="num">{{ formatBytes(w.totalBytes) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('操作')">
+              <template #default="{ row: { item: w } }">
+                <div v-if="w.state === 'detached'" class="actions">
+                  <template v-if="w.leaves.some(leaf => leaf.present)">
+                    <ElCheckbox :model-value="confirmedWeek === w.week" :disabled="busy || !canFinance" @update:model-value="checked => { confirmedWeek = checked ? w.week : '' }">{{ tr('已核实外部备份') }}</ElCheckbox>
+                    <ElButton class="btn btn-sm btn-danger" :disabled="busy || !canFinance || confirmedWeek !== w.week" @click="runWeek(w, 'drop')">{{ tr('永久删除') }}</ElButton>
+                  </template>
+                  <span v-else class="sub">{{ tr('离线表已删除') }}</span>
+                </div>
+                <div v-else-if="closedOnlineWeek(w)" class="actions">
+                  <ElButton class="btn btn-sm" :disabled="busy || !canFinance" @click="runWeek(w, 'precheck')">{{ tr('预检') }}</ElButton>
+                  <ElCheckbox v-if="w.lastCheck.eligible" :model-value="confirmedWeek === w.week" :disabled="busy || !canFinance" @update:model-value="checked => { confirmedWeek = checked ? w.week : '' }">{{ tr('确认卸挂') }}</ElCheckbox>
+                  <ElButton class="btn btn-sm btn-primary" :disabled="busy || !canFinance || !w.lastCheck.eligible || confirmedWeek !== w.week" @click="runWeek(w, 'archive')">{{ tr('卸挂归档') }}</ElButton>
+                </div>
+                <span v-else class="sub">{{ w.leaves.every(l => l.attached) ? tr('财务周未结束') : tr('请核对叶表挂接状态') }}</span>
+              </template>
+            </ElTableColumn>
+          </ElTable>
         </div>
       </section>
 
@@ -482,52 +537,61 @@ onBeforeUnmount(() => {
             <h2>{{ tr('在线表空间重组 (pg_repack)') }}</h2>
             <div class="sub">{{ tr('选择已结束的在线财务周。系统逐表重组，按最大叶表含索引大小的两倍预估额外空间。') }}</div>
           </div>
-          <span class="badge" :class="preflight.repackSupported ? 'badge-ok' : 'badge-warn'">{{ preflight.repackSupported ? tr('支持在线重组') : tr('暂不支持在线重组') }}</span>
+          <ElTag :type="preflight.repackSupported ? 'success' : 'warning'" effect="light" size="small">{{ preflight.repackSupported ? tr('支持在线重组') : tr('暂不支持在线重组') }}</ElTag>
         </div>
         <div class="card-body stack">
-          <div v-if="!canFinance" class="alert alert-warn">{{ tr('重组与任务查询需要财务和运维两项权限。') }}</div>
-          <div v-if="!preflight.repackSupported" class="alert alert-warn" role="status">{{ preflight.reason || tr('重组环境不可用，请联系运维人员。') }}</div>
-          <div v-if="preflight.activeJobId" class="sub">{{ tr('当前占用任务') }} <code>{{ preflight.activeJobId }}</code></div>
+          <ElAlert v-if="!canFinance" type="warning" :closable="false" show-icon>{{ tr('重组与任务查询需要财务和运维两项权限。') }}</ElAlert>
+          <ElAlert v-if="!preflight.repackSupported" type="warning" :closable="false" show-icon role="status">{{ preflight.reason || tr('重组环境不可用，请联系运维人员。') }}</ElAlert>
+          <div v-if="preflight.activeJobId && canFinance" class="sub">{{ tr('当前占用任务') }} <code>{{ preflight.activeJobId }}</code></div>
           <div class="actions">
-            <label for="storage-week">{{ tr('财务周（UTC）') }}</label>
-            <select id="storage-week" v-model="repack.week" class="select" :disabled="busy || !repackWeeks.length">
-              <option v-if="!repackWeeks.length" value="">{{ tr('暂无可重组财务周') }}</option>
-              <option v-for="w in repackWeeks" :key="w.week" :value="w.week">{{ tr('{0} 至 {1}', w.week, shiftDateString(w.week, 6)) }}</option>
-            </select>
+            <div class="field field-week">
+              <label for="storage-week">{{ tr('财务周') }}</label>
+              <ElSelect
+                id="storage-week"
+                v-model="repack.week"
+                class="week-select"
+                :disabled="busy || !repackWeeks.length"
+                :placeholder="tr('暂无可重组财务周')"
+                :aria-label="tr('财务周')"
+                popper-class="zw-select-popper"
+              >
+                <ElOption
+                  v-for="w in repackWeeks"
+                  :key="w.week"
+                  :value="w.week"
+                  :label="tr('{0} 至 {1}', w.week, shiftDateString(w.week, 6))"
+                />
+              </ElSelect>
+              <span class="field-focus-tip">{{ tr('按 UTC 周界统计') }}</span>
+            </div>
             <span v-if="selectedWeek">{{ tr('预计额外空间') }} <strong>{{ formatBytes(selectedWeek.requiredExtraBytes) }}</strong></span>
             <span>{{ tr('磁盘可用') }} <strong>{{ formatBytes(preflight.availableDiskBytes) }}</strong></span>
           </div>
-          <div v-if="insufficient" class="alert alert-danger">{{ tr('剩余磁盘空间不足，不能提交重组。') }}</div>
-          <label v-if="diskUnknown && preflight.repackSupported && selectedWeek" class="check">
-            <input v-model="repack.acknowledge" type="checkbox" :disabled="busy || !canFinance" />
+          <ElAlert v-if="insufficient" type="error" :closable="false" show-icon>{{ tr('剩余磁盘空间不足，不能提交重组。') }}</ElAlert>
+          <ElCheckbox v-if="diskUnknown && preflight.repackSupported && selectedWeek" v-model="repack.acknowledge" :disabled="busy || !canFinance">
             {{ tr('无法自动获取磁盘余量，我已核实有足够额外空间') }}
-          </label>
+          </ElCheckbox>
           <div class="actions">
-            <button type="button" class="btn btn-primary" :disabled="!canRepack" @click="runRepack()">
+            <ElButton class="btn btn-primary" :disabled="!canRepack" @click="runRepack()">
               <Play :size="14" /> {{ tr('发起表空间重组') }}
-            </button>
+            </ElButton>
             <span class="sub">{{ tr('数据库扩展 {0} · 客户端 {1}', preflight.extensionVersion || tr('未检测到'), preflight.cliVersion || tr('未检测到')) }}</span>
           </div>
-          <details v-if="selectedWeek && canFinance">
-            <summary>{{ tr('查看本周 {0} 张叶表的手动命令', selectedWeek.leaves.length) }}</summary>
+          <ElDisclosure v-if="selectedWeek && canFinance" :title="tr('查看本周 {0} 张叶表的手动命令', selectedWeek.leaves.length)">
             <div v-for="leaf in selectedWeek.leaves" :key="leaf.name" class="command">
               <code>{{ leaf.manualCommand }}</code>
-              <button type="button" class="btn btn-sm" @click="copyCmd(leaf.manualCommand)"><Copy :size="13" /> {{ tr('复制') }}</button>
+              <ElButton class="btn btn-sm" @click="copyCmd(leaf.manualCommand)"><Copy :size="13" /> {{ tr('复制') }}</ElButton>
             </div>
-          </details>
-          <div v-if="history.length && canFinance" class="actions">
-            <span class="sub">{{ tr('本机历史任务') }}</span>
-            <button v-for="id in history" :key="id" type="button" class="btn btn-sm mono" :disabled="busy || (!!preflight.activeJobId && id !== preflight.activeJobId)" @click="pollJob(id)">{{ id }}</button>
-          </div>
+          </ElDisclosure>
           <div v-if="activeJob && canFinance" class="detail stack">
             <div class="actions">
-              <strong>{{ tr('任务 {0}', activeJob.id) }}</strong><span class="badge">{{ jobLabels[activeJob.status] || activeJob.status }}</span>
-              <button type="button" class="btn btn-sm" :disabled="busy" @click="pollJob(activeJob.id)"><RefreshCw :size="12" /> {{ tr('刷新状态') }}</button>
+              <strong>{{ tr('任务 {0}', activeJob.id) }}</strong><ElTag type="info" effect="light" size="small">{{ jobLabels[activeJob.status] || activeJob.status }}</ElTag>
+              <ElButton class="btn btn-sm" :disabled="busy || polling" :aria-busy="polling" @click="pollJob(activeJob.id)"><RefreshCw :size="12" /> {{ tr('刷新状态') }}</ElButton>
             </div>
             <div class="sub">{{ tr('财务周 {0} · 创建于 {1}', activeJob.week, fmtTime(activeJob.createdAt)) }}</div>
             <div v-if="activeJob.status === 'interrupted'" class="actions">
-              <label class="check"><input v-model="stopped" type="checkbox" :disabled="busy" />{{ tr('已确认原节点的 pg_repack 进程退出') }}</label>
-              <button type="button" class="btn btn-sm btn-danger" :disabled="busy || !stopped" @click="runRepack(true)">{{ tr('确认中断停止') }}</button>
+              <ElCheckbox v-model="stopped" :disabled="busy">{{ tr('已确认原节点的 pg_repack 进程退出') }}</ElCheckbox>
+              <ElButton class="btn btn-sm btn-danger" :disabled="busy || !stopped" @click="runRepack(true)">{{ tr('确认中断停止') }}</ElButton>
             </div>
             <div v-for="part in activeJob.tables" :key="part.table" class="line">
               <code>{{ part.table }}</code>
@@ -538,6 +602,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </section>
+      <RepackHistory v-if="tab === 'repack' && canFinance" :weeks="inventory.weeks" :active-job="activeJob" @copy="copyCmd" />
     </template>
   </div>
 </template>
@@ -546,17 +611,18 @@ onBeforeUnmount(() => {
 .storage { min-width: 0; }
 .card + .card { margin-top: 16px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
-.stack .alert { margin: 0; }
-.inputs { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
-.inputs .field { min-width: 0; margin: 0; font-size: 13px; }
-.actions, .check, .line, .command { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.check { gap: 6px; font-size: 13px; cursor: pointer; }
-.actions .select { width: auto; }
+.stack :deep(.el-alert) { margin: 0; }
+.card-alert { margin: 12px 16px 0; width: auto; }
+.inputs .field { font-size: 13px; }
+.inputs .field-family :deep(.el-select) { width: 196px; }
+.inputs .field-date :deep(.el-date-editor) { width: 168px; --el-date-editor-width: 168px; }
+.actions, .line, .command { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.actions .field { --field-label-wrap: nowrap; margin: 0; }
+.actions .el-select.week-select { width: 240px; max-width: 100%; }
 .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.detail { background: var(--surface-subtle); padding: 14px; }
+.detail.stack, .zw-table :deep(td:has(.detail)) { background: var(--surface-subtle); padding: 14px; }
 .line { justify-content: space-between; padding: 5px 0; }
 .line code { min-width: min(340px, 100%); }
-summary { cursor: pointer; color: var(--accent); }
 code, .detail { overflow-wrap: anywhere; }
 .command, .leaf { margin-top: 8px; }
 .command code { min-width: 0; flex: 1; }

@@ -1,9 +1,16 @@
 <script setup>
+import { ElAlert, ElButton, ElInput, ElOption, ElSelect, ElTable, ElTableColumn, ElTag, ElTooltip } from '../../../common-fe/src/utils/ui.js'
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
 import { locale, tr } from '../i18n/index.js'
+import AuthModal from '../components/AuthModal.vue'
+import KeyIssuePanel from '../components/KeyIssuePanel.vue'
+import { teamExpired } from '../utils/keyExpiry.js'
 import LanguageSwitch from '../components/LanguageSwitch.vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ArrowLeftRight,
+  ArrowUpRight,
+  ExternalLink,
   AudioLines,
   Check,
   Copy,
@@ -23,9 +30,10 @@ import {
 } from 'lucide-vue-next'
 import { modelQuote } from '../utils/modelQuote.js'
 import { modelBadge } from '../utils/modelPromotion.js'
-import ContextTip from '../components/ContextTip.vue'
+import ContextTip from '../../../common-fe/src/components/ContextTip.vue'
 import VendorLogo from '../components/VendorLogo.vue'
-import { formatInt, portalApi, session } from '../api/client.js'
+import { portalApi, session } from '../api/client.js'
+import { formatTokenLimit } from '../../../common-fe/src/utils/format.js'
 import {
   emptyModelReason,
   formatDateInput,
@@ -36,8 +44,9 @@ import {
 
 const props = defineProps({
   team: { type: Object, default: null },
+  modelIntent: Object,
 })
-const emit = defineEmits(['toast', 'login', 'navigate', 'open-playground'])
+const emit = defineEmits(['toast', 'navigate', 'open-playground', 'resume', 'remember-model'])
 
 // 视角仅影响本页的目录请求，其他页面仍使用会话中选定的团队。
 const catalogOperator = computed(() => session.user?.catalogOperator === true)
@@ -45,7 +54,12 @@ const showAll = ref(false)
 const siteView = computed(() => catalogOperator.value && (!props.team || showAll.value))
 const directoryTeam = computed(() => siteView.value ? null : props.team)
 const privatePriceHint = computed(() => tr('私有签约模型 · 未公开报价'))
-const conversionRequirement = computed(() => tr('请在团队设置和 API Key 上同时开启协议转换。'))
+const conversionRequirement = computed(() => {
+  if (!directoryTeam.value) return tr('请在团队设置和 API Key 上同时开启协议转换。')
+  if (directoryTeam.value.allowProtocolConversion) return tr('团队已开启协议转换，还需在个人 Key 上开启。')
+  if (directoryTeam.value.internalUse && !directoryTeam.value.teamAdmin) return tr('部门尚未开启协议转换，请联系部门管理员。')
+  return directoryTeam.value.teamAdmin ? tr('团队尚未开启协议转换。') : tr('团队尚未开启协议转换，请联系团队管理员。')
+})
 const BATCH_SIZE = 12
 const BATCH_PROTOCOL = 'openai-batch'
 const loading = ref(false)
@@ -82,6 +96,12 @@ let modelCopyTimer
 const copiedCode = ref(false)
 const apiUrls = computed(() => resolveModelApiUrls(session.modelApiBase))
 
+const sortOptions = computed(() => [
+  { value: 'recommended', label: tr('综合推荐') },
+  { value: 'newest', label: tr('最新发布') },
+  ...(directoryTeam.value?.internalUse ? [] : [{ value: 'price_asc', label: tr('输入单价由低到高') }]),
+  { value: 'context_desc', label: tr('上下文由大到小') },
+])
 const categoryOptions = [
   { value: '', get label() { return tr('全部模型') }, icon: Sparkles },
   { value: 'chat', get label() { return tr('对话与推理') }, icon: MessageSquare },
@@ -138,9 +158,11 @@ const facetVendors = computed(() => {
   if (facets.value?.vendors?.length) return facets.value.vendors
   const map = new Map()
   for (const item of items.value || []) {
-    if (item.vendor?.id && !map.has(item.vendor.id)) {
-      map.set(item.vendor.id, { id: item.vendor.id, name: item.vendor.name || item.vendor.id, logoUrl: item.vendor.logoUrl, count: 1 })
-    }
+    const vendor = item.vendor
+    if (!vendor?.id) continue
+    const previous = map.get(vendor.id)
+    if (previous) previous.count++
+    else map.set(vendor.id, { id: vendor.id, name: vendor.name || vendor.id, logoUrl: vendor.logoUrl, count: 1 })
   }
   return Array.from(map.values())
 })
@@ -283,11 +305,8 @@ function formatDiscount(raw) {
   return formatDiscountLabel(raw)
 }
 
-function tokenLimit(value) {
-  if (value == null || value === '' || value < 0) return '—'
-  if (value >= 1_000_000 && value % 1_000_000 === 0) return `${value / 1_000_000}M`
-  if (value >= 1_048_576 && value % 1_048_576 === 0) return `${value / 1_048_576}M`
-  return value > 0 && value % 1024 === 0 ? `${value / 1024}K` : formatInt(value)
+function exactLimit(value) {
+  return value == null || value === '' || value < 0 ? '—' : `${value} Token`
 }
 
 function modalityLabels(values) {
@@ -295,9 +314,9 @@ function modalityLabels(values) {
   return labels.join(tr('、')) || '—'
 }
 
-function contextLimits(item) {
-  const input = tokenLimit(item.contextWindow)
-  const output = tokenLimit(item.maxOutputTokens)
+function contextLimits(item, format = formatTokenLimit) {
+  const input = format(item.contextWindow)
+  const output = format(item.maxOutputTokens)
   return input === '—' && output === '—' ? '—' : `${input} / ${output}`
 }
 
@@ -308,9 +327,20 @@ function displayReleaseDate(item) {
   return item.version || '—'
 }
 
+function lifecycleLabel(raw) {
+  const value = String(raw ?? '').trim().toLowerCase()
+  if (!value || value === 'active') return ''
+  if (value === 'preview') return tr('预览中')
+  if (value === 'deprecated') return tr('已弃用')
+  if (value === 'retired') return tr('已退役')
+  return String(raw).trim()
+}
+
 function cardFeatureTags(item) {
   const tags = []
-  if (item.contextWindow > 0) tags.push(tr('{0} 上下文', [tokenLimit(item.contextWindow)]))
+  const status = lifecycleLabel(item.lifecycle)
+  if (status) tags.push(status)
+  if (item.contextWindow > 0) tags.push(tr('{0} 上下文', [formatTokenLimit(item.contextWindow)]))
   for (const c of item.capabilities || []) {
     if (c === 'streaming') continue
     const found = capabilityMeta.find(m => m.id === c)
@@ -330,11 +360,11 @@ function protocolModeLabel(mode) {
   return mode || tr('原生')
 }
 
-function protocolModeClass(mode) {
-  if (mode === 'native') return 'badge-ok'
-  if (mode === 'mixed') return 'badge-brand'
-  if (mode === 'converted') return 'badge-warn'
-  return ''
+function protocolTagType(mode) {
+  if (mode === 'native') return 'success'
+  if (mode === 'mixed') return 'primary'
+  if (mode === 'converted') return 'warning'
+  return 'info'
 }
 
 function modelCards(model) {
@@ -395,12 +425,17 @@ async function retryPrice(item, warnMissingPrice = true) {
   try {
     const fresh = await portalApi.getModelDetail(item.publicModel, teamId)
     if (pending !== retrying.value) return
+    if (fresh?.publicModel !== item.publicModel) throw new Error(tr('无法核对所选模型和协议，请重试或重新选择。'))
     const index = items.value.findIndex(m => m.publicModel === item.publicModel)
     if (index >= 0) items.value[index] = fresh
     const card = modelCards(fresh).find(row => row.category === item.category)
     if (selected.value?.publicModel === item.publicModel && selected.value.category === item.category) {
-      if (!card) closeDetail()
-      selected.value = card
+      modelUnavailable.value = !card
+      if (card) selected.value = card
+      else if (issuingKey.value) {
+        issuePanel.value?.reset()
+        backToDetail()
+      }
     }
     if (warnMissingPrice && !modelQuote(card, directoryTeam.value)) emit('toast', tr('暂未获取到可用报价，请稍后重试。'), 'warn')
   } catch (e) {
@@ -582,21 +617,149 @@ const ws = new WebSocket(
   }'`
 })
 
+const issuePanel = ref(null)
+const loginPanel = ref(null)
+const loginIntent = ref(null)
+const issuingKey = ref(false)
+const checkingModel = ref(false)
+const modelUnavailable = ref(false)
+const resumePlayground = ref(false)
+const detailBody = ref(null)
+let detailRevision = 0
+let originalFocus
+const detailProtocol = computed(() => {
+  const protocols = selected.value?.protocols || []
+  const tab = detailCodeTab.value
+  const requested = {
+    chat: 'openai-chat', responses: 'openai-responses', messages: 'anthropic-messages',
+    gemini: 'google-gemini', batch: BATCH_PROTOCOL,
+    'openai-sdk': protocols.includes('openai-responses') ? 'openai-responses' : 'openai-chat',
+  }[tab]
+  if (requested && protocols.includes(requested)) return requested
+  if (selected.value?.category !== 'chat') return protocols[0]
+})
+const canUseModel = computed(() => {
+  if (!selected.value || checkingModel.value || modelUnavailable.value || siteView.value) return false
+  if (!session.user) return true
+  return !!directoryTeam.value?.models?.includes(selected.value.publicModel) && !teamExpired(directoryTeam.value)
+})
+
 function openDetail(item) {
+  detailRevision++
   selected.value = item
+  modelUnavailable.value = checkingModel.value = resumePlayground.value = false
   detailCodeTab.value = detailCodeTabs.value[0]?.id || 'chat'
   copiedCode.value = false
-  detailDialog.value?.showModal()
+  if (!detailDialog.value?.open) detailDialog.value?.showModal()
+  nextTick(() => { if (detailBody.value) detailBody.value.scrollTop = 0 })
 }
 
 function closeDetail() {
+  detailRevision++
+  originalFocus = null
+  loginIntent.value = null
+  issuingKey.value = checkingModel.value = resumePlayground.value = false
+  issuePanel.value?.reset()
   detailDialog.value?.close()
 }
 
-function trySelectedModel() {
-  const publicModel = selected.value.publicModel
+function backToDetail() {
+  issuingKey.value = false
+  const focus = originalFocus
+  originalFocus = null
+  nextTick(() => focus?.focus({ preventScroll: true }))
+}
+
+function cancelDetail() {
+  if (loginIntent.value) loginPanel.value?.closeLogin()
+  else if (issuingKey.value) issuePanel.value?.closeCreate()
+  else closeDetail()
+}
+
+function startLogin(action) {
+  originalFocus = detailDialog.value?.body?.ownerDocument?.activeElement
+  loginIntent.value = { publicModel: selected.value.publicModel, action }
+  nextTick(() => loginPanel.value?.openLogin())
+}
+
+function issueSelectedModel() {
+  if (!canUseModel.value) return
+  if (!session.user) return startLogin('issue')
+  const { publicModel } = selected.value
+  const protocol = detailProtocol.value
+  const client = detailCodeTab.value === 'openai-sdk' ? 'openai' : undefined
+  if (!originalFocus) originalFocus = detailDialog.value?.body?.ownerDocument?.activeElement
+  issuingKey.value = true
+  nextTick(() => {
+    if (issuingKey.value && canUseModel.value && selected.value?.publicModel === publicModel) {
+      if (issuePanel.value?.openCreate({ publicModel, protocol, client }) === false) backToDetail()
+    } else backToDetail()
+  })
+}
+
+function leaveDetail(page, preset) {
+  if (page === 'settings' && !directoryTeam.value?.teamAdmin) return
+  const { publicModel, category } = selected.value
+  emit('remember-model', { publicModel, category, tab: detailCodeTab.value, scroll: detailBody.value?.scrollTop })
   closeDetail()
-  emit('open-playground', { publicModel })
+  if (page === 'playground') emit('open-playground', preset)
+  else emit('navigate', page)
+}
+
+function trySelectedModel() {
+  if (!canUseModel.value || selected.value.category !== 'chat') return
+  if (!session.user) return startLogin('playground')
+  leaveDetail('playground', { publicModel: selected.value.publicModel, protocol: detailProtocol.value })
+}
+
+async function readDetail(intent) {
+  const { publicModel, action, category, tab } = intent
+  const team = directoryTeam.value
+  const revision = ++detailRevision
+  checkingModel.value = true
+  modelUnavailable.value = false
+  try {
+    if (session.user && (!team?.models?.includes(publicModel) || teamExpired(team))) throw new Error()
+    const item = await portalApi.getModelDetail(publicModel, team?.id || null)
+    if (revision !== detailRevision) return
+    const cards = item?.publicModel === publicModel ? modelCards(item) : []
+    const card = category ? cards.find(row => row.category === category) : cards[0]
+    if (!card) throw new Error()
+    openDetail(card)
+    if (tab && detailCodeTabs.value.some(t => t.id === tab)) detailCodeTab.value = tab
+    if (action === 'issue') issueSelectedModel()
+    if (action === 'playground') resumePlayground.value = true
+    await nextTick()
+    if (detailBody.value && intent.scroll) detailBody.value.scrollTop = intent.scroll
+  } catch {
+    if (revision !== detailRevision) return
+    checkingModel.value = false
+    if (selected.value?.publicModel === publicModel && detailDialog.value?.open) modelUnavailable.value = true
+    else emit('toast', tr('无法核对所选模型和协议，请重试或重新选择。'), 'warn')
+  }
+}
+
+async function finishLogin(authenticated) {
+  const intent = loginIntent.value
+  if (!intent) return
+  if (!authenticated) {
+    loginIntent.value = null
+    backToDetail()
+    return
+  }
+  // The account and its initial team are published together. Wait for the new props before checking the model.
+  await nextTick()
+  if (loginIntent.value !== intent) return
+  loginIntent.value = null
+  if (!session.user) return backToDetail()
+  return readDetail({ ...intent, category: selected.value?.category, tab: detailCodeTab.value })
+}
+
+function resumeModel() {
+  if (!props.modelIntent) return
+  const intent = props.modelIntent
+  emit('resume')
+  readDetail(intent)
 }
 
 async function copyModelId(id) {
@@ -641,8 +804,13 @@ onMounted(() => {
   window.addEventListener('resize', checkAndFillViewport, { passive: true })
   reloadFromStart()
   setupObserver()
+  resumeModel()
 })
+watch(() => props.modelIntent, resumeModel)
 onBeforeUnmount(() => {
+  detailRevision++
+  loadSeq++
+  retrying.value = new Set()
   clearTimeout(modelCopyTimer)
   if (observer) observer.disconnect()
   window.removeEventListener('scroll', checkAndFillViewport)
@@ -655,7 +823,7 @@ watch(locale, () => {
   // The server localizes vendor facets, search results and detail fields independently.
   // A previous-language quote must not overwrite the new result.
   retrying.value = new Set()
-  if (selected.value && detailDialog.value?.open) retryPrice(selected.value, false)
+  if (selected.value && detailDialog.value?.open && !loginIntent.value && !checkingModel.value) retryPrice(selected.value, false)
   reloadFromStart()
 })
 
@@ -676,8 +844,15 @@ function switchScope(all) {
 }
 
 // 无团队的用户登录、退出和撤权时，teamId 可能始终为空。
-watch([() => props.team?.id, () => session.mode, () => session.token, () => session.user?.id, catalogOperator], () => {
+watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, () => session.token, () => session.user?.id, catalogOperator], () => {
   showAll.value = false
+  if (loginIntent.value) {
+    retrying.value = new Set()
+    items.value = []
+    facets.value = null
+    reloadFromStart()
+    return
+  }
   resetDirectory()
 })
 </script>
@@ -689,38 +864,69 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
       <div>
         <h1>{{ tr('模型广场') }}</h1>
         <p v-if="siteView">{{ tr('你拥有模型管理权限，可查看全站已上架模型，包括私有签约模型。') }}</p>
+        <p v-else-if="directoryTeam?.internalUse">{{ tr('显示「{0}」已授权的模型。用量计入部门，不向成员收费。', [directoryTeam.name]) }}</p>
         <p v-else-if="directoryTeam"> {{ tr('已为') }} <strong>{{ directoryTeam.name }}</strong> {{ tr('展示授权模型与实时签约价') }} <template v-if="directoryTeam.discount && Number(directoryTeam.discount) < 1">{{ tr('（当前客户组 {0} 折）', [formatDiscount(directoryTeam.discount)]) }}</template>
         </p>
         <p v-else>{{ tr('当前显示公开参考价，登录后可查看所在团队的适用单价并在线体验对话模型。') }}</p>
       </div>
       <div v-if="directoryTeam" style="display: flex; gap: 8px; align-items: center">
-        <button class="btn" type="button" @click="emit('navigate', 'keys')">
+        <ElButton class="btn" @click="emit('navigate', 'keys')">
           <KeyRound :size="14" :stroke-width="1.8" />
-          <span>API Keys</span>
-        </button>
+          <span>{{ tr('管理 API Keys') }}</span><ArrowUpRight :size="14" aria-hidden="true" />
+        </ElButton>
       </div>
     </div>
 
     <!-- Main 2-Column Marketplace Layout (Faceted Sidebar + Grid) -->
     <div class="market-layout">
+      <!-- Toolbar -->
+      <div class="market-toolbar">
+        <div class="toolbar-left">
+          <ElButton class="btn mobile-filter-btn" :aria-expanded="showMobileFilters" aria-controls="model-filters"
+            @click="showMobileFilters = !showMobileFilters">
+            <SlidersHorizontal :size="14" />
+            <span>{{ tr('筛选') }}</span>
+          </ElButton>
+          <div class="search-field market-search">
+            <ElInput :prefix-icon="Search"
+              v-model="filter.q" class="search-input" :placeholder="tr('搜索模型名称、Model ID、厂商或协议…')"
+              @input="reloadFromStart()" />
+            <ElButton link v-if="filter.q" class="clear-x" :aria-label="tr('清除搜索')"
+              @click="filter.q = ''; reloadFromStart()">
+              <X :size="13" />
+            </ElButton>
+          </div>
+          <span class="result-count num">
+            <span>{{ tr('模型数') }} <strong>{{ visibleCount }}</strong></span>
+            <span v-if="hasMore || visibleCount !== pricedItems.length">{{ tr('已展示 {0} 张卡片', [pricedItems.length]) }}</span>
+          </span>
+        </div>
+
+        <div v-if="catalogOperator && team" class="tabs" role="group" :aria-label="tr('模型可见范围')">
+          <ElButton link class="tab-btn" :class="{ active: !siteView }" :aria-pressed="!siteView"
+            @click="switchScope(false)">{{ tr('当前团队') }}</ElButton>
+          <ElButton link class="tab-btn" :class="{ active: siteView }" :aria-pressed="siteView"
+            @click="switchScope(true)">{{ tr('全站全部模型') }}</ElButton>
+        </div>
+        <ElSelect v-model="filter.sort" style="width: 150px" :aria-label="tr('排序方式')" @change="reloadFromStart()">
+          <ElOption v-for="sort in sortOptions" :key="sort.value" :value="sort.value" :label="sort.label" />
+        </ElSelect>
+      </div>
+
       <!-- Left Faceted Filter Rail -->
-      <aside class="card facet-rail" :class="{ open: showMobileFilters }">
+      <aside id="model-filters" class="card facet-rail" :class="{ open: showMobileFilters }">
         <div class="facet-head">
           <span class="facet-head-title">
             <SlidersHorizontal :size="14" :stroke-width="1.8" />
             <span>{{ tr('多维筛选') }}</span>
             <span v-if="activeFilterChips.length" class="facet-badge num">{{ activeFilterChips.length }}</span>
           </span>
-          <button
-            v-if="activeFilterChips.length || filter.q"
-            class="btn btn-ghost btn-sm"
-            type="button"
-            style="height: 24px; padding: 0 7px; font-size: 11.5px"
-            @click="resetFilters"
-          >
+          <ElButton
+            v-if="activeFilterChips.length || filter.q" class="btn btn-ghost btn-sm"
+            style="height: 24px; padding: 0 7px; font-size: 11.5px" @click="resetFilters">
             <RotateCcw :size="11.5" />
             <span>{{ tr('重置') }}</span>
-          </button>
+          </ElButton>
         </div>
 
         <div class="facet-body">
@@ -728,14 +934,10 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div class="facet-group">
             <div class="facet-label">{{ tr('模型分类') }}</div>
             <div class="facet-list">
-              <button
-                v-for="cat in categoryOptions"
-                :key="cat.value || 'all'"
-                type="button"
-                class="facet-row"
+              <ElButton
+                link v-for="cat in categoryOptions" :key="cat.value || 'all'" class="facet-row"
                 :class="{ active: filter.category === cat.value }"
-                @click="filter.category = cat.value; reloadFromStart()"
-              >
+                @click="filter.category = cat.value; reloadFromStart()">
                 <span class="facet-row-left">
                   <component :is="cat.icon" :size="14" :stroke-width="1.75" />
                   <span>{{ cat.label }}</span>
@@ -743,28 +945,23 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                 <span class="facet-count num">
                   {{ categoryCount(cat.value) }}
                 </span>
-              </button>
+              </ElButton>
             </div>
           </div>
 
           <!-- Vendors with real VendorLogo -->
           <div class="facet-group">
-            <div class="facet-label">{{ tr('模型厂商') }}</div>
+            <div class="facet-label">{{ tr('厂商（按模型数）') }}</div>
             <div v-if="facetVendors.length" class="facet-list">
-              <button
-                v-for="v in facetVendors"
-                :key="v.id"
-                type="button"
-                class="facet-row"
-                :class="{ active: filter.vendorIds.includes(v.id) }"
-                @click="toggleArr(filter.vendorIds, v.id)"
-              >
+              <ElButton
+                link v-for="v in facetVendors" :key="v.id" class="facet-row"
+                :class="{ active: filter.vendorIds.includes(v.id) }" @click="toggleArr(filter.vendorIds, v.id)">
                 <span class="facet-row-left">
                   <VendorLogo :vendor-id="v.id" :vendor-name="v.name" :logo-url="v.logoUrl" :size="18" />
                   <span>{{ v.name }}</span>
                 </span>
                 <span class="facet-count num">{{ v.count }}</span>
-              </button>
+              </ElButton>
             </div>
             <div v-else class="sub" style="padding: 2px 4px">{{ tr('暂无已发布厂商') }}</div>
           </div>
@@ -773,17 +970,13 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div class="facet-group">
             <div class="facet-label">{{ tr('核心能力') }}</div>
             <div class="facet-chips">
-              <button
-                v-for="cap in capabilityMeta"
-                :key="cap.id"
-                type="button"
-                class="facet-chip"
+              <ElButton
+                link v-for="cap in capabilityMeta" :key="cap.id" class="facet-chip"
                 :class="{ active: filter.capabilities.includes(cap.id) }"
-                @click="toggleArr(filter.capabilities, cap.id)"
-              >
+                @click="toggleArr(filter.capabilities, cap.id)">
                 <span>{{ cap.label }}</span>
                 <span v-if="facets?.capabilities?.[cap.id]" class="chip-n num">{{ facets.capabilities[cap.id] }}</span>
-              </button>
+              </ElButton>
             </div>
           </div>
 
@@ -791,16 +984,12 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div class="facet-group">
             <div class="facet-label">{{ tr('上下文窗口') }}</div>
             <div class="facet-chips">
-              <button
-                v-for="ctx in contextOptions"
-                :key="ctx.value || 'any'"
-                type="button"
-                class="facet-chip"
+              <ElButton
+                link v-for="ctx in contextOptions" :key="ctx.value || 'any'" class="facet-chip"
                 :class="{ active: filter.minContext === ctx.value }"
-                @click="filter.minContext = ctx.value; reloadFromStart()"
-              >
+                @click="filter.minContext = ctx.value; reloadFromStart()">
                 {{ ctx.label }}
-              </button>
+              </ElButton>
             </div>
           </div>
 
@@ -808,16 +997,11 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div class="facet-group">
             <div class="facet-label">{{ tr('输入模态') }}</div>
             <div class="facet-chips">
-              <button
-                v-for="mod in modalityMeta"
-                :key="mod.id"
-                type="button"
-                class="facet-chip"
-                :class="{ active: filter.modalities.includes(mod.id) }"
-                @click="toggleArr(filter.modalities, mod.id)"
-              >
+              <ElButton
+                link v-for="mod in modalityMeta" :key="mod.id" class="facet-chip"
+                :class="{ active: filter.modalities.includes(mod.id) }" @click="toggleArr(filter.modalities, mod.id)">
                 {{ mod.label }}
-              </button>
+              </ElButton>
             </div>
           </div>
 
@@ -825,16 +1009,11 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <div class="facet-group">
             <div class="facet-label">{{ tr('开放协议') }}</div>
             <div class="facet-chips">
-              <button
-                v-for="pr in protocolMeta"
-                :key="pr.id"
-                type="button"
-                class="facet-chip"
-                :class="{ active: filter.protocols.includes(pr.id) }"
-                @click="toggleArr(filter.protocols, pr.id)"
-              >
+              <ElButton
+                link v-for="pr in protocolMeta" :key="pr.id" class="facet-chip"
+                :class="{ active: filter.protocols.includes(pr.id) }" @click="toggleArr(filter.protocols, pr.id)">
                 {{ pr.label }}
-              </button>
+              </ElButton>
             </div>
           </div>
         </div>
@@ -842,125 +1021,95 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
 
       <!-- Right Main Content -->
       <div class="market-main">
-        <!-- Toolbar -->
-        <div class="market-toolbar">
-          <div class="toolbar-left">
-            <button class="btn mobile-filter-btn" type="button" @click="showMobileFilters = !showMobileFilters">
-              <SlidersHorizontal :size="14" />
-              <span>{{ tr('筛选') }}</span>
-            </button>
-            <div class="search-field market-search">
-              <Search :size="14" :stroke-width="1.8" class="search-icon" />
-              <input
-                v-model="filter.q"
-                class="input search-input"
-                :placeholder="tr('搜索模型名称、Model ID、厂商或协议…')"
-                @input="reloadFromStart()"
-              />
-              <button v-if="filter.q" type="button" class="clear-x" :aria-label="tr('清除搜索')" @click="filter.q = ''; reloadFromStart()">
-                <X :size="13" />
-              </button>
-            </div>
-            <span class="result-count num">{{ tr('模型数') }} <strong>{{ visibleCount }}</strong></span>
-          </div>
-
-          <div v-if="catalogOperator && team" class="tabs" role="group" :aria-label="tr('模型可见范围')">
-            <button type="button" class="tab-btn" :class="{ active: !siteView }" :aria-pressed="!siteView" @click="switchScope(false)">{{ tr('当前团队') }}</button>
-            <button type="button" class="tab-btn" :class="{ active: siteView }" :aria-pressed="siteView" @click="switchScope(true)">{{ tr('全站全部模型') }}</button>
-          </div>
-          <select v-model="filter.sort" class="select" style="width: 150px" :aria-label="tr('排序方式')" @change="reloadFromStart()">
-            <option value="recommended">{{ tr('综合推荐') }}</option>
-            <option value="newest">{{ tr('最新发布') }}</option>
-            <option value="price_asc">{{ tr('输入单价由低到高') }}</option>
-            <option value="context_desc">{{ tr('上下文由大到小') }}</option>
-          </select>
-        </div>
-
         <!-- Active Filter Chips -->
         <div v-if="activeFilterChips.length" class="active-chips-bar">
           <span v-for="chip in activeFilterChips" :key="`${chip.key}-${chip.value}`" class="active-chip">
             <span>{{ chip.label }}</span>
-            <button type="button" :aria-label="tr('移除筛选')" @click="removeChip(chip)"><X :size="11.5" /></button>
+            <ElButton link :aria-label="tr('移除筛选')" @click="removeChip(chip)"><X :size="11.5" /></ElButton>
           </span>
-          <button class="btn btn-ghost btn-sm" type="button" style="height: 24px; font-size: 11.5px" @click="resetFilters">{{ tr('清空全部') }}</button>
+          <ElButton class="btn btn-ghost btn-sm" style="height: 24px; font-size: 11.5px" @click="resetFilters">{{ tr('清空全部') }}</ElButton>
         </div>
 
-        <p v-if="error" class="alert alert-danger" role="alert">{{ error }}</p>
+        <ElAlert :closable="false" show-icon type="error" v-if="error" role="alert">{{ error }}</ElAlert>
 
         <!-- Grid View (Infinite Scroll) -->
         <template v-if="pricedItems.length || hasMore">
           <div class="model-grid">
             <article v-for="{ item, quote, badge, features } in pricedItems" :key="`${item.category}:${item.publicModel}`" class="card model-card" @click="openDetail(item)">
               <div class="mc-head">
-                <span v-if="item.guestVisible === false" class="badge private-badge"><LockKeyhole :size="11" aria-hidden="true" />{{ tr('私有') }}</span>
+                <ElTag size="small" type="info" v-if="item.guestVisible === false" class="private-badge"><LockKeyhole :size="11" aria-hidden="true" />{{ tr('私有') }}</ElTag>
                 <VendorLogo :model="item" :vendor-id="item.vendor?.id" :vendor-name="item.vendor?.name" :logo-url="item.vendor?.logoUrl" :size="34" />
                 <div class="mc-title-col">
                   <div class="mc-title-row">
-                    <h2 class="mc-title" :title="item.displayName || item.publicModel">
-                      <button type="button" class="mc-open" aria-haspopup="dialog" @click.stop="openDetail(item)">
-                        {{ item.displayName || item.publicModel }}
-                      </button>
-                    </h2>
+                    <ElTooltip :content="item.displayName || item.publicModel">
+                      <h2 class="mc-title">
+                        <ElButton link class="mc-open" aria-haspopup="dialog" @click.stop="openDetail(item)">
+                          {{ item.displayName || item.publicModel }}
+                        </ElButton>
+                      </h2>
+                    </ElTooltip>
                     <ContextTip
                       v-if="hasProtocolConversion(item)"
                       tone="warn"
                       :title="tr('协议转换')"
                       :summary="tr('可将客户端请求转换为上游支持的原生协议。')"
-                      :note="conversionRequirement"
+                      :note="tr('请在团队设置和 API Key 上同时开启协议转换。')"
                       :width="300"
                     >
                       <template #trigger>
-                        <span class="badge badge-warn mc-conversion"><ArrowLeftRight :size="13" aria-hidden="true" /></span>
+                        <ElTag size="small" type="warning" class="mc-conversion"><ArrowLeftRight :size="13" aria-hidden="true" /></ElTag>
                       </template>
                     </ContextTip>
                     <ContextTip v-if="badge" :title="badge.label" compact>
                       <template #trigger>
-                        <span class="badge model-badge" :class="badge.tone">{{ badge.shortLabel }}</span>
+                        <ElTag size="small" class="model-badge" :type="badge.tone">{{ badge.shortLabel }}</ElTag>
                       </template>
                     </ContextTip>
                   </div>
-                  <button
-                    type="button"
-                    class="mc-id-btn mono"
-                    :aria-label="tr('复制模型 ID {0}', [item.publicModel])"
-                    :title="tr('点击复制 {0}', [item.publicModel])"
-                    @click.stop="copyModelId(item.publicModel)"
-                  >
-                    <span>{{ item.publicModel }}</span>
-                    <Check v-if="copiedModel === item.publicModel" :size="11.5" style="color: var(--ok)" />
-                    <Copy v-else :size="11.5" class="mc-copy-ic" />
-                  </button>
+                  <ElTooltip :content="tr('点击复制 {0}', [item.publicModel])">
+                    <ElButton
+                      link class="mc-id-btn mono" :aria-label="tr('复制模型 ID {0}', [item.publicModel])" @click.stop="copyModelId(item.publicModel)">
+                      <span>{{ item.publicModel }}</span>
+                      <Check v-if="copiedModel === item.publicModel" :size="11.5" style="color: var(--ok)" />
+                      <Copy v-else :size="11.5" class="mc-copy-ic" />
+                    </ElButton>
+                  </ElTooltip>
                 </div>
               </div>
 
               <p class="mc-desc">{{ item.description?.trim() }}</p>
 
               <div class="mc-tags">
-                <span class="mc-tag mc-tag-cat" :title="item.category === 'batch' ? 'POST /v1/batches' : undefined">{{ categoryLabel(item.category) }}</span>
-                <span v-for="tag in features.slice(0, 2)" :key="tag" class="mc-tag" :title="tag">{{ tag }}</span>
+                <ElTooltip content="POST /v1/batches" :disabled="item.category !== 'batch'"><span class="mc-tag mc-tag-cat">{{ categoryLabel(item.category) }}</span></ElTooltip>
+                <ElTooltip v-for="tag in features.slice(0, 2)" :key="tag"
+                  :content="tag === tr('{0} 上下文', [formatTokenLimit(item.contextWindow)]) ? exactLimit(item.contextWindow) : tag">
+                  <span class="mc-tag">{{ tag }}</span>
+                </ElTooltip>
                 <ContextTip v-if="features.length > 2" :title="tr('更多特性')" :summary="features.slice(2).join(tr('、'))" :width="240">
                   <template #trigger><span class="mc-tag mc-tag-more">+{{ features.length - 2 }}</span></template>
                 </ContextTip>
               </div>
 
-              <div v-if="quote" class="mc-price-box">
-                <span v-if="directoryTeam && quote.mode === 'CONTRACT_NET'" class="badge badge-brand mc-pill">{{ tr('合同净价') }}</span>
-                <span v-else-if="directoryTeam && formatDiscount(quote.discount)" class="badge badge-ok mc-pill">
-                  {{ tr('{0} 折', [formatDiscount(quote.discount)]) }} </span>
+              <div v-if="quote?.mode === 'INTERNAL'" class="mc-price-box">{{ tr('用量计入部门，不向成员收费。') }}</div>
+              <div v-else-if="quote" class="mc-price-box">
+                <ElTag size="small" type="primary" v-if="directoryTeam && quote.mode === 'CONTRACT_NET'" class="mc-pill">{{ tr('合同净价') }}</ElTag>
+                <ElTag size="small" type="success" v-else-if="directoryTeam && formatDiscount(quote.discount)"
+                  class="mc-pill">
+                  {{ tr('{0} 折', [formatDiscount(quote.discount)]) }} </ElTag>
                 <div v-for="price in quote.tables" :key="price.currency" class="mc-price-row">
                   <div class="mc-price-cols" :class="{ 'mc-native': price.useNative }">
                     <div v-for="(cell, idx) in price.items" :key="cell.label" class="mc-price-cell">
                       <span class="mc-price-k">
                         {{ cell.label }}
                         <span v-if="!idx && price.currency !== 'CNY'" class="mc-price-unit">{{ price.currency }}</span>
-                        <span v-if="!price.useNative && idx === price.items.length - 1" class="mc-price-unit" :title="tr('每百万 Token')">/ 1M</span>
+                        <ElTooltip v-if="!price.useNative && idx === price.items.length - 1" :content="tr('每百万 Token')"><span class="mc-price-unit">/ 1M</span></ElTooltip>
                       </span>
-                      <span class="mc-price-v num" :title="cell.val">{{ cell.val }}</span>
+                      <ElTooltip :content="cell.val"><span class="mc-price-v num">{{ cell.val }}</span></ElTooltip>
                     </div>
                   </div>
                   <div v-if="price.search" class="mc-search-price">
                     <span>{{ tr('联网搜索') }}</span>
-                    <span class="mc-price-v num" :title="price.search">{{ price.search }}</span>
+                    <ElTooltip :content="price.search"><span class="mc-price-v num">{{ price.search }}</span></ElTooltip>
                   </div>
                 </div>
               </div>
@@ -968,7 +1117,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
               <div v-else-if="item.priceHidden" class="mc-price-box mc-price-empty">{{ tr('价格未公开') }}</div>
               <div v-else class="mc-price-box mc-price-empty">
                 {{ directoryTeam ? tr('暂未获取到团队报价') : tr('暂无公开参考价') }}
-                <button class="btn btn-sm" type="button" :disabled="retrying.has(item.publicModel)" @click.stop="retryPrice(item)">{{ tr('重试报价') }}</button>
+                <ElButton class="btn btn-sm" :disabled="retrying.has(item.publicModel)" @click.stop="retryPrice(item)">{{ tr('重试报价') }}</ElButton>
               </div>
             </article>
           </div>
@@ -979,7 +1128,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
               <Loader2 :size="15" class="spin" />
               <span>{{ tr('正在加载更多模型…') }}</span>
             </div>
-            <button v-else-if="hasMore" class="btn btn-sm" type="button" @click="loadMore"> {{ tr('加载更多（剩余 {0} 个）', [Math.max(0, total - items.length)]) }} </button>
+            <ElButton v-else-if="hasMore" class="btn btn-sm" @click="loadMore"> {{ tr('加载更多（剩余 {0} 个）', [Math.max(0, total - items.length)]) }} </ElButton>
             <div v-else class="scroll-end num">
               <span class="end-line" />
               <span>{{ tr('已展示全部 {0} 个模型', [visibleCount]) }}</span>
@@ -992,37 +1141,51 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <Search :size="26" style="opacity: 0.35" />
           <div v-if="directoryTeam && (!directoryTeam.models?.length || (!activeFilterChips.length && !filter.q))">{{ emptyModelReason(directoryTeam) || tr('当前团队暂无已上架模型，请联系管理员确认模型状态。') }}</div>
           <div v-else>{{ tr('当前筛选条件下未找到匹配模型') }}</div>
-          <button v-if="activeFilterChips.length || filter.q" class="btn btn-sm" type="button" @click="resetFilters">{{ tr('清空筛选条件') }}</button>
+          <ElButton v-if="activeFilterChips.length || filter.q" class="btn btn-sm" @click="resetFilters">{{ tr('清空筛选条件') }}</ElButton>
         </div>
       </div>
     </div>
 
     <!-- Model Detail + Quickstart Dialog -->
-    <dialog ref="detailDialog" class="modal modal-lg" @click.self="closeDetail">
-      <div v-if="selected" class="modal-inner">
+    <EditorDialog ref="detailDialog" class="modal modal-lg" @cancel="cancelDetail">
+      <AuthModal v-if="loginIntent" ref="loginPanel" :model-intent="loginIntent" :site-name="session.siteSettings.siteName || 'Zooway'"
+        @close="finishLogin" @toast="(...args) => emit('toast', ...args)" />
+      <KeyIssuePanel v-if="issuingKey && directoryTeam" ref="issuePanel" :team="directoryTeam" @close="backToDetail"
+        @open-playground="leaveDetail('playground', $event)" @navigate="leaveDetail($event)" @toast="(...args) => emit('toast', ...args)" />
+      <div v-if="selected" v-show="!loginIntent && !issuingKey" class="modal-inner">
         <div class="modal-header">
           <div style="display: flex; align-items: center; gap: 12px">
             <VendorLogo :model="selected" :vendor-id="selected.vendor?.id" :vendor-name="selected.vendor?.name" :logo-url="selected.vendor?.logoUrl" :size="40" />
             <div>
               <div class="model-name-line">
                 <h3>{{ selected.displayName || selected.publicModel }}</h3>
-                <span v-if="selected.guestVisible === false" class="badge model-badge private-badge"><LockKeyhole :size="12" aria-hidden="true" />{{ tr('私有') }}</span>
-                <span v-if="selectedBadge" class="badge model-badge" :class="selectedBadge.tone">{{ selectedBadge.label }}</span>
+                <ElTag size="small" type="info" v-if="selected.guestVisible === false" class="model-badge private-badge"><LockKeyhole :size="12" aria-hidden="true" />{{ tr('私有') }}</ElTag>
+                <ElTag size="small" v-if="selectedBadge" class="model-badge" :type="selectedBadge.tone">{{ selectedBadge.label }}</ElTag>
               </div>
               <div class="model-subtitle">
                 <span class="mono">{{ selected.publicModel }}</span>
-                <span class="badge">{{ categoryLabel(selected.category) }}</span>
-                <span v-if="selected.license" class="badge">{{ selected.license }}</span>
+                <ElTag size="small" type="info">{{ categoryLabel(selected.category) }}</ElTag>
+                <ElTag size="small" type="info" v-if="lifecycleLabel(selected.lifecycle)">{{ lifecycleLabel(selected.lifecycle) }}</ElTag>
+                <ElTag size="small" type="info" v-if="selected.license">{{ selected.license }}</ElTag>
               </div>
             </div>
           </div>
           <LanguageSwitch />
-          <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="closeDetail">
+          <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="closeDetail">
             <X :size="16" :stroke-width="1.8" />
-          </button>
+          </ElButton>
         </div>
 
-        <div class="modal-body">
+        <div ref="detailBody" class="modal-body">
+          <p v-if="checkingModel" class="sub" role="status">{{ tr('正在核对团队授权与个人 Key…') }}</p>
+          <ElAlert :closable="false" show-icon type="warning" v-else-if="!siteView && !canUseModel" role="alert">
+            {{ tr('无法核对所选模型和协议，请重试或重新选择。') }}
+            <ElButton class="btn btn-sm"
+              @click="readDetail({ publicModel: selected.publicModel, category: selected.category, tab: detailCodeTab })">{{ tr('重试') }}</ElButton>
+          </ElAlert>
+          <ElAlert :closable="false" show-icon type="info" v-else-if="resumePlayground && directoryTeam" role="status">
+            {{ directoryTeam.internalUse ? tr('已核对「{0}」的模型授权。用量计入部门。', [directoryTeam.name]) : tr('已核对「{0}」的模型授权。进入在线体验后，请在发送前核对费用。', [directoryTeam.name]) }}
+          </ElAlert>
           <p
             v-if="selected.description?.trim() || selected.category === 'batch' || selected.documentationUrl"
             class="model-description"
@@ -1035,7 +1198,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
               target="_blank"
               rel="noopener noreferrer"
               class="model-docs"
-            >{{ tr('官方文档 ↗') }}</a>
+            >{{ tr('官方文档') }}<ExternalLink :size="14" :aria-label="tr('新窗口')" /></a>
           </p>
 
           <div class="spec-grid">
@@ -1045,7 +1208,9 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
             </div>
             <div class="spec-box">
               <div class="hint">{{ tr('上下文 / 最大输出') }}</div>
-              <div class="num">{{ contextLimits(selected) }}</div>
+              <ElTooltip :content="contextLimits(selected, exactLimit)">
+                <div class="num" tabindex="0">{{ contextLimits(selected) }}</div>
+              </ElTooltip>
             </div>
             <div class="spec-box">
               <div class="hint">{{ tr('输入 / 输出模态') }}</div>
@@ -1054,7 +1219,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
             <div class="spec-box">
               <div class="hint">{{ tr('开放协议') }}</div>
               <div class="proto-pills">
-                <span v-for="pr in selected.protocols || []" :key="pr" class="badge mono">{{ pr }}</span>
+                <ElTag size="small" type="info" v-for="pr in selected.protocols || []" :key="pr" class="mono">{{ pr }}</ElTag>
               </div>
             </div>
           </div>
@@ -1062,44 +1227,44 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
           <section v-if="selected.aliases?.length" class="modal-section" aria-labelledby="channel-aliases">
             <div class="modal-section-head">
               <h3 id="channel-aliases">{{ tr('可用渠道别名') }}</h3>
-              <span class="sub">{{ tr('用别名指定上游渠道，协议和价格以该别名为准。') }}</span>
+              <span class="sub">{{ directoryTeam?.internalUse ? tr('用别名指定上游渠道，协议以该别名为准。') : tr('用别名指定上游渠道，协议和价格以该别名为准。') }}</span>
             </div>
             <div class="channel-aliases">
-              <button
-                v-for="alias in selected.aliases"
-                :key="alias.publicModel"
-                type="button"
-                class="btn channel-alias"
+              <div v-for="alias in selected.aliases" :key="alias.publicModel" class="alias-option">
+              <ElButton class="btn channel-alias"
                 :aria-label="tr('复制渠道别名 {0}{1}', [alias.publicModel, alias.guestVisible === false ? tr('（私有）') : ''])"
-                @click="copyModelId(alias.publicModel)"
-              >
+                @click="copyModelId(alias.publicModel)">
                 <span class="mono">{{ alias.publicModel }}</span>
-                <span v-if="alias.guestVisible === false" class="badge private-badge">{{ tr('私有') }}</span>
+                <ElTag size="small" type="info" v-if="alias.guestVisible === false" class="private-badge">{{ tr('私有') }}</ElTag>
                 <Check v-if="copiedModel === alias.publicModel" :size="14" style="color: var(--ok)" />
                 <Copy v-else :size="14" />
-              </button>
+              </ElButton>
+              <ElButton v-if="!siteView" class="btn btn-sm" :disabled="checkingModel"
+                @click="readDetail({ publicModel: alias.publicModel, category: selected.category })">{{ tr('查看此渠道') }}</ElButton>
+              </div>
             </div>
           </section>
 
           <div v-if="selected.category !== 'batch' && selected.protocolSupport?.length" class="modal-section">
             <div class="modal-section-head">
               <h3>{{ tr('协议支持与转换说明') }}</h3>
-              <span class="sub">{{ conversionRequirement }}</span>
+              <span v-if="hasProtocolConversion(selected)" class="sub">{{ conversionRequirement }}</span>
+              <ElButton v-if="hasProtocolConversion(selected) && directoryTeam?.teamAdmin && !directoryTeam.allowProtocolConversion"
+                class="btn btn-sm" @click="leaveDetail('settings')">
+                {{ tr('管理团队协议') }}<ArrowUpRight :size="14" aria-hidden="true" />
+              </ElButton>
             </div>
             <div class="table-wrap modal-table-wrap">
-              <table class="data-table">
-                <thead>
-                  <tr>
-                    <th>{{ tr('入口协议') }}</th>
-                    <th>{{ tr('承载模式') }}</th>
-                    <th>{{ tr('出站映射与已知限制') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="ps in selected.protocolSupport" :key="ps.protocol">
-                    <td class="mono" style="font-weight: 500; white-space: nowrap">{{ ps.protocol }}</td>
-                    <td><span class="badge" :class="protocolModeClass(ps.mode)">{{ protocolModeLabel(ps.mode) }}</span></td>
-                    <td style="font-size: 12.5px; color: var(--text-secondary)">
+              <ElTable class="zw-table" table-layout="auto" :data="selected.protocolSupport" row-key="protocol">
+                <ElTableColumn :label="tr('入口协议')">
+                  <template #default="{ row: ps }"><div class="mono" style="font-weight: 500; white-space: nowrap">{{ ps.protocol }}</div></template>
+                </ElTableColumn>
+                <ElTableColumn :label="tr('承载模式')">
+                  <template #default="{ row: ps }"><ElTag size="small" :type="protocolTagType(ps.mode)">{{ protocolModeLabel(ps.mode) }}</ElTag></template>
+                </ElTableColumn>
+                <ElTableColumn :label="tr('出站映射与已知限制')">
+                  <template #default="{ row: ps }">
+                    <div style="font-size: 12.5px; color: var(--text-secondary)">
                       <template v-if="ps.conversions?.length">
                         <div v-for="(conv, cIdx) in ps.conversions" :key="cIdx" style="margin-bottom: 4px">
                           <span class="mono" style="font-weight: 500">→ {{ conv.outboundProtocol }}</span>
@@ -1107,69 +1272,68 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
                         </div>
                       </template>
                       <span v-else>{{ tr('上游原生透传，无额外协议转换损耗') }}</span>
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
+                    </div>
+                  </template>
+                </ElTableColumn>
+              </ElTable>
             </div>
           </div>
 
-          <div class="modal-section">
+          <ElAlert :closable="false" show-icon type="info" v-if="selectedQuote?.mode === 'INTERNAL'">{{ tr('用量计入部门，不向成员收费。') }}</ElAlert>
+          <div v-else class="modal-section">
             <div class="modal-section-head">
               <h3>{{ selected.category === 'batch' ? tr('离线 Batch 计价明细') : tr('计价明细') }}</h3>
               <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
-                <span v-if="selectedQuote" class="badge badge-brand">{{ modeLabel(selectedQuote.mode) }}</span>
-                <span v-if="formatDiscount(selectedQuote?.discount)" class="badge badge-ok"> {{ tr('签约 {0} 折', [formatDiscount(selectedQuote?.discount)]) }} </span>
+                <ElTag size="small" type="primary" v-if="selectedQuote">{{ modeLabel(selectedQuote.mode) }}</ElTag>
+                <ElTag size="small" type="success" v-if="formatDiscount(selectedQuote?.discount)"> {{ tr('签约 {0} 折', [formatDiscount(selectedQuote?.discount)]) }} </ElTag>
               </div>
             </div>
             <div v-if="selectedPriceTables.length" style="display: flex; flex-direction: column; gap: 10px">
               <div v-for="tbl in selectedPriceTables" :key="tbl.currency" class="table-wrap modal-table-wrap">
                 <div v-if="selectedPriceTables.length > 1" style="padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle)"> {{ tr('币种：{0}', [tbl.currency]) }}
                 </div>
-                <table v-if="!tbl.useNative && tbl.text.length" class="data-table">
-                  <thead>
-                    <tr>
-                      <th>{{ tr('计费项') }}</th>
-                      <th>{{ tr('计价单位') }}</th>
-                      <th v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'">{{ tr('刊例参考价') }}</th>
-                      <th>{{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="row in tbl.text" :key="row.label">
-                      <td style="font-weight: 500">{{ row.label }}</td>
-                      <td style="color: var(--text-muted)">{{ row.unit }}</td>
-                      <td v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'" class="num" style="color: var(--text-muted)">{{ row.list ?? '—' }}</td>
-                      <td class="num" style="font-weight: 600; color: var(--accent-soft-text)">{{ row.payable ?? '—' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                <table v-if="tbl.native.length" class="data-table">
-                  <thead>
-                    <tr>
-                      <th>{{ tr('计费维度') }}</th>
-                      <th>{{ tr('内部键') }}</th>
-                      <th v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'">{{ tr('刊例价') }}</th>
-                      <th>{{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="row in tbl.native" :key="row.key">
-                      <td style="font-weight: 500">{{ row.label }}</td>
-                      <td class="mono" style="color: var(--text-muted)">{{ row.key }}</td>
-                      <td v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'" class="num" style="color: var(--text-muted)">{{ row.list ?? '—' }}</td>
-                      <td class="num" style="font-weight: 600; color: var(--accent-soft-text)">{{ row.payable ?? '—' }}</td>
-                    </tr>
-                  </tbody>
-                </table>
+                <ElTable v-if="!tbl.useNative && tbl.text.length" class="zw-table" table-layout="auto" :data="tbl.text" row-key="key">
+                  <ElTableColumn :label="tr('计费项')">
+                    <template #default="{ row }"><div style="font-weight: 500">{{ row.label }}</div></template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="tr('计价单位')">
+                    <template #default="{ row }"><div style="color: var(--text-muted)">{{ row.unit }}</div></template>
+                  </ElTableColumn>
+                  <ElTableColumn v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'" :label="tr('刊例参考价')">
+                    <template #default="{ row }"><div class="num" style="color: var(--text-muted)">{{ row.list ?? '—' }}</div></template>
+                  </ElTableColumn>
+                  <ElTableColumn>
+                    <template #header>
+                      {{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})
+                    </template>
+                    <template #default="{ row }"><div class="num" style="font-weight: 600; color: var(--accent-soft-text)">{{ row.payable ?? '—' }}</div></template>
+                  </ElTableColumn>
+                </ElTable>
+                <ElTable v-if="tbl.native.length" class="zw-table" table-layout="auto" :data="tbl.native" row-key="key">
+                  <ElTableColumn :label="tr('计费维度')">
+                    <template #default="{ row }"><div style="font-weight: 500">{{ row.label }}</div></template>
+                  </ElTableColumn>
+                  <ElTableColumn :label="tr('内部键')">
+                    <template #default="{ row }"><div class="mono" style="color: var(--text-muted)">{{ row.key }}</div></template>
+                  </ElTableColumn>
+                  <ElTableColumn v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'" :label="tr('刊例价')">
+                    <template #default="{ row }"><div class="num" style="color: var(--text-muted)">{{ row.list ?? '—' }}</div></template>
+                  </ElTableColumn>
+                  <ElTableColumn>
+                    <template #header>
+                      {{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})
+                    </template>
+                    <template #default="{ row }"><div class="num" style="font-weight: 600; color: var(--accent-soft-text)">{{ row.payable ?? '—' }}</div></template>
+                  </ElTableColumn>
+                </ElTable>
               </div>
             </div>
             <div v-else-if="selected.guestVisible === false" class="mc-price-box mc-price-empty">{{ privatePriceHint }}</div>
             <div v-else-if="selected.priceHidden" class="mc-price-box mc-price-empty">{{ tr('价格未公开') }}</div>
-            <div v-else class="alert alert-info" style="margin: 0">
+            <ElAlert :closable="false" show-icon type="info" v-else style="margin: 0">
               {{ directoryTeam ? tr('暂未获取到团队报价') : tr('暂无公开参考价') }}
-              <button class="btn btn-sm" type="button" :disabled="retrying.has(selected.publicModel)" @click="retryPrice(selected)">{{ tr('重试报价') }}</button>
-            </div>
+              <ElButton class="btn btn-sm" :disabled="retrying.has(selected.publicModel)" @click="retryPrice(selected)">{{ tr('重试报价') }}</ElButton>
+            </ElAlert>
           </div>
 
           <!-- Light-Theme Quickstart Example -->
@@ -1181,22 +1345,17 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
               </h3>
               <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
                 <div v-if="detailCodeTabs.length > 1" class="tabs" style="margin: 0">
-                  <button
-                    v-for="t in detailCodeTabs"
-                    :key="t.id"
-                    type="button"
-                    class="tab-btn"
-                    :class="{ active: detailCodeTab === t.id }"
-                    @click="detailCodeTab = t.id"
-                  >
+                  <ElButton
+                    link v-for="t in detailCodeTabs" :key="t.id" class="tab-btn"
+                    :class="{ active: detailCodeTab === t.id }" @click="detailCodeTab = t.id">
                     {{ t.label }}
-                  </button>
+                  </ElButton>
                 </div>
-                <button class="btn btn-sm" type="button" @click="copyDetailSnippet">
+                <ElButton class="btn btn-sm" @click="copyDetailSnippet">
                   <Check v-if="copiedCode" :size="13" />
                   <Copy v-else :size="13" />
                   <span>{{ copiedCode ? tr('已复制') : tr('复制') }}</span>
-                </button>
+                </ElButton>
               </div>
             </div>
             <pre class="code-block"><code>{{ detailSnippet }}</code></pre>
@@ -1204,38 +1363,42 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
         </div>
 
         <div class="modal-footer">
-          <button class="btn" type="button" @click="copyModelId(selected.publicModel)">
+          <ElButton class="btn" @click="copyModelId(selected.publicModel)">
             <Check v-if="copiedModel === selected.publicModel" :size="14" :stroke-width="1.8" />
             <Copy v-else :size="14" :stroke-width="1.8" />
             <span>{{ copiedModel === selected.publicModel ? tr('已复制') : tr('复制模型名') }}</span>
-          </button>
+          </ElButton>
           <span v-if="siteView" class="scope-note">{{ tr('全站模型仅供查看，调用权限以团队授权为准。') }}</span>
-          <button v-else class="btn" type="button" @click="closeDetail(); emit('navigate', 'keys')">
+          <ElButton v-else class="btn" :disabled="!canUseModel" @click="issueSelectedModel">
             <KeyRound :size="14" :stroke-width="1.8" />
             <span>{{ tr('签发 API Key') }}</span>
-          </button>
-          <button v-if="!siteView && selected.category === 'chat'" class="btn btn-primary" type="button" @click="trySelectedModel">
-            <Terminal :size="14" :stroke-width="1.8" />
-            <span>{{ tr('在线体验') }}</span>
-          </button>
+          </ElButton>
+          <ElButton v-if="!siteView && selected.category === 'chat'" class="btn btn-primary" :disabled="!canUseModel"
+            @click="trySelectedModel">
+            <span>{{ tr('在线体验') }}</span><ArrowUpRight :size="14" aria-hidden="true" />
+          </ElButton>
         </div>
       </div>
-    </dialog>
+    </EditorDialog>
   </div>
 </template>
 
 <style scoped>
+.alias-option { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
+.model-docs svg { margin-inline-start: 4px; vertical-align: text-bottom; }
 .market-head { margin-bottom: 16px; }
 
 .market-layout {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-rows: auto 1fr;
+  gap: 14px 20px;
   align-items: start;
 }
 
 /* Left Faceted Filter Rail */
 .facet-rail {
+  grid-area: 1 / 1 / 3 / 2;
   position: sticky;
   top: 74px;
   max-height: calc(100vh - 94px);
@@ -1371,6 +1534,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   min-width: 0;
 }
 .market-toolbar {
+  grid-column: 2;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1401,6 +1565,9 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   align-items: center;
 }
 .result-count {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
   font-size: 12.5px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -1442,7 +1609,12 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   column-gap: 12px;
 }
 @media (min-width: 700px) {
-  .model-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .model-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    /* The four subgrid tracks end with the quote, which may include a Batch rate. */
+    grid-auto-rows: auto auto auto minmax(min-content, 1fr);
+    align-items: stretch;
+  }
 }
 @media (min-width: 1020px) {
   .model-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -1502,7 +1674,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   align-items: center;
   gap: 4px;
 }
-.mc-title-row .badge {
+.mc-title-row .el-tag {
   flex: none;
   justify-content: center;
   width: 20px;
@@ -1774,7 +1946,7 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   text-align: left;
 }
 .channel-alias .mono { min-width: 0; overflow-wrap: anywhere; }
-.channel-alias .badge, .channel-alias svg { flex: none; }
+.channel-alias .el-tag, .channel-alias svg { flex: none; }
 .channel-alias svg { color: var(--text-muted); }
 
 .spec-grid {
@@ -1803,10 +1975,11 @@ watch([() => props.team?.id, () => session.mode, () => session.token, () => sess
   border-radius: 10px;
   flex-shrink: 0;
 }
-.modal-table-wrap td.num { overflow-wrap: anywhere; }
+.modal-table-wrap :deep(td .num) { overflow-wrap: anywhere; }
 
 @media (max-width: 1100px) {
-  .market-layout { grid-template-columns: minmax(0, 1fr); }
+  .market-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+  .market-toolbar, .facet-rail { grid-area: auto; }
   .mobile-filter-btn.btn { display: inline-flex; flex: none; white-space: nowrap; padding-inline: 10px; }
   .facet-rail { display: none; position: static; max-height: none; }
   .facet-rail.open { display: flex; }

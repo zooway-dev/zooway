@@ -5,7 +5,7 @@ import org.zooway.control.accounts.operator
 import org.zooway.control.billing.reports.PostpaidBalance
 import org.zooway.control.billing.reports.PostpaidQuery
 import org.zooway.control.billing.reports.WalletHistoryQuery
-import org.zooway.control.billing.reports.reservationWindow
+import org.zooway.control.billing.reports.WalletHistoryPage
 import org.zooway.control.billing.wallet.BillingAlertQuery
 import org.zooway.control.billing.wallet.BillingAlertSnapshot
 import org.zooway.control.billing.wallet.WalletAdmissionService
@@ -15,7 +15,6 @@ import org.zooway.control.billing.wallet.WalletFundingService
 import org.zooway.control.billing.wallet.WalletTerms
 import org.zooway.control.billing.wallet.WalletView
 import org.zooway.control.events.id
-import org.zooway.control.http.HistoryWindow
 import org.zooway.control.http.response.FinancialResponse
 import org.zooway.control.http.response.JdbcColumns
 import jakarta.servlet.http.HttpServletRequest
@@ -83,18 +82,18 @@ internal class WalletController(
 
     @GetMapping("/admin/billing/wallets/{team}/entries")
     @JdbcColumns
-    fun adminEntries(request: HttpServletRequest, @PathVariable team: UUID, @RequestParam(defaultValue = "50") limit: Int,
-                     @RequestParam(defaultValue = "0") offset: Int, @RequestParam from: Instant?, @RequestParam to: Instant?): List<Map<String, Any?>> {
+    fun adminEntries(request: HttpServletRequest, @PathVariable team: UUID, @ModelAttribute paging: WalletHistoryPage,
+                     @RequestParam from: Instant?, @RequestParam to: Instant?, @RequestParam reference: UUID?): Any {
         credentials.admin(request)
-        return history.entries(team, limit, offset, HistoryWindow.require(from,to))
+        return history.adminEntries(team,paging,from,to,reference)
     }
 
     @GetMapping("/admin/billing/wallets/{team}/reservations")
     @JdbcColumns
     fun reservations(request: HttpServletRequest, @PathVariable team: UUID, @RequestParam state: String?,
-                     @RequestParam(defaultValue = "50") limit: Int, @RequestParam(defaultValue = "0") offset: Int,
-                     @RequestParam from: Instant?, @RequestParam to: Instant?): List<Map<String, Any?>> {
+                     @ModelAttribute paging: WalletHistoryPage, @RequestParam from: Instant?, @RequestParam to: Instant?,
+                     @RequestParam requestId: String?): Any {
         credentials.admin(request)
-        return history.reservations(team, state, limit, offset, reservationWindow(state,from,to))
+        return history.adminReservations(team,state,paging,from,to,requestId)
     }
 }

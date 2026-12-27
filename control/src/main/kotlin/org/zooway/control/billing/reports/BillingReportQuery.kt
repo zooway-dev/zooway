@@ -9,6 +9,7 @@ import org.zooway.control.billing.ledger.readEvidence
 import org.zooway.control.billing.ledgerRequest
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.db.ControlListPage
+import org.zooway.control.db.UNASSIGNED_UUID
 import org.zooway.control.db.listPage
 import org.zooway.control.http.HistoryWindow
 import org.zooway.control.http.badInput
@@ -56,19 +57,49 @@ internal class BillingReportQuery(
     /** Portal receipts are scoped to the caller's own requests. A hold can arrive before the outcome. */
     fun receipt(user: UUID, team: UUID, request: String): Map<String, Any?> = read.execute {
         requireMember(user, team)
-        db.queryForList("""SELECT true AS ready,r.request_id AS "requestId",r.sale_status AS "saleStatus",
+        // A revoked Key still identifies its historical owner. A hold can fill only an unassigned owner.
+        // Read the original debit and reservation, never the team's current billing mode. A forced
+        // lease release is still prepaid. A native bill can have its hold on the originating request.
+        val row = db.queryForList("""SELECT true AS ready,r.request_id AS "requestId",r.sale_status AS "saleStatus",
+            k.team_id AS "teamId",k.id AS "keyId",facts.credential_kind AS "credentialKind",facts.protocol,facts.delivered,
             CASE WHEN r.public_model='' AND r.hold_key_id=k.id AND r.hold_team_id=k.team_id AND NOT r.hold_deleted
                 THEN r.hold_public_model ELSE r.public_model END AS "publicModel",
             nullif(r.accepted_at,TIMESTAMPTZ 'epoch') AS "acceptedAt",$DELIVERED_TOKENS,
+            coalesce(a.cache_write_1h,-1) AS "cacheWrite1hTokens",
+            CASE WHEN r.sale_status='priced' AND r.hold_state<>'review' AND r.sale_quote->>'unit' IN ('NATIVE','MIXED')
+                THEN r.sale_quote END AS "unitQuote",
+            $HISTORICAL_BILLING_MODE AS "billingMode",
+            CASE WHEN e.amount<=0 THEN (-e.amount)::text ELSE '-1' END AS "debitedAmount",
+            coalesce(w.currency,'') AS "debitedCurrency",
             CASE WHEN r.sale_status='priced' AND r.hold_state<>'review' THEN r.sale_amount::text ELSE '-1' END AS "saleAmount",
             coalesce(nullif(r.sale_currency,''),r.hold_currency) AS "saleCurrency",
             r.hold_state AS "holdState",r.hold_amount::text AS "holdAmount",r.hold_reason AS "holdReason",
             r.hold_currency AS "holdCurrency",r.hold_wallet_backed AS "holdWalletBacked"
-            FROM billing_request r JOIN account_api_key k ON k.id=coalesce(nullif(r.key_id,'00000000-0000-0000-0000-000000000000'),r.hold_key_id)
+            FROM billing_request r JOIN account_api_key k ON k.id=coalesce(nullif(r.key_id,'$UNASSIGNED_UUID'),
+                CASE WHEN NOT r.hold_deleted THEN r.hold_key_id END)
             LEFT JOIN billing_attempt a ON $DELIVERED_ATTEMPT
+            LEFT JOIN billing_wallet_entry e ON e.ledger_week=r.ledger_week AND e.kind='sale'
+                AND e.reference=r.request_id AND e.team_id=k.team_id AND NOT e.deleted
+            LEFT JOIN billing_wallet w ON w.team_id=e.team_id AND NOT w.deleted
+            ${customerDelivery(journal.oldestDay())}
             WHERE ${ledgerRequest("r")} AND NOT r.deleted AND k.user_id=? AND k.team_id=? AND NOT k.diagnostic
-            AND (r.team_id=k.team_id OR (r.hold_team_id=k.team_id AND NOT r.hold_deleted))""", request, user, team)
-            .singleOrNull() ?: mapOf("ready" to false)
+            AND (r.team_id=k.team_id OR (r.team_id='$UNASSIGNED_UUID' AND r.hold_team_id=k.team_id AND NOT r.hold_deleted))
+            AND (r.hold_state='none' OR (r.hold_team_id=k.team_id AND r.hold_key_id IN ('$UNASSIGNED_UUID',k.id)))""",
+            request, user, team).singleOrNull() ?: return@execute mapOf("ready" to false)
+        val receipt = row - "unitQuote" + ("nativeLines" to receiptLines(row["unitQuote"]))
+        if (receipt["credentialKind"] == "playground") receipt - "keyId" else receipt
+    }
+
+    // Include only metered units (e.g. a web search alongside tokens). The cost basis and
+    // candidate identifiers in the historical quote are for operators only.
+    private fun receiptLines(value: Any?): Map<String, Map<String, String>> {
+        if (value == null) return emptyMap()
+        val quote = db.expandBookedQuotes(mapper, auditJson, listOf(value), listOf(null)).single()
+        return quote.path("lines").properties().filter { it.value.hasNonNull("quantity") }.associate { (name, line) ->
+            name to mapOf("unit" to line.path("unit").asString(),
+                "quantity" to line.path("quantity").decimalValue().toPlainString(),
+                "amount" to line.path("amount").decimalValue().toPlainString())
+        }
     }
 
     fun request(id: String): Map<String, Any?> = read.execute { billDetails(id) }
@@ -172,6 +203,11 @@ internal class BillingReportQuery(
     fun teamRequests(team: UUID, from: Instant, to: Instant, limit: Int, offset: Int): List<Map<String, Any?>> =
         db.teamRequestRows(mapper, auditJson, team, from, to, limit, offset)
 
+    fun portalStatement(user: UUID, team: UUID, window: HistoryWindow): Map<String, Any> = read.execute {
+        requireMember(user, team)
+        statement(team, window.from, window.to)
+    }
+
     fun statement(team: UUID, from: Instant, to: Instant): Map<String, Any> {
         val window = HistoryWindow.require(from,to)
         return read.execute {
@@ -209,7 +245,9 @@ internal class BillingReportQuery(
             FROM charges GROUP BY GROUPING SETS ((day,sale_currency),(public_model,sale_currency)) ORDER BY day,amount DESC NULLS LAST,"publicModel",currency""",DeploymentTime.postgresZone,*args)
             val daily = breakdown.filter { it["model_group"]==0 }.map { it-"model_group"-"publicModel" }
             val models = breakdown.filter { it["model_group"]==1 }.map { it-"model_group"-"day" }
-            mapOf("from" to from, "to" to to, "timeZone" to DeploymentTime.zone.id, "totals" to totals, "statuses" to statuses,"dailyTrend" to daily,"topModels" to models)
+            mapOf("from" to from, "to" to to, "timeZone" to DeploymentTime.zone.id, "totals" to totals,
+                "statuses" to statuses, "dailyTrend" to daily, "topModels" to models,
+                "settlements" to db.teamSettlements(team, window, weeks))
         }
     }
 

@@ -16,16 +16,39 @@ from chat_chain_smoke import HOST, ROOT, service
 from collector_pull_smoke import start_collectors, write_segment
 from inference_transition_smoke import elasticsearch
 from local_mode_smoke import wait_for
+from smoke_cluster import ClusterCase, SharedLast, share_cluster
 
 
-class FullCaptureCollector(unittest.TestCase):
+class FullCaptureCollector(ClusterCase, unittest.TestCase):
+    def empty_index_family(self, work, prefix):
+        # The collector installs templates per UUID prefix. Only the ES process
+        # may survive a case. Each volume, collector project and PG remains local.
+        if not self.reusing:
+            self.cluster.es = self.cluster.stack.enter_context(elasticsearch(work))
+            self.cluster.logs = work
+        print(f"Collector {work.name}, ES evidence {self.cluster.logs}", flush=True)
+        es = self.cluster.es
+        resolved = call(es, "GET", f"/_resolve/index/{prefix}-*?expand_wildcards=all")
+        for kind in ("indices", "aliases", "data_streams"):
+            self.assertEqual([], resolved[kind], kind)
+        for kind in ("index_template", "component_template"):
+            # Elasticsearch 9.5 returns 404 *and* an empty list for unmatched template names.
+            templates = call(es, "GET", f"/_{kind}/{prefix}-*", expect=404)
+            self.assertEqual([], templates[kind + "s"], kind)
+        for family in ("inference", "audit", "requests", "archive", "customer-rates", "state"):
+            name = f"{prefix}-{family}" + ("" if family == "state" else "-2026-01-01")
+            self.assertEqual({}, call(es, "POST", "/_index_template/_simulate_index/" + name))
+        print(f"Verified empty index family and no matching template: {prefix}", flush=True)
+        return es
+
+    @share_cluster
     def test_outbound_changes_index_only_actual_values_and_keep_original_bytes(self):
         work = ROOT / "logs/collector-outbound" / uuid.uuid4().hex[:12]
         spool = work / "volume/pull"
         spool.mkdir(parents=True)
         with ExitStack() as stack:
-            es = stack.enter_context(elasticsearch(work))
             prefix = "pull-delta-" + uuid.uuid4().hex[:10]
+            es = self.empty_index_family(work, prefix)
             start_collectors(stack, spool, es, "", prefix=prefix)
             stamp = datetime.now(timezone(timedelta(hours=8)))
             rid = str(uuid.UUID(int=(int(stamp.timestamp() * 1000) << 80) | (7 << 76) | (2 << 62) | 1))
@@ -91,13 +114,14 @@ class FullCaptureCollector(unittest.TestCase):
                 self.assertNotIn("number_of_replicas",template["settings"]["index"])
                 self.assertEqual(family=="inference","logText" in template["mappings"]["properties"], family)
 
+    @share_cluster
     def test_phrase_postings_and_original_bytes_survive_unordered_utf8_pieces(self):
         work = ROOT / "logs" / "collector-body-search" / uuid.uuid4().hex[:12]
         spool = work / "volume/pull"
         spool.mkdir(parents=True)
         with ExitStack() as stack:
-            es = stack.enter_context(elasticsearch(work))
             prefix = "collector-phrase-" + uuid.uuid4().hex[:10]
+            es = self.empty_index_family(work, prefix)
             fixed = prefix + "-inference"
             call(es, "PUT", "/" + fixed, body={"mappings": {"properties": {"logText": {"type": "wildcard"}}}})
             start_collectors(stack, spool, es, "", prefix=prefix)
@@ -184,13 +208,14 @@ class FullCaptureCollector(unittest.TestCase):
             (work / "result.json").write_text(json.dumps({"keywordScalars": len(phrase), "pieceBytes": [len(left),len(right)],
                 "sha256": hashlib.sha256(original).hexdigest(), "adminSearch": rid, "indices": [index, fixed]}), encoding="utf-8")
 
+    @share_cluster
     def test_single_copy_and_immutable_cross_midnight_replay(self):
         work = ROOT / "logs/collector-body-storage" / uuid.uuid4().hex[:12]
         spool = work / "volume/pull"
         spool.mkdir(parents=True)
         with ExitStack() as stack:
-            es = stack.enter_context(elasticsearch(work))
             prefix = "collector-body-" + uuid.uuid4().hex[:10]
+            es = self.empty_index_family(work, prefix)
             start_collectors(stack,spool,es,"",prefix=prefix,keyword=False)
             midnight = datetime.now(timezone(timedelta(hours=8))).replace(hour=0,minute=0,second=0,microsecond=0)
             before = midnight-timedelta(seconds=1)
@@ -227,4 +252,4 @@ class FullCaptureCollector(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(testLoader=SharedLast())

@@ -1,4 +1,5 @@
 <script setup>
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
 import { locale, tr } from '../i18n/index.js'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import {
@@ -13,22 +14,47 @@ import {
   Plus,
   RefreshCw,
   Save,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Trash2,
   X,
 } from 'lucide-vue-next'
-import PaginationBar from '../components/PaginationBar.vue'
+import PaginationBar from '../../../common-fe/src/components/PaginationBar.vue'
 import { adminSession, controlApi } from '../api/client.js'
+import { ElTable, ElTableColumn, ElButton, ElAlert, ElCheckbox, ElDisclosure, ElInput, ElOption, ElSelect, ElTag, ElTooltip } from '../utils/ui.js'
 
+const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['toast'])
 
-const tab = ref('endpoints') // 'endpoints' | 'providers' | 'isolation' | 'export'
+const OUTBOUND_TABS = ['endpoints', 'providers', 'isolation', 'export']
+const resolveOutboundTab = raw => OUTBOUND_TABS.includes(raw) ? raw : 'endpoints'
+const tab = ref(resolveOutboundTab(props.initialFilter?.tab)) // 'endpoints' | 'providers' | 'isolation' | 'export'
+watch(() => props.initialFilter?.tab, next => { tab.value = resolveOutboundTab(next) })
+const outboundPageMeta = computed(() => ({
+  endpoints: {
+    title: tr('接入点出站配置'),
+    subtitle: tr('查看并覆写各接入点生效的出站代理、自定义请求头、动态时间戳与用量解析格式。'),
+  },
+  providers: {
+    title: tr('供应商出站默认'),
+    subtitle: tr('为每个供应商配置默认的出站代理、请求头模板与安全策略，下属接入点未覆写时自动沿用。'),
+  },
+  isolation: {
+    title: tr('双向信息隔离策略'),
+    subtitle: tr('配置发往上游前的默认 User-Agent、洁净请求头重建以及返回给客户端的错误与头信息脱敏规则。'),
+  },
+  export: {
+    title: tr('出站配置导出'),
+    subtitle: tr('导出当前生效的供应商、接入点出站参数与双向信息隔离策略 JSON 供审计或离线备份。'),
+  },
+}[tab.value]))
 const loading = ref(false)
 const providers = ref([])
 const endpoints = ref([])
 const epPage = ref(1)
 const epPageSize = ref(10)
+const epQuery = ref('')
 const provPage = ref(1)
 const provPageSize = ref(10)
 const securitySupported = ref(true)
@@ -106,8 +132,18 @@ const providerById = computed(() => {
   return map
 })
 
+const filteredEndpoints = computed(() => {
+  const q = epQuery.value.trim().toLowerCase()
+  if (!q) return endpoints.value
+  return endpoints.value.filter(ep => {
+    const px = effectiveProxyForEndpoint(ep)
+    return [ep.id, ep.providerId, ep.apiKeyEnv, px?.host, px?.type].some(v => String(v || '').toLowerCase().includes(q))
+  })
+})
+watch(epQuery, () => { epPage.value = 1 })
+
 const pagedEndpoints = computed(() =>
-  endpoints.value.slice((epPage.value - 1) * epPageSize.value, epPage.value * epPageSize.value),
+  filteredEndpoints.value.slice((epPage.value - 1) * epPageSize.value, epPage.value * epPageSize.value),
 )
 const pagedProviders = computed(() =>
   providers.value.slice((provPage.value - 1) * provPageSize.value, provPage.value * provPageSize.value),
@@ -468,22 +504,15 @@ watch(locale, loadProviders)
   <div>
     <div class="page-head">
       <div>
-        <h1>{{ tr('出站与信息隔离') }}</h1>
-        <p>{{ tr('治理上游自定义请求头、动态时间戳、HTTP / SOCKS5 代理及企业双向脱敏边界。') }}</p>
+        <h1>{{ outboundPageMeta.title }}</h1>
+        <p>{{ outboundPageMeta.subtitle }}</p>
       </div>
       <div style="display: flex; gap: 8px">
-        <button class="btn" type="button" @click="loadAll" :disabled="loading">
+        <ElButton class="btn" @click="loadAll" :disabled="loading">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
           <span>{{ tr('刷新') }}</span>
-        </button>
+        </ElButton>
       </div>
-    </div>
-
-    <div class="tabs">
-      <button class="tab-btn" :class="{ active: tab === 'endpoints' }" type="button" @click="tab = 'endpoints'">{{ tr('接入点生效配置（{0}）', endpoints.length) }}</button>
-      <button class="tab-btn" :class="{ active: tab === 'providers' }" type="button" @click="tab = 'providers'">{{ tr('供应商默认值（{0}）', providers.length) }}</button>
-      <button class="tab-btn" :class="{ active: tab === 'isolation' }" type="button" @click="tab = 'isolation'">{{ tr('双向信息隔离策略') }}</button>
-      <button class="tab-btn" :class="{ active: tab === 'export' }" type="button" @click="tab = 'export'">{{ tr('导出配置') }}</button>
     </div>
 
     <!-- Tab 1: Endpoint Effective Outbound Overview -->
@@ -491,30 +520,31 @@ watch(locale, loadProviders)
       <div class="card-header">
         <div><h2>{{ tr('接入点出站配置') }}</h2><div class="sub">{{ tr('接入点自定义值优先，未设置的项继承供应商默认值。') }}</div></div>
       </div>
-      <div class="table-wrap">
-        <table class="data-table outbound-table">
-          <thead>
-            <tr>
-              <th>{{ tr('接入点 / 供应商') }}</th>
-              <th>{{ tr('最终出站代理') }}</th>
-              <th>{{ tr('生效出站头 / 时间生成器') }}</th>
-              <th>{{ tr('凭据 / 格式') }}</th>
-              <th style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="ep in pagedEndpoints" :key="ep.id">
-              <td style="white-space: nowrap">
+      <div class="filter-bar table-filters">
+        <ElInput v-model="epQuery" clearable :placeholder="tr('按接入点 / 供应商 / 代理筛选…')" :aria-label="tr('按接入点 / 供应商 / 代理筛选…')">
+          <template #prefix><Search :size="13" aria-hidden="true" /></template>
+        </ElInput>
+      </div>
+      <div class="table-wrap filtered-table">
+        <ElTable class="zw-table outbound-table" table-layout="auto" :data="pagedEndpoints" row-key="id"
+          :empty-text="tr('暂无接入模型记录。')">
+          <ElTableColumn :label="tr('接入点 / 供应商')">
+            <template #default="{ row: ep }">
+              <div style="white-space: nowrap">
                 <div class="mono" style="font-weight: 600">{{ ep.id }}</div>
                 <div class="mono" style="font-size: 12px; color: var(--text-muted)">{{ ep.providerId }}</div>
-              </td>
-              <td style="white-space: nowrap">
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('最终出站代理')">
+            <template #default="{ row: ep }">
+              <div style="white-space: nowrap">
                 <template v-if="effectiveProxyForEndpoint(ep).type && effectiveProxyForEndpoint(ep).type !== 'direct'">
                   <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap">
-                    <span class="badge badge-info mono">{{ effectiveProxyForEndpoint(ep).type.toUpperCase() }}</span>
-                    <span v-if="effectiveProxyForEndpoint(ep).source === 'override'" class="badge badge-brand">{{ tr('覆写') }}</span>
-                    <span v-else-if="effectiveProxyForEndpoint(ep).source === 'inherited'" class="badge">{{ tr('继承') }}</span>
-                    <span v-if="effectiveProxyForEndpoint(ep).usernameEnv" class="badge">{{ tr('鉴权') }}</span>
+                    <ElTag type="primary" effect="light" size="small" class="mono">{{ effectiveProxyForEndpoint(ep).type.toUpperCase() }}</ElTag>
+                    <ElTag v-if="effectiveProxyForEndpoint(ep).source === 'override'" type="primary" effect="light" size="small">{{ tr('覆写') }}</ElTag>
+                    <ElTag v-else-if="effectiveProxyForEndpoint(ep).source === 'inherited'" type="info" effect="light" size="small">{{ tr('继承') }}</ElTag>
+                    <ElTag v-if="effectiveProxyForEndpoint(ep).usernameEnv" type="info" effect="light" size="small">{{ tr('鉴权') }}</ElTag>
                   </div>
                   <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 3px">
                     {{ effectiveProxyForEndpoint(ep).host }}:{{ effectiveProxyForEndpoint(ep).port }}
@@ -523,44 +553,47 @@ watch(locale, loadProviders)
                 <div v-else style="display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary)">
                   <Globe :size="13" style="color: var(--text-muted)" />
                   <span class="mono">{{ tr('直连') }}</span>
-                  <span v-if="effectiveProxyForEndpoint(ep).source === 'override'" class="badge badge-brand">{{ tr('覆写') }}</span>
+                  <ElTag v-if="effectiveProxyForEndpoint(ep).source === 'override'" type="primary" effect="light" size="small">{{ tr('覆写') }}</ElTag>
                 </div>
-              </td>
-              <td style="max-width: 235px">
-                <div v-if="effectiveHeadersForEndpoint(ep).length" class="hdr-list">
-                  <span
-                    v-for="h in effectiveHeadersForEndpoint(ep)"
-                    :key="h.name"
-                    class="hdr-chip mono"
-                    :class="h.source === 'override' ? 'hdr-override' : ''"
-                    :title="`${h.name}: ${h.display}`"
-                  >
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('生效出站头 / 时间生成器')">
+            <template #default="{ row: ep }">
+              <div v-if="effectiveHeadersForEndpoint(ep).length" class="hdr-list">
+                <ElTooltip v-for="h in effectiveHeadersForEndpoint(ep)" :key="h.name" :content="`${h.name}: ${h.display}`">
+                  <span class="hdr-chip mono" :class="h.source === 'override' ? 'hdr-override' : ''">
                     <Clock v-if="h.kind === 'generator'" :size="11" style="flex-shrink: 0" />
                     <KeyRound v-else-if="h.kind === 'env'" :size="11" style="flex-shrink: 0" />
-                    <span style="max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"><strong>{{ h.name }}</strong>: {{ h.display }}</span>
+                    <span style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"><strong>{{ h.name }}</strong>: {{ h.display }}</span>
                     <span class="hdr-src">{{ h.source === 'override' ? tr('覆写') : tr('继承') }}</span>
                   </span>
-                </div>
-                <span v-else style="color: var(--text-muted); font-size: 12.5px">{{ tr('仅协议标准头') }}</span>
-              </td>
-              <td style="max-width: 150px">
-                <div class="mono" style="font-size: 12px; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap" :title="ep.apiKeyEnv || tr('继承 provider')">{{ ep.apiKeyEnv || tr('继承 provider') }}</div>
-                <div v-if="ep.usageFormat" style="font-size: 11.5px; color: var(--text-muted); white-space: nowrap"><span class="mono">{{ ep.usageFormat }}</span></div>
-              </td>
-              <td style="text-align: right; white-space: nowrap">
-                <button class="btn btn-sm" type="button" :title="tr('配置出站策略')" @click="openEditor('endpoints', ep)">
+                </ElTooltip>
+              </div>
+              <span v-else style="color: var(--text-muted); font-size: 12.5px">{{ tr('仅协议标准头') }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('凭据 / 格式')">
+            <template #default="{ row: ep }">
+              <ElTooltip :content="ep.apiKeyEnv || tr('继承 provider')">
+                <div class="mono" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ ep.apiKeyEnv || tr('继承 provider') }}</div>
+              </ElTooltip>
+              <div v-if="ep.usageFormat" style="font-size: 11.5px; color: var(--text-muted); white-space: nowrap"><span class="mono">{{ ep.usageFormat }}</span></div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn class-name="col-act" :label="tr('操作')">
+            <template #default="{ row: ep }">
+              <ElTooltip :content="tr('配置出站策略')">
+                <ElButton class="btn btn-sm" @click="openEditor('endpoints', ep)">
                   <Pencil :size="13" :stroke-width="1.8" />
                   <span>{{ tr('配置') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!endpoints.length">
-              <td colspan="5" class="empty-state">{{ tr('暂无 Endpoint 记录。') }}</td>
-            </tr>
-          </tbody>
-        </table>
+                </ElButton>
+              </ElTooltip>
+            </template>
+          </ElTableColumn>
+        </ElTable>
       </div>
-      <PaginationBar v-model:page="epPage" v-model:page-size="epPageSize" :total="endpoints.length" />
+      <PaginationBar v-model:page="epPage" v-model:page-size="epPageSize" :total="filteredEndpoints.length" />
     </div>
 
     <!-- Tab 2: Provider Default Outbound Templates -->
@@ -569,41 +602,41 @@ watch(locale, loadProviders)
         <div><h2>{{ tr('供应商出站默认值') }}</h2><div class="sub">{{ tr('同一供应商下未单独配置的接入点继承这些设置。') }}</div></div>
       </div>
       <div class="table-wrap">
-        <table class="data-table outbound-table">
-          <thead>
-            <tr>
-              <th>{{ tr('供应商') }}</th>
-              <th>{{ tr('默认出口代理') }}</th>
-              <th>{{ tr('默认出站头 / 时间生成器') }}</th>
-              <th style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="p in pagedProviders" :key="p.id">
-              <td style="white-space: nowrap">
+        <ElTable class="zw-table outbound-table" table-layout="auto" :data="pagedProviders" row-key="id">
+          <ElTableColumn :label="tr('供应商')">
+            <template #default="{ row: p }">
+              <div style="white-space: nowrap">
                 <div style="font-weight: 600">{{ p.localized?.name ?? p.name }}</div>
                 <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ p.id }}</div>
-              </td>
-              <td class="mono" style="white-space: nowrap">{{ proxyLabel(p.proxy) }}</td>
-              <td>
-                <div v-if="headersListForProvider(p).length" class="hdr-list">
-                  <span v-for="h in headersListForProvider(p)" :key="h.name" class="hdr-chip mono">
-                    <Clock v-if="h.kind === 'generator'" :size="11" />
-                    <KeyRound v-else-if="h.kind === 'env'" :size="11" />
-                    <strong>{{ h.name }}</strong>: {{ h.display }}
-                  </span>
-                </div>
-                <span v-else style="color: var(--text-muted); font-size: 12.5px">{{ tr('无自定义头') }}</span>
-              </td>
-              <td style="text-align: right; white-space: nowrap">
-                <button class="btn btn-sm" type="button" @click="openEditor('providers', p)">
-                  <Pencil :size="13" :stroke-width="1.8" />
-                  <span>{{ tr('编辑默认模板') }}</span>
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('默认出口代理')">
+            <template #default="{ row: p }">
+              <div class="mono" style="white-space: nowrap">{{ proxyLabel(p.proxy) }}</div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('默认出站头 / 时间生成器')">
+            <template #default="{ row: p }">
+              <div v-if="headersListForProvider(p).length" class="hdr-list">
+                <span v-for="h in headersListForProvider(p)" :key="h.name" class="hdr-chip mono">
+                  <Clock v-if="h.kind === 'generator'" :size="11" />
+                  <KeyRound v-else-if="h.kind === 'env'" :size="11" />
+                  <strong>{{ h.name }}</strong>: {{ h.display }}
+                </span>
+              </div>
+              <span v-else style="color: var(--text-muted); font-size: 12.5px">{{ tr('无自定义头') }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn class-name="col-act" :label="tr('操作')">
+            <template #default="{ row: p }">
+              <ElButton class="btn btn-sm" @click="openEditor('providers', p)">
+                <Pencil :size="13" :stroke-width="1.8" />
+                <span>{{ tr('编辑默认模板') }}</span>
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
       </div>
       <PaginationBar v-model:page="provPage" v-model:page-size="provPageSize" :total="providers.length" />
     </div>
@@ -614,46 +647,45 @@ watch(locale, loadProviders)
         <div class="card-header">
           <div><h2><ShieldCheck :size="15" style="color: var(--accent)" /> {{ tr('上游请求隔离') }}</h2><div class="sub">{{ tr('移除内部标识，避免把客户端指纹传给上游。') }}</div></div>
         </div>
-        <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
+        <div class="card-body form-stack" style="row-gap: 14px">
           <div class="field">
-            <label>{{ tr('全局默认脱敏 User-Agent（未单独配置时覆盖底层 HTTP 客户端指纹）') }}</label>
-            <input v-model="security.defaultUserAgent" class="input mono" placeholder="ai-gateway-enterprise/1.0" />
+            <label>{{ tr('默认脱敏 User-Agent') }}</label>
+            <ElInput v-model="security.defaultUserAgent" class="mono" :placeholder="tr('如：{0}', 'ai-gateway-enterprise/1.0')" />
+            <span class="field-focus-tip">{{ tr('未单独配置时覆盖底层 HTTP 客户端指纹') }}</span>
           </div>
 
-          <label class="policy-toggle">
-            <input v-model="security.rebuildCleanHeaders" type="checkbox" disabled />
-            <div>
+          <ElCheckbox v-model="security.rebuildCleanHeaders" class="policy-toggle" disabled>
+            <div class="policy-toggle-copy">
               <strong>{{ tr('重新构建上游 POST 请求头（始终启用）') }}</strong>
               <div class="hint">{{ tr('绝不透传调用方原始请求头、Cookie、代理头及客户端 IP，消除企业内网特征意外暴露。') }}</div>
             </div>
-          </label>
+          </ElCheckbox>
 
-          <label class="policy-toggle">
-            <input v-model="security.stripInternalBusinessHeaders" type="checkbox" disabled />
-            <div>
+          <ElCheckbox v-model="security.stripInternalBusinessHeaders" class="policy-toggle" disabled>
+            <div class="policy-toggle-copy">
               <strong>{{ tr('移除内部调度与业务标识头（始终启用）') }}</strong>
               <div class="hint">{{ tr('强制拦截') }} <code class="mono">X-Business-Id</code>{{ tr('、') }}<code class="mono">X-Request-Id</code>{{ tr('、') }}<code class="mono">X-Attempt-Id</code> {{ tr('与全部') }} <code class="mono">X-Gateway-*</code>{{ tr('，防止租户/业务池名称泄露给外部号池商。') }}</div>
             </div>
-          </label>
+          </ElCheckbox>
 
-          <label class="policy-toggle">
-            <input v-model="security.passthroughAnthropicBeta" type="checkbox" />
-            <div>
+          <ElCheckbox v-model="security.passthroughAnthropicBeta" class="policy-toggle">
+            <div class="policy-toggle-copy">
               <strong>{{ tr('允许 Messages 协议透传调用方的') }} <code class="mono">anthropic-beta</code> {{ tr('头') }}</strong>
               <div class="hint">{{ tr('关闭后仅按通道级自定义头发送，避免客户端误传实验性特性标识触发上游号池拒绝。') }}</div>
             </div>
-          </label>
+          </ElCheckbox>
 
           <div class="field">
-            <label>{{ tr('企业额外禁止发往上游的敏感头黑名单（逗号分隔，防运营误配）') }}</label>
-            <input v-model="security.extraBlockedText" class="input mono" placeholder="X-Internal-Tenant, X-Employee-Id, X-Forwarded-For" />
+            <label>{{ tr('敏感头黑名单') }}</label>
+            <ElInput v-model="security.extraBlockedText" class="mono" :placeholder="tr('如：{0}', 'X-Internal-Tenant, X-Employee-Id')" />
+            <span class="field-focus-tip">{{ tr('多个请求头用逗号分隔，禁止发往上游以防误配') }}</span>
           </div>
 
           <div>
-            <button class="btn btn-primary" type="submit">
+            <ElButton class="btn btn-primary" native-type="submit">
               <Save :size="14" :stroke-width="1.8" />
               <span>{{ tr('保存隔离策略') }}</span>
-            </button>
+            </ElButton>
           </div>
         </div>
       </form>
@@ -664,43 +696,36 @@ watch(locale, loadProviders)
             <div><h2><Lock :size="15" style="color: var(--ok)" /> {{ tr('客户响应隔离') }}</h2><div class="sub">{{ tr('隐藏上游渠道和账号信息。') }}</div></div>
           </div>
           <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
-            <label class="policy-toggle">
-              <input v-model="security.rewriteResponseModelToPublic" type="checkbox" disabled />
-              <div>
+            <ElCheckbox v-model="security.rewriteResponseModelToPublic" class="policy-toggle" disabled>
+              <div class="policy-toggle-copy">
                 <strong>{{ tr('在 JSON 和 SSE 响应中还原公开模型名（始终启用）') }}</strong>
                 <div class="hint">{{ tr('自动将上游返回的真实型号或方舟接入点 ID（如') }} <code class="mono">ep-xxxx</code>{{ tr('）校准为对外') }} <code class="mono">publicModel</code>{{ tr('，不暴露底层供应商与切换链路。') }}</div>
               </div>
-            </label>
+            </ElCheckbox>
 
-            <label class="policy-toggle">
-              <input v-model="security.hideProviderInErrors" type="checkbox" />
-              <div>
+            <ElCheckbox v-model="security.hideProviderInErrors" class="policy-toggle">
+              <div class="policy-toggle-copy">
                 <strong>{{ tr('对客透传上游非 2xx 错误时脱敏供应商内部域名与账号片段') }}</strong>
                 <div class="hint">{{ tr('默认保留上游状态码与') }} <code class="mono">Retry-After</code>{{ tr('，同时避免错误正文意外暴露中转站地址或号池节点名。') }}</div>
               </div>
-            </label>
+            </ElCheckbox>
           </div>
         </section>
 
-        <section class="card">
-          <details class="reserved-details">
-            <summary class="card-header reserved-summary">
-              <h2 style="display: inline-flex; align-items: center; gap: 6px">
-                <ShieldAlert :size="15" style="color: var(--warn)" />
-                <span>{{ tr('系统保留的请求头（{0}）', managedReservedHeaders.length) }}</span>
-              </h2>
-              <span class="badge">{{ tr('点击展开 / 收起') }}</span>
-            </summary>
-            <div class="card-body">
-              <p style="margin: 0 0 10px; font-size: 12.5px; color: var(--text-secondary)">
-                {{ tr('以下请求头由 Protocol 传输层与鉴权层独占维护，任何 Provider / Endpoint 自定义头若尝试覆盖将在配置校验与启动时直接拒绝：') }}
-              </p>
-              <div class="reserved-grid">
-                <span v-for="h in managedReservedHeaders" :key="h" class="badge mono">{{ h }}</span>
-              </div>
-            </div>
-          </details>
-        </section>
+        <ElDisclosure class="reserved-details">
+          <template #title>
+            <span class="reserved-title">
+              <ShieldAlert :size="15" style="color: var(--warn)" />
+              <span>{{ tr('系统保留的请求头（{0}）', managedReservedHeaders.length) }}</span>
+            </span>
+          </template>
+          <p style="margin: 0 0 10px; font-size: 12.5px; color: var(--text-secondary)">
+            {{ tr('以下请求头由 Protocol 传输层与鉴权层独占维护，任何供应商或接入模型的自定义头若尝试覆盖将在配置校验与启动时直接拒绝：') }}
+          </p>
+          <div class="reserved-grid">
+            <ElTag v-for="h in managedReservedHeaders" :key="h" type="info" effect="light" size="small" class="mono">{{ h }}</ElTag>
+          </div>
+        </ElDisclosure>
       </div>
     </div>
 
@@ -710,59 +735,73 @@ watch(locale, loadProviders)
         <div>
           <h2>{{ tr('导出出站配置') }}</h2>
         </div>
-        <button class="btn btn-primary btn-sm" type="button" @click="copyExport">
+        <ElButton class="btn btn-primary btn-sm" @click="copyExport">
           <Check v-if="copiedExport" :size="13" />
           <Copy v-else :size="13" />
           <span>{{ copiedExport ? tr('已复制') : tr('一键复制配置') }}</span>
-        </button>
+        </ElButton>
       </div>
       <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
-        <div class="alert alert-info" style="margin: 0">
+        <ElAlert type="info" :closable="false" show-icon>
           {{ tr('出站代理、自定义头、时间生成器与 403 分类规则已支持通过 Control 动态持久化并热同步至 Protocol；下方静态') }} <code class="mono">protocol.properties</code> {{ tr('片段可供离线审计或 IaC 归档。') }}
-        </div>
+        </ElAlert>
         <pre class="code-block"><code>{{ exportedProperties }}</code></pre>
       </div>
     </div>
 
     <!-- Structured Outbound Editor Modal -->
-    <dialog ref="editorDialog" class="modal modal-lg" @click.self="editorDialog?.close()">
+    <EditorDialog ref="editorDialog" class="modal modal-lg">
       <form class="modal-inner" @submit.prevent="saveOutboundEdit">
         <div class="modal-header">
           <div>
-            <h3>{{ tr('配置 {0} 出站策略', editorKind === 'providers' ? tr('Provider 默认') : tr('Endpoint 覆写')) }}</h3>
+            <h3>{{ tr('配置 {0} 出站策略', editorKind === 'providers' ? tr('供应商默认') : tr('接入模型覆盖')) }}</h3>
             <div class="mono" style="color: var(--text-muted); margin-top: 2px">{{ editorTargetId }}</div>
           </div>
-          <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="editorDialog?.close()">
+          <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="editorDialog?.close()">
             <X :size="16" :stroke-width="1.8" />
-          </button>
+          </ElButton>
         </div>
 
         <div class="modal-body">
           <!-- Proxy Section -->
           <div class="sub-box">
             <div class="sub-box-title">{{ tr('出站代理') }}</div>
-            <div class="form-grid">
+            <div :class="editorKind === 'endpoints' ? 'form-grid' : 'form-stack'">
               <div class="field">
                 <label>{{ tr('代理模式') }}</label>
-                <select v-model="editorForm.proxyMode" class="select">
-                  <option v-if="editorKind === 'endpoints'" value="inherit">{{ tr('继承 Provider 默认代理') }}</option>
-                  <option value="direct">{{ tr('直连 (direct)') }}</option>
-                  <option value="http">{{ tr('HTTP CONNECT 代理 (http)') }}</option>
-                  <option value="socks5">{{ tr('SOCKS5 代理 (socks5)') }}</option>
-                </select>
+                <ElSelect
+                  v-model="editorForm.proxyMode"
+                  :teleported="false"
+                  popper-class="zw-select-popper"
+                  :aria-label="tr('代理模式')"
+                >
+                  <ElOption v-if="editorKind === 'endpoints'" value="inherit" :label="tr('沿用供应商默认代理')" />
+                  <ElOption value="direct" :label="tr('直连 (direct)')" />
+                  <ElOption value="http" :label="tr('HTTP CONNECT 代理 (http)')" />
+                  <ElOption value="socks5" :label="tr('SOCKS5 代理 (socks5)')" />
+                </ElSelect>
               </div>
               <div v-if="editorKind === 'endpoints'" class="field">
-                <label>{{ tr('用量核算格式 (usage-format，可选)') }}</label>
-                <select v-model="editorForm.usageFormat" class="select mono">
-                  <option v-for="opt in usageFormatOptions" :key="opt.value" :value="opt.value">{{ opt.label }}</option>
-                </select>
+                <label>{{ tr('用量核算格式') }}</label>
+                <ElSelect
+                  v-model="editorForm.usageFormat"
+                  class="mono"
+                  :empty-values="[null, undefined]"
+                  :placeholder="usageFormatOptions[0].label"
+                  :teleported="false"
+                  popper-class="zw-select-popper"
+                  :aria-label="tr('用量核算格式')"
+                >
+                  <ElOption v-for="opt in usageFormatOptions" :key="opt.value" :value="opt.value" :label="opt.label" />
+                </ElSelect>
+                <span class="field-focus-tip">{{ tr('可选，留空时跟随协议名解析用量') }}</span>
               </div>
-              <template v-if="editorForm.proxyMode === 'http' || editorForm.proxyMode === 'socks5'">
-                <div class="field"><label>{{ tr('代理主机 (host)') }}</label><input v-model="editorForm.proxyHost" class="input mono" required placeholder="egress-proxy.corp.internal" /></div>
-                <div class="field"><label>{{ tr('代理端口 (port)') }}</label><input v-model="editorForm.proxyPort" class="input num" type="number" min="1" max="65535" required :placeholder="tr('3128 或 1080')" /></div>
-                <div class="field"><label>{{ tr('账号环境变量名（username-env，可选）') }}</label><input v-model="editorForm.proxyUsernameEnv" class="input mono" :placeholder="tr('PROXY_USER（仅存变量名，不落明文）')" /></div>
-                <div class="field"><label>{{ tr('密码环境变量名（password-env，可选）') }}</label><input v-model="editorForm.proxyPasswordEnv" class="input mono" placeholder="PROXY_PASS" /></div>
-              </template>
+            </div>
+            <div v-if="editorForm.proxyMode === 'http' || editorForm.proxyMode === 'socks5'" class="form-grid" style="margin-top: 12px">
+              <div class="field"><label>{{ tr('代理主机') }}</label><ElInput v-model="editorForm.proxyHost" class="mono" required :placeholder="tr('如：{0}', 'egress-proxy.corp.internal')" /></div>
+              <div class="field"><label>{{ tr('代理端口') }}</label><ElInput v-model="editorForm.proxyPort" class="num" type="number" min="1" max="65535" required :placeholder="tr('如：{0}', tr('3128 或 1080'))" /></div>
+              <div class="field"><label>{{ tr('账号环境变量名') }}</label><ElInput v-model="editorForm.proxyUsernameEnv" class="mono" :placeholder="tr('如：{0}', tr('PROXY_USER'))" /><span class="field-focus-tip">{{ tr('可选，仅存环境变量名，不落明文凭据') }}</span></div>
+              <div class="field"><label>{{ tr('密码环境变量名') }}</label><ElInput v-model="editorForm.proxyPasswordEnv" class="mono" :placeholder="tr('如：{0}', 'PROXY_PASS')" /><span class="field-focus-tip">{{ tr('可选，仅存环境变量名，不落明文凭据') }}</span></div>
             </div>
           </div>
 
@@ -770,20 +809,26 @@ watch(locale, loadProviders)
           <div class="sub-box">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
               <div class="sub-box-title" style="margin: 0">{{ tr('上游 HTTP 403 分类规则') }}</div>
-              <button class="btn btn-sm" type="button" @click="editorForm.forbiddenRules.push({ cause: 'CREDENTIAL', code: '', messagePrefix: '' })">
+              <ElButton class="btn btn-sm" @click="editorForm.forbiddenRules.push({ cause: 'CREDENTIAL', code: '', messagePrefix: '' })">
                 <Plus :size="13" :stroke-width="2" />
                 <span>{{ tr('添加 403 规则') }}</span>
-              </button>
+              </ElButton>
             </div>
             <div v-for="(rule, rIdx) in editorForm.forbiddenRules" :key="rIdx" class="hdr-editor-row" style="margin-bottom: 8px">
-              <select v-model="rule.cause" class="select mono">
-                <option v-for="c in forbiddenCauses" :key="c.value" :value="c.value">{{ c.label }}</option>
-              </select>
-              <input v-model="rule.code" class="input mono" :placeholder="tr('可选：错误码 (code)')" />
-              <input v-model="rule.messagePrefix" class="input" :placeholder="tr('可选：错误消息前缀 (messagePrefix)')" />
-              <button class="btn btn-sm btn-danger btn-icon" type="button" :title="tr('移除')" @click="editorForm.forbiddenRules.splice(rIdx, 1)">
+              <ElSelect
+                v-model="rule.cause"
+                class="mono"
+                :teleported="false"
+                popper-class="zw-select-popper"
+                :aria-label="tr('上游 HTTP 403 分类规则')"
+              >
+                <ElOption v-for="c in forbiddenCauses" :key="c.value" :value="c.value" :label="c.label" />
+              </ElSelect>
+              <ElInput v-model="rule.code" class="mono" :placeholder="tr('错误码，可选')" />
+              <ElInput v-model="rule.messagePrefix" :placeholder="tr('消息前缀，可选')" />
+              <ElButton class="btn btn-sm btn-danger btn-icon" :aria-label="tr('移除')" @click="editorForm.forbiddenRules.splice(rIdx, 1)">
                 <Trash2 :size="13" :stroke-width="1.8" />
-              </button>
+              </ElButton>
             </div>
             <div v-if="!editorForm.forbiddenRules.length" class="hint">{{ tr('未配置自定义 403 分类规则，按平台默认规则识别凭据、欠费与内容拒绝。') }}</div>
           </div>
@@ -792,38 +837,51 @@ watch(locale, loadProviders)
           <div class="sub-box">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
               <div class="sub-box-title" style="margin: 0">{{ tr('自定义出站请求头与动态时间生成器') }}</div>
-              <button class="btn btn-sm" type="button" @click="editorForm.headerRows.push({ name: '', kind: 'fixed', value: '' })">
+              <ElButton class="btn btn-sm" @click="editorForm.headerRows.push({ name: '', kind: 'fixed', value: '' })">
                 <Plus :size="13" :stroke-width="2" />
                 <span>{{ tr('添加请求头') }}</span>
-              </button>
+              </ElButton>
             </div>
 
             <div v-for="(row, idx) in editorForm.headerRows" :key="idx" class="hdr-editor-block">
               <div class="hdr-editor-row">
-                <input v-model="row.name" class="input mono" :placeholder="tr('Header 名称，如 User-Agent / X-Partner-Token')" />
-                <select v-model="row.kind" class="select" @change="row.value = row.kind === 'generator' ? 'unix-millis' : ''">
-                  <option value="fixed">{{ tr('固定文本值') }}</option>
-                  <option value="env">{{ tr('环境变量 ${ENV}') }}</option>
-                  <option value="generator">{{ tr('动态时间生成器') }}</option>
-                </select>
-                <select v-if="row.kind === 'generator'" v-model="row.value" class="select mono">
-                  <option value="http-date">{{ tr('http-date（RFC 9110 GMT）') }}</option>
-                  <option value="unix-seconds">{{ tr('unix-seconds（UTC 秒）') }}</option>
-                  <option value="unix-millis">{{ tr('unix-millis（UTC 毫秒）') }}</option>
-                </select>
-                <input
+                <ElInput v-model="row.name" class="mono" :placeholder="tr('如 X-Partner-Token')" />
+                <ElSelect
+                  v-model="row.kind"
+                  :teleported="false"
+                  popper-class="zw-select-popper"
+                  :aria-label="tr('自定义出站请求头与动态时间生成器')"
+                  @change="val => { row.value = val === 'generator' ? 'unix-millis' : '' }"
+                >
+                  <ElOption value="fixed" :label="tr('固定文本值')" />
+                  <ElOption value="env" :label="tr('环境变量 ${ENV}')" />
+                  <ElOption value="generator" :label="tr('动态时间生成器')" />
+                </ElSelect>
+                <ElSelect
+                  v-if="row.kind === 'generator'"
+                  v-model="row.value"
+                  class="mono"
+                  :teleported="false"
+                  popper-class="zw-select-popper"
+                  :aria-label="tr('动态时间生成器')"
+                >
+                  <ElOption value="http-date" :label="tr('http-date（RFC 9110 GMT）')" />
+                  <ElOption value="unix-seconds" :label="tr('unix-seconds（UTC 秒）')" />
+                  <ElOption value="unix-millis" :label="tr('unix-millis（UTC 毫秒）')" />
+                </ElSelect>
+                <ElInput
                   v-else
                   v-model="row.value"
-                  class="input mono"
-                  :placeholder="row.kind === 'env' ? tr('环境变量名，如 PARTNER_TOKEN') : tr('固定 Header 值')"
+                  class="mono"
+                  :placeholder="row.kind === 'env' ? tr('如 PARTNER_TOKEN') : tr('固定 Header 值')"
                 />
-                <button class="btn btn-sm btn-danger btn-icon" type="button" :title="tr('移除')" @click="editorForm.headerRows.splice(idx, 1)">
+                <ElButton class="btn btn-sm btn-danger btn-icon" :aria-label="tr('移除')" @click="editorForm.headerRows.splice(idx, 1)">
                   <Trash2 :size="13" :stroke-width="1.8" />
-                </button>
+                </ElButton>
               </div>
               <div v-if="headerValidationError(row.name)" class="hdr-err">{{ headerValidationError(row.name) }}</div>
             </div>
-            <div v-if="!editorForm.headerRows.length" class="hint">{{ tr('尚未添加本层自定义请求头。Endpoint 层同名头（忽略大小写）会自动覆盖 Provider 默认值。') }}</div>
+            <div v-if="!editorForm.headerRows.length" class="hint">{{ tr('尚未添加本层自定义请求头。接入模型的同名头（忽略大小写）会自动覆盖 供应商默认值。') }}</div>
           </div>
 
           <!-- Effective Merged Preview -->
@@ -844,25 +902,20 @@ watch(locale, loadProviders)
             <div v-else class="hint">{{ tr('实际发往上游时仅携带协议必需头（Authorization / Content-Type / Accept），不额外暴露任何自定义头。') }}</div>
           </div>
 
-          <p v-if="editorError" class="alert alert-danger" style="margin: 0">{{ editorError }}</p>
+          <ElAlert v-if="editorError" type="error" :closable="false" show-icon>{{ editorError }}</ElAlert>
         </div>
 
         <div class="modal-footer">
           <div class="sub">{{ tr('保存将替换该对象的全部 HTTP 403 分类规则，留空会清除现有规则。') }}</div>
-          <button class="btn" type="button" @click="editorDialog?.close()">{{ tr('取消') }}</button>
-          <button class="btn btn-primary" type="submit" :disabled="saving">{{ saving ? tr('保存中…') : tr('保存出站配置') }}</button>
+          <ElButton class="btn" @click="editorDialog?.close()">{{ tr('取消') }}</ElButton>
+          <ElButton class="btn btn-primary" native-type="submit" :disabled="saving">{{ saving ? tr('保存中…') : tr('保存出站配置') }}</ElButton>
         </div>
       </form>
-    </dialog>
+    </EditorDialog>
   </div>
 </template>
 
 <style scoped>
-:deep(table.data-table th),
-:deep(table.data-table td) {
-  padding-left: 12px;
-  padding-right: 12px;
-}
 .hdr-list { display: flex; flex-wrap: wrap; gap: 5px; }
 .hdr-chip {
   display: inline-flex;
@@ -879,12 +932,7 @@ watch(locale, loadProviders)
   line-height: 1.4;
 }
 .reserved-details { width: 100%; }
-.reserved-summary {
-  list-style: none;
-  cursor: pointer;
-  user-select: none;
-}
-.reserved-summary::-webkit-details-marker { display: none; }
+.reserved-title { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--text); }
 .hdr-override {
   background: var(--accent-soft);
   border-color: rgba(0, 113, 227, 0.25);
@@ -907,6 +955,7 @@ watch(locale, loadProviders)
   align-items: start;
 }
 .policy-toggle {
+  width: 100%;
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -916,13 +965,17 @@ watch(locale, loadProviders)
   border: 1px solid var(--border-subtle);
   cursor: pointer;
 }
-.policy-toggle input {
-  accent-color: var(--accent);
+.policy-toggle :deep(.el-checkbox__input) {
   margin-top: 3px;
   flex-shrink: 0;
 }
-.policy-toggle strong { display: block; font-size: 13px; color: var(--text); }
-.policy-toggle .hint { margin-top: 3px; font-size: 12px; color: var(--text-muted); line-height: 1.5; }
+.policy-toggle :deep(.el-checkbox__label) {
+  flex: 1;
+  min-width: 0;
+  padding-left: 0;
+}
+.policy-toggle-copy strong { display: block; font-size: 13px; color: var(--text); font-weight: 600; }
+.policy-toggle-copy .hint { margin-top: 3px; font-size: 12px; color: var(--text-muted); line-height: 1.5; font-weight: 400; }
 
 .reserved-grid { display: flex; flex-wrap: wrap; gap: 5px; }
 
@@ -941,7 +994,7 @@ watch(locale, loadProviders)
 .hdr-editor-block { margin-bottom: 8px; }
 .hdr-editor-row {
   display: grid;
-  grid-template-columns: 1.1fr 150px 1.2fr auto;
+  grid-template-columns: 1.1fr 185px 1.2fr auto;
   gap: 8px;
   align-items: center;
 }
@@ -951,9 +1004,13 @@ watch(locale, loadProviders)
   color: var(--danger);
 }
 
-.outbound-table th,
-.outbound-table td {
-  padding: 9px 10px;
+.outbound-table :deep(:is(th, td).el-table__cell) {
+  padding: 9px 12px;
+}
+.outbound-table :deep(.col-act) {
+  width: 1%;
+  white-space: nowrap;
+  text-align: left;
 }
 @media (max-width: 960px) {
   .iso-grid { grid-template-columns: 1fr; }

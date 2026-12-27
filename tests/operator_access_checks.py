@@ -14,11 +14,14 @@ MODEL = "fixture/route-fast"
 
 
 def operator_access_checks(c, db):
-    c.publish(MODEL, ["fast"])
     root = fixture_session(c.admin)
     operators = ADMIN + "/accounts/operators"
     seeded, = raw_call(c.a, "GET", operators, root)
     team = seeded["diagnosticTeamId"]
+    # The unfunded, release and debit checks below exercise a prepaid payer.
+    c.put("billing/wallets/" + team, {"billingMode": "PREPAID"})
+    c.put("accounts/teams/" + team + "/models", {"deniedModels": [MODEL], "expectedDeniedModels": []})
+    c.publish(MODEL, ["fast"])
     assert seeded["diagnosticKeyId"] and not seeded["passwordChangeRequired"]
     keys = {seeded["diagnosticKeyId"]}
     actors = []
@@ -34,7 +37,9 @@ def operator_access_checks(c, db):
         uid, kid = info["userId"], info["diagnosticKeyId"]
         assert info == {"userId": uid, "diagnosticKeyId": kid, "diagnosticTeamId": team} and kid not in keys
         keys.add(kid)
-        duplicate = raw_call(c.a, "POST", operators, root, signup, expect=409)
+        rejected = raw_call(c.a, "POST", operators, root, signup, expect=409)
+        assert rejected["message"] == ("运营账号已存在。（login）" if link else "门户登录名已存在，请通过 userId 关联已有账号。")
+        duplicate = raw_call(c.a, "POST", operators, root, signup, headers={"Accept-Language": "en"}, expect=409)
         assert ("Operator already exists" if link else "userId") in duplicate["message"]
         first = raw_call(c.a, "POST", ADMIN + "/auth/login", body={"login": login, "password": temporary})
         assert first == {"passwordChangeRequired": True}
@@ -105,7 +110,7 @@ def operator_access_checks(c, db):
              {"mode": "CARD", "cardId": "diagnostics"}, expect=201)
     raw_call(c.b, "POST", ADMIN + "/pricing/models?id=" + MODEL, root,
              {"rules": [{"id": "test", "mode": "FIXED_LIST", "cardId": "diagnostics"}]}, expect=201)
-    c.put("accounts/teams/" + team + "/models", {"models": [MODEL]})
+    c.put("accounts/teams/" + team + "/models", {"deniedModels": [], "expectedDeniedModels": [MODEL]})
     def unfunded():
         try:
             raw_call(c.b, "POST", ADMIN + "/diagnostics", operator, payload, expect=402)

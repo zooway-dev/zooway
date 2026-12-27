@@ -20,13 +20,13 @@ import org.springframework.stereotype.Service
 
 // Resolve one row at a time so each child sees its parent's updated path in the same transaction.
 internal fun applyTeams(query: OrganizationTeamQuery, teams: OrganizationTeamManager, rows: List<AccountImportRow>,
-                        finance: Boolean, diagnostic: UUID): List<ImportedRow> {
+                        finance: Boolean, diagnostic: UUID, internalSite: Boolean = false): List<ImportedRow> {
     val pending = query.pending(rows)
     val results = mutableListOf<ImportedRow>()
     while (pending.isNotEmpty()) {
         val next = pending.values.firstOrNull { it.parent == null || it.parent !in pending }
             ?: conflict("The imported departments contain a cycle")
-        results += teams.save(query.plan(next, finance, diagnostic))
+        results += teams.save(query.plan(next, finance, diagnostic, internalSite))
         pending.remove(next.id)
     }
     return results
@@ -61,9 +61,10 @@ internal class OrganizationImportService(
             user.row.index to hash
         }
         return try {
-            manager.importOrganization(dryRun, rows.size) {
+            manager.importOrganization(dryRun, rows.size) { internalSite ->
                 val (diagnosticTeam, finance) = system.organizationImportAccess(actor.userId, actor.epoch) ?: forbidden()
-                val items = applyTeams(teamQuery, teams, byType["team"].orEmpty(), finance && "finance" in actor.permissions, diagnosticTeam).toMutableList()
+                val items = applyTeams(teamQuery, teams, byType["team"].orEmpty(),
+                    finance && "finance" in actor.permissions, diagnosticTeam, internalSite).toMutableList()
                 val owners = mutableSetOf<UUID>()
                 profiles.forEach { items += saveUser(it, hashes[it.row.index], owners) }
                 items += applyMembers(byType["member"].orEmpty(), diagnosticTeam)

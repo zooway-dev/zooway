@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from queue import Queue
 from threading import Thread
 
-from accounts_smoke import authorize_fixture_diagnostics, call, confirmed_probe, history_url, issue_model_key, postgres, wait_for_model_key
+from accounts_smoke import prepare_fixture_diagnostics, call, confirmed_probe, history_url, issue_model_key, postgres, wait_for_model_key
 from accounts_smoke import record_failure, start_class_cluster, wait_for_catalog_revision
 from local_mode_smoke import wait_for
 from chat_chain_smoke import HOST, ROOT, gateway_pair, jsonl_rows, start_node
@@ -117,7 +117,7 @@ class ProviderRuntime(unittest.TestCase):
         factory_models = ("qwen3.8-flash", "deepseek-flash")
         for model in factory_models:
             catalog("models/" + model, {"contextWindow": 8192, "maxOutputTokens": 128})
-        authorize_fixture_diagnostics(cls.control, cls.admin, ["public", *factory_models])
+        prepare_fixture_diagnostics(cls.control, cls.admin)
         call(cls.control, "POST", "/admin/pricing/cards?id=diagnostics", cls.admin,
              {"currency":"CNY", "rates":{"cacheHit":"0","cacheMiss":"0","output":"1000000",
                                          "native":{"searchCall":"0.004"}}}, expect=201)

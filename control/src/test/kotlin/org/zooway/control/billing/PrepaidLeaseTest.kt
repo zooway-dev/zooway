@@ -54,11 +54,12 @@ internal class PrepaidLeaseTest {
                 .put("prepaidLeaseUsedAt",grant.serverTime().plusMillis(1).toString())
     }
 
-    private fun fixture(block: (Fixture)->Unit) {
+    private fun fixture(dataOnly: Boolean, block: (Fixture)->Unit) {
         val previous=System.getProperty("control.prepaid.reserve.mode")
         System.setProperty("control.prepaid.reserve.mode","leased")
         try {
-            PostgresFixture.open().retainingOnFailure { pg -> block(Fixture(pg)) }
+            val pg = if (dataOnly) PostgresFixture.dml() else PostgresFixture.open()
+            pg.retainingOnFailure { block(Fixture(it)) }
         } finally {
             if (previous==null) System.clearProperty("control.prepaid.reserve.mode") else System.setProperty("control.prepaid.reserve.mode",previous)
         }
@@ -69,7 +70,7 @@ internal class PrepaidLeaseTest {
         pool.invokeAll(listOf(Callable(a),Callable(b))).map { it.get() }
     }
 
-    @Test fun flashCapsMatchStrictAndLeasedHolds() = fixture { f ->
+    @Test fun flashCapsMatchStrictAndLeasedHolds() = fixture(dataOnly = true) { f ->
         val leases = prepaidLeases(f.pg.db, f.pg.tx, f.pricing,
             PrepaidLeaseSettings(teamCap = BigDecimal.TEN, minRequests = 2, initialRequests = 2, maxRequests = 2))
         for ((maximum, default) in listOf(393216L to 8192L, 131072L to 16384L)) {
@@ -93,7 +94,7 @@ internal class PrepaidLeaseTest {
         }
     }
 
-    @Test fun leaseReplayCannotExpandChatInput() = fixture { f ->
+    @Test fun leaseReplayCannotExpandChatInput() = fixture(dataOnly = true) { f ->
         val leases = f.leases()
         val short = f.input(bytes = 286)
         val grant = f.issued(leases, short)
@@ -112,7 +113,7 @@ internal class PrepaidLeaseTest {
             Long::class.java, grant.leaseId()))
     }
 
-    @Test fun `slot successor cannot return predecessor blocks and last week still settles by original lease ID`() = fixture { f ->
+    @Test fun `slot successor cannot return predecessor blocks and last week still settles by original lease ID`() = fixture(dataOnly = false) { f ->
         val pg = f.pg
         val slots = pg.runtimeSlots(1)
         val pool = org.zooway.common.slots.SlotPool("billing","gateway")
@@ -147,7 +148,7 @@ internal class PrepaidLeaseTest {
             BigDecimal::class.java,week,previousId))
     }
 
-    @Test fun `one terminal batch transfers only distinct first outcomes on a shared lease`() = fixture { f ->
+    @Test fun `one terminal batch transfers only distinct first outcomes on a shared lease`() = fixture(dataOnly = true) { f ->
         val block = f.issued(f.leases())
         val inputs = List(4) { f.input() }
         val reports = inputs.map { f.outcome(it,block) }
@@ -167,7 +168,7 @@ internal class PrepaidLeaseTest {
         assertEquals(4,f.pg.db.queryForObject("SELECT count(*) FROM billing_wallet_entry WHERE kind='sale'",Int::class.java))
     }
 
-    @Test fun `four concurrent leases settle one wallet once when each receipt is replayed`() = fixture { f ->
+    @Test fun `four concurrent leases settle one wallet once when each receipt is replayed`() = fixture(dataOnly = true) { f ->
         val leases = f.leases()
         val blocks = (0 until 4).map { lane ->
             val input = f.input(node="pod-$lane")
@@ -199,7 +200,7 @@ internal class PrepaidLeaseTest {
         same(BigDecimal.ZERO,f.wallets.query.view(f.team).reserved)
     }
 
-    @Test fun `full team A leaves same Pod capacity for team B and only an explicit machine fuse is shared`() = fixture { f ->
+    @Test fun `full team A leaves same Pod capacity for team B and only an explicit machine fuse is shared`() = fixture(dataOnly = true) { f ->
         val b=UUID.randomUUID()
         f.pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'second team')",b)
         f.account.prices.team(b,TeamVersion("S"))
@@ -221,7 +222,7 @@ internal class PrepaidLeaseTest {
         assertEquals(0L, insured.metrics().getValue("prepaid_lease_strict_team_cap_total"))
     }
 
-    @Test fun `closed grant replay and a fresh low balance each count their own strict decision`() = fixture { f ->
+    @Test fun `closed grant replay and a fresh low balance each count their own strict decision`() = fixture(dataOnly = true) { f ->
         val leases = f.leases()
         val request = f.input()
         val grant = f.issued(leases,request)
@@ -235,7 +236,7 @@ internal class PrepaidLeaseTest {
         assertEquals(2L, metrics.values.sum())
     }
 
-    @Test fun `recall commits before 503 and two Controls can return a sealed balance only once`() = fixture { f ->
+    @Test fun `recall commits before 503 and two Controls can return a sealed balance only once`() = fixture(dataOnly = true) { f ->
         val l=f.leases()
         val command=PrepaidLease.Acquire(GatewayRequestId.createUuid(Instant.now()),f.input())
         val grants=together({ l.acquire(command) },{ l.acquire(command) })
@@ -253,7 +254,7 @@ internal class PrepaidLeaseTest {
         assertEquals("leased",f.issued(l,f.input(node="second-pod")).decision())
     }
 
-    @Test fun `switch to strict stops issuance and pending published prices truncate existing quote`() = fixture { f ->
+    @Test fun `switch to strict stops issuance and pending published prices truncate existing quote`() = fixture(dataOnly = true) { f ->
         val l=f.leases()
         val cut=Instant.now().plusSeconds(32).truncatedTo(java.time.temporal.ChronoUnit.MICROS)
         f.pg.db.update("""INSERT INTO pricing_group_version(version_id,group_id,discount,effective_at)
@@ -269,7 +270,7 @@ internal class PrepaidLeaseTest {
         assertEquals(2L, l.metrics().getValue("prepaid_lease_strict_ineligible_total"))
     }
 
-    @Test fun `two Controls settle two forced wallets in opposite request order`() = fixture { f ->
+    @Test fun `two Controls settle two forced wallets in opposite request order`() = fixture(dataOnly = false) { f ->
         val other = UUID.randomUUID()
         f.pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'second')",other)
         f.account.prices.team(other,TeamVersion("S"))
@@ -310,7 +311,7 @@ internal class PrepaidLeaseTest {
         }
     }
 
-    @Test fun `forced release followed by duplicate late evidence takes only the actual sale`() = fixture { f ->
+    @Test fun `forced release followed by duplicate late evidence takes only the actual sale`() = fixture(dataOnly = true) { f ->
         val req=f.input()
         val g=f.issued(f.leases(),req)
         val outcome=f.outcome(req,g)
@@ -330,7 +331,7 @@ internal class PrepaidLeaseTest {
         same(BigDecimal.ZERO,f.wallets.query.view(f.team).reserved)
     }
 
-    @Test fun `late unpaid usage remains reviewable and a later top-up settles it once`() = fixture { f ->
+    @Test fun `late unpaid usage remains reviewable and a later top-up settles it once`() = fixture(dataOnly = true) { f ->
         val input=f.input()
         val g=f.issued(f.leases(),input)
         val outcome=f.outcome(input,g)

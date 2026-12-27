@@ -2,7 +2,7 @@ package org.zooway.control.billing.reports
 
 import org.zooway.control.accounts.portal.requirePortalMember
 import org.zooway.control.db.billingPageOffset
-import org.zooway.control.db.controlRow
+import org.zooway.control.db.ControlListPage
 import org.zooway.control.http.HistoryWindow
 import java.time.Instant
 import java.util.UUID
@@ -29,20 +29,18 @@ internal class TeamBillingQuery(
 
     fun entries(user: UUID, team: UUID,page: Int,size: Int,window: HistoryWindow): Map<String,Any?> {
         db.requirePortalMember(user,team)
-        val rows = db.walletEntries(team,size,billingPageOffset(page,size),window)
-        val filter = db.walletHistory(window,"e","create_time")
-        val count = db.queryForObject("""SELECT count(*) FROM billing_wallet_entry e JOIN billing_wallet w USING(team_id)
-            WHERE e.team_id=? AND NOT e.deleted AND NOT w.deleted ${filter.clause}""",Long::class.java,team,*filter.args.toTypedArray())
-        return mapOf("items" to rows.map(::controlRow),"total" to count)
+        billingPageOffset(page,size)
+        return portalItems(db.walletEntryPage(team,ControlListPage(page,size),window))
     }
 
     fun reservations(user: UUID, team: UUID,state: String?,page: Int,size: Int,window: HistoryWindow?): Map<String,Any?> {
         db.requirePortalMember(user,team)
-        val rows = db.walletReservations(team,state,size,billingPageOffset(page,size),window)
-        val filter = db.teamHoldHistory(team,state,window)
-        val count = db.queryForObject("SELECT count(*) ${filter.clause}",Long::class.java,*filter.args.toTypedArray())
-        return mapOf("items" to rows.map(::controlRow),"total" to count)
+        billingPageOffset(page,size)
+        return portalItems(db.walletHoldPage(team,state,ControlListPage(page,size),window))
     }
+
+    // The existing portal response has just these two fields.
+    private fun portalItems(page: Map<String,Any>) = mapOf("items" to page.getValue("items"),"total" to page.getValue("total"))
 
     fun teamRequests(user: UUID, team: UUID,from: Instant,to: Instant, page: Int,size: Int): Map<String,Any?> {
         db.requirePortalMember(user,team)

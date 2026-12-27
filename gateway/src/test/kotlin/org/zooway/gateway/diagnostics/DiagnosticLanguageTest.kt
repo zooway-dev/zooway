@@ -44,6 +44,7 @@ internal class DiagnosticLanguageTest {
             assertEquals("Diagnostic prompt is too long", invalid.reason)
             val target = ProbeTarget("ep", "openai-chat")
             val requests = listOf(transport.plan(target, ref, deadline, language),
+                transport.presetCredentials(ref, language),
                 transport.prepare(call, ref, deadline, language),
                 transport.discover(ProviderDiscoveryTarget("provider", 1), ref, deadline, language),
                 transport.execute(call, ref, deadline, language))

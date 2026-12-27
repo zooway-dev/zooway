@@ -1,5 +1,6 @@
 <script setup>
-import { BookOpen } from 'lucide-vue-next'
+import { ElButton } from '../../../common-fe/src/utils/ui.js'
+import { ArrowUpRight, BookOpen } from 'lucide-vue-next'
 import { session } from '../api/client.js'
 import { tr } from '../i18n/index.js'
 import { manualLink } from '../utils/firstRequest.js'
@@ -10,9 +11,11 @@ const props = defineProps({
   chapter: { type: String, default: 'first-request' },
   complete: Boolean,
 })
+const emit = defineEmits(['confirm'])
 
 function dismiss() {
-  props.guide.skip()
+  if (props.complete) emit('confirm')
+  else props.guide.skip()
   document.getElementById('portal-help')?.focus({ preventScroll: true })
 }
 </script>
@@ -27,11 +30,11 @@ function dismiss() {
       <slot name="actions" />
       <a v-if="!session.siteSettings.hideTenantGuide" class="btn btn-ghost"
          :href="manualLink(chapter, session.siteSettings)" target="_blank" rel="noopener noreferrer">
-        <BookOpen :size="15" aria-hidden="true" />{{ tr('查看手册') }}
+        <BookOpen :size="15" aria-hidden="true" />{{ tr('查看手册') }}<ArrowUpRight :size="14" :aria-label="tr('新窗口')" />
       </a>
-      <button class="btn btn-ghost guide-skip" type="button" @click="dismiss">
+      <ElButton class="btn btn-ghost guide-skip" @click="dismiss">
         {{ complete ? tr('确认已核对') : tr('跳过引导') }}
-      </button>
+      </ElButton>
     </div>
   </aside>
 </template>
@@ -56,7 +59,7 @@ function dismiss() {
 .filter-bar .btn-ghost { padding: 0 8px; }
 @media (max-width: 680px) {
   .first-request-tip { padding: 12px; gap: 8px; }
-  .filter-bar :deep(.btn), .filter-bar :deep(.select) { min-height: 44px; }
+  .filter-bar :deep(.btn), .filter-bar :deep(.el-select__wrapper) { min-height: 44px; }
   .filter-bar :deep(.guide-next) { flex: 1 1 100%; }
 }
 </style>

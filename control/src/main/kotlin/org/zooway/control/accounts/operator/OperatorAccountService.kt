@@ -1,12 +1,15 @@
 package org.zooway.control.accounts.operator
 
 import org.zooway.common.access.ModelKeyIdentity
+import org.zooway.common.delegation.TrialTarget
 import org.zooway.common.access.operatorPermissions
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.auth.PasswordHashClient
+import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.state.OperatorSystemQuery
 import org.zooway.control.accounts.store.AccountQuery
 import org.zooway.control.accounts.store.PortalPassword
+import org.zooway.control.audit.AuditAttempt
 import org.zooway.control.http.ControlProblem
 import org.zooway.control.http.badInput
 import org.zooway.control.http.label
@@ -27,17 +30,21 @@ internal class OperatorAccountService(
     class Create(val login: String, val password: String, val permissions: Set<String>, val userId: UUID? = null,
                  val portalPassword: String? = null)
 
+    fun authorizeTrial(actor: OperatorIdentity, target: TrialTarget, attempt: AuditAttempt) =
+        changes.authorizeTrial(actor, target, attempt.created.toInstant()) { system.diagnosticIdentity(actor.userId) }
+
     fun authorizeDiagnostic(userId: UUID, operation: String, target: String): ModelKeyIdentity {
         if (operation !in setOf("probe", "invoke") || target.isBlank() || target.length > 256 || target.any(Char::isISOControl)) badInput("Invalid diagnostic target")
         return changes.authorizeDiagnostic(operation, target) { system.diagnosticIdentity(userId) }
     }
 
-    fun initialize(login: String, password: String, portalPassword: String, requestId: String?, route: String): UUID? {
+    fun initialize(login: String, password: String, portalPassword: String?, requestId: String?, route: String,
+                   mustChange: Boolean = true): UUID? {
         if (!system.operatorInitializationPending()) return null
         val name = label(login, 80).lowercase()
-        val portalHash = independentPortalPassword(portalPassword, password)
+        val portalHash = portalPassword?.let { independentPortalPassword(it, password) }.orEmpty()
         val operatorHash = passwords.hashPassword(password)
-        return changes.initialize(name, portalHash, operatorHash, requestId, route)
+        return changes.initialize(name, portalHash, operatorHash, requestId, route, mustChange)
     }
 
     fun create(input: Create): Provisioned {

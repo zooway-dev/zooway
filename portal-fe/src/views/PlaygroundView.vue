@@ -1,24 +1,29 @@
 <script setup>
+import { ElAlert, ElButton, ElDisclosure, ElInput, ElOption, ElSelect, ElSwitch, ElTag, ElTooltip } from '../../../common-fe/src/utils/ui.js'
+import TokenLimitInput from '../../../common-fe/src/components/TokenLimitInput.vue'
 import { locale, tr, useMessage } from '../i18n/index.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Copy, FileText, KeyRound, Play, RotateCcw, Sparkles, Terminal } from 'lucide-vue-next'
-import { emptyModelReason, formatExactDecimal, formatSummaryMoney, isUnknownSentinel, requestChargeLabel } from '../utils/format.js'
-import { keyOption, validModelKey } from '../utils/modelKey.js'
-import { copySupportReport, requestAdvice } from '../utils/supportReport.js'
-import ContextTip from '../components/ContextTip.vue'
+import { ArrowUpRight, Copy, Play, RotateCcw, Sparkles, Terminal } from 'lucide-vue-next'
+import { addDecimalStrings, buildDayWindow, emptyModelReason, formatDateInput, formatExactDecimal, formatSummaryMoney, isUnknownSentinel, requestChargeLabel, requestChargeState } from '../utils/format.js'
+import { keyOption, personalKey, validModelKey } from '../utils/modelKey.js'
+import { copySupportReport, knownRequestId, needsTimeLookup, requestAdvice } from '../utils/supportReport.js'
+import { keyProblem, sameTarget } from '../utils/firstRequest.js'
+import { teamExpired, teamExpiryNotice, useKeyTime } from '../utils/keyExpiry.js'
+import ContextTip from '../../../common-fe/src/components/ContextTip.vue'
+import ModelCost from '../components/ModelCost.vue'
 import FirstRequestTip from '../components/FirstRequestTip.vue'
-import SearchPicker from '../components/SearchPicker.vue'
+import PortalEntitySelect from '../components/PortalEntitySelect.vue'
 import { chatPublications } from '../utils/clientSetup.js'
 import { portalApi, session, uuid } from '../api/client.js'
 import { demoBuild } from '../api/http.js'
-import { createSseStreamParser, parseNonStreamPreview, readModelPreview, readPlaygroundPreview } from '../api/modelPreview.js'
+import { checkModelAccess, createSseStreamParser, parseNonStreamPreview, readModelPreview, readPlaygroundPreview } from '../api/modelPreview.js'
 
 const props = defineProps({
   team: { type: Object, required: true },
   preset: { type: Object, default: null },
   guide: Object,
 })
-const emit = defineEmits(['toast', 'navigate', 'inspect-inference'])
+const emit = defineEmits(['toast', 'navigate', 'inspect-inference', 'remember', 'recharge'])
 
 const demoEnabled = demoBuild === true
 const debugKey = ref(false)
@@ -26,16 +31,19 @@ const chatModels = ref([])
 const loadingModels = ref(false)
 const modelError = useMessage()
 const wallet = ref(null)
+const postpaid = ref(null)
 const walletStatus = useMessage()
 function walletDescription(format) {
   const w = wallet.value
   if (!w) return walletStatus.value || tr('正在查询余额…')
   if (w.billingMode === 'POSTPAID') {
+    if (w.creditLimit == null || w.creditLimit === '') return tr('余额暂不可用')
     if (isUnknownSentinel(w.creditLimit)) return tr('后付 · 授信无限制')
-    const currency = w.creditCurrency || 'CNY'
+    const currency = w.creditCurrency
+    if (!currency) return tr('余额暂不可用')
     return tr('后付 · 已用授信 {0} / {1}', [format(w.creditUsed, currency), format(w.creditLimit, currency)])
   }
-  return tr('可用余额 {0}', [format(w.available, w.currency || 'CNY')])
+  return w.currency ? tr('可用余额 {0}', [format(w.available, w.currency)]) : tr('余额暂不可用')
 }
 const walletLabel = computed(() => walletDescription(formatSummaryMoney))
 const walletTitle = computed(() => walletDescription(formatExactDecimal))
@@ -57,25 +65,51 @@ const form = reactive({
 
 const messages = ref([])
 const messagesEl = ref(null)
-const promptInputEl = ref(null)
 const lastMeta = ref(null)
+const lastIssue = computed(() => messages.value.at(-1)?.issue)
+function quotaDeclined(issue) {
+  return issue?.httpStatus === 402 || issue?.code === 402 || issue?.code === 'insufficient_quota'
+}
+const declined = computed(() => quotaDeclined(lastIssue.value))
+const fundingDetail = computed(() => {
+  const w = wallet.value
+  if (!w) return walletStatus.value || tr('正在查询余额…')
+  if (w.billingMode === 'PREPAID' && w.currency) {
+    return tr('当前团队可用 {0}，冻结 {1}。请查看钱包中的充值方式，或联系管理员。', [
+      formatExactDecimal(w.available, w.currency), formatExactDecimal(w.reserved, w.currency),
+    ])
+  }
+  if (w.billingMode !== 'POSTPAID') return tr('余额暂不可用')
+  const account = postpaid.value?.find(row => row.currency && row.currency === w.creditCurrency)
+  const due = account ? formatExactDecimal(account.receivable, account.currency) : tr('未知')
+  return tr('{0}，累计应收 {1}。请联系管理员核对授信和回款。', [walletTitle.value, due])
+})
+
+function goTo(page, context) {
+  if (running.value) return
+  // Only non-sensitive controls can be restored on Back. No prompt, message or pasted Key leaves this component.
+  emit('remember', {
+    publicModel: form.publicModel, protocol: form.protocol, stream: form.stream, maxTokens: form.maxTokens,
+    debugKey: debugKey.value, keyId: debugKey.value ? form.keyId : '',
+  })
+  if (page === 'inference') emit('inspect-inference', context.requestId, { model: context.model })
+  else if (context) emit('navigate', page, context)
+  else emit('navigate', page)
+}
+
+function findByTime(issue) {
+  const zone = session.timeZone || 'Asia/Shanghai'
+  const start = Date.parse(issue.timestamp)
+  const end = Math.max(start, Date.now())
+  const { from, to } = buildDayWindow(formatDateInput(start, zone), formatDateInput(end, zone), zone)
+  goTo('billing', { from, to })
+}
 
 function scrollMessagesToBottom() {
   nextTick(() => {
     const el = messagesEl.value
     if (el) el.scrollTop = el.scrollHeight
   })
-}
-
-function syncPromptHeight() {
-  const el = promptInputEl.value
-  if (!el) return
-  if (typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('field-sizing', 'content')) {
-    el.style.height = ''
-    return
-  }
-  el.style.height = 'auto'
-  el.style.height = `${Math.min(156, Math.max(48, el.scrollHeight))}px`
 }
 
 function onPromptKeydown(event) {
@@ -85,7 +119,11 @@ function onPromptKeydown(event) {
   runTest()
 }
 
-const teamKeys = computed(() => (session.demo?.keys || []).filter(k => k.teamId === props.team.id))
+const liveKeys = ref(null)
+const teamKeys = computed(() => session.mode === 'demo'
+  ? (session.demo?.keys || []).filter(k => k.teamId === props.team.id)
+  : liveKeys.value || [])
+const now = useKeyTime(teamKeys, () => props.team)
 const selectedKey = computed(() => teamKeys.value.find(k => k.id === form.keyId))
 const keyOptions = computed(() => teamKeys.value.map(keyOption))
 const modelOptions = computed(() => {
@@ -96,16 +134,67 @@ const modelOptions = computed(() => {
     .map(({ publicModel, displayName }) => ({ id: publicModel, detail: displayName !== publicModel ? displayName : '' }))
 })
 const availableModels = computed(() => modelOptions.value.map(item => item.id))
-const supported = computed(() => chatModels.value.find(m => m.publicModel === form.publicModel)?.protocols || [])
+const selectedModel = computed(() => chatModels.value.find(m => m.publicModel === form.publicModel))
+const supported = computed(() => selectedModel.value?.protocols || [])
+const needsConversion = computed(() => !!selectedModel.value?.converted?.includes(form.protocol))
+const keyNotice = computed(() => {
+  if (!debugKey.value || !form.keyId || (session.mode === 'live' && !liveKeys.value)) return ''
+  if (!selectedKey.value) return tr('所选 Key 已不可见，请切换 Key 或核对是否已撤销。')
+  return keyProblem(selectedKey.value, {
+    team: props.team,
+    model: form.publicModel || props.preset?.publicModel, needsConversion: needsConversion.value, now: now.value,
+  })
+})
+const accessResult = useMessage()
+const checkingAccess = ref(false)
+let accessCall
+function clearAccess() {
+  accessCall?.abort()
+  accessCall = null
+  checkingAccess.value = false
+  accessResult.value = ''
+}
+
+async function checkAccess() {
+  if (session.mode !== 'live' || !debugKey.value || running.value || checkingAccess.value ||
+      !validModelKey(modelKey.value.trim()) || !form.publicModel) return
+  clearAccess()
+  checkingAccess.value = true
+  const call = new AbortController()
+  accessCall = call
+  const status = await checkModelAccess(modelKey.value.trim(), form.publicModel, call.signal).catch(() => 'unavailable')
+  if (call.signal.aborted) return
+  checkingAccess.value = false
+  if (status === 'authorized') accessResult.value = () => props.team.internalUse
+    ? tr('模型授权已确认。上游可用性仍需另行核对。')
+    : tr('模型授权已确认。余额、预算和上游可用性仍需另行核对。')
+  else if (status === 'missing') accessResult.value = () => tr('此 Key 未授权所选模型。')
+  else if (status === 'unauthorized') accessResult.value = () => requestAdvice({ credentialKind: 'personal', httpStatus: 401 })
+  else accessResult.value = () => tr('暂时无法检查授权，请稍后重查。')
+}
+watch([modelKey, debugKey, () => form.publicModel, () => form.protocol, () => form.keyId,
+  () => session.mode, () => session.user?.id, () => props.team.id, () => session.authRevision], clearAccess, { flush: 'sync' })
+
 const keyReady = computed(() => {
   if (!debugKey.value) return true
   return session.mode === 'demo' ? !!selectedKey.value : validModelKey(modelKey.value.trim())
 })
-const ready = computed(() => !running.value && !loadingModels.value && !modelError.value &&
+const pathKind = computed(() => debugKey.value ? 'personal' : 'playground')
+const guideCollapsed = computed(() => props.guide?.collapsed?.(pathKind.value, form))
+const previousRequest = computed(() => {
+  const path = props.guide?.[pathKind.value]
+  return !lastMeta.value && !guideCollapsed.value && sameTarget(path, form) ? path.requestId : ''
+})
+const ready = computed(() => form.maxTokens !== null && !running.value && !loadingModels.value && !modelError.value && !!form.protocol &&
+  !teamExpired(props.team, now.value) && !keyNotice.value && !checkingAccess.value &&
+  (!needsConversion.value || (debugKey.value && props.team.allowProtocolConversion)) &&
   !!form.publicModel && !!form.userPrompt.trim() && keyReady.value)
 const unavailable = computed(() => {
+  if (teamExpired(props.team, now.value)) return teamExpiryNotice(props.team, now.value, session.timeZone)
   if (loadingModels.value) return tr('正在读取对话模型…')
   if (modelError.value) return modelError.value
+  if (needsConversion.value && !props.team.allowProtocolConversion) return tr('此协议需要团队和 Key 同时开启协议转换。')
+  if (needsConversion.value && !debugKey.value) return tr('此协议仅支持转换。请用已开启协议转换的个人 Key 试调，或切换到原生协议在线体验。')
   if (availableModels.value.length) return ''
   if (chatModels.value.length) return tr('当前 API Key 未授权对话模型，请切换 Key 或关闭指定 Key 调试。')
   return emptyModelReason(props.team) || tr('当前团队暂无已上架的对话模型，请联系管理员确认模型与协议授权。')
@@ -121,13 +210,23 @@ let viewRevision = 0
 let modelRevision = 0
 let walletRevision = 0
 
-async function loadWallet(signal) {
+async function loadWallet(signal, checkFunds = false) {
   const revision = ++walletRevision
+  if (props.team.internalUse) return
+  if (checkFunds) {
+    wallet.value = null
+    postpaid.value = null
+    walletStatus.value = ''
+  }
   try {
     const result = await portalApi.getWallet(props.team.id, signal)
     if (revision === walletRevision && !signal?.aborted) {
       wallet.value = result
       walletStatus.value = result ? '' : () => tr('余额暂不可用')
+      if (checkFunds && result?.billingMode === 'POSTPAID') {
+        const rows = await portalApi.getPostpaidSummary(props.team.id).catch(() => null)
+        if (revision === walletRevision && !signal?.aborted) postpaid.value = rows
+      }
     }
   } catch {
     if (revision === walletRevision && !signal?.aborted) {
@@ -153,12 +252,33 @@ async function loadModels() {
   }
 }
 
+let preferredProtocol = ''
 watch(() => props.preset, preset => {
-  debugKey.value = !!preset?.keyId
-  form.keyId = preset?.keyId || teamKeys.value[0]?.id || ''
+  const restored = !!preset?.restore && props.guide?.current?.publicModel === preset.publicModel
+  preferredProtocol = preset?.protocol || (restored && props.guide.current.protocol) || ''
+  if (preset?.draft) {
+    form.stream = preset.draft.stream
+    form.maxTokens = preset.draft.maxTokens
+  }
+  debugKey.value = preset?.draft?.debugKey ?? (!!preset?.keyId || (restored && props.guide.active === 'personal'))
+  modelKey.value = ''
+  form.keyId = preset?.draft ? preset.keyId : preset?.keyId || teamKeys.value[0]?.id || ''
   form.publicModel = ''
   selectAvailableModel()
+  // The page can stay mounted while the customer pays and reconfirms a revised offer.
+  if (preset?.resumed) loadModels()
 }, { immediate: true })
+
+// Key metadata describes the chosen record only. The gateway validates the manually pasted credential.
+watch([debugKey, () => form.keyId, () => props.team.id, () => session.mode, () => session.user?.id],
+  async ([enabled, keyId, teamId, mode, userId], _, onCleanup) => {
+    liveKeys.value = null
+    if (!enabled || !keyId || mode !== 'live' || !userId) return
+    let active = true
+    onCleanup(() => { active = false })
+    const keys = await portalApi.listKeys({ teamId, scope: 'own' }).catch(() => null)
+    if (active && Array.isArray(keys)) liveKeys.value = keys.filter(key => personalKey(key, userId, teamId))
+  }, { immediate: true })
 
 function selectAvailableModel() {
   const list = availableModels.value
@@ -166,12 +286,18 @@ function selectAvailableModel() {
   // 从详情页进入时，授权或目录可能已改变。不能静默替用户换成另一款计费模型。
   const preferred = props.preset?.publicModel || list[0]
   form.publicModel = list.includes(preferred) ? preferred : ''
+  if (form.publicModel) {
+    form.protocol = preferredProtocol || supported.value[0]
+    if (!supported.value.includes(form.protocol)) form.protocol = ''
+  }
 }
 
 watch([debugKey, selectedKey], selectAvailableModel)
 
 watch(supported, protocols => {
-  if (!protocols.includes(form.protocol)) form.protocol = protocols[0] || 'openai-chat'
+  if (!form.publicModel || protocols.includes(form.protocol)) return
+  const lostProtocol = form.publicModel === props.preset?.publicModel && preferredProtocol && !protocols.includes(preferredProtocol)
+  form.protocol = lostProtocol ? '' : protocols[0] || ''
 })
 
 function toggleDebugKey() {
@@ -180,13 +306,30 @@ function toggleDebugKey() {
   if (!form.keyId) form.keyId = teamKeys.value[0]?.id || ''
 }
 
+function changeKey() {
+  modelKey.value = ''
+  form.keyId = ''
+  nextTick(() => document.getElementById('playground-model-key')?.focus())
+}
+
+function manageKeys(target) {
+  if (running.value) return
+  if (target.publicModel && target.protocol) props.guide?.choose('personal', target)
+  goTo('keys', { model: target.publicModel || props.preset?.publicModel })
+}
+
 async function runTest() {
-  if (!ready.value) return
+  if (!ready.value || teamExpired(props.team)) return
+  if (debugKey.value && selectedKey.value && keyProblem(selectedKey.value, {
+    team: props.team,
+    model: form.publicModel, needsConversion: needsConversion.value,
+  })) return
   if (session.mode === 'live') return runLive()
   if (!demoEnabled) return
   running.value = true
   const revision = viewRevision
   const reqId = uuid()
+  const identity = debugKey.value ? { credentialKind: 'personal', keyId: form.keyId } : { credentialKind: 'playground' }
   const userText = form.userPrompt.trim()
   form.userPrompt = ''
   messages.value.push({ role: 'user', content: userText })
@@ -255,42 +398,44 @@ async function runTest() {
 
   const durationMs = Math.round(performance.now() - start)
   const timestamp = new Date().toISOString()
-  lastMeta.value = {
-    requestId: reqId,
-    timestamp,
-    model: assistantMsg.model,
-    httpStatus: 200,
-    ttftMs: ttft,
-    durationMs,
-    cacheHit: 420,
-    cacheMiss: 168,
-    output: 194,
-    charge: {
-      ready: true, saleStatus: 'priced', saleAmount: '0.0005', saleCurrency: 'CNY',
-      requestId: reqId, publicModel: assistantMsg.model, acceptedAt: timestamp,
-      cacheHitTokens: 420, cacheMissTokens: 168, cacheWriteTokens: 0, outputTokens: 194,
-      holdState: props.team.billingMode === 'PREPAID' ? 'settled' : 'none',
-      holdAmount: '0.01', holdWalletBacked: props.team.billingMode === 'PREPAID',
-    },
-  }
   // Make the current demo receipt reachable without copying the prompt, generated text or any credential.
   const teamId = props.team.id
+  const prepaid = !props.team.internalUse && props.team.billingMode === 'PREPAID'
   const rows = session.demo.inferenceLogs[teamId] ??= []
-  rows.unshift({ requestId: reqId, timestamp, publicModel: assistantMsg.model, api: assistantMsg.protocol,
+  rows.unshift({ requestId: reqId, timestamp, keyId: identity.keyId, publicModel: assistantMsg.model, api: assistantMsg.protocol,
     httpStatus: 200, durationMs, usageTokens: 588 + 194 })
   session.demo.inferenceLogDetails[reqId] = {
-    teamId, charge: lastMeta.value.charge, capture: 'full',
+    teamId, capture: 'full',
     events: [{ timestamp, event: 'request_received', attemptId: 'demo', payload: { publicModel: assistantMsg.model, api: assistantMsg.protocol } }],
   }
   const bills = session.demo.billingRequests[teamId] ??= []
-  const charge = lastMeta.value.charge
-  bills.unshift({
-    requestId: reqId, publicModel: charge.publicModel, acceptedAt: timestamp,
-    status: charge.saleStatus, amount: charge.saleAmount, currency: charge.saleCurrency, holdState: charge.holdState,
-    cacheHitTokens: charge.cacheHitTokens, cacheMissTokens: charge.cacheMissTokens,
-    cacheWriteTokens: charge.cacheWriteTokens, outputTokens: charge.outputTokens,
-  })
-  props.guide?.remember(reqId)
+  const wallet = session.demo.wallets?.[teamId]
+  const bill = {
+    ...identity, protocol: assistantMsg.protocol, publicModel: assistantMsg.model, delivered: true,
+    requestId: reqId, acceptedAt: timestamp,
+    ...(props.team.internalUse
+      ? { status: 'not_billable', mode: 'INTERNAL', amount: '-1', currency: '' }
+      : { status: 'priced', amount: '0.0005', currency: wallet?.currency || 'CNY' }),
+    billingMode: props.team.billingMode, holdState: prepaid ? 'settled' : 'none',
+    cacheHitTokens: 420, cacheMissTokens: 168, cacheWriteTokens: 0, outputTokens: 194,
+  }
+  bills.unshift(bill)
+  if (prepaid && wallet) {
+    const debit = '-' + bill.amount
+    wallet.entries.unshift({ kind: 'sale', reference: reqId, requestId: reqId, amount: debit, createdAt: timestamp })
+    wallet.reservations.unshift({ requestId: reqId, publicModel: bill.publicModel, api: bill.protocol,
+      amount: '0.01', state: bill.holdState, createdAt: timestamp })
+    wallet.balance = addDecimalStrings(wallet.balance, debit)
+    wallet.available = addDecimalStrings(wallet.available, debit)
+  }
+  const charge = await portalApi.getRequestBilling(teamId, reqId)
+  if (viewRevision !== revision) return
+  lastMeta.value = {
+    ...identity, requestId: reqId, timestamp, model: bill.publicModel, protocol: bill.protocol,
+    httpStatus: 200, ttftMs: ttft, durationMs, charge,
+    cacheHit: bill.cacheHitTokens, cacheMiss: bill.cacheMissTokens, output: bill.outputTokens,
+  }
+  props.guide?.remember(reqId, identity.credentialKind, bill)
   running.value = false
 }
 
@@ -308,12 +453,13 @@ async function runLive() {
     requestId: null,
     timestamp: new Date().toISOString(),
     model: request.publicModel,
+    protocol: request.protocol,
+    credentialKind: usingKey ? 'personal' : 'playground',
     ttftMs: null,
     durationMs: null,
     cacheHit: null,
     cacheMiss: null,
     output: null,
-    retryHint: '',
   })
   lastMeta.value = meta
   const promptText = request.userPrompt
@@ -361,8 +507,11 @@ async function runLive() {
   }
   try {
     const onHeaders = (status, id) => {
+      if (activeCall !== call || call.signal.aborted) return
       meta.httpStatus = status
       meta.requestId = id
+      // The page can close while a stream is still running. Keep the number without claiming delivery.
+      if (knownRequestId(id)) props.guide?.remember(id)
     }
     const onText = text => {
       answer.rawEvents += text
@@ -383,6 +532,10 @@ async function runLive() {
       meta.denied = !usingKey && problem.denied
     } else if (parser && (meta.httpStatus == null || (meta.httpStatus >= 200 && meta.httpStatus < 300))) {
       applySseEvents(parser.finish())
+      if (!truncated && !parser.snapshot().done && !meta.failed) {
+        meta.failed = true
+        meta.errorCode = 'interrupted'
+      }
       if (!answer.content && !answer.reasoning && !answer.outputLimitReached && answer.rawEvents) {
         answer.content = answer.rawEvents
       }
@@ -401,15 +554,10 @@ async function runLive() {
       }
     }
     if (truncated) answer.content += '…'
-    if (meta.httpStatus === 503 && (answer.rawEvents.includes('WALLET_LEASE_RECALL_PENDING') || answer.rawEvents.includes('WALLET_ADMISSION_BUSY'))) {
-      meta.retryHint = tr('预付钱包额度正在回收或高并发排队中（503），请稍后直接重试。')
-    }
-  } catch (error) {
+  } catch {
     if (!call.signal.aborted) {
       meta.failed = true
       meta.errorCode ??= 'interrupted'
-      answer.content ||= tr('请求中断，请按请求号核对结果与费用。')
-      emit('toast', error.message, 'danger')
     }
   } finally {
     answer.finished = true
@@ -420,12 +568,15 @@ async function runLive() {
         // Keep the failed turn's identity when the user changes models or retries.
         answer.issue = {
           requestId: meta.requestId, timestamp: meta.timestamp, publicModel: meta.model,
-          httpStatus: meta.httpStatus, code: meta.errorCode,
+          httpStatus: meta.httpStatus, code: meta.errorCode, credentialKind: meta.credentialKind, protocol: meta.protocol,
         }
+        if (!form.userPrompt && (meta.denied || [400, 401, 402, 403, 422, 429].includes(meta.httpStatus))) form.userPrompt = promptText
+        if (declined.value) loadWallet(call.signal, true)
+        scrollMessagesToBottom()
       }
       if (meta.requestId && !meta.denied) {
-        props.guide?.remember(meta.requestId)
-        if (request.stream && !meta.failed) readTiming(meta, teamId, call.signal)
+        props.guide?.remember(meta.requestId, meta.credentialKind, request)
+        if (request.stream && !answer.issue) readTiming(meta, teamId, call.signal)
         readCharge(meta, teamId, call.signal)
       }
     }
@@ -455,21 +606,23 @@ async function readCharge(meta, teamId, signal) {
     const charge = await portalApi.getRequestBilling(teamId, meta.requestId, signal).catch(() => null)
     if (signal.aborted || lastMeta.value !== meta) return
     if (!charge) break
+    if (charge.ready && (charge.requestId !== meta.requestId || charge.teamId !== teamId ||
+        charge.credentialKind !== meta.credentialKind || charge.publicModel !== meta.model ||
+        (charge.protocol && charge.protocol !== meta.protocol))) break
     meta.charge = charge
-    if (charge.holdState === 'review') break
-    if (charge.ready && charge.holdState !== 'held' && charge.saleStatus !== 'awaiting_outcome') break
+    if (!['pending', 'held', 'awaiting_debit'].includes(requestChargeState(charge))) break
   }
   if (!signal.aborted && lastMeta.value === meta) {
     meta.billingChecked = true
-    loadWallet(signal)
+    if (!declined.value) loadWallet(signal)
   }
 }
 
-function statusBadgeClass(code) {
-  if (code == null || code < 0) return ''
-  if (code >= 200 && code < 300) return 'badge-ok'
-  if (code >= 500) return 'badge-danger'
-  return 'badge-warn'
+function statusTagType(code) {
+  if (code == null || code < 0) return 'info'
+  if (code >= 200 && code < 300) return 'success'
+  if (code >= 500) return 'danger'
+  return 'warning'
 }
 
 function fmtTtft(ms) {
@@ -494,7 +647,7 @@ async function readTiming(meta, teamId, signal) {
 }
 
 async function copyReqId() {
-  if (!lastMeta.value?.requestId) return
+  if (!knownRequestId(lastMeta.value?.requestId)) return
   try {
     await navigator.clipboard.writeText(lastMeta.value.requestId)
     emit('toast', tr('已复制 {0}', [lastMeta.value.requestId]), 'ok')
@@ -504,9 +657,7 @@ async function copyReqId() {
 onMounted(() => {
   loadModels()
   loadWallet()
-  nextTick(syncPromptHeight)
 })
-watch(() => form.userPrompt, () => nextTick(syncPromptHeight))
 watch(locale, loadModels)
 onBeforeUnmount(() => {
   modelRevision++
@@ -514,8 +665,9 @@ onBeforeUnmount(() => {
   walletRevision++
   modelKey.value = ''
   activeCall?.abort()
+  clearAccess()
 })
-watch([() => props.team.id, () => session.mode], () => {
+watch([() => props.team.id, () => props.team.internalUse, () => session.mode, () => session.user?.id, () => session.authRevision], () => {
   viewRevision++
   activeCall?.abort()
   activeCall = null
@@ -523,8 +675,12 @@ watch([() => props.team.id, () => session.mode], () => {
   chatModels.value = []
   form.keyId = ''
   form.publicModel = ''
+  preferredProtocol = ''
+  delete drafts.userPrompt
+  delete drafts.systemPrompt
   debugKey.value = false
   wallet.value = null
+  postpaid.value = null
   walletStatus.value = ''
   modelKey.value = ''
   messages.value = []
@@ -542,25 +698,33 @@ watch([() => props.team.id, () => session.mode], () => {
         <h1>{{ tr('在线体验') }}</h1>
         <p>{{ tr('选择团队和对话模型即可发送。每次仅发送当前问题和系统提示。') }}</p>
       </div>
-      <button class="btn" type="button" :disabled="running" @click="messages = []; lastMeta = null">
-        <RotateCcw :size="14" /> {{ tr('清空对话') }} </button>
+      <ElButton class="btn" :disabled="running" @click="messages = []; lastMeta = null">
+        <RotateCcw :size="14" /> {{ tr('清空对话') }} </ElButton>
     </div>
 
     <FirstRequestTip v-if="!running && (lastMeta?.failed || lastMeta?.httpStatus >= 400)"
       :guide="guide" :title="tr('调用报障')" chapter="support">
       {{ tr('可复制回复下方的脱敏报障信息。请勿分享完整密钥或对话。') }}
-    </FirstRequestTip>
-    <FirstRequestTip v-else-if="!running && lastMeta?.requestId && !lastMeta.denied"
-      :guide="guide" :title="tr('核对首笔账单')" chapter="first-bill">
-      {{ tr('保留请求号 {0}，用它核对本人用量与费用。', [lastMeta.requestId]) }}
       <template #actions>
-        <button type="button" class="btn btn-primary guide-next" @click="emit('navigate', 'billing', { requestId: lastMeta.requestId, model: lastMeta.model })">
-          {{ tr('核对上次请求') }}
-        </button>
+        <ElButton v-if="knownRequestId(lastMeta.requestId) && !lastMeta.denied" class="btn guide-next"
+          :disabled="running" @click="goTo('billing', { requestId: lastMeta.requestId, model: lastMeta.model })">
+          {{ team.internalUse ? tr('用量明细') : tr('核对上次账单') }}<ArrowUpRight :size="14" aria-hidden="true" />
+        </ElButton>
       </template>
     </FirstRequestTip>
-    <FirstRequestTip v-else-if="!running && team.models?.length" :guide="guide" :title="tr('首次调用')">
+    <FirstRequestTip v-else-if="!running && (previousRequest || (knownRequestId(lastMeta?.requestId) && !lastMeta.denied))"
+      :guide="guide" :title="team.internalUse ? tr('核对用量') : tr('核对首笔账单')" chapter="first-bill">
+      {{ team.internalUse ? tr('保留请求号 {0}，用它核对本人用量。', [previousRequest || lastMeta.requestId]) : tr('保留请求号 {0}，用它核对本人用量与费用。', [previousRequest || lastMeta.requestId]) }}
+      <template #actions>
+        <ElButton class="btn btn-primary guide-next" :disabled="running"
+          @click="goTo('billing', { requestId: previousRequest || lastMeta.requestId, model: lastMeta?.model || form.publicModel })">
+          {{ team.internalUse ? tr('用量明细') : tr('核对上次账单') }}<ArrowUpRight :size="14" aria-hidden="true" />
+        </ElButton>
+      </template>
+    </FirstRequestTip>
+    <FirstRequestTip v-else-if="!running && !guideCollapsed && team.models?.length" :guide="guide" :title="tr('首次调用')">
       <template v-if="demoEnabled && session.mode === 'demo'">{{ tr('演示数据，不实际扣费') }}</template>
+      <template v-else-if="team.internalUse">{{ debugKey ? tr('请使用本部门的完整 Key。其他团队的 Key 适用该团队的计费规则。') : tr('用量计入部门，不向成员收费。') }}</template>
       <template v-else-if="debugKey">{{ tr('手动粘贴当前团队的完整 Key，确认模型和费用后再发送。') }}</template>
       <template v-else>{{ tr('确认模型和费用后再发送。在线体验按当前团队计费，也可指定个人 Key。') }}</template>
     </FirstRequestTip>
@@ -573,67 +737,81 @@ watch([() => props.team.id, () => session.mode], () => {
         <div class="card-body pg-config-body">
           <div class="field">
             <label for="playground-model">{{ tr('对话模型') }}</label>
-            <SearchPicker id="playground-model" v-model="form.publicModel" class="pg-select mono"
-              :items="modelOptions" :disabled="running || loadingModels || !!modelError"
-              :label="tr('对话模型')" :hint="tr('搜索模型名、渠道别名或展示名')"
+            <PortalEntitySelect id="playground-model" v-model="form.publicModel" class="pg-select mono"
+              :items="modelOptions" :disabled="running || loadingModels || !!modelError" :label="tr('对话模型')"
+              :hint="tr('搜索模型名、渠道别名或展示名')"
               :placeholder="loadingModels ? tr('载入中…') : availableModels.length ? tr('原模型不可用，请重新选择') : tr('暂无可用对话模型')" />
           </div>
 
           <div class="field">
             <label for="playground-protocol">{{ tr('开放协议') }}</label>
-            <select id="playground-protocol" v-model="form.protocol" :disabled="running || !supported.length" class="select pg-select mono">
-              <option v-if="supported.includes('openai-chat')" value="openai-chat">openai-chat · Chat</option>
-              <option v-if="supported.includes('openai-responses')" value="openai-responses">openai-responses · Responses</option>
-              <option v-if="supported.includes('anthropic-messages')" value="anthropic-messages">anthropic-messages · Messages</option>
-              <option v-if="supported.includes('google-gemini')" value="google-gemini">google-gemini · Gemini Native</option>
-            </select>
+            <ElSelect :empty-values="[null, undefined]" id="playground-protocol" v-model="form.protocol"
+              :disabled="running || !supported.length" class="pg-select mono">
+              <ElOption v-if="!form.protocol" disabled value="" :label="tr('原协议不可用，请重新选择')" />
+              <ElOption v-if="supported.includes('openai-chat')" value="openai-chat" label="openai-chat · Chat" />
+              <ElOption v-if="supported.includes('openai-responses')" value="openai-responses" label="openai-responses · Responses" />
+              <ElOption v-if="supported.includes('anthropic-messages')" value="anthropic-messages" label="anthropic-messages · Messages" />
+              <ElOption v-if="supported.includes('google-gemini')" value="google-gemini" label="google-gemini · Gemini Native" />
+            </ElSelect>
           </div>
 
-          <button class="btn pg-debug-toggle" type="button" :disabled="running" :aria-expanded="debugKey" aria-controls="playground-debug-key" @click="toggleDebugKey">
-            <KeyRound :size="14" /> {{ tr('使用指定 API Key 调试') }} <span>{{ debugKey ? tr('收起') : tr('展开') }}</span>
-          </button>
-          <div v-if="debugKey" id="playground-debug-key" class="field">
-            <template v-if="session.mode === 'live'">
-              <label for="playground-model-key">{{ tr('仅本页使用的 API Key') }}</label>
-              <input id="playground-model-key" v-model="modelKey" type="password" class="input" :placeholder="tr('粘贴当前团队的 sk- 密钥')"
-                autocomplete="off" spellcheck="false" :disabled="running" :aria-invalid="!!modelKey && !keyReady" aria-describedby="debug-key-tip" />
-              <div id="debug-key-tip" class="hint">{{ modelKey && !keyReady ? tr('请粘贴完整的 sk- 密钥，不能使用脱敏值。') : tr('按这把密钥的白名单、预算和限流调用。收起后清除密钥并恢复在线体验。') }}</div>
-            </template>
-            <template v-else-if="demoEnabled">
-              <label for="playground-demo-key">{{ tr('演示 API Key') }}</label>
-              <SearchPicker id="playground-demo-key" v-model="form.keyId" class="pg-select"
-                :items="keyOptions" :disabled="running" :label="tr('演示 API Key')"
-                :hint="tr('搜索名称、ID、标签或密钥前缀')" :placeholder="teamKeys.length ? tr('演示 API Key') : tr('当前团队暂无可用 API Key')" />
-              <div v-if="selectedKey?.allowedModels?.length" class="hint">{{ tr('此 Key 仅限调用 {0} 个模型', [selectedKey.allowedModels.length]) }}</div>
-              <button v-if="!teamKeys.length" class="btn btn-sm" type="button" @click="emit('navigate', 'keys')">{{ tr('前往创建 API Key') }}</button>
-            </template>
-          </div>
+          <ModelCost :team="team" :model="selectedModel" :wallet="wallet"
+            :intent="debugKey ? null : { publicModel: form.publicModel, protocol: form.protocol, action: 'playground' }"
+            :disabled="running" :declined="declined && lastIssue?.publicModel === form.publicModel"
+            @recharge="emit('recharge', { ...$event, reloadWallet: loadWallet })" />
 
-          <div class="pg-switch-row">
-            <label class="pg-switch-label">
-              <input v-model="form.stream" :disabled="running" class="switch" type="checkbox" role="switch" />
-              <span>{{ tr('流式输出 (SSE)') }}</span>
-            </label>
-          </div>
+          <ElDisclosure class="pg-debug" :open="debugKey" :disabled="running" @update:open="toggleDebugKey">
+            <template #title>{{ tr('使用指定 API Key 调试') }}</template>
+            <div v-if="debugKey" id="playground-debug-key" class="field">
+              <template v-if="session.mode === 'live'">
+                <label for="playground-model-key">{{ tr('仅本页使用的 API Key') }}</label>
+                <ElInput id="playground-model-key" v-model="modelKey" type="password" :placeholder="tr('粘贴当前团队的 sk- 密钥')"
+                  autocomplete="off" spellcheck="false" :disabled="running" :aria-invalid="!!modelKey && !keyReady"
+                  aria-describedby="debug-key-tip" />
+                <div id="debug-key-tip" class="hint">{{ modelKey && !keyReady ? tr('请粘贴完整的 sk- 密钥，不能使用脱敏值。') : team.internalUse ? tr('按这把密钥的白名单和限速调用。收起后清除密钥并恢复在线体验。') : tr('按这把密钥的白名单、预算和限流调用。收起后清除密钥并恢复在线体验。') }}</div>
+                <ElButton class="btn btn-sm" :disabled="!keyReady || !form.publicModel || running || checkingAccess"
+                  @click="checkAccess">
+                  {{ checkingAccess ? tr('正在核对授权…') : tr('免费检查 Key 授权') }}
+                </ElButton>
+                <div v-if="accessResult" class="hint" role="status">{{ accessResult }}</div>
+              </template>
+              <template v-else-if="demoEnabled">
+                <label for="playground-demo-key">{{ tr('演示 API Key') }}</label>
+                <PortalEntitySelect id="playground-demo-key" v-model="form.keyId" class="pg-select" :items="keyOptions"
+                  :disabled="running" :label="tr('演示 API Key')" :hint="tr('搜索名称、ID、标签或密钥前缀')"
+                  :placeholder="teamKeys.length ? tr('演示 API Key') : tr('当前团队暂无可用 API Key')" />
+                <div v-if="selectedKey?.allowedModels?.length" class="hint">{{ tr('此 Key 仅限调用 {0} 个模型', [selectedKey.allowedModels.length]) }}</div>
+              </template>
+              <div v-if="keyNotice" class="notice" role="alert">{{ keyNotice }}</div>
+              <div v-if="!running" class="pg-actions">
+                <ElButton v-if="keyNotice && session.mode === 'live'" class="btn btn-sm" @click="changeKey">{{ tr('切换 Key') }}</ElButton>
+                <ElButton class="btn btn-sm" :disabled="running" @click="manageKeys(form)">{{ tr('管理 API Keys') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                <ElButton v-if="!needsConversion" class="btn btn-sm" @click="toggleDebugKey">{{ tr('改用在线体验') }}</ElButton>
+              </div>
+            </div>
+          </ElDisclosure>
 
-          <div class="field">
-            <label for="playground-max-tokens">{{ tr('最大输出 Token (max_tokens)') }}</label>
-            <input
-              id="playground-max-tokens"
-              v-model="form.maxTokens"
-              class="input num"
-              type="number"
-              min="1"
-              step="1"
-              :placeholder="tr('留空表示不传（例如 128）')"
-            />
-            <div class="hint"> {{ tr('留空则不传该字段，避免误发送无上限输出。') }} </div>
-          </div>
+          <ElDisclosure class="pg-options">
+            <template #title>{{ tr('高级设置') }}</template>
+            <div class="pg-switch-row">
+              <label class="pg-switch-label">
+                <ElSwitch v-model="form.stream" :disabled="running" />
+                <span>{{ tr('流式输出') }}</span>
+              </label>
+            </div>
 
-          <div class="field pg-sys-field">
-            <label>{{ tr('系统提示词') }}</label>
-            <textarea v-model="form.systemPrompt" class="textarea pg-sys-textarea" rows="3" />
-          </div>
+            <div class="field">
+              <label for="playground-max-tokens">{{ tr('最大输出 Token') }}</label>
+              <TokenLimitInput id="playground-max-tokens" v-model="form.maxTokens" :placeholder="tr('留空不传')" />
+              <div class="hint"> {{ tr('留空则不传该字段，避免误发送无上限输出。') }} </div>
+            </div>
+
+            <div class="field pg-sys-field">
+              <label for="playground-system-prompt">{{ tr('系统提示词') }}</label>
+              <ElInput type="textarea" id="playground-system-prompt" v-model="form.systemPrompt" class="pg-sys-textarea"
+                :rows="3" />
+            </div>
+          </ElDisclosure>
         </div>
       </aside>
 
@@ -641,15 +819,15 @@ watch([() => props.team.id, () => session.mode], () => {
       <section class="card pg-chat">
         <div class="card-header">
           <h2><Sparkles :size="15" style="color: var(--accent)" /> {{ tr('对话与实时观测') }}</h2>
-          <span v-if="lastMeta" class="badge mono" :class="lastMeta.failed ? 'badge-warn' : statusBadgeClass(lastMeta.httpStatus)"> {{ tr('HTTP {0} · 首响 {1} · 总计 {2}ms', [lastMeta.httpStatus == null || lastMeta.httpStatus < 0 ? tr('未知') : lastMeta.httpStatus, fmtTtft(lastMeta.ttftMs), lastMeta.durationMs ?? '—']) }} </span>
+          <ElTag size="small" v-if="lastMeta" class="mono"
+            :type="lastMeta.failed ? 'warning' : statusTagType(lastMeta.httpStatus)"> {{ tr('HTTP {0} · 首响 {1} · 总计 {2}ms', [lastMeta.httpStatus == null || lastMeta.httpStatus < 0 ? tr('未知') : lastMeta.httpStatus, fmtTtft(lastMeta.ttftMs), lastMeta.durationMs ?? '—']) }} </ElTag>
         </div>
 
-        <div v-if="lastMeta?.retryHint" class="alert alert-warn" style="margin: 12px 16px 0; flex-shrink: 0">
-          {{ lastMeta.retryHint }}
-        </div>
         <div class="pg-live-note">
-          <span :title="walletTitle">{{ team.name }} · {{ walletLabel }}</span>
+          <span v-if="team.internalUse">{{ team.name }} · {{ tr('内部部门') }}</span>
+          <ElTooltip v-else :content="walletTitle"><span>{{ team.name }} · {{ walletLabel }}</span></ElTooltip>
           <span v-if="demoEnabled && session.mode === 'demo'">{{ tr('演示数据，不实际扣费') }}</span>
+          <span v-else-if="team.internalUse">{{ debugKey ? tr('请使用本部门的完整 Key。其他团队的 Key 适用该团队的计费规则。') : tr('用量计入部门，不向成员收费。') }}</span>
           <span v-else-if="debugKey">{{ tr('由指定 Key 所属团队计费，仅查当前团队本人账单') }}</span>
           <span v-else>{{ tr('发送后按团队计费规则结算') }}</span>
         </div>
@@ -657,14 +835,16 @@ watch([() => props.team.id, () => session.mode], () => {
         <div ref="messagesEl" class="pg-messages">
           <div v-if="unavailable" class="pg-empty" role="status">
             <p>{{ unavailable }}</p>
-            <button v-if="modelError" class="btn btn-sm" type="button" @click="loadModels">{{ tr('重新加载模型') }}</button>
+            <ElButton v-if="modelError" class="btn btn-sm" @click="loadModels">{{ tr('重新加载模型') }}</ElButton>
+            <ElButton v-else-if="!loadingModels && !running" class="btn btn-sm" :disabled="running"
+              @click="goTo('settings')">{{ tr('个人与团队设置') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
           </div>
           <div v-else-if="!messages.length" class="pg-empty">
             <p style="margin: 0 0 10px; font-weight: 600; color: var(--text)">{{ tr('选择快捷测试问题或输入自定义 Prompt') }}</p>
             <div class="sample-list">
-              <button v-for="(sp, i) in samplePrompts" :key="i" type="button" class="sample-btn" @click="form.userPrompt = sp">
+              <ElButton link v-for="(sp, i) in samplePrompts" :key="i" class="sample-btn" @click="form.userPrompt = sp">
                 {{ sp }}
-              </button>
+              </ElButton>
             </div>
           </div>
 
@@ -674,23 +854,47 @@ watch([() => props.team.id, () => session.mode], () => {
               <span v-if="m.protocol" class="mono" style="font-size: 12px; color: var(--text-muted)">{{ m.protocol }}</span>
             </div>
             <div v-if="m.reasoning" class="msg-reasoning">
-              <details>
-                <summary>{{ tr('思考过程 ({0} 字符)', [m.reasoning.length]) }}</summary>
+              <ElDisclosure>
+                <template #title>{{ tr('思考过程 ({0} 字符)', [m.reasoning.length]) }}</template>
                 <div class="msg-reasoning-body">{{ m.reasoning }}</div>
-              </details>
+              </ElDisclosure>
             </div>
-            <div v-if="m.finished && m.outputLimitReached && !m.issue && !m.content.trim()" class="alert alert-warn" role="status">
-              {{ tr('{0}请调高最大输出 Token（Max Tokens）后重试。', [m.reasoning ? tr('思考已用完输出额度，未生成正文。') : tr('已达到输出上限，未生成正文。')]) }} </div>
-            <div v-else-if="m.issue && (m.issue.httpStatus === 402 || m.issue.code === 402 || m.issue.code === 'insufficient_quota') && !m.rawFrameCount" class="msg-body">{{ tr('可用额度不足') }}</div>
-            <div v-else class="msg-body">{{ m.content || (m.reasoning ? '' : m.finished ? tr('本次没有返回文本。') : tr('正在等待上游首响…')) }}</div>
-            <p v-if="m.issue" class="sub" role="status">{{ requestAdvice(m.issue) }}</p>
-            <button v-if="m.issue" type="button" class="btn btn-sm" style="margin-top: 8px"
-              :title="tr('只复制排障字段，不含对话和密钥')" @click="copySupportReport(emit, team, m.issue)">
-              <Copy :size="13" /> {{ tr('复制报障信息') }} </button>
-            <details v-if="m.rawEvents" class="raw-sse-details">
-              <summary>{{ tr('查看原始事件流{0}', [m.rawFrameCount ? tr('（{0} 帧）', [m.rawFrameCount]) : '']) }}</summary>
+            <ElAlert :closable="false" show-icon type="warning"
+              v-if="m.finished && m.outputLimitReached && !m.issue && !m.content.trim()" role="status">
+              {{ tr('{0}请调高最大输出 Token（Max Tokens）后重试。', [m.reasoning ? tr('思考已用完输出额度，未生成正文。') : tr('已达到输出上限，未生成正文。')]) }} </ElAlert>
+            <div v-else-if="quotaDeclined(m.issue) && !m.rawFrameCount" class="msg-body">{{ tr('可用额度不足') }}</div>
+            <div v-else class="msg-body">{{ m.content || (m.reasoning || m.issue ? '' : m.finished ? tr('本次没有返回文本。') : tr('正在等待上游首响…')) }}</div>
+            <div v-if="m.issue" class="pg-recovery">
+              <div role="status">
+                {{ requestAdvice(m.issue, team.internalUse) }}
+                <div v-if="!team.internalUse && m.issue === lastIssue && declined">{{ fundingDetail }}</div>
+              </div>
+              <div class="pg-actions">
+                <ElButton v-if="needsTimeLookup(m.issue)" class="btn btn-sm" :disabled="running"
+                  @click="findByTime(m.issue)">{{ team.internalUse ? tr('按时间查用量') : tr('按时间查账') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                <ElButton v-else-if="m.issue === lastIssue && (declined || !knownRequestId(m.issue.requestId))"
+                  class="btn btn-sm" :disabled="running" @click="goTo('billing')">{{ team.internalUse ? tr('用量明细') : tr('钱包与账单') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                <ElButton v-if="m.issue === lastIssue && m.issue.credentialKind === 'personal'" class="btn btn-sm"
+                  :disabled="running" @click="manageKeys(m.issue)">{{ tr('管理 API Keys') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                <ElButton v-if="m.issue === lastIssue && [403, 404].includes(m.issue.code || m.issue.httpStatus)"
+                  class="btn btn-sm" :disabled="running" @click="goTo('settings')">{{ tr('个人与团队设置') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                <ElButton v-if="knownRequestId(m.issue.requestId) && m.issue !== lastIssue" class="btn btn-sm"
+                  :disabled="running"
+                  @click="goTo('billing', { requestId: m.issue.requestId, model: m.issue.publicModel })">
+                  {{ team.internalUse ? tr('用量明细') : tr('查看账单') }}<ArrowUpRight :size="14" aria-hidden="true" />
+                </ElButton>
+                <ElTooltip :content="tr('只复制排障字段，不含对话和密钥')">
+                  <ElButton class="btn btn-sm"
+                  @click="copySupportReport(emit, team, m.issue)">
+                    <Copy :size="13" aria-hidden="true" /> {{ tr('复制报障信息') }}
+                  </ElButton>
+                </ElTooltip>
+              </div>
+            </div>
+            <ElDisclosure v-if="m.rawEvents" class="raw-sse-details">
+              <template #title>{{ tr('查看原始事件流{0}', [m.rawFrameCount ? tr('（{0} 帧）', [m.rawFrameCount]) : '']) }}</template>
               <pre class="raw-sse-pre mono">{{ m.rawEvents }}</pre>
-            </details>
+            </ElDisclosure>
           </div>
         </div>
 
@@ -698,55 +902,49 @@ watch([() => props.team.id, () => session.mode], () => {
           <span class="pg-req-id">
             <strong>{{ tr('请求号') }}</strong>
             <code class="mono">{{ lastMeta.requestId || '—' }}</code>
-            <button v-if="lastMeta.requestId" type="button" class="btn btn-sm btn-ghost btn-icon" style="width: 24px; height: 24px" :aria-label="tr('复制 Request ID')" :title="tr('复制 Request ID')" @click="copyReqId"><Copy :size="12" /></button>
-            <button
-              v-if="lastMeta.requestId"
-              type="button"
-              class="btn btn-sm btn-ghost"
-              style="height: 24px; padding: 0 7px; font-size: 11.5px; color: var(--accent)"
-              @click="emit('inspect-inference', lastMeta.requestId, { model: lastMeta.model })"
-            >
-              <FileText :size="11.5" /> {{ tr('查推理详情') }} </button>
+            <ElButton v-if="knownRequestId(lastMeta.requestId)" class="btn btn-sm btn-ghost btn-icon"
+              style="width: 24px; height: 24px" :aria-label="tr('复制 Request ID')" @click="copyReqId"><Copy :size="12" /></ElButton>
+            <ElButton
+              v-if="knownRequestId(lastMeta.requestId) && session.user?.showInferenceLogs" class="btn btn-sm btn-ghost"
+              style="height: 24px; padding: 0 7px; font-size: 11.5px; color: var(--accent)" :disabled="running"
+              @click="goTo('inference', { requestId: lastMeta.requestId, model: lastMeta.model })">
+              {{ tr('查推理详情') }}<ArrowUpRight :size="14" aria-hidden="true" /> </ElButton>
           </span>
           <template v-if="session.mode === 'demo' || lastMeta.output != null">
             <span style="display: inline-flex; align-items: center; gap: 4px">
               <span>{{ tr('命中 {0} · 未命中 {1} · 输出 {2}', [lastMeta.cacheHit ?? '—', lastMeta.cacheMiss ?? '—', lastMeta.output ?? '—']) }}</span>
               <ContextTip
+                v-if="!team.internalUse"
                 :title="tr('Token 计费分项说明')"
                 :summary="tr('命中缓存和未命中的输入 Token 分别计量。结算金额以团队账单为准。')"
               />
             </span>
           </template>
           <strong v-if="lastMeta.denied" class="pg-cost" role="status">{{ tr('未通过调用校验') }}</strong>
-          <strong v-else-if="lastMeta.billingChecked && !lastMeta.charge?.ready" class="pg-cost" role="status">{{ tr('暂未查到费用记录') }}</strong>
-          <strong v-else-if="lastMeta.requestId" class="pg-cost" role="status"
-            :title="lastMeta.charge?.ready ? requestChargeLabel(lastMeta.charge, wallet?.currency || wallet?.creditCurrency, formatExactDecimal) : ''">
-            {{ running && !lastMeta.charge ? tr('费用待结算') : requestChargeLabel(lastMeta.charge, wallet?.currency || wallet?.creditCurrency) }}
+          <strong v-else-if="team.internalUse && lastMeta.requestId" class="pg-cost" role="status">
+            {{ lastMeta.charge?.saleStatus === 'not_billable' ? tr('不计费') : tr('用量待确认') }}
           </strong>
-          <button v-if="lastMeta.requestId && !running" type="button" class="btn btn-sm" @click="emit('navigate', 'billing', { requestId: lastMeta.requestId, model: lastMeta.model })">{{ tr('查看账单') }}</button>
+          <strong v-else-if="lastMeta.billingChecked && !lastMeta.charge?.ready" class="pg-cost" role="status">{{ tr('暂未查到费用记录') }}</strong>
+          <ElTooltip v-else-if="lastMeta.requestId" :content="lastMeta.charge?.ready ? requestChargeLabel(lastMeta.charge, wallet?.currency || wallet?.creditCurrency, formatExactDecimal) : ''" :disabled="!lastMeta.charge?.ready">
+            <strong class="pg-cost" role="status">
+              {{ running && !lastMeta.charge ? tr('费用待结算') : requestChargeLabel(lastMeta.charge, wallet?.currency || wallet?.creditCurrency) }}
+            </strong>
+          </ElTooltip>
+          <ElButton v-if="knownRequestId(lastMeta.requestId) && !running && !lastMeta.denied" class="btn btn-sm"
+            :disabled="running" @click="goTo('billing', { requestId: lastMeta.requestId, model: lastMeta.model })">{{ team.internalUse ? tr('用量明细') : tr('查看账单') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
         </div>
 
         <form class="pg-input-bar" @submit.prevent="runTest">
           <div class="pg-composer">
-            <textarea
-              ref="promptInputEl"
-              v-model="form.userPrompt"
-              class="pg-prompt-input"
-              :aria-label="tr('测试提示词输入')"
-              rows="2"
-              :placeholder="tr('输入测试内容…')"
-              @keydown="onPromptKeydown"
-              @input="syncPromptHeight"
-            />
+            <ElInput
+              type="textarea" :autosize="{ minRows: 2, maxRows: 7 }" v-model="form.userPrompt" class="pg-prompt-input"
+              :aria-label="tr('测试提示词输入')" :rows="2" :placeholder="tr('输入测试内容…')" @keydown="onPromptKeydown"
+              resize="none" />
             <div class="pg-composer-foot">
               <span class="pg-composer-hint">{{ tr('Enter 发送 · Shift+Enter 换行') }}</span>
-              <button
-                class="btn btn-primary pg-send-btn"
-                type="submit"
-                :disabled="!ready"
-              >
+              <ElButton class="btn btn-primary pg-send-btn" native-type="submit" :disabled="!ready">
                 <Play :size="13.5" /> {{ running ? tr('调用中…') : debugKey ? tr('发送测试') : tr('发送') }}
-              </button>
+              </ElButton>
             </div>
           </div>
         </form>
@@ -789,10 +987,17 @@ watch([() => props.team.id, () => session.mode], () => {
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
+.pg-config-body > * { flex-shrink: 0; }
+.pg-config-body .zw-collapse :deep(.el-collapse-item__content) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-bottom: 16px;
+}
 .pg-select {
   width: 100%;
   min-width: 0;
-  height: 34px;
+  height: var(--form-control-height);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -821,9 +1026,9 @@ watch([() => props.team.id, () => session.mode], () => {
   min-height: 78px;
   resize: none;
 }
-.pg-debug-toggle { justify-content: flex-start; flex-shrink: 0; }
-.pg-debug-toggle > span { margin-left: auto; color: var(--text-muted); }
-.pg-debug-toggle[aria-expanded="true"] { color: var(--accent); }
+.pg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.pg-recovery { display: grid; gap: 10px; color: var(--text-secondary); line-height: 1.6; margin-top: 6px; font-size: 13px; }
+.notice { font-size: 13px; color: var(--danger); }
 .pg-live-note {
   display: flex;
   justify-content: space-between;
@@ -856,6 +1061,10 @@ watch([() => props.team.id, () => session.mode], () => {
 .sample-list { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin: 0 auto; }
 .sample-btn {
   text-align: left;
+  white-space: normal;
+  line-height: 1.5;
+  justify-content: flex-start;
+  overflow-wrap: anywhere;
   padding: 9px 12px;
   border-radius: 9px;
   border: 1px solid var(--border);
@@ -873,10 +1082,8 @@ watch([() => props.team.id, () => session.mode], () => {
 .msg-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; color: var(--text-secondary); }
 .msg-body { font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
 .msg-reasoning { margin-bottom: 8px; font-size: 12px; color: var(--text-muted); }
-.msg-reasoning summary { cursor: pointer; user-select: none; }
 .msg-reasoning-body { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.04); white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
 .raw-sse-details { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; font-size: 11.5px; color: var(--text-muted); }
-.raw-sse-details summary { cursor: pointer; user-select: none; }
 .raw-sse-pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.04); max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 11px; line-height: 1.45; }
 
 .pg-metrics {
@@ -918,8 +1125,9 @@ watch([() => props.team.id, () => session.mode], () => {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
 }
-.pg-prompt-input {
+.pg-prompt-input :deep(.el-textarea__inner) {
   width: 100%;
+  box-shadow: none;
   border: 0;
   padding: 0;
   margin: 0;
@@ -928,14 +1136,10 @@ watch([() => props.team.id, () => session.mode], () => {
   font: 13.5px/1.55 var(--font-sans);
   outline: none;
   resize: none;
-  field-sizing: content;
-  height: auto;
-  min-height: 48px;
-  max-height: 156px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.pg-prompt-input::placeholder {
+.pg-prompt-input :deep(.el-textarea__inner::placeholder) {
   color: var(--text-muted);
 }
 .pg-composer-foot {
@@ -962,5 +1166,6 @@ watch([() => props.team.id, () => session.mode], () => {
   .pg-config, .pg-chat { height: auto; }
   .pg-chat { min-height: 520px; }
   .pg-messages { max-height: 460px; }
+  .pg-actions .btn, #playground-debug-key .btn { min-height: 44px; white-space: normal; height: auto; }
 }
 </style>

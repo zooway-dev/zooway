@@ -3,6 +3,9 @@ package org.zooway.control.pricing.preview
 import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.id.UuidV7
 import org.zooway.control.PostgresFixture
+import org.zooway.control.accounts.AccountFixture
+import org.zooway.control.accounts.management.AccountAdministrationService.GrantPreview
+import org.zooway.control.accounts.management.AccountAdministrationService.Models
 import org.zooway.control.config.bootstrap.ControlDatabaseSettings
 import org.zooway.control.pricing.*
 import org.zooway.control.pricing.lookup.EndpointCostsQuery
@@ -32,6 +35,66 @@ internal class PricingPreviewTest {
 
     private fun amount(expected: String, actual: BigDecimal?) =
         assertEquals(0, BigDecimal(expected).compareTo(requireNotNull(actual)))
+
+    @Test fun `product and customer projections leave grants intact and refuse stale prices before granting`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val preview = catalog(pg)
+            val directory = AccountFixture(pg.db, pg.tx).administration
+            pg.db.update("UPDATE account_team SET granted_models='{}',last_update_time=clock_timestamp() WHERE id=?", team)
+            pg.db.update("""UPDATE system_config SET value=value || '{"defaultPersonalModels":[]}'::jsonb,
+                last_update_time=clock_timestamp() WHERE config_key='site'""")
+            val prices = pricingAdmin(pg.db, pg.tx)
+            val rates = Rates(BigDecimal.ONE, BigDecimal("4.000000000000000001"), BigDecimal.TEN)
+            prices.card("delivery-card", CardVersion("CNY", rates))
+            for (id in listOf("A", "B", "C")) prices.endpoint(id, "PURCHASE", EndpointVersion(cardId = "delivery-card"))
+            prices.policy("studio", PolicyVersion(listOf(QuoteRule("public", "FIXED_LIST", "delivery-card"))))
+            val product = PricingPreviewInput(targetMode = "personal_product", publicModel = "studio")
+            val proposed = PricingPreviewInput(team, "proposed_team_grant", "studio", "openai-chat")
+            assertFalse(preview.preview(product.copy(targetMode = "new_personal_user")).models.single().authorized)
+            assertEquals(pg.db.queryForObject("SELECT revision::text FROM catalog_global_policy WHERE id=1", String::class.java),
+                preview.preview(product).catalogRevision)
+            assertTrue(preview.preview(product).models.single().apis.single().endpoints.all { it.saleReady })
+            assertFalse(preview.preview(proposed.copy(targetMode = "team")).models.single().authorized)
+            val checked = preview.preview(proposed)
+            val old = requireNotNull(checked.grantRevision)
+            amount("4.000000000000000001", checked.models.single().apis.single().endpoints.first().saleUnitRates?.cacheMiss)
+            val grant = Models(setOf("studio"), emptySet(), grantPreview = GrantPreview("studio", "openai-chat", old))
+            fun save(request: Models) = directory.models(team, request) {
+                preview.verifyGrant(team, it.publicModel, it.api, it.revision)
+            }
+            assertThrows(ResponseStatusException::class.java) { save(grant.copy(models = setOf("studio", "other"))) }
+            prices.card("delivery-card", CardVersion("CNY", rates.copy(cacheMiss = BigDecimal("4.000000000000000002"))))
+            assertEquals(409, assertThrows(ResponseStatusException::class.java) { save(grant) }.statusCode.value())
+            assertEquals(emptyList<String>(), directory.team(team)["models"])
+            val next = requireNotNull(preview.preview(proposed).grantRevision)
+            assertNotEquals(old, next)
+            save(grant.copy(grantPreview = GrantPreview("studio", "openai-chat", next)))
+            assertTrue(preview.preview(proposed.copy(targetMode = "team")).models.single().authorized)
+            assertFalse(preview.preview(product.copy(targetMode = "new_personal_user")).models.single().authorized)
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM billing_request", Int::class.java))
+        }
+    }
+
+    @Test fun `proposed audience still rejects restricted products and noncommercial teams`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val preview = catalog(pg)
+            val proposal = PricingPreviewInput(team, "proposed_team_grant", "studio", "openai-chat")
+            pg.db.update("UPDATE account_team SET granted_models='{}',last_update_time=clock_timestamp() WHERE id=?", team)
+            pg.db.update("UPDATE catalog_publication SET contract_tags=ARRAY['signed'],last_update_time=clock_timestamp() WHERE public_model='studio'")
+            val restricted = preview.preview(proposal)
+            assertNull(restricted.grantRevision)
+            assertFalse(restricted.models.single().authorized)
+            assertFalse(preview.preview(proposal.copy(teamId = null, targetMode = "personal_product")).models.single().authorized)
+            val key = pg.apiKey(team)
+            pg.db.update("INSERT INTO referral_profile(user_id,personal_team_id) SELECT user_id,team_id FROM account_api_key WHERE id=?", key)
+            val admin = AccountFixture(pg.db, pg.tx).administration
+            assertEquals(true, admin.team(team)["personal"])
+            assertEquals(0L, admin.teamsPage(1, 5, team.toString(), commercialOnly = true)["total"])
+            assertThrows(ResponseStatusException::class.java) { preview.preview(proposal) }
+            assertThrows(ResponseStatusException::class.java) { preview.preview(proposal.copy(publicModel = null)) }
+            assertThrows(ResponseStatusException::class.java) { preview.preview(proposal.copy(at = java.time.Instant.now())) }
+        }
+    }
 
     @Test fun `personal retail terms project every saved default, distinguish missing from free and leave accounts untouched`() {
         PostgresFixture.dml().retainingOnFailure { pg ->

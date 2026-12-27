@@ -50,6 +50,8 @@ internal data class PreparedChatRequest(val uri: URI, val streaming: Boolean)
 internal interface ChatWire {
     fun prepare(body: ObjectNode, headers: HttpHeaders, execution: ChatExecution, defaultPath: String): PreparedChatRequest
     val frames: ChatFrameDecoder? get() = null
+    /** Remove private response metadata after metering, before either public delivery or body capture. */
+    val sanitizeReply: ((ObjectNode) -> Boolean)? get() = null
 }
 
 internal object StandardChatWire : ChatWire {

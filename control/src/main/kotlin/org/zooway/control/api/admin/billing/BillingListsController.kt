@@ -15,10 +15,22 @@ internal class BillingListsController(
     private val credentials: AccountCredentialsService,
     private val bills: BillDirectoryQuery,
 ) {
-    @GetMapping("/admin/billing/requests")
-    fun bills(request: HttpServletRequest,@RequestParam teamId: UUID?,@RequestParam from: Instant?,@RequestParam to: Instant?,
-              @RequestParam status: String?,@RequestParam(defaultValue="1") page: Int,@RequestParam(defaultValue="50") size: Int): Map<String,Any?> {
+    @GetMapping("/admin/billing/recharge/first-paid-usage")
+    fun firstPaidUsage(request: HttpServletRequest, @RequestParam publicModel: String): Map<String,Any?> {
         credentials.admin(request)
-        return bills.bills(teamId, HistoryWindow.require(from,to), status, page, size)
+        return bills.firstPaidUsage(publicModel)
+    }
+
+    @GetMapping("/admin/billing/requests")
+    fun bills(request: HttpServletRequest, @RequestParam teamId: UUID?, @RequestParam from: Instant?, @RequestParam to: Instant?,
+              @RequestParam status: String?, @RequestParam(defaultValue="1") page: Int, @RequestParam(defaultValue="50") size: Int,
+              @RequestParam publicModel: String? = null, @RequestParam protocol: String? = null,
+              @RequestParam endpointId: String? = null, @RequestParam credentialKind: String? = null,
+              @RequestParam(defaultValue="false") pendingOnly: Boolean = false,
+              @RequestParam memberId: UUID? = null): Map<String,Any?> {
+        credentials.admin(request)
+        if (memberId != null) credentials.verifyOperatorRead(request, "/admin/accounts/teams")
+        val window = if (pendingOnly && from == null && to == null) null else HistoryWindow.require(from,to)
+        return bills.bills(teamId, window, status, page, size, publicModel, protocol, endpointId, credentialKind, pendingOnly, memberId)
     }
 }

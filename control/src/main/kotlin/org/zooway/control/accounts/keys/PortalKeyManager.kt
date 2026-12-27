@@ -37,9 +37,10 @@ internal class PortalKeyManager(
         if (tag != null && !ModelKeyFormat.validTag(tag))
             badInput(uiText("keys.tagFormat"))
         val secret = newSecret(ModelKeyFormat.PREFIX + (tag?.let { "$it-" } ?: ""))
+        val conversion = input.allowProtocolConversion ?: true
         val inserted = keys.insert(
             id, credentialDigest(secret), label(input.name, 120), ModelKeyFormat.masked(secret), owner, input.teamId,
-            retry = policy.retryEnabled, affinity = policy.affinityEnabled, conversion = input.allowProtocolConversion == true,
+            retry = policy.retryEnabled, affinity = policy.affinityEnabled, conversion = conversion,
         )
         if (!inserted) throw ResponseStatusException(HttpStatus.FORBIDDEN)
         val limits = KeyGuardrails(
@@ -50,7 +51,7 @@ internal class PortalKeyManager(
         saveGuardrails(id, owner, input.teamId, limits, modelsGranted, creating = true)
         audit.auditChange("api_key.created", "api_key", id, input.teamId, owner,
             limits.auditSummary() + mapOf("retryEnabled" to policy.retryEnabled, "affinityEnabled" to policy.affinityEnabled,
-                "allowProtocolConversion" to (input.allowProtocolConversion == true)))
+                "allowProtocolConversion" to conversion))
         return IssuedKey(id, secret)
     }
 
@@ -102,6 +103,7 @@ internal class PortalKeyManager(
         if (input.neverExpires == true && input.expiresAt != null) badInput("Specify expiresAt or neverExpires")
         if (input.budgetPeriod != null && input.budgetPeriod !in setOf("daily", "monthly")) badInput("Expected daily or monthly budget")
         val limit = input.budgetLimit?.stripTrailingZeros()
+        if (limit != null && limit.signum() > 0 && teams.internalUse(team)) badInput(uiText("team.internalBudget"))
         if (limit != null && (creating || limit != BigDecimal.ONE.negate()) && (limit.signum()<=0 || limit.scale()>18 || limit.precision().toLong()-limit.scale()>24))
             badInput("Expected a positive budget with at most 24 integer and 18 decimal digits")
         val currency = input.budgetCurrency

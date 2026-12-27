@@ -29,6 +29,35 @@ internal class ManagedCatalogKeysTest {
     private val provider = "kimi-official"
     private val endpoint = "kimi-k31-pro"
 
+    @Test fun `first setup cannot rotate credentials or follow a changed supplier address`() {
+        PostgresFixture.dml().use { pg ->
+            val catalog = store(pg, material(1))
+            val admin = catalog.items
+            fun revision() = catalog.listings.detail("providers", provider)["catalogRevision"] as Long
+            fun install(expected: Long, value: String) = admin.provider(provider, CatalogParty(managedApiKey = value),
+                onlyIfUnconfigured = true, expectedRevision = expected)
+            fun rejected(expected: Long) {
+                val error = assertThrows(ResponseStatusException::class.java) { install(expected, secret()) }
+                assertEquals(HttpStatus.CONFLICT, error.statusCode)
+            }
+
+            val before = revision()
+            admin.provider(provider, CatalogParty(baseUrl = "https://provider.example"))
+            rejected(before)
+            assertEquals("none", catalog.listings.detail("providers", provider)["credentialMode"])
+            val reviewed = revision()
+            val first = secret()
+            install(reviewed, first)
+            rejected(reviewed)
+            rejected(revision())
+            assertEquals(CredentialKeyring.mask(first), catalog.listings.detail("providers", provider)["credentialMask"])
+            assertEquals(reviewed + 1, revision())
+            admin.provider(provider, CatalogParty(apiKeyEnv = "QA_EXISTING_KEY"))
+            rejected(revision())
+            assertEquals("QA_EXISTING_KEY", catalog.listings.detail("providers", provider)["apiKeyEnv"])
+        }
+    }
+
     @Test fun `page edits preserve clear or replace credentials and snapshots carry only the sealed entity`() {
         PostgresFixture.dml().use { pg ->
             val store = store(pg, material(1))

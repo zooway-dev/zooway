@@ -1,4 +1,5 @@
 <script setup>
+import { ElButton } from '../../../common-fe/src/utils/ui.js'
 import { computed, nextTick, onBeforeUnmount, ref } from 'vue'
 import { ArrowUpRight, ChevronLeft, ChevronRight, Headset, MessageCircle, X } from 'lucide-vue-next'
 import { portalApi } from '../api/client.js'
@@ -34,7 +35,7 @@ async function load() {
 
 function position() {
   if (!opened.value || !panel.value) return
-  const button = trigger.value.getBoundingClientRect()
+  const button = trigger.value.ref.getBoundingClientRect()
   const width = document.documentElement.clientWidth
   capacity.value = width < 448 ? 1 : width < 654 ? 2 : 3
   const ideal = columns.value === 1 && cards.value.length > 1 ? 302 : 222 + 202 * (columns.value - 1)
@@ -100,11 +101,11 @@ onBeforeUnmount(closed)
 
 <template>
   <div class="support" @pointerleave="leave">
-    <button type="button" class="btn btn-sm btn-ghost support-trigger" ref="trigger" popovertarget="site-support"
+    <ElButton class="btn btn-sm btn-ghost support-trigger" ref="trigger" popovertarget="site-support"
       :aria-label="tr('支持')" :aria-expanded="opened" aria-controls="site-support"
       @pointerenter="event => event.pointerType === 'mouse' && show()" @click.prevent="toggle">
       <Headset :size="15" aria-hidden="true" /><span>{{ tr('支持') }}</span>
-    </button>
+    </ElButton>
     <div id="site-support" popover="auto" class="support-panel" ref="panel" :aria-label="tr('支持渠道')" role="region"
       @pointerenter="cancelClose" @beforetoggle="event => event.newState === 'closed' && closed()">
       <div class="support-content">
@@ -112,15 +113,17 @@ onBeforeUnmount(closed)
           <strong>{{ tr('支持渠道') }}</strong>
           <template v-if="cards.length > columns">
             <span class="count num">{{ first + 1 }}<template v-if="columns > 1">–{{ first + columns }}</template> / {{ cards.length }}</span>
-            <button type="button" class="btn btn-icon btn-sm btn-ghost previous" :aria-label="tr('上一组渠道')" :disabled="first <= 0" @click="step(-1)"><ChevronLeft :size="15" /></button>
-            <button type="button" class="btn btn-icon btn-sm btn-ghost next" :aria-label="tr('下一组渠道')" :disabled="first + columns >= cards.length" @click="step(1)"><ChevronRight :size="15" /></button>
+            <ElButton class="btn btn-icon btn-sm btn-ghost previous" :aria-label="tr('上一组渠道')" :disabled="first <= 0"
+              @click="step(-1)"><ChevronLeft :size="15" /></ElButton>
+            <ElButton class="btn btn-icon btn-sm btn-ghost next" :aria-label="tr('下一组渠道')"
+              :disabled="first + columns >= cards.length" @click="step(1)"><ChevronRight :size="15" /></ElButton>
           </template>
-          <button type="button" class="btn btn-icon btn-sm btn-ghost" :aria-label="tr('关闭')" @click="panel.hidePopover()"><X :size="14" /></button>
+          <ElButton class="btn btn-icon btn-sm btn-ghost" :aria-label="tr('关闭')" @click="panel.hidePopover()"><X :size="14" /></ElButton>
         </div>
         <div v-if="loading" class="state" role="status">{{ tr('加载中…') }}</div>
         <div v-else-if="failed" class="state" role="alert">
           {{ tr('渠道加载失败') }}
-          <button type="button" class="btn btn-sm" @click="load">{{ tr('重试') }}</button>
+          <ElButton class="btn btn-sm" @click="load">{{ tr('重试') }}</ElButton>
         </div>
         <div v-else ref="strip" class="support-strip" :style="{ '--columns': columns }" @scroll.passive="syncScroll">
           <component v-for="({ info, link, image, failed: imageFailed }, i) in cards" :key="i" :is="link ? 'a' : 'article'"
@@ -133,6 +136,7 @@ onBeforeUnmount(closed)
             </template>
             <MessageCircle v-else class="contact-icon" :size="24" aria-hidden="true" />
             <strong>{{ info.name }} <ArrowUpRight v-if="link" :size="13" aria-hidden="true" /></strong>
+            <span v-if="link" class="support-note">{{ link === 'web' ? tr('新窗口') : tr('打开外部应用') }}</span>
             <span v-if="info.note" class="support-note">{{ info.note }}</span>
           </component>
         </div>

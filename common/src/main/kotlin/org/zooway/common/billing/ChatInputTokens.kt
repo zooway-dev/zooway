@@ -10,3 +10,7 @@ fun estimateChatInputTokens(bodyBytes: Long?, contextWindow: Long): Long {
     if (bodyBytes == null || bodyBytes < 0 || bodyBytes >= contextWindow - overhead) return contextWindow
     return bodyBytes + overhead
 }
+
+/** One output grant must fit after the largest applicable system prefix on every mixed text candidate. */
+fun mixedChatOutputLimit(bodyBytes: Long?, contextWindow: Long, maxOutputTokens: Long): Long =
+    minOf(maxOutputTokens, contextWindow - estimateChatInputTokens(bodyBytes, contextWindow))

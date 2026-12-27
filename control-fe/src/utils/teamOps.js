@@ -1,5 +1,29 @@
 import { tr } from '../i18n/index.js'
-import { compareDecimalStrings, formatDateTimeLocal, formatExactDecimal, isUnknownSentinel, zonedDateTimeToIso } from './format.js'
+import { addDecimalStrings, checkedAmount, checkedCurrency, compareDecimalStrings, formatDateTimeLocal, formatExactDecimal, isUnknownSentinel, zonedDateTimeToIso } from './format.js'
+
+export function newTeamDraft(internal = false) {
+  return { name: '', billingMode: internal ? 'INTERNAL' : 'PREPAID', currency: 'CNY', creditLimit: '', unlimited: false, neverExpires: true, until: '' }
+}
+
+export function teamModeOptions(internal, finance) {
+  return [
+    ...(internal ? [{ value: 'INTERNAL', label: tr('内部部门') }] : []),
+    { value: 'PREPAID', label: tr('预付钱包') },
+    { value: 'POSTPAID', label: finance ? tr('后付授信') : tr('后付（需财务权限）'), disabled: !finance },
+  ]
+}
+
+export function newTeamPayload(form, timeZone, finance) {
+  const { billingMode, unlimited } = form
+  const postpaid = billingMode === 'POSTPAID'
+  if (postpaid && !finance) throw new Error(tr('创建后付团队需要财务权限。'))
+  const payload = { name: form.name.trim(), ...expiryPayload(form, timeZone, true) }
+  if (billingMode === 'INTERNAL') return { ...payload, internalUse: true }
+  if (!postpaid && billingMode !== 'PREPAID') throw new Error(tr('请核对站点用途和内部部门设置。'))
+  if (!postpaid || !unlimited) payload.currency = checkedCurrency(form.currency)
+  if (postpaid) payload.creditLimit = unlimited ? '-1' : checkedAmount(form.creditLimit, 'credit')
+  return { ...payload, billingMode }
+}
 
 export function expiredTeam(team, now = Date.now()) {
   return Boolean(team?.expired || (team?.expiresAt && Date.parse(team.expiresAt) <= now))
@@ -40,16 +64,23 @@ function limit(n) {
   return n == null ? tr('待确认') : isUnknownSentinel(n) ? tr('未设上限') : String(n)
 }
 
-function settlement(team, wallet) {
+export function settlement(team, wallet) {
   if (!['PREPAID', 'POSTPAID'].includes(team.billingMode)) return tr('计费信息待确认')
   const prepaid = team.billingMode === 'PREPAID'
   const mode = prepaid ? tr('预付') : tr('后付')
   if (!wallet || wallet.billingMode !== team.billingMode) return tr('{0} · 币种和额度待确认', mode)
   if (prepaid) return tr('预付 · {0} · 余额 {1} · 可用 {2}', wallet.currency || tr('币种待确认'), formatExactDecimal(wallet.balance), formatExactDecimal(wallet.available))
   const currency = wallet.creditCurrency || wallet.currency || tr('按账单币种结算')
-  const credit = wallet.creditLimit == null ? tr('待确认')
-    : compareDecimalStrings(wallet.creditLimit, '-1') === 0 ? tr('未设上限') : formatExactDecimal(wallet.creditLimit)
-  return tr('后付 · {0} · 授信 {1} · 已用 {2}', currency, credit, formatExactDecimal(wallet.creditUsed))
+  const capped = compareDecimalStrings(wallet.creditLimit, '0') >= 0
+  const knownUsage = compareDecimalStrings(wallet.creditUsed, '0') >= 0
+  const credit = capped ? formatExactDecimal(wallet.creditLimit)
+    : compareDecimalStrings(wallet.creditLimit, '-1') === 0 ? tr('未设上限') : tr('待确认')
+  const used = knownUsage ? formatExactDecimal(wallet.creditUsed) : tr('待确认')
+  const summary = tr('后付 · {0} · 授信 {1} · 已用 {2}', currency, credit, used)
+  if (!capped || !knownUsage) return summary
+  const available = compareDecimalStrings(wallet.creditLimit, wallet.creditUsed) > 0
+    ? addDecimalStrings(wallet.creditLimit, '-' + wallet.creditUsed) : '0'
+  return summary + ' · ' + tr('可用：') + formatExactDecimal(available)
 }
 
 function modelLines(team, preview, concurrency) {

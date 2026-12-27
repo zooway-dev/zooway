@@ -43,7 +43,7 @@ export function demoCostKeys(base, filter, trafficKeys = [], tr = translate) {
   })
   if (filter.teamId || filter.orgTeamId || filter.publicModel || filter.keyTag || filter.tier || filter.billingMode) {
     const total = totals(base.byKey)
-    base.summary = { revenue: total.revenue, purchaseCost: total.cost, grossProfit: total.profit, grossMarginPct: total.marginPct }
+    base.summary = { requests: total.requests, revenue: total.revenue, purchaseCost: total.cost, grossProfit: total.profit, grossMarginPct: total.marginPct }
     base.byUser = base.byUser.flatMap(user => {
       const rows = base.byKey.filter(k => k.teamId === user.teamId && k.user === user.user)
       return rows.length ? [{ ...user, ...totals(rows), keyCount: rows.length }] : []
@@ -55,6 +55,8 @@ export function demoCostKeys(base, filter, trafficKeys = [], tr = translate) {
     base.byProviderCost = []
     base.tierSummary = []
     base.dailyTrend = []
+  } else {
+    base.summary = { ...base.summary, requests: sum(base.byKey, 'requests') }
   }
 }
 

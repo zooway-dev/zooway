@@ -7,6 +7,7 @@ const val INFERENCE_INPUT_ATTEMPT_HEADER = "X-Gateway-Inference-Input-Attempt"
 // Private hop. A successful provider header closes the window for retaining the prompt on failure.
 const val PROVIDER_ACCEPTED_HEADER = "X-Gateway-Provider-Accepted"
 const val PREPAID_MAX_OUTPUT_HEADER = "X-Gateway-Prepaid-Max-Output-Tokens"
+const val MIXED_CATALOG_REVISION_HEADER = "X-Gateway-Mixed-Catalog-Revision"
 const val NOT_DISPATCHED = "not_dispatched"
 
 const val ATTEMPT_RESULT_HEADER = "X-Gateway-Attempt-Result"

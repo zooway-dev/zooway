@@ -1,11 +1,15 @@
 <script setup>
+import { ElButton, ElConfigProvider, ElDisclosure, ElTag, ElTooltip, dismissDrawer, elEn, elZhCn } from '../../common-fe/src/utils/ui.js'
 import { locale, tr } from './i18n/index.js'
-import { computed, onBeforeUnmount, onMounted, defineAsyncComponent, h, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, defineAsyncComponent, h, ref, watch } from 'vue'
 import {
   ArrowLeft,
+  ArrowUpRight,
+  ExternalLink,
   BarChart3,
   Bell,
   CircleHelp,
+  ChevronDown,
   Clock,
   Compass,
   FileText,
@@ -30,7 +34,7 @@ import { firstRequestGuide, manualLink } from './utils/firstRequest.js'
 import AuthModal from './components/AuthModal.vue'
 import LanguageSwitch from './components/LanguageSwitch.vue'
 import SupportChannels from './components/SupportChannels.vue'
-import SearchPicker from './components/SearchPicker.vue'
+import PortalEntitySelect from './components/PortalEntitySelect.vue'
 import { STATIC_DEMO, sanitizeSiteSettings } from './utils/format.js'
 
 // A local boolean avoids Vue's unref(import) in templates so live builds can drop demo controls.
@@ -44,7 +48,7 @@ function lazyView(loader) {
     loader,
     errorComponent: () => h('div', { class: 'card empty-state', role: 'alert' }, [
       h('p', tr('页面加载失败，可能是网络中断或版本已更新。请检查网络后刷新重试。')),
-      h('button', { type: 'button', class: 'btn', onClick: () => window.location.reload() }, tr('刷新页面')),
+      h(ElButton, { class: 'btn', onClick: () => window.location.reload() }, () => tr('刷新页面')),
     ]),
   })
 }
@@ -54,6 +58,7 @@ const MonitoringView = lazyView(() => import('./views/MonitoringView.vue'))
 const PlaygroundView = lazyView(() => import('./views/PlaygroundView.vue'))
 const ModelsView = lazyView(() => import('./views/ModelsView.vue'))
 const KeysView = lazyView(() => import('./views/KeysView.vue'))
+const ModelCheckout = lazyView(() => import('./components/billing/BillingOrdersTab.vue'))
 const BillingView = lazyView(() => import('./views/BillingView.vue'))
 const TasksView = lazyView(() => import('./views/TasksView.vue'))
 const InferenceLogsView = lazyView(() => import('./views/InferenceLogsView.vue'))
@@ -62,7 +67,6 @@ const ChangelogView = lazyView(() => import('./views/ChangelogView.vue'))
 const TeamAuditView = lazyView(() => import('./views/TeamAuditView.vue'))
 const SettingsView = lazyView(() => import('./views/SettingsView.vue'))
 
-const STORAGE_PORTAL_PENDING_RECHARGE = 'llm_portal_pending_recharge_order'
 const consoleRoutes = new Set(['overview', 'monitoring', 'playground', 'keys', 'billing', 'tasks', 'inference', 'inbox', 'audit', 'settings'])
 const publicRoutes = new Set(['models', 'changelog'])
 
@@ -80,12 +84,72 @@ const currentHash = ref(window.location.hash)
 const route = computed(() => readHash(currentHash.value))
 const routeContext = computed(() => readContext(currentHash.value))
 const authModal = ref(null)
+const modelIntent = ref(null)
+const modelReturn = ref(null)
+const inferenceReturn = ref(null)
+const rechargeReview = ref(null)
+const checkout = ref(null)
+const continueSoftware = ref(null)
+const showOrders = ref(false)
+watch(currentHash, () => {
+  checkout.value = continueSoftware.value = null
+  showOrders.value = false
+}, { flush: 'sync' })
+
+function openOrders() {
+  navigate('billing')
+  showOrders.value = true
+}
+
+function openModelCheckout(request) {
+  if (checkout.value) {
+    showToast(tr('请先核对原订单。'), 'info')
+    return
+  }
+  if (!activeTeam.value || activeTeam.value.internalUse || activeTeam.value.billingMode !== 'PREPAID') return
+  checkout.value = request
+}
+
+// Stay on the original page when it is still open. The prompt never leaves PlaygroundView.
+function resumePaidModel(target) {
+  checkout.value = null
+  guide.value?.choose(target.action, target)
+  if (target.action === 'personal') {
+    navigate('overview')
+    continueSoftware.value = target
+  } else if (route.value === 'playground') playgroundIntent.value = target
+  else openPlayground(target)
+}
+
+let playgroundReturn
+function bindEmail(review) {
+  if (!activeTeam.value || activeTeam.value.internalUse || activeTeam.value.billingMode !== 'PREPAID') return
+  rechargeReview.value = review
+  navigate('settings')
+}
+watch([() => session.mode, () => session.authRevision, () => session.user?.id, () => session.activeTeamId], () => {
+  checkout.value = continueSoftware.value = null
+  showOrders.value = false
+  modelReturn.value = null
+  modelIntent.value = null
+  inferenceReturn.value = rechargeReview.value = playgroundReturn = null
+}, { flush: 'sync' })
+
+function resumeModel(intent) {
+  navigate('models')
+  modelIntent.value = intent
+}
 
 function openLogin(tab) {
   authModal.value?.openLogin(tab)
 }
 
 const siteBrand = computed(() => sanitizeSiteSettings(session.siteSettings))
+const footerLinks = computed(() => [
+  { url: siteBrand.value.termsUrl, label: tr('服务条款') },
+  { url: siteBrand.value.privacyUrl, label: tr('隐私政策') },
+  { url: siteBrand.value.supportUrl, label: tr('联系支持') },
+].filter(item => item.url))
 const defaultSiteIcon = import.meta.env.BASE_URL + 'favicon.svg'
 const logoLoadFailed = ref(false)
 const siteLogo = computed(() => (!logoLoadFailed.value && siteBrand.value.logoUrl) || defaultSiteIcon)
@@ -134,19 +198,39 @@ const activeTeam = computed(() => {
   const teams = session.user?.teams || []
   return teams.find(t => t.id === session.activeTeamId) || teams[0] || null
 })
-const teamOptions = computed(() => (session.user?.teams || []).map(({ id, name, billingMode }) => ({
-  id, label: name, detail: id,
-  badge: billingMode === 'PREPAID' ? tr('预付钱包') : tr('授信后付'),
+function teamBadge(team) {
+  if (team.internalUse) return tr('内部部门')
+  return team.billingMode === 'PREPAID' ? tr('预付钱包') : tr('授信后付')
+}
+const teamOptions = computed(() => (session.user?.teams || []).map(team => ({
+  id: team.id, label: team.name, detail: team.id, badge: teamBadge(team),
 })))
-const guide = computed(() => firstRequestGuide(session.mode, session.user?.id, activeTeam.value?.id))
+const guide = computed(() => firstRequestGuide(session.mode, session.user?.id, activeTeam.value?.id, activeTeam.value?.internalUse))
 const helpPanel = ref(null)
+const checkingTeams = ref(false)
+
+async function refreshTeams() {
+  if (checkingTeams.value) return
+  checkingTeams.value = true
+  const revision = session.authRevision
+  try {
+    const user = await portalApi.fetchMe()
+    if (revision === session.authRevision && user && !user.teams?.length) showToast(tr('当前账号尚未加入任何门户团队'), 'info')
+  } catch {
+    if (revision === session.authRevision) showToast(tr('暂时无法刷新团队授权，请稍后重试。'), 'warn')
+  } finally {
+    checkingTeams.value = false
+  }
+}
+
+const resumeHere = computed(() => ['keys', 'playground', 'billing', 'overview'].includes(route.value))
 
 function showGuide(restart) {
   helpPanel.value?.hidePopover()
   if (!guide.value) return
   guide.value.resume(restart)
   // Resuming on a working page must not discard an unfinished request or billing filters.
-  if (!restart && ['keys', 'playground', 'billing'].includes(route.value)) {
+  if ((!restart && resumeHere.value) || route.value === 'overview') {
     window.scrollTo({ top: 0 })
   } else if (guide.value.requestId) {
     navigate('billing', { requestId: guide.value.requestId })
@@ -156,24 +240,35 @@ function showGuide(restart) {
 }
 
 function selectTeam(id) {
+  mobileNavOpen.value = false
   if (id === activeTeam.value?.id || !teamOptions.value.some(team => team.id === id)) return
   session.activeTeamId = id
   // A model, Key or request carried in the URL belongs to the previous team.
   if (isConsole.value) navigate(route.value)
 }
 
-const consoleNavItems = [
-  { id: 'overview', get label() { return tr('工作台总览') }, icon: LayoutDashboard },
+const historyOpen = ref(false)
+const historyItems = computed(() => [
   { id: 'monitoring', get label() { return tr('监控与统计') }, icon: BarChart3 },
-  { id: 'playground', get label() { return tr('在线体验') }, icon: Terminal },
-  { id: 'keys', label: 'API Keys', icon: KeyRound },
-  { id: 'billing', get label() { return tr('钱包与账单') }, icon: Wallet },
   { id: 'tasks', get label() { return tr('异步任务') }, icon: Clock },
   { id: 'inference', get label() { return tr('推理与归档') }, icon: FileText },
-  { id: 'inbox', get label() { return tr('站内信') }, icon: Bell, badge: true },
-  { id: 'audit', get label() { return tr('团队审计') }, icon: ShieldCheck },
-  { id: 'settings', get label() { return tr('个人与团队设置') }, icon: Settings },
+].filter(item => item.id !== 'inference' || session.user?.showInferenceLogs))
+const consoleNav = [
+  { id: 'overview', get label() { return tr('工作台总览') }, icon: LayoutDashboard },
+  { id: 'playground', get label() { return tr('在线体验') }, icon: Terminal },
+  { id: 'keys', label: 'API Keys', icon: KeyRound },
+  { id: 'billing', get label() { return activeTeam.value?.internalUse ? tr('用量明细') : tr('钱包与账单') }, icon: Wallet },
+  { id: 'audit', get label() { return activeTeam.value?.internalUse ? tr('部门操作记录') : tr('团队审计') }, icon: ShieldCheck },
+  { id: 'settings', get label() { return activeTeam.value?.teamAdmin && !activeTeam.value.personal ? tr('个人与团队设置') : tr('个人设置') }, icon: Settings },
 ]
+const consoleNavItems = computed(() => consoleNav.filter(item => {
+  const team = activeTeam.value
+  if (!team) return item.id === 'settings'
+  return item.id !== 'audit' || (team.teamAdmin && !team.personal)
+}))
+watch([route, () => activeTeam.value?.id], () => {
+  historyOpen.value = historyItems.value.some(item => item.id === route.value)
+}, { immediate: true })
 const announcements = ref([])
 const DISMISSED_ANN_KEY = 'lgw.portal.dismissedAnnIds'
 function loadDismissedAnnIds() {
@@ -198,21 +293,53 @@ function dismissAnnouncement(ann) {
 }
 
 // An explicitly selected debug Key stays in memory and is never restored by a link.
-const debugKeyId = ref('')
-watch([() => session.mode, () => session.user?.id], () => { debugKeyId.value = '' })
-const playgroundPreset = computed(() => ({ publicModel: routeContext.value.model, keyId: debugKeyId.value }))
+const playgroundIntent = ref(null)
+watch([() => session.mode, () => session.authRevision, () => session.user?.id, () => activeTeam.value?.id], () => {
+  playgroundIntent.value = null
+}, { flush: 'sync' })
+const playgroundPreset = computed(() => ({
+  publicModel: playgroundIntent.value?.draft?.publicModel || playgroundIntent.value?.publicModel || routeContext.value.model,
+  draft: playgroundIntent.value?.draft,
+  restore: !playgroundIntent.value && !!routeContext.value.model,
+  protocol: playgroundIntent.value?.protocol,
+  resumed: playgroundIntent.value?.action === 'playground',
+  keyId: playgroundIntent.value?.keyId || '',
+}))
 const unreadInbox = ref(0)
 const sidebarCollapsed = ref(localStorage.getItem('portal.sidebarCollapsed') === '1')
 const mobileNavOpen = ref(false)
+const mobileNavButton = ref(null)
+const mobileNavClose = ref(null)
+const narrowLayout = window.matchMedia?.('(max-width: 860px)')
+const narrow = ref(!!narrowLayout?.matches)
+function layoutChanged(event) {
+  narrow.value = event.matches
+  if (!event.matches) mobileNavOpen.value = false
+}
+watch(mobileNavOpen, async open => {
+  await nextTick()
+  if (narrow.value && open === mobileNavOpen.value) (open ? mobileNavClose : mobileNavButton).value?.ref?.focus({ preventScroll: true })
+})
 
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
   try { localStorage.setItem('portal.sidebarCollapsed', sidebarCollapsed.value ? '1' : '0') } catch {}
 }
 
+function rememberPlayground(draft) {
+  playgroundReturn = { hash: currentHash.value, draft }
+}
+
+function rememberInference(detail) {
+  inferenceReturn.value = { ...detail, hash: currentHash.value }
+}
+
 function navigate(next, context = {}) {
+  if (next === 'models') modelReturn.value = null
+  if (next === 'playground') playgroundReturn = null
+  if (next === 'inference') inferenceReturn.value = null
   mobileNavOpen.value = false
-  debugKeyId.value = ''
+  playgroundIntent.value = null
   const filters = consoleRoutes.has(next) ? { ...context, teamId: activeTeam.value?.id } : {}
   window.location.hash = routeHash(next, filters)
   currentHash.value = window.location.hash
@@ -220,6 +347,7 @@ function navigate(next, context = {}) {
 }
 
 watch([currentHash, () => session.user?.teams], ([, teams]) => {
+  if (!['settings', 'billing'].includes(route.value)) rechargeReview.value = null
   const teamId = routeContext.value.teamId
   if (!isConsole.value || !teams || !teamId) return
   if (teams.some(team => team.id === teamId)) session.activeTeamId = teamId
@@ -235,7 +363,7 @@ function openPlayground(preset = {}) {
     return
   }
   navigate('playground', { model: preset.publicModel })
-  debugKeyId.value = preset.keyId || ''
+  playgroundIntent.value = { keyId: preset.keyId, protocol: preset.protocol }
 }
 
 function inspectInference(requestId, context) {
@@ -271,9 +399,11 @@ watch([() => session.mode, () => session.token, () => session.mode === 'demo' &&
 })
 
 async function switchMode(mode) {
+  mobileNavOpen.value = false
   if (!DEMO_MODE_ENABLED && mode === 'demo') return
   const changed = session.mode !== mode
   setMode(mode)
+  if (changed && isConsole.value) navigate(route.value)
   if (changed && mode === 'live' && session.token) {
     await portalApi.fetchMe().catch(() => {})
     if (session.mode !== mode) return
@@ -289,6 +419,7 @@ async function switchMode(mode) {
 }
 
 async function signOut() {
+  mobileNavOpen.value = false
   await portalApi.logout()
   if (session.user) return
   navigate('models')
@@ -305,16 +436,44 @@ function checkRechargeReturnParams() {
   return true
 }
 
+function consumeLoginIntent() {
+  const params = new URLSearchParams(window.location.search)
+  if (params.get('login') !== '1') return false
+  params.delete('login')
+  const query = params.toString()
+  window.history.replaceState(window.history.state, '', window.location.pathname + (query ? '?' + query : '') + window.location.hash)
+  return true
+}
+
+function passwordChanged() {
+  navigate('models')
+  openLogin('login')
+  showToast(tr('密码已重置，所有旧门户会话已失效，请使用新密码登录'), 'ok')
+}
+
 function onHashChange() {
   mobileNavOpen.value = false
   authModal.value?.syncInviteFromUrl()
-  if (currentHash.value !== window.location.hash) debugKeyId.value = ''
+  if (currentHash.value !== window.location.hash) {
+    playgroundIntent.value = null
+    if (readHash(window.location.hash) === 'playground' && playgroundReturn?.hash === window.location.hash) {
+      const draft = playgroundReturn.draft
+      playgroundIntent.value = { draft, protocol: draft.protocol, keyId: draft.keyId }
+      playgroundReturn = null
+    }
+    if (readHash(window.location.hash) === 'models' && modelReturn.value?.hash === window.location.hash) {
+      modelIntent.value = modelReturn.value.detail
+      modelReturn.value = null
+    }
+  }
   currentHash.value = window.location.hash
 }
 
 onMounted(async () => {
+  narrowLayout?.addEventListener('change', layoutChanged)
   window.addEventListener('hashchange', onHashChange)
   authModal.value?.syncInviteFromUrl()
+  const loginRequested = consumeLoginIntent()
   const returnedFromRecharge = checkRechargeReturnParams()
   portalApi.getModelApiBase().catch(() => {})
   hydratePublicPlatformSettings()
@@ -327,12 +486,12 @@ onMounted(async () => {
   } else if (isConsole.value) {
     navigate('models')
   }
-  if (session.user && (returnedFromRecharge || sessionStorage.getItem(STORAGE_PORTAL_PENDING_RECHARGE))) {
-    if (returnedFromRecharge) navigate('billing')
-  }
+  if (session.user && returnedFromRecharge) openOrders()
+  if (loginRequested && !session.user) openLogin('login')
 })
 
 onBeforeUnmount(() => {
+  narrowLayout?.removeEventListener('change', layoutChanged)
   window.removeEventListener('hashchange', onHashChange)
   clearTimeout(toastTimer)
 })
@@ -354,83 +513,84 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
 </script>
 
 <template>
+  <ElConfigProvider :locale="locale === 'en' ? elEn : elZhCn">
   <!-- 1. Public / Storefront Mode: Clean Cloud Top Navigation (NO Left App Sidebar) -->
   <div v-if="!isConsole" class="portal-shell">
-    <header class="portal-nav">
+    <header class="portal-nav" :inert="mobileNavOpen">
       <div class="portal-nav-inner">
         <div class="portal-nav-left">
-          <button type="button" class="brand-btn" @click="navigate('models')">
+          <ElButton link class="brand-btn" @click="navigate('models')">
             <span class="brand-glyph" aria-hidden="true">
               <img :src="siteLogo" alt="" class="brand-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
             </span>
             <span class="brand-name">{{ siteBrand.siteName }}</span>
-          </button>
+          </ElButton>
 
           <nav class="top-links desktop-only" :aria-label="tr('门户导航')">
-            <button type="button" class="top-link" :class="{ active: route === 'models' }" @click="navigate('models')">
+            <ElButton link class="top-link" :class="{ active: route === 'models' }" @click="navigate('models')">
               <Compass :size="15" :stroke-width="1.8" />
               <span>{{ tr('模型广场') }}</span>
-            </button>
-            <button type="button" class="top-link" :class="{ active: route === 'changelog' }" @click="navigate('changelog')">
+            </ElButton>
+            <ElButton link class="top-link" :class="{ active: route === 'changelog' }" @click="navigate('changelog')">
               <History :size="15" :stroke-width="1.8" />
               <span>{{ tr('发布历史') }}</span>
-            </button>
+            </ElButton>
           </nav>
 
-          <span v-if="staticDemo" class="badge badge-warn desktop-only">{{ tr('在线演示') }}</span>
+          <ElTag size="small" type="warning" v-if="staticDemo" class="desktop-only">{{ tr('在线演示') }}</ElTag>
           <div v-else-if="demoEnabled" class="mode-pill desktop-only" role="group" :aria-label="tr('数据源模式')">
-            <button type="button" :class="{ active: session.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示') }}</button>
-            <button type="button" :class="{ active: session.mode === 'live' }" @click="switchMode('live')">{{ tr('实时') }}</button>
+            <ElButton link :class="{ active: session.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示') }}</ElButton>
+            <ElButton link :class="{ active: session.mode === 'live' }" @click="switchMode('live')">{{ tr('实时') }}</ElButton>
           </div>
         </div>
 
         <div class="portal-nav-right">
           <LanguageSwitch />
-          <SupportChannels v-if="siteBrand.hasSupportChannels" :key="session.authRevision" />
+          <SupportChannels v-if="siteBrand.hasSupportChannels" :key="`support-${session.authRevision}`" />
           <template v-if="session.user">
-            <SearchPicker v-if="teamOptions.length > 1" class="top-team-select desktop-only" :items="teamOptions"
+            <PortalEntitySelect v-if="teamOptions.length > 1" class="top-team-select desktop-only" :items="teamOptions"
               :model-value="activeTeam.id" :label="tr('切换工作区团队')" :hint="tr('搜索团队名称或 ID')"
               @update:model-value="selectTeam" />
-            <span v-else-if="activeTeam" class="badge desktop-only">{{ activeTeam.name }}</span>
-            <span v-else class="badge badge-warn desktop-only" :title="tr('当前账号尚未加入任何门户团队')">{{ tr('未加入团队') }}</span>
+            <ElTag size="small" type="info" v-else-if="activeTeam" class="desktop-only">{{ activeTeam.name }}</ElTag>
+            <ElTooltip v-else :content="tr('当前账号尚未加入任何门户团队')"><ElTag size="small" type="warning" class="desktop-only">{{ tr('未加入团队') }}</ElTag></ElTooltip>
 
-            <button class="btn btn-ghost btn-sm bell-btn desktop-only" type="button" :title="tr('站内信')" :aria-label="tr('站内信')" @click="enterConsole('inbox')">
-              <Bell :size="15" />
-              <span v-if="unreadInbox > 0" class="bell-badge num">{{ unreadInbox }}</span>
-            </button>
+            <ElTooltip :content="tr('站内信')">
+              <ElButton class="btn btn-ghost btn-sm bell-btn desktop-only" :aria-label="tr('站内信')"
+                @click="enterConsole('inbox')">
+                <Bell :size="15" />
+                <span v-if="unreadInbox > 0" class="bell-badge num">{{ unreadInbox }}</span>
+              </ElButton>
+            </ElTooltip>
 
-            <button class="btn btn-primary" type="button" @click="enterConsole('overview')">
+            <ElButton class="btn btn-primary" @click="enterConsole('overview')">
               <LayoutDashboard :size="14" :stroke-width="1.85" />
               <span>{{ tr('控制台') }}</span>
-            </button>
+            </ElButton>
 
-            <div class="top-user desktop-only" :title="`${session.user.login} (${session.user.email || ''})`">
+            <div class="top-user desktop-only">
               <span class="avatar avatar-sm">{{ (session.user.login || 'U').slice(0, 1).toUpperCase() }}</span>
-              <span class="top-user-name">{{ session.user.login }}</span>
-              <button v-if="!staticDemo" class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('退出登录')" :title="tr('退出登录')" @click="signOut">
+              <ElTooltip :content="`${session.user.login} (${session.user.email || ''})`"><span class="top-user-name">{{ session.user.login }}</span></ElTooltip>
+              <ElButton v-if="!staticDemo" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('退出登录')"
+                @click="signOut">
                 <LogOut :size="14" />
-              </button>
+              </ElButton>
             </div>
           </template>
 
           <template v-else>
             <span class="guest-pill desktop-only">{{ tr('游客浏览模式') }}</span>
-            <button class="btn desktop-only" type="button" @click="openLogin('register')">{{ tr('注册') }}</button>
-            <button class="btn btn-primary" type="button" @click="openLogin('login')">
+            <ElButton class="btn desktop-only" @click="openLogin('register')">{{ tr('注册') }}</ElButton>
+            <ElButton class="btn btn-primary" @click="openLogin('login')">
               <LogIn :size="14" :stroke-width="1.85" />
               <span>{{ tr('登录') }}</span>
-            </button>
+            </ElButton>
           </template>
 
-          <button
-            class="btn btn-ghost btn-sm btn-icon mobile-only"
-            type="button"
-            :aria-label="tr('打开导航菜单')"
-            :aria-expanded="mobileNavOpen"
-            @click="mobileNavOpen = true"
-          >
+          <ElButton
+            class="btn btn-ghost btn-sm btn-icon mobile-only" :aria-label="tr('打开导航菜单')" ref="mobileNavButton"
+            :aria-expanded="mobileNavOpen" aria-controls="public-drawer" @click="mobileNavOpen = true">
             <Menu :size="18" :stroke-width="1.8" />
-          </button>
+          </ElButton>
         </div>
       </div>
     </header>
@@ -439,7 +599,8 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
     <Transition name="scrim-fade">
       <div v-if="mobileNavOpen" class="mobile-scrim" @click="mobileNavOpen = false" />
     </Transition>
-    <aside class="mobile-drawer" :class="{ open: mobileNavOpen }" :aria-label="tr('移动端门户菜单')">
+    <aside id="public-drawer" class="mobile-drawer" :class="{ open: mobileNavOpen }" :aria-label="tr('移动端门户菜单')"
+      :inert="!mobileNavOpen" @keydown.esc.capture="dismissDrawer($event) && (mobileNavOpen = false)">
       <div class="drawer-head">
         <div class="brand-btn" style="cursor: default">
           <span class="brand-glyph" aria-hidden="true">
@@ -447,37 +608,40 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
           </span>
           <span class="brand-name">{{ siteBrand.siteName }}</span>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭菜单')" @click="mobileNavOpen = false">
+        <ElButton ref="mobileNavClose" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭菜单')"
+          @click="mobileNavOpen = false">
           <X :size="16" />
-        </button>
+        </ElButton>
       </div>
       <div class="drawer-body">
-        <div v-if="session.user && session.user.teams?.length" class="team-picker">
-          <label for="mobile-active-team">{{ tr('工作区团队') }}</label>
-          <SearchPicker id="mobile-active-team" :items="teamOptions" :model-value="activeTeam.id"
-            :label="tr('切换工作区团队')" :hint="tr('搜索团队名称或 ID')" @update:model-value="selectTeam" />
+        <div v-if="activeTeam" class="team-picker">
+          <label v-if="teamOptions.length > 1" for="mobile-active-team">{{ tr('工作区团队') }}</label>
+          <strong v-else class="current-team">{{ activeTeam.name }}</strong>
+          <PortalEntitySelect v-if="teamOptions.length > 1" id="mobile-active-team" :items="teamOptions"
+            :model-value="activeTeam.id" :label="tr('切换工作区团队')" :hint="tr('搜索团队名称或 ID')"
+            @update:model-value="selectTeam" />
         </div>
         <nav class="nav">
-          <button type="button" class="nav-item" :class="{ active: route === 'models' }" @click="navigate('models')">
+          <ElButton link class="nav-item" :class="{ active: route === 'models' }" @click="navigate('models')">
             <Compass :size="16" :stroke-width="1.75" /><span>{{ tr('模型广场') }}</span>
-          </button>
-          <button type="button" class="nav-item" :class="{ active: route === 'changelog' }" @click="navigate('changelog')">
+          </ElButton>
+          <ElButton link class="nav-item" :class="{ active: route === 'changelog' }" @click="navigate('changelog')">
             <History :size="16" :stroke-width="1.75" /><span>{{ tr('发布历史') }}</span>
-          </button>
-          <button v-if="session.user" type="button" class="nav-item" @click="enterConsole('inbox')">
+          </ElButton>
+          <ElButton link v-if="session.user" class="nav-item" @click="enterConsole('inbox')">
             <Bell :size="16" :stroke-width="1.75" />
             <span style="flex: 1">{{ tr('站内信') }}</span>
             <span v-if="unreadInbox > 0" class="nav-unread num">{{ unreadInbox }}</span>
-          </button>
-          <button v-if="session.user" type="button" class="nav-item" @click="enterConsole('overview')">
+          </ElButton>
+          <ElButton link v-if="session.user" class="nav-item" @click="enterConsole('overview')">
             <LayoutDashboard :size="16" :stroke-width="1.75" /><span>{{ tr('进入控制台') }}</span>
-          </button>
+          </ElButton>
         </nav>
       </div>
       <div v-if="demoEnabled || session.user" class="sidebar-foot">
         <div v-if="demoEnabled && !staticDemo" class="mode-switch" role="group" :aria-label="tr('数据源模式')">
-          <button type="button" :class="{ active: session.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示模式') }}</button>
-          <button type="button" :class="{ active: session.mode === 'live' }" @click="switchMode('live')">{{ tr('实时后端') }}</button>
+          <ElButton link :class="{ active: session.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示模式') }}</ElButton>
+          <ElButton link :class="{ active: session.mode === 'live' }" @click="switchMode('live')">{{ tr('实时后端') }}</ElButton>
         </div>
         <div v-if="session.user" class="user-card">
           <div class="avatar">{{ (session.user.login || 'U').slice(0, 1).toUpperCase() }}</div>
@@ -485,27 +649,29 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
             <div class="user-name">{{ session.user.login }}</div>
             <div class="user-email">{{ session.user.email || tr('未绑定邮箱') }}</div>
           </div>
-          <button v-if="!staticDemo" class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('退出登录')" @click="mobileNavOpen = false; signOut()">
+          <ElButton v-if="!staticDemo" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('退出登录')"
+            @click="mobileNavOpen = false; signOut()">
             <LogOut :size="15" />
-          </button>
+          </ElButton>
         </div>
       </div>
     </aside>
 
-    <main class="portal-main">
+    <main class="portal-main" :inert="mobileNavOpen">
       <Transition name="page-fade" mode="out-in">
-        <ModelsView v-if="route === 'models'" key="models" :team="activeTeam" @login="openLogin" @navigate="enterConsole" @open-playground="openPlayground" @toast="showToast" />
+        <ModelsView v-if="route === 'models'" key="models" :team="activeTeam" :model-intent="modelIntent" @resume="modelIntent = null" @remember-model="modelReturn = { hash: currentHash, detail: $event }" @navigate="enterConsole" @open-playground="openPlayground" @toast="showToast" />
         <ChangelogView v-else-if="route === 'changelog'" key="changelog" @navigate="enterConsole" @open-playground="openPlayground" @toast="showToast" />
       </Transition>
     </main>
 
-    <footer v-if="hasSiteFooter" class="site-footer">
+    <footer v-if="hasSiteFooter" class="site-footer" :inert="mobileNavOpen">
       <div class="site-footer-inner">
         <span class="site-footer-text">{{ siteBrand.footerText || siteBrand.siteName }}</span>
-        <nav v-if="siteBrand.termsUrl || siteBrand.privacyUrl || siteBrand.supportUrl" class="site-footer-links" :aria-label="tr('站点链接')">
-          <a v-if="siteBrand.termsUrl" :href="siteBrand.termsUrl" :target="siteBrand.termsUrl.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">{{ tr('服务条款') }}</a>
-          <a v-if="siteBrand.privacyUrl" :href="siteBrand.privacyUrl" :target="siteBrand.privacyUrl.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">{{ tr('隐私政策') }}</a>
-          <a v-if="siteBrand.supportUrl" :href="siteBrand.supportUrl" :target="siteBrand.supportUrl.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">{{ tr('联系支持') }}</a>
+        <nav v-if="footerLinks.length" class="site-footer-links" :aria-label="tr('站点链接')">
+          <a v-for="item in footerLinks" :key="item.label" :href="item.url"
+            :target="item.url.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">
+            {{ item.label }}<ExternalLink v-if="item.url.startsWith('http')" :size="13" :aria-label="tr('新窗口')" />
+          </a>
         </nav>
       </div>
     </footer>
@@ -516,7 +682,8 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
     <Transition name="scrim-fade">
       <div v-if="mobileNavOpen" class="mobile-scrim" @click="mobileNavOpen = false" />
     </Transition>
-    <aside class="sidebar" :class="{ 'drawer-open': mobileNavOpen }">
+    <aside id="portal-drawer" class="sidebar" :class="{ 'drawer-open': mobileNavOpen }" :inert="narrow && !mobileNavOpen"
+      @keydown.esc.capture="dismissDrawer($event) && (mobileNavOpen = false)">
       <div class="brand-head">
         <div class="brand-glyph" aria-hidden="true">
           <img :src="siteLogo" alt="" class="brand-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
@@ -525,153 +692,169 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
           <div class="brand-title">{{ siteBrand.siteName }}</div>
           <div class="brand-sub">{{ siteBrand.siteSubtitle || tr('开发者控制台') }}</div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon mobile-only" type="button" :aria-label="tr('关闭导航')" @click="mobileNavOpen = false">
+        <ElButton ref="mobileNavClose" class="btn btn-ghost btn-sm btn-icon mobile-only" :aria-label="tr('关闭导航')"
+          @click="mobileNavOpen = false">
           <X :size="16" />
-        </button>
+        </ElButton>
       </div>
 
-      <div v-if="!sidebarCollapsed && session.user && session.user.teams?.length" class="team-picker">
-        <label for="active-team">{{ tr('工作区团队') }}</label>
-        <SearchPicker id="active-team" :items="teamOptions" :model-value="activeTeam.id"
-          :label="tr('切换工作区团队')" :hint="tr('搜索团队名称或 ID')" @update:model-value="selectTeam" />
+      <div v-if="!sidebarCollapsed && activeTeam" class="team-picker">
+        <label v-if="teamOptions.length > 1" for="active-team">{{ tr('工作区团队') }}</label>
+        <strong v-else class="current-team">{{ activeTeam.name }}</strong>
+        <PortalEntitySelect v-if="teamOptions.length > 1" id="active-team" :items="teamOptions"
+          :model-value="activeTeam.id" :label="tr('切换工作区团队')" :hint="tr('搜索团队名称或 ID')" @update:model-value="selectTeam" />
       </div>
 
       <nav class="nav" :aria-label="tr('控制台导航')">
-        <button
-          v-for="item in consoleNavItems"
-          :key="item.id"
-          type="button"
-          class="nav-item"
-          :class="{ active: route === item.id }"
-          :title="sidebarCollapsed ? item.label : ''"
-          :aria-label="item.label"
-          @click="navigate(item.id)"
-        >
+        <ElButton
+          link v-for="item in consoleNavItems" :key="item.id" class="nav-item" :class="{ active: route === item.id }"
+          :aria-label="item.label" @click="navigate(item.id)">
           <span class="nav-ic-wrap">
             <component :is="item.icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span v-if="sidebarCollapsed && item.badge && unreadInbox > 0" class="nav-dot" />
           </span>
           <span v-if="!sidebarCollapsed" style="flex: 1">{{ item.label }}</span>
-          <span v-if="!sidebarCollapsed && item.badge && unreadInbox > 0" class="nav-unread num">{{ unreadInbox }}</span>
-        </button>
+        </ElButton>
+        <ElButton link v-if="activeTeam" class="nav-item" :aria-expanded="historyOpen" :aria-label="tr('记录与统计')"
+          aria-controls="portal-history" @click="historyOpen = !historyOpen">
+          <History :size="16" aria-hidden="true" />
+          <span v-if="!sidebarCollapsed" style="flex: 1">{{ tr('记录与统计') }}</span>
+          <ChevronDown v-if="!sidebarCollapsed" :size="14" :class="{ 'history-open': historyOpen }" aria-hidden="true" />
+        </ElButton>
+        <div v-if="activeTeam && historyOpen" id="portal-history" style="display: contents">
+          <ElButton link v-for="item in historyItems" :key="item.id" class="nav-item history-item"
+            :class="{ active: route === item.id }" :aria-label="item.label" @click="navigate(item.id)">
+            <component :is="item.icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
+            <span v-if="!sidebarCollapsed">{{ item.label }}</span>
+          </ElButton>
+        </div>
 
         <div class="nav-divider" />
 
-        <button type="button" class="nav-item nav-back" :title="sidebarCollapsed ? tr('发布历史') : ''" @click="navigate('changelog')">
+        <ElButton link class="nav-item nav-back" :aria-label="tr('发布历史')" @click="navigate('changelog')">
           <History :size="15" :stroke-width="1.8" aria-hidden="true" />
           <span v-if="!sidebarCollapsed">{{ tr('发布历史') }}</span>
-        </button>
+        </ElButton>
 
-        <button type="button" class="nav-item nav-back" :title="sidebarCollapsed ? tr('返回模型广场') : ''" @click="navigate('models')">
+        <ElButton link class="nav-item nav-back" :aria-label="tr('返回模型广场')" @click="navigate('models')">
           <ArrowLeft :size="15" :stroke-width="1.8" aria-hidden="true" />
           <span v-if="!sidebarCollapsed">{{ tr('返回模型广场') }}</span>
-        </button>
+        </ElButton>
       </nav>
 
       <div v-if="demoEnabled || session.user" class="sidebar-foot">
         <template v-if="demoEnabled && !staticDemo">
           <div v-if="!sidebarCollapsed" class="mode-switch" role="group" :aria-label="tr('数据源模式')">
-            <button type="button" :class="{ active: session.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示模式') }}</button>
-            <button type="button" :class="{ active: session.mode === 'live' }" @click="switchMode('live')">{{ tr('实时后端') }}</button>
+            <ElButton link :class="{ active: session.mode === 'demo' }" @click="switchMode('demo')">{{ tr('演示模式') }}</ElButton>
+            <ElButton link :class="{ active: session.mode === 'live' }" @click="switchMode('live')">{{ tr('实时后端') }}</ElButton>
           </div>
-          <button
-            v-else
-            type="button"
-            class="btn btn-sm btn-ghost side-mode-mini"
-            :title="tr('当前：{0}（点击切换）', [session.mode === 'demo' ? tr('演示模式') : tr('实时后端')])"
-            @click="switchMode(session.mode === 'demo' ? 'live' : 'demo')"
-          >
-            {{ session.mode === 'demo' ? tr('演示') : tr('实时') }}
-          </button>
+          <ElTooltip v-else :content="tr('当前：{0}（点击切换）', [session.mode === 'demo' ? tr('演示模式') : tr('实时后端')])">
+            <ElButton class="btn btn-sm btn-ghost side-mode-mini"
+            @click="switchMode(session.mode === 'demo' ? 'live' : 'demo')">
+              {{ session.mode === 'demo' ? tr('演示') : tr('实时') }}
+            </ElButton>
+          </ElTooltip>
         </template>
 
-        <div v-if="session.user" class="user-card" :title="sidebarCollapsed ? `${session.user.login} (${session.user.email || ''})` : ''">
-          <div class="avatar">{{ (session.user.login || 'U').slice(0, 1).toUpperCase() }}</div>
+        <div v-if="session.user" class="user-card">
+          <ElTooltip :content="sidebarCollapsed ? `${session.user.login} (${session.user.email || ''})` : ''" :disabled="!sidebarCollapsed"><div class="avatar">{{ (session.user.login || 'U').slice(0, 1).toUpperCase() }}</div></ElTooltip>
           <template v-if="!sidebarCollapsed">
             <div class="user-meta">
               <div class="user-name">{{ session.user.login }}</div>
               <div class="user-email">{{ session.user.email || tr('未绑定邮箱') }}</div>
             </div>
           </template>
-          <button v-if="!staticDemo" class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('退出登录')" :title="tr('退出登录')" @click="signOut">
+          <ElButton v-if="!staticDemo" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('退出登录')" @click="signOut">
             <LogOut :size="15" />
-          </button>
+          </ElButton>
         </div>
       </div>
     </aside>
 
-    <div class="main-col">
+    <div class="main-col" :inert="mobileNavOpen">
       <header class="topbar">
         <div class="topbar-status">
-          <button
-            type="button"
+          <ElButton
             class="btn btn-ghost btn-sm btn-icon desktop-only"
-            :title="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')"
-            :aria-label="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')"
-            @click="toggleSidebar"
-          >
+            :aria-label="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')" :aria-expanded="!sidebarCollapsed"
+            aria-controls="portal-drawer" @click="toggleSidebar">
             <PanelLeftOpen v-if="sidebarCollapsed" :size="16" :stroke-width="1.8" />
             <PanelLeftClose v-else :size="16" :stroke-width="1.8" />
-          </button>
-          <button
-            type="button"
-            class="btn btn-ghost btn-sm btn-icon mobile-only"
-            :aria-label="tr('打开导航菜单')"
-            :aria-expanded="mobileNavOpen"
-            @click="mobileNavOpen = true"
-          >
+          </ElButton>
+          <ElButton
+            class="btn btn-ghost btn-sm btn-icon mobile-only" :aria-label="tr('打开导航菜单')" ref="mobileNavButton"
+            :aria-expanded="mobileNavOpen" aria-controls="portal-drawer" @click="mobileNavOpen = true">
             <Menu :size="17" :stroke-width="1.8" />
-          </button>
+          </ElButton>
           <template v-if="demoEnabled">
             <span class="status-dot" :class="session.mode === 'demo' ? 'dot-amber' : 'dot-green'" />
-            <span class="status-label">
+            <span v-if="narrow" class="status-label">
+              {{ session.mode === 'demo' ? tr('演示') : tr('实时') }}
+            </span>
+            <span v-else class="status-label">
               {{ staticDemo ? tr('在线演示') : session.mode === 'demo' ? tr('本地演示环境') : tr('实时后端') }}
             </span>
           </template>
         </div>
         <div class="topbar-right">
           <template v-if="session.user">
-            <button id="portal-help" class="btn btn-sm btn-ghost" type="button" popovertarget="portal-help-panel"
-              :aria-label="tr('帮助与首次使用')" :title="tr('帮助与首次使用')">
-              <CircleHelp :size="16" aria-hidden="true" /><span class="desktop-only">{{ tr('帮助') }}</span>
-            </button>
+            <ElTooltip :content="tr('站内信')">
+              <ElButton class="btn btn-ghost btn-sm bell-btn" :aria-label="tr('站内信')"
+              @click="navigate('inbox')">
+                <Bell :size="16" aria-hidden="true" />
+                <span v-if="unreadInbox > 0" class="nav-unread num">{{ unreadInbox }}</span>
+              </ElButton>
+            </ElTooltip>
+            <ElTooltip :content="tr('帮助与首次使用')">
+              <ElButton id="portal-help" class="btn btn-sm btn-ghost" popovertarget="portal-help-panel"
+                :aria-label="tr('帮助与首次使用')">
+                <CircleHelp :size="16" aria-hidden="true" /><span class="desktop-only">{{ tr('帮助') }}</span>
+              </ElButton>
+            </ElTooltip>
             <div id="portal-help-panel" ref="helpPanel" class="guide-help card" popover="auto">
               <strong>{{ tr('帮助与首次使用') }}</strong>
               <div v-if="guide" class="filter-bar">
-                <button type="button" class="btn btn-primary" @click="showGuide(false)">{{ tr('继续引导') }}</button>
-                <button type="button" class="btn" @click="showGuide(true)">{{ tr('从头重看') }}</button>
+                <ElButton class="btn btn-primary" @click="showGuide(false)">
+                  {{ resumeHere ? tr('继续引导') : guide.requestId ? tr('继续查账') : tr('返回工作台') }}
+                  <ArrowUpRight v-if="!resumeHere" :size="14" aria-hidden="true" />
+                </ElButton>
+                <ElButton class="btn" @click="showGuide(true)">
+                  {{ route === 'overview' ? tr('从头重看') : tr('回到工作台从头重看') }}
+                  <ArrowUpRight v-if="route !== 'overview'" :size="14" aria-hidden="true" />
+                </ElButton>
               </div>
-              <details class="guide-steps">
-                <summary>{{ tr('站内操作指南') }}</summary>
+              <ElDisclosure class="guide-steps">
+                <template #title>{{ tr('站内操作指南') }}</template>
                 <ol>
-                  <li>{{ tr('选好团队，在密钥页确认可用模型和预算。查看模型广场的团队报价，确认后再到 Playground 发送。') }}</li>
-                  <li>{{ tr('复制请求号，在账单明细中查询。先核对实际扣款和冻结释放情况，费用待核时请勿重复发送。') }}</li>
+                  <li v-if="activeTeam?.internalUse">{{ tr('选择部门和模型。在线体验无需个人 Key，接入软件需使用个人 Key。') }}</li>
+                  <li v-else>{{ tr('在工作台选择团队和模型。在线体验无需个人 Key，接入软件需使用个人 Key。发送前请核对团队报价。') }}</li>
+                  <li v-if="activeTeam?.internalUse">{{ tr('复制请求号，在用量明细中核对模型、协议和用量。') }}</li>
+                  <li v-else>{{ tr('复制请求号，在账单明细中查询。先核对实际扣款和冻结释放情况，费用待核时请勿重复发送。') }}</li>
                   <li>{{ tr('需要协助时，复制账单或推理详情中的脱敏报障信息，发给站点支持人员。请勿附带密钥或对话正文。') }}</li>
                 </ol>
-              </details>
+              </ElDisclosure>
               <template v-if="!siteBrand.hideTenantGuide">
-                <a v-if="siteBrand.tenantGuideUrl" :href="siteBrand.tenantGuideUrl" target="_blank" rel="noopener noreferrer">{{ tr('查看租户手册') }}</a>
+                <a v-if="siteBrand.tenantGuideUrl" :href="siteBrand.tenantGuideUrl" target="_blank" rel="noopener noreferrer">{{ tr('查看租户手册') }} <ExternalLink :size="14" :aria-label="tr('新窗口')" /></a>
                 <template v-else>
-                  <a :href="manualLink('first-request')" target="_blank" rel="noopener noreferrer">{{ tr('选择团队与首次调用') }}</a>
-                  <a :href="manualLink('first-bill')" target="_blank" rel="noopener noreferrer">{{ tr('核对首笔账单') }}</a>
-                  <a :href="manualLink('support')" target="_blank" rel="noopener noreferrer">{{ tr('脱敏报障模板') }}</a>
+                  <a :href="manualLink('first-request')" target="_blank" rel="noopener noreferrer">{{ tr('选择团队与首次调用') }} <ExternalLink :size="14" :aria-label="tr('新窗口')" /></a>
+                  <a :href="manualLink('first-bill')" target="_blank" rel="noopener noreferrer">{{ activeTeam?.internalUse ? tr('核对用量') : tr('核对首笔账单') }} <ExternalLink :size="14" :aria-label="tr('新窗口')" /></a>
+                  <a :href="manualLink('support')" target="_blank" rel="noopener noreferrer">{{ tr('脱敏报障模板') }} <ExternalLink :size="14" :aria-label="tr('新窗口')" /></a>
                 </template>
               </template>
-              <a v-if="siteBrand.supportUrl" :href="siteBrand.supportUrl" target="_blank" rel="noopener noreferrer">{{ tr('联系支持') }}</a>
+              <a v-if="siteBrand.supportUrl" :href="siteBrand.supportUrl" target="_blank" rel="noopener noreferrer">{{ tr('联系支持') }} <ExternalLink :size="14" :aria-label="tr('新窗口')" /></a>
             </div>
           </template>
           <LanguageSwitch />
-          <SupportChannels v-if="siteBrand.hasSupportChannels" :key="session.authRevision" />
+          <SupportChannels v-if="siteBrand.hasSupportChannels" :key="`support-${session.authRevision}`" />
           <template v-if="activeTeam">
-            <span v-if="sidebarCollapsed" class="badge desktop-only">{{ activeTeam.name }}</span>
-            <span class="badge" :class="activeTeam.billingMode === 'PREPAID' ? 'badge-brand' : 'badge-info'">
-              {{ activeTeam.billingMode === 'PREPAID' ? tr('预付钱包') : tr('授信后付') }}
-            </span>
+            <ElTag size="small" type="info" v-if="sidebarCollapsed" class="desktop-only">{{ activeTeam.name }}</ElTag>
+            <ElTag size="small" :type="activeTeam.billingMode === 'PREPAID' ? 'primary' : 'info'">
+              {{ teamBadge(activeTeam) }}
+            </ElTag>
           </template>
-          <button class="btn btn-sm btn-ghost desktop-only" type="button" @click="navigate('models')">
+          <ElButton class="btn btn-sm btn-ghost desktop-only" @click="navigate('models')">
             <Compass :size="14" :stroke-width="1.8" />
             <span>{{ tr('模型广场') }}</span>
-          </button>
+          </ElButton>
         </div>
       </header>
 
@@ -679,27 +862,38 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
         <div v-if="visibleAnnouncement" class="ann-banner">
           <Megaphone :size="14" style="color: var(--accent); flex-shrink: 0" />
           <span style="flex: 1"><strong>{{ tr('{0}：', [visibleAnnouncement.title]) }}</strong> {{ visibleAnnouncement.content }}</span>
-          <button type="button" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('不再显示此公告')" :title="tr('关闭并记住不再显示此公告')" @click="dismissAnnouncement(visibleAnnouncement)"><X :size="14" /></button>
+          <ElTooltip :content="tr('关闭并记住不再显示此公告')">
+            <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('不再显示此公告')"
+            @click="dismissAnnouncement(visibleAnnouncement)"><X :size="14" /></ElButton>
+          </ElTooltip>
         </div>
+        <ModelCheckout v-if="checkout && activeTeam" :team="activeTeam" :wallet-currency="checkout.currency"
+          :initial-intent="checkout.intent" :reload-wallet="checkout.reloadWallet"
+          @dismiss="checkout = null" @orders="openOrders" @bind-email="bindEmail" @resume="resumePaidModel" @toast="showToast" />
         <Transition :key="[session.mode, session.user?.id, currentHash].join(':')" name="page-fade" mode="out-in">
-          <OverviewView v-if="route === 'overview' && activeTeam" key="overview" :team="activeTeam" :guide="guide" @navigate="navigate" @open-playground="openPlayground" @toast="showToast" />
-          <MonitoringView v-else-if="route === 'monitoring' && activeTeam" key="monitoring" :team="activeTeam" :initial-filter="routeContext" @navigate="navigate" @inspect-inference="inspectInference" @toast="showToast" />
-          <PlaygroundView v-else-if="route === 'playground' && activeTeam" key="playground" :team="activeTeam" :preset="playgroundPreset" :guide="guide" @navigate="navigate" @inspect-inference="inspectInference" @toast="showToast" />
+          <OverviewView v-if="route === 'overview' && activeTeam" key="overview" :team="activeTeam" :guide="guide" @recharge="openModelCheckout"
+            :continue-software="continueSoftware" @handled="continueSoftware = null" @navigate="navigate" @open-playground="openPlayground" @toast="showToast" />
+          <MonitoringView v-else-if="route === 'monitoring' && activeTeam" key="monitoring" @open-playground="openPlayground" :team="activeTeam" :initial-filter="routeContext" @navigate="navigate" @inspect-inference="inspectInference" @toast="showToast" />
+          <PlaygroundView v-else-if="route === 'playground' && activeTeam" key="playground" :team="activeTeam" @recharge="openModelCheckout" @remember="rememberPlayground" :preset="playgroundPreset" :guide="guide" @navigate="navigate" @inspect-inference="inspectInference" @toast="showToast" />
           <KeysView v-else-if="route === 'keys' && activeTeam" key="keys" :team="activeTeam" :guide="guide" :initial-filter="routeContext" @navigate="navigate" @open-playground="openPlayground" @toast="showToast" />
-          <BillingView v-else-if="route === 'billing' && activeTeam" key="billing" :team="activeTeam" :guide="guide" :initial-filter="routeContext" @navigate="navigate" @inspect-inference="inspectInference" @toast="showToast" />
+          <BillingView v-else-if="route === 'billing' && activeTeam" key="billing" :team="activeTeam" :show-orders="showOrders" @resume="resumePaidModel"
+            :recharge-review="rechargeReview" @bind-email="bindEmail" @reviewed="rechargeReview = null" :guide="guide" :initial-filter="routeContext" @navigate="navigate" @inspect-inference="inspectInference" @toast="showToast" />
           <TasksView v-else-if="route === 'tasks' && activeTeam" key="tasks" :team="activeTeam" :initial-filter="routeContext" @navigate="navigate" @inspect-inference="inspectInference" />
-          <InferenceLogsView v-else-if="route === 'inference' && activeTeam" key="inference" :team="activeTeam" :initial-filter="routeContext" @navigate="navigate" @toast="showToast" />
+          <InferenceLogsView v-else-if="route === 'inference' && activeTeam" key="inference" :team="activeTeam"
+            :return-to="inferenceReturn?.hash === currentHash ? inferenceReturn : null" @remember="rememberInference" @resumed="inferenceReturn = null" :initial-filter="routeContext" @navigate="navigate" @toast="showToast" />
           <InboxView v-else-if="route === 'inbox' && session.user" key="inbox" @navigate="navigate" @toast="showToast" @unread-change="unreadInbox = $event" />
           <TeamAuditView v-else-if="route === 'audit' && activeTeam" key="audit" :team="activeTeam" @toast="showToast" />
-          <SettingsView v-else-if="route === 'settings' && session.user" key="settings" :user="session.user" :team="activeTeam" @toast="showToast" />
+          <SettingsView v-else-if="route === 'settings' && session.user" :key="`settings-${activeTeam?.id}-${activeTeam?.teamAdmin}`" :user="session.user"
+            :return-to-recharge="!!rechargeReview" @return-recharge="navigate('billing')" :team="activeTeam" @navigate="navigate" @toast="showToast" @password-changed="passwordChanged" />
           <div v-else-if="session.user && !activeTeam" key="no-team" class="card empty-state" style="max-width: 560px; margin: 28px auto">
             <div style="font-size: 16px; font-weight: 650; color: var(--text); margin-bottom: 6px">{{ tr('当前账号尚未加入任何门户团队') }}</div>
-            <p style="margin: 0 0 16px; line-height: 1.65; color: var(--text-secondary)"> {{ tr('您已使用') }} <strong class="mono">{{ session.user.login }}</strong> {{ tr('成功登录实时后端，但名下暂无可访问的门户团队（平台管理员自带的专属诊断团队仅用于后台调试，默认不对门户开放）。请联系管理员在运营后台「租户与团队」中创建团队并将该账号加入成员。') }} </p>
+            <p style="margin: 0 0 16px; line-height: 1.65; color: var(--text-secondary)"> {{ tr('已使用 {0} 登录。请联系管理员加入部门或团队，然后刷新授权。', [session.user.login]) }} </p>
             <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap">
-              <button class="btn btn-primary" type="button" @click="navigate('settings')">{{ tr('个人设置') }}</button>
-              <button class="btn" type="button" @click="navigate('inbox')">{{ tr('查看站内信') }}</button>
-              <button class="btn" type="button" @click="navigate('models')">{{ tr('返回模型广场') }}</button>
-              <button v-if="demoEnabled" class="btn btn-ghost" type="button" @click="switchMode('demo')">{{ tr('切回演示模式') }}</button>
+              <ElButton class="btn btn-primary" :disabled="checkingTeams" @click="refreshTeams">{{ checkingTeams ? tr('刷新中…') : tr('刷新团队授权') }}</ElButton>
+              <ElButton class="btn" @click="navigate('settings')">{{ tr('个人设置') }}</ElButton>
+              <ElButton class="btn" @click="navigate('inbox')">{{ tr('查看站内信') }}</ElButton>
+              <ElButton class="btn" @click="navigate('models')">{{ tr('返回模型广场') }}</ElButton>
+              <ElButton v-if="demoEnabled" class="btn btn-ghost" @click="switchMode('demo')">{{ tr('切回演示模式') }}</ElButton>
             </div>
           </div>
           <div v-else key="gate" class="card empty-state">
@@ -707,9 +901,9 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
               {{ demoEnabled ? tr('请登录团队账号访问控制台，或使用本地演示账号预览全部功能。') : tr('请登录团队账号访问开发者控制台。') }}
             </p>
             <div style="display: flex; gap: 10px; justify-content: center">
-              <button class="btn btn-primary" type="button" @click="openLogin('login')">{{ tr('登录账号') }}</button>
-              <button class="btn" type="button" @click="openLogin('register')">{{ tr('邮箱注册') }}</button>
-              <button v-if="demoEnabled" class="btn" type="button" @click="authModal?.loginWithDemoAccount()">{{ tr('使用演示账号') }}</button>
+              <ElButton class="btn btn-primary" @click="openLogin('login')">{{ tr('登录账号') }}</ElButton>
+              <ElButton class="btn" @click="openLogin('register')">{{ tr('邮箱注册') }}</ElButton>
+              <ElButton v-if="demoEnabled" class="btn" @click="authModal?.loginWithDemoAccount()">{{ tr('使用演示账号') }}</ElButton>
             </div>
           </div>
         </Transition>
@@ -717,23 +911,25 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
       <footer v-if="hasSiteFooter" class="site-footer console-footer">
         <div class="site-footer-inner">
           <span class="site-footer-text">{{ siteBrand.footerText || siteBrand.siteName }}</span>
-          <nav v-if="siteBrand.termsUrl || siteBrand.privacyUrl || siteBrand.supportUrl" class="site-footer-links" :aria-label="tr('站点链接')">
-            <a v-if="siteBrand.termsUrl" :href="siteBrand.termsUrl" :target="siteBrand.termsUrl.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">{{ tr('服务条款') }}</a>
-            <a v-if="siteBrand.privacyUrl" :href="siteBrand.privacyUrl" :target="siteBrand.privacyUrl.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">{{ tr('隐私政策') }}</a>
-            <a v-if="siteBrand.supportUrl" :href="siteBrand.supportUrl" :target="siteBrand.supportUrl.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">{{ tr('联系支持') }}</a>
+          <nav v-if="footerLinks.length" class="site-footer-links" :aria-label="tr('站点链接')">
+            <a v-for="item in footerLinks" :key="item.label" :href="item.url"
+              :target="item.url.startsWith('http') ? '_blank' : undefined" rel="noopener noreferrer">
+              {{ item.label }}<ExternalLink v-if="item.url.startsWith('http')" :size="13" :aria-label="tr('新窗口')" />
+            </a>
           </nav>
         </div>
       </footer>
     </div>
   </div>
 
-  <AuthModal ref="authModal" :site-name="siteBrand.siteName" @navigate="navigate" @toast="showToast" />
+  <AuthModal ref="authModal" :site-name="siteBrand.siteName" @resume-model="resumeModel" @navigate="navigate" @toast="showToast" />
 
   <Transition name="toast-pop">
     <div v-if="toast" class="toast" :class="`toast-${toast.kind}`" role="status" aria-live="polite">
       {{ toast.text }}
     </div>
   </Transition>
+  </ElConfigProvider>
 </template>
 
 <style scoped src="./styles/shell.css"></style>

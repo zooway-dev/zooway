@@ -16,11 +16,17 @@ export default defineConfig(({ command, mode }) => {
   return {
     define: { __DEMO_BUILD__: demo, __STATIC_DEMO__: mode === 'pages' },
     plugins: [vue()],
-    // Coalesce shared icons without preloading icons used on just one route.
+    resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
+    // Coalesce shared icons and Element Plus primitives without oversized chunks.
     build: {
       rolldownOptions: {
         output: {
-          codeSplitting: { groups: [{ name: 'icons', test: 'lucide-vue-next', minShareCount: 2 }] },
+          codeSplitting: {
+            groups: [
+              { name: 'icons', test: 'lucide-vue-next', minShareCount: 2 },
+              { name: 'element-plus', test: 'element-plus', minShareCount: 2 },
+            ],
+          },
         },
       },
     },

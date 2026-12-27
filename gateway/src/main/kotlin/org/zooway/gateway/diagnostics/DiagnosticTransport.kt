@@ -36,12 +36,29 @@ internal class DiagnosticTransport(private val diagnostics: DiagnosticDelegation
         probes?.let { Mono.fromCallable { it.plan(target, language) } }
             ?: post("provider-probes/plan", target, ref, deadline, language).withinMetadataTimeout(metadataTimeout, language)
 
+    fun presetCredentials(ref: AttemptRef, language: UiLanguage): Mono<ObjectNode> =
+        probes?.let { Mono.fromCallable { it.presetCredentials() } }
+            ?: post("provider-probes/preset-credentials", emptyMap<String, String>(), ref,
+                System.currentTimeMillis() + metadataTimeout.toMillis(), language).withinMetadataTimeout(metadataTimeout, language)
+
+    fun azureIdentities(host: String, ref: AttemptRef, language: UiLanguage): Mono<ObjectNode> =
+        probes?.let { Mono.fromCallable { it.azureIdentities(host) } }
+            ?: post("provider-probes/azure-identities", mapOf("host" to host), ref,
+                System.currentTimeMillis() + metadataTimeout.toMillis(), language).withinMetadataTimeout(metadataTimeout, language)
+
+    fun syncForTrial(revision: Long, ref: AttemptRef, language: UiLanguage): Mono<Void> =
+        (probes?.syncForTrial(revision) ?: post("provider-probes/trial-sync", revision, ref,
+            System.currentTimeMillis() + metadataTimeout.toMillis(), language).then())
+            .timeout(metadataTimeout)
+            .onErrorMap { ResponseStatusException(HttpStatus.PRECONDITION_FAILED, language.text("trial.sync")) }
+
     fun discover(target: ProviderDiscoveryTarget, ref: AttemptRef, deadline: Long, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode> =
         (probes?.discover(target, language) ?: post("provider-probes/discover-models", target, ref, deadline, language))
             .withinMetadataTimeout(Duration.ofMillis((deadline - System.currentTimeMillis()).coerceAtLeast(1)), language)
 
     fun execute(call: DiagnosticCall, ref: AttemptRef, deadline: Long, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode> =
-        diagnostics?.execute(call, ref, deadline, language) ?: post("provider-diagnostics", call, ref, deadline, language)
+        diagnostics?.execute(call, ref, deadline, language) ?: post(
+            if (call.trial == null) "provider-diagnostics" else "provider-diagnostics/trial", call, ref, deadline, language)
 
     private fun post(path: String, input: Any, ref: AttemptRef, deadline: Long, language: UiLanguage) = remote.post().uri("/internal/$path")
         .headers {

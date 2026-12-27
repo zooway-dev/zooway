@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import secrets
+import sys
 import tempfile
 import time
 import unittest
@@ -22,7 +23,8 @@ from postgres_bench_storage import native_database
 
 
 ROOT = Path(__file__).resolve().parents[1]
-V1 = ROOT / "control/src/main/resources/db/postgresql/V1__init.sql"
+sys.path.insert(0, str(ROOT / "tools"))
+from postgres_migrations import migration_sql
 
 
 def read(port, path, token=None, timeout=2):
@@ -47,7 +49,7 @@ class SlotSmoke(unittest.TestCase):
         snapshots = []
         for db in ("slot_empty_a", "slot_empty_b"):
             self.sql("CREATE DATABASE " + db, "postgres")
-            self.sql(V1.read_text(encoding="utf-8"), db)
+            self.sql(migration_sql(ROOT), db)
             def query(sql):
                 return self.sql(sql, db)
             cols = query("""SELECT table_name,column_name,is_nullable,data_type,column_default FROM information_schema.columns
@@ -64,7 +66,7 @@ class SlotSmoke(unittest.TestCase):
             self.assertEqual("128|0", query("INSERT INTO runtime_node_slot_pool(scope,role) VALUES ('test','gateway') RETURNING slot_count,next_slot"))
             snapshots.append((cols, indices, values))
         self.assertEqual(*snapshots)
-        print(f"fresh V1: {len({r.split('|')[0] for r in cols.splitlines()})} tables, {len(cols.splitlines())} non-null columns, {len(seqs)} untouched sequences, identical definitions")
+        print(f"fresh schema: {len({r.split('|')[0] for r in cols.splitlines()})} tables, {len(cols.splitlines())} non-null columns, {len(seqs)} untouched sequences, identical definitions")
 
     def node(self, stack, module, name, settings, **extra):
         work = self.root / name

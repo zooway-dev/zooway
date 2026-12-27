@@ -11,8 +11,9 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing
 from urllib.parse import quote
 
-from accounts_smoke import fixture_session, issue_model_key, postgres
-from chat_chain_smoke import HOST, ROOT, fake_deepseek, post, service
+from accounts_smoke import fixture_session, issue_model_key
+from smoke_postgres import case_database
+from chat_chain_smoke import HOST, ROOT, PendingListener, fake_deepseek, post, service
 from http_report_smoke import report_proxy, snapshot_receipts, source_files
 from local_mode_smoke import wait_for
 from page_api import page_path, page_reply
@@ -57,7 +58,7 @@ class ControlModesSmoke(unittest.TestCase):
     def setUp(self):
         self.directory = ROOT / "logs" / "control-modes" / uuid.uuid4().hex[:12]
         self.directory.mkdir(parents=True)
-        db, self.database, self.docker = self.resources.enter_context(postgres(retain_on_failure=self.directory))
+        db, self.database, self.docker = self.resources.enter_context(case_database(self, self.directory))
         self.admin = secrets.token_urlsafe(32)
         self.reader = secrets.token_urlsafe(32)
         self.settings = {
@@ -248,14 +249,16 @@ class ControlModesSmoke(unittest.TestCase):
         self.assertEqual(len(trace), int(confirmed))
 
     def test_embedded_control_serves_independent_protocol(self):
-        private_port, protocol_port = unused_port(), unused_port()
-        with fake_deepseek() as upstream:
+        with fake_deepseek() as upstream, ExitStack() as listeners:
+            private = PendingListener(listeners)
+            protocol = PendingListener(listeners)
+            private_port, protocol_port = private.handoff(), protocol.port
             vendor = {"DEEPSEEK_BASE_URL": f"http://{HOST}:{upstream.server_port}", "DEEPSEEK_API_KEY": "test-only"}
             settings = {**self.settings, **vendor, "GATEWAY_CONTROL_EMBEDDED_PORT": str(private_port),
                         "GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol_port}"}
             with service("gateway", settings, self.directory, real_catalog=True) as gateway:
                 reader = {**self.settings, **vendor, "CONTROL_BASE_URL": f"http://{HOST}:{private_port}"}
-                with service("protocol", reader, self.directory, port=protocol_port, real_catalog=True):
+                with service("protocol", reader, self.directory, port=protocol.handoff(), real_catalog=True):
                     self.check_real_delegation(gateway, private_port, upstream)
 
     def test_remote_control_serves_embedded_protocol(self):

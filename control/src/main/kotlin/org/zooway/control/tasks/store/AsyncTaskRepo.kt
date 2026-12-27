@@ -221,9 +221,11 @@ internal fun JdbcTemplate.lockBatchForSettlement(id: String) =
     queryForList("""SELECT submission_request_id,submission_attempt_id,accounting_mode,
         team_id,concurrency_key_id,created_at_ms FROM async_task_resource WHERE id=? AND NOT deleted FOR UPDATE""", id).singleOrNull()
 
+// Zero claims can mean a new recheck was requested while the previous poll was still running.
+// Preserve its due time on incomplete evidence. An unscheduled job keeps its epoch sentinel.
 internal fun JdbcTemplate.finishBatchMetering(id: String, accounted: Boolean) =
     update("""UPDATE async_task_resource SET last_update_time=clock_timestamp(), meter_status=?,
-        next_poll_at=CASE WHEN NOT ? AND meter_status='review' AND late_meter_claims BETWEEN 1 AND 2
+        next_poll_at=CASE WHEN NOT ? AND meter_status='review' AND late_meter_claims<3
             THEN next_poll_at ELSE TIMESTAMPTZ 'epoch' END
         WHERE kind='batch' AND id=? AND (meter_status='pending' OR (meter_status='review'
             AND (timed_out_at<>TIMESTAMPTZ 'epoch' OR ?))) AND NOT deleted""",
@@ -294,18 +296,23 @@ internal fun JdbcTemplate.releaseTaskPermits(requestIds: List<UUID>, reviewedRea
             floor(extract(epoch FROM concurrency_released_at)*1000)::bigint""",
         { r, _ -> r.getObject(1, UUID::class.java)?.let { it to r.getLong(2) } }, reviewedReason, requestIds.toTypedArray(), reviewedReason).filterNotNull()
 
-internal data class TaskPermitState(
-    val status: String, val hasRights: Boolean, val replayable: Boolean, val released: Boolean,
-    val reason: String?, val conflictingJobs: Boolean, val timedOut: Boolean,
-)
+// The list is a point-in-time hint. Recheck this same rule under the existing row lock before release.
+internal const val TASK_SLOT_RELEASED = "b.concurrency_released_at<>TIMESTAMPTZ 'epoch'"
+internal const val TASK_SLOT_HELD = """NOT ($TASK_SLOT_RELEASED)
+    AND (b.concurrency_provider_key<>'' OR b.concurrency_customer_operation_id<>'$UNASSIGNED_UUID')"""
+internal const val TASK_SLOT_RELEASABLE = """($TASK_SLOT_HELD) AND b.submission_request_id<>'$UNASSIGNED_UUID'
+    AND b.concurrency_key_id<>'$UNASSIGNED_UUID' AND octet_length(b.submission_body)=0
+    AND (b.timed_out_at<>TIMESTAMPTZ 'epoch' OR b.task_status IN ('acceptance_unknown','unknown')
+        OR (b.conflicting_provider_task_id<>'' AND b.task_status IN ('succeeded','failed','cancelled','expired','rejected')))"""
+
+internal data class TaskPermitState(val releasable: Boolean, val released: Boolean, val reason: String?)
 
 internal fun JdbcTemplate.lockTaskPermitState(requestId: UUID): TaskPermitState? =
-    query("""SELECT task_status,concurrency_provider_key<>'' OR concurrency_customer_operation_id<>'$UNASSIGNED_UUID',
-        submission_body<>''::bytea,concurrency_released_at<>TIMESTAMPTZ 'epoch',nullif(concurrency_release_reason,''),conflicting_provider_task_id<>'',
-        timed_out_at<>TIMESTAMPTZ 'epoch' FROM async_task_resource
+    query("""SELECT ($TASK_SLOT_RELEASABLE),($TASK_SLOT_RELEASED),nullif(concurrency_release_reason,'')
+        FROM async_task_resource b
         WHERE submission_request_id<>'$UNASSIGNED_UUID' AND submission_request_id=? AND kind IN ('batch','media') AND (NOT deleted OR concurrency_release_reason<>'')
         FOR UPDATE""", { r, _ ->
-        TaskPermitState(r.getString(1), r.getBoolean(2), r.getBoolean(3), r.getBoolean(4), r.getString(5), r.getBoolean(6), r.getBoolean(7))
+        TaskPermitState(r.getBoolean(1),r.getBoolean(2),r.getString(3))
     }, requestId).singleOrNull()
 
 @Repository

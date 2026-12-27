@@ -11,9 +11,9 @@
 | 改端口、换镜像、指定 PostgreSQL 数据盘 | [部署、端口、镜像与持久化](#deploy-and-storage) |
 | 接外部 PostgreSQL、配只读报表从库、轮换主密钥 | [数据库、读从库与核心凭据](#database-and-secrets) |
 | 开箱白标、开启门户注册邮件、调登录限流 | [品牌白标、登录风控与注册邮件](#branding-and-mail) |
-| 切计费模式、调预付租约并发、改图视与语音超时 | [计费、预付租约与多模态配额](#billing-and-media) |
+| 选择逐笔预扣或预付租约、调整媒体与语音限额 | [计费、预付租约与多模态配额](#billing-and-media) |
 | 关正文留存、接 Elasticsearch 全文检索或 Prometheus | [正文留存、日志采集与可观测性](#observability) |
-| 拆分为微服务独立扩缩、配反向代理可信 IP | [微服务拆分与网关路由](#microservices-and-routing) |
+| 核对 Key 和客户并发规则何时生效、配置可信代理 | [微服务拆分与网关路由](#microservices-and-routing) |
 | 多副本无状态部署接入共享 NFS 槽位或 Kafka | [多副本账务通道：NFS 与 Kafka](#scale-out-storage) |
 | 通过环境变量兜底注入上游 API Key 或云厂商鉴权 | [上游供应商环境变量兜底](#provider-env) |
 | 固定堆内存、压榨纯转发吞吐、调 Netty 连接池 | [性能、连接池与 JVM 调优](#performance-and-jvm) |
@@ -67,7 +67,7 @@
 | `CONTROL_CATALOG_SERVICE_TOKEN` | `全节点` | 继承 `CONTROL_ACCOUNTS_SERVICE_TOKEN` | 目录拉取专用服务令牌（由 Control 校验、Gateway 与 Protocol 拉取目录时读取），一般留空复用即可。 |
 | `ZOOWAY_CREDENTIAL_KEY` | `Control` / `Protocol` | **托管密钥必填** | 加密存储上游 API Key 的 AES-GCM 主密钥（如 `v1:<base64>`）。**务必妥善备份**，丢失或篡改将无法解密已托管凭据；支持多版本密钥轮换。 |
 | `CONTROL_ALERT_ENCRYPTION_KEY` | `Control` | 空 | 可选，用于加密保存运营告警 Webhook 凭据的主密钥。 |
-| `CONTROL_INITIAL_ADMIN_PASSWORD`、`CONTROL_INITIAL_PORTAL_PASSWORD` | `Control` | 空 | 可选，自动化无人值守脚本初始化管理员与关联门户账号时预置密码。 |
+| `CONTROL_INITIAL_ADMIN_PASSWORD`、`CONTROL_INITIAL_PORTAL_PASSWORD` | `Control` | 空 | 自动化安装可只提供临时运维密码，首次登录须更换。关联门户账号的独立密码可同时预置，也可登录后台后按需设置。 |
 
 ---
 
@@ -96,18 +96,26 @@
 <a id="billing-and-media"></a>
 ## 计费、预付租约与多模态配额
 
+**商业团队建议保留默认的 `full` 和 `strict`。** 普通对话外发前，Control 逐笔核准资金。收紧后付授信、设置或调低 Key 金额预算、从后付改为预付后，下一次资金准入即按新设置检查，无需等待 Gateway 刷新。不限额后付且 Key 无预算时，核准后免冻结。已获准的请求沿用原授权。Control 不可用时，新请求无法通过这项检查。
+
+**仅在能接受已签发额度继续使用时开启 `leased`。** Control 先冻结一笔团队余额，Gateway 对报价相同的请求在本地分配额度，再逐笔上报核销。
+
+- 只有普通预付对话才可能使用租约，且 Key 须无金额预算，Key、成员和团队均无每分钟 Token 数（TPM）限制。跨型号切换和联网搜索仍逐笔核准。
+- 新增 Key 预算后，尚未刷新[账号快照](#microservices-and-routing)的 Gateway 仍可能使用有效租约。
+- 团队钱包选择 `inherit` 跟随站点，改为 `strict` 后 Control 立即停止签发新租约。Gateway 在心跳中收到召回通知或租约到期时停止使用已发额度。
+
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
-| `CONTROL_BILLING_MODE` | `全节点` | `full`（枚举：`full` \| `usage-only` \| `off`） | `full` = 完整预付冻结、双边核销与钱包扣款；`usage-only` = 仅统计真实 Token/用量不扣钱包；`off` = 纯路由与实时指标。三个服务须一致。 |
-| `CONTROL_PREPAID_RESERVE_MODE` | `Control` / `Gateway` | `strict`（枚举：`strict` \| `leased`） | 预付扣款模式：`strict` = 每笔请求在 Control 精确冻结余额；`leased` = Gateway 批量申领短期资金租约并在内存快速扣减，大幅提升高并发吞吐。 |
-| `CONTROL_PREPAID_LEASE_TEAM_CAP` | `Control` | `64` | `leased` 模式下单个预付团队允许在外租约的最大资金敞口上限（按团队币种计）。 |
-| `CONTROL_PREPAID_LEASE_POD_CAP` | `Control` | `0`（不单限 Pod） | `leased` 模式下单个 Gateway Pod 的租约资金上限，`0` 表示仅受团队敞口约束。 |
+| `CONTROL_BILLING_MODE` | `全节点` | `full`（`full` \| `usage-only` \| `off`） | `full` 核算采购成本，商业团队按约定预付扣款或记后付应收，内部部门只统计用量和采购成本。`usage-only` 仅计用量。`off` 关闭计费。 |
+| `CONTROL_PREPAID_RESERVE_MODE` | `Control` | `strict`（`strict` \| `leased`） | `strict` 逐笔预扣。`leased` 允许合格的预付对话使用短期租约，余额或限额不足以发放最小块时可退回逐笔预扣。 |
+| `CONTROL_PREPAID_LEASE_TEAM_CAP` | `Control` | `64` | 每个团队在**每个 Gateway Pod** 上的未核销租约额度上限，按钱包币种跨模型合计。 |
+| `CONTROL_PREPAID_LEASE_POD_CAP` | `Control` | `0`（关闭） | 正数额外限制同一 Gateway Pod 上所有团队的未核销租约额度，按币种分别合计。 |
 | `CONTROL_PREPAID_LEASE_MIN_REQUESTS`、`CONTROL_PREPAID_LEASE_INITIAL_REQUESTS`、`CONTROL_PREPAID_LEASE_MAX_REQUESTS` | `Control` | `4` / `16` / `1024` | 单次租约覆盖的最小、初始、最大预估请求笔数。 |
-| `CONTROL_PREPAID_LEASE_TTL`、`CONTROL_PREPAID_LEASE_GRACE` | `Control` | `60s` / `10m` | 租约有效期与断联后的宽限回收窗口。 |
-| `GATEWAY_PREPAID_LEASE_POD_ID` | `Gateway` | 继承 `ZOOWAY_INSTANCE_ID` | 标识当前 Gateway 租约持有者身份。 |
+| `CONTROL_PREPAID_LEASE_TTL`、`CONTROL_PREPAID_LEASE_GRACE` | `Control` | `60s` / `10m` | 租约最长有效期和到期后回收余款的宽限期。宽限期内不能用过期租约接新请求。 |
+| `GATEWAY_PREPAID_LEASE_POD_ID` | `Gateway` | `ZOOWAY_INSTANCE_ID`，未设时用主机名和端口 | 不同 Pod 使用不同标识，同一 Pod 重启后沿用原标识，以便合计未归还额度。 |
 | `GATEWAY_PREPAID_LEASE_ACQUIRE_TIMEOUT` | `Gateway` | `5s` | Gateway 向 Control 申领预付租约的超时时间。 |
 | `GATEWAY_PREPAID_LEASE_HEARTBEAT`、`GATEWAY_PREPAID_LEASE_HEARTBEAT_TIMEOUT`、`GATEWAY_PREPAID_LEASE_IDLE_TIMEOUT` | `Gateway` | `2s` / `1s` / `10s` | 租约心跳周期、心跳超时及无流量自动归还时间。 |
-| `CONTROL_WALLET_RESERVE_MAX_CONCURRENT`、`CONTROL_WALLET_RESERVE_MAX_WAITERS` | `Control` | `8` / 自动 | `strict` 模式下钱包预冻结的并发信号量与最大排队数，防止突发流量打爆数据库行锁。 |
+| `CONTROL_WALLET_RESERVE_MAX_CONCURRENT`、`CONTROL_WALLET_RESERVE_MAX_WAITERS` | `Control` | `8` / 自动 | 每个 Control 逐笔预扣和申领租约共用的并发与排队上限。排队已满时返回 `503 WALLET_ADMISSION_BUSY`。 |
 | `CONTROL_WALLET_RESERVE_ACQUIRE_TIMEOUT`、`CONTROL_WALLET_RESERVE_LOCK_TIMEOUT` | `Control` | `200ms` / `250ms` | 冻结信号量等待超时与 PG 事务锁超时。 |
 | `CONTROL_WALLET_LOW_BALANCE_INTERVAL` | `Control` | `PT60S`（最小 `1s`） | 低余额告警任务的巡检间隔（ISO-8601 时长，如 `PT60S`）。 |
 | `CONTROL_BILLING_EVIDENCE_RETENTION` | `Control` | `3d` | PG 原始计量凭证日分区保留天数（到期后永久计价事实与账单明细仍保留）。 |
@@ -116,8 +124,9 @@
 | `CONTROL_PRICING_SYNC_ALLOWED_ORIGINS` | `Control` | 内置官方源白名单 | 后台「一键同步上游价目」允许访问的外部来源 Origin 白名单（逗号分隔）。 |
 | `CONTROL_REALTIME_PENDING_AUDIO_SECONDS`、`CONTROL_REALTIME_SESSION_AUDIO_SECONDS`、`CONTROL_REALTIME_MAX_ROUNDS` | `Control` | `15` / `120` / `32` | 实时语音 WebSocket 会话的单轮预留音频秒数、单会话最大音频秒数与最大轮次。 |
 | `CONTROL_REALTIME_FUNDING_TIMEOUT` | `Gateway` / `Protocol` | `5s` | 实时语音会话向 Control 请求资金预授权的超时时间。 |
-| `CONTROL_MEDIA_IMAGE_EXECUTION_TIMEOUT`、`CONTROL_MEDIA_VIDEO_EXECUTION_TIMEOUT`、`CONTROL_MEDIA_BATCH_QUEUE_TIMEOUT` | `Control` | `24h` / `48h` / `1h` | 异步生图、视频任务执行超时与 Batch 队列等待超时。 |
-| `CONTROL_MEDIA_TIMEOUT_SCAN_INTERVAL`、`CONTROL_BATCH_RESULT_GRACE` | `Control` | `1m` / `72h` | 异步任务超时巡检间隔与离线 Batch 结果回收宽限期。 |
+| `CONTROL_MEDIA_IMAGE_EXECUTION_TIMEOUT`、`CONTROL_MEDIA_VIDEO_EXECUTION_TIMEOUT`、`CONTROL_MEDIA_BATCH_QUEUE_TIMEOUT` | `Control` | `24h` / `48h` / `1h` | 异步生图、视频任务执行超时与媒体批次子项排队超时。 |
+| `CONTROL_MEDIA_TIMEOUT_SCAN_INTERVAL` | `Control` | `1m` | 异步媒体任务超时巡检间隔。 |
+| `CONTROL_BATCH_RESULT_GRACE` | `Control` | `72h` | 新建文件 Batch 在 `completion_window` 结束后等待结果的宽限期。超时转待核，未核销资金继续冻结。新建接入模型默认释放并发，已有设置保留。上游仍可能运行。 |
 
 ---
 
@@ -169,7 +178,11 @@
 <a id="microservices-and-routing"></a>
 ## 微服务拆分与网关路由
 
-单机一体模式（`deploy/standalone/compose.yaml`）下，Gateway 进程内嵌 Protocol 与 Control，以下拆分变量全部保持默认即可。使用微服务模式（`deploy/cluster/compose.yaml`）或 Kubernetes 独立部署时按需配置：
+单机一体模式在 Gateway 内嵌 Protocol 与 Control。仅在拆分服务时调整下面的连接地址和运行模式。
+
+**各 Gateway 独立刷新账号快照。** Gateway 加载新快照后，才会应用 Key 撤销、来源 IP 和模型授权收紧，以及团队、Key、公开模型、接入点的客户并发规则。默认每次拉取结束后等 15 秒再刷新，快照自开始拉取起有效 30 秒。期间其他节点可能仍按旧规则放行，过期后仍取不到新快照时，新模型请求返回 503。
+
+即使计费选用 `strict`，客户并发规则仍有上述生效窗口。Gateway 默认按需逐笔领取名额。开启预留后，Gateway 收到新规则或该批名额获批满 60 秒时即停止复用，以先到者为准。在途请求继续占用名额。即使上限调为零，如需立即阻断，也应先在所有入口暂停受影响的流量，确认各节点已更新后再恢复。
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
@@ -180,17 +193,19 @@
 | `GATEWAY_PROTOCOL_BASE_URL` | `Gateway` | `http://127.0.0.1:8082` | `remote` 模式下独立 Protocol 的私网基址，例如 `http://protocol:8082`。 |
 | `CONTROL_BASE_URL` | `Protocol` / `Gateway` | 空 | 独立 Protocol 或 Gateway 连接 Control 的统一私网地址。 |
 | `GATEWAY_RATE_CALLBACK_URL` | `Gateway` | 空 | 独立/多副本开启实时语音 TPM 限流时，供内部回传速率窗口的本实例 HTTP(S) Origin。 |
-| `ZOOWAY_INSTANCE_ID` | `全节点` | `<主机名>-<PID>` | 节点稳定实例标识，用于日志目录隔离、账务续传和节点监控展示。 |
+| `ZOOWAY_INSTANCE_ID` | 每个实例 | `<主机名>-<PID>` | 各实例分别设置，用于日志目录隔离、账务续传和节点监控展示。 |
 | `SERVER_ADDRESS` | `Protocol` / `Gateway` | `127.0.0.1` | 服务绑定地址；容器与 K8s 内通常设为 `0.0.0.0`。 |
-| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | `Gateway` | 空 | 逗号分隔的可信反向代理 CIDR/IP 列表；因内置 Nginx 经回环连接 Gateway，配置时须包含 `127.0.0.1/32` 与外层反代网段（如 `127.0.0.1/32,10.0.0.0/8`）以正确提取客户端真实 IP。 |
+| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | `Gateway` | 空 | 逗号分隔的可信代理 IP 或 CIDR。使用内置 Nginx 时加入 `127.0.0.1/32`，其余只填实际转发请求的可信代理。每级代理须将实际对端地址追加到 `X-Forwarded-For`。Gateway 从右向左查找第一个非受信地址，用它核对 Key 的来源 IP 白名单。 |
 | `GATEWAY_ACCOUNTS_SNAPSHOT_TTL`、`GATEWAY_ACCOUNTS_WEB_SESSION_TTL`、`GATEWAY_AFFINITY_CACHE_TTL` | `Gateway` | `30s` / `30s` / `5s` | 账号权限快照缓存、Web 会话缓存与首选上游亲和缓存时长。 |
-| `GATEWAY_ACCOUNTS_REFRESH_INTERVAL`、`GATEWAY_DIAGNOSTIC_METADATA_TIMEOUT` | `Gateway` | 跟随快照 TTL / `5s` | 账号快照后台定期刷新周期覆写，以及诊断调用回查元数据时的超时上限。 |
+| `GATEWAY_ACCOUNTS_REFRESH_INTERVAL`、`GATEWAY_DIAGNOSTIC_METADATA_TIMEOUT` | `Gateway` | 快照 TTL 的一半（默认 `15s`） / `5s` | 账号快照刷新间隔须大于零且短于 TTL。后一项限制诊断元数据查询时间。 |
 | `GATEWAY_ROUTING_REFRESH_INTERVAL`、`CONTROL_CATALOG_REFRESH_INTERVAL`、`GATEWAY_MEDIA_BATCH_POLL_INTERVAL` | `Gateway` / `Protocol` | `5s` / `30s` / `10s` | 路由状态刷新、已发布目录快照拉取与异步媒体/Batch 任务状态轮询周期。 |
 | `GATEWAY_PROVIDER_CONCURRENCY_POD_NAME`、`GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME` | `Gateway` | 宿主机名 `HOSTNAME` | 多副本并发配额分配时的节点标识。 |
 | `GATEWAY_PROVIDER_CONCURRENCY_REFRESH_INTERVAL`、`GATEWAY_PROVIDER_CONCURRENCY_TIMEOUT`、`GATEWAY_PROVIDER_CONCURRENCY_BUSY_BACKOFF` | `Gateway` | `1m` / `1s` / `1s` | 供应商并发份额续期周期、申领超时与繁忙退避间隔。 |
 | `PROTOCOL_MAX_NON_STREAM_RESPONSE_SIZE`、`PROTOCOL_BATCH_MAX_LINE_BYTES` | `Protocol` / `Gateway` | `8MB` / `8388608`（8 MiB） | 非流式上游响应体的最大缓冲字节数，以及离线 Batch 输入文件单行字节上限。 |
 | `GATEWAY_CHAT_MODEL` | `Gateway` | 空（放行全部已发布模型） | 可选单模型过滤开关；设为某个公开模型 ID 时，Gateway 仅对外暴露并路由该模型（常用于单模型专用节点或灰度隔离）。 |
-| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | 空 | 允许在后台自定义出站请求头模板里引用的环境变量白名单（逗号分隔）。 |
+| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | 空 | 出站请求头模板可引用的环境变量名，逗号分隔。自定义 OpenAI 兼容供应商可在供应商认证设置中指定请求头，直接发送托管或环境变量密钥。请勿在模板中重复设置该头。使用免密时须清除供应商和接入模型的密钥。 |
+| `PROTOCOL_AZURE_` | Protocol 或嵌入式 Gateway | 保留前缀 | 在所有执行实例配置相同的 `protocol.azure.identities` 列表，逐项精确绑定 Azure 公有云资源主机 `host` 与别名 `alias`。Entra 应用填 `type: application`、`tenant-id`、`client-id` 与 `secret-env`。Azure VM 填 `type: managed`，用户分配身份另填 `client-id`。只用资源 API Key 可省略此列表。选择身份前须清除供应商和接入模型的密钥。 |
+| `ZOOWAY_AZURE_SECRET_` | Protocol 或嵌入式 Gateway | 保留前缀 | 用专用环境变量保存 Entra 应用密钥，例如 `ZOOWAY_AZURE_SECRET_INTERNAL`，`secret-env` 只填变量名。两个保留前缀均不得用作普通上游凭据或自定义请求头。轮换后须重启全部执行实例。 |
 
 ---
 
@@ -320,13 +335,16 @@ ZOOWAY_DEFAULT_HEAP=2560m
 ```
 
 <a id="recipe-commercial"></a>
-### 场景 B：对外商业中转站（公网反代后、开启邮箱注册、高并发租约）
+### 场景 B · 商业 API 站点（反向代理、邮箱注册、逐笔预扣）
+
+建议保留以下计费默认值。需要改用租约时，先核对[适用条件与每个 Pod 的额度上限](#billing-and-media)。把下例的 `192.0.2.10/32` 换成实际外层代理地址。没有外层代理时请删去这一项。
 
 ```dotenv
 TZ=Asia/Shanghai
 ZOOWAY_SITE_NAME='MyAI Hub'
 ZOOWAY_PG_DATA=/data/zooway-pg
-CONTROL_PREPAID_RESERVE_MODE=leased
+CONTROL_BILLING_MODE=full
+CONTROL_PREPAID_RESERVE_MODE=strict
 CONTROL_INFERENCE_RETENTION=7d
 CONTROL_SIGNUP_SMTP_HOST=smtp.example.com
 CONTROL_SIGNUP_SMTP_PORT=465
@@ -334,7 +352,7 @@ CONTROL_SIGNUP_SMTP_SECURITY=tls
 CONTROL_SIGNUP_SMTP_FROM=noreply@example.com
 CONTROL_SIGNUP_SMTP_USERNAME=noreply@example.com
 CONTROL_SIGNUP_SMTP_PASSWORD=your-smtp-app-password
-GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8
+GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,192.0.2.10/32
 ```
 
 <a id="recipe-observability"></a>

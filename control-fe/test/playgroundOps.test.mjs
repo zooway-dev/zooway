@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, view
@@ -13,7 +14,7 @@ before(async () => {
   // Load the real component without a listener, browser, or onMounted catalog requests.
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
-    configFile: false, envDir: false, plugins: [vue()],
+    configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })

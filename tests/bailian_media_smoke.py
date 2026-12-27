@@ -12,7 +12,8 @@ from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from accounts_smoke import call, history_url, issue_model_key, postgres, wait_for_catalog_revision, wait_for_model_key
+from accounts_smoke import call, history_url, issue_model_key, wait_for_catalog_revision, wait_for_model_key
+from smoke_postgres import case_database
 from chat_chain_smoke import HOST, ROOT, gateway_pair, jsonl_rows, service, start_node
 from runtime_catalog_fixture import control_connection, factory_endpoints
 from local_mode_smoke import wait_for
@@ -259,7 +260,7 @@ class MediaFixture(unittest.TestCase):
         try:
             with ExitStack() as stack:
                 vendor = stack.enter_context(upstream())
-                db, self.container, self.docker = stack.enter_context(postgres(retain_on_failure=root, disposable=True))
+                db, self.container, self.docker = stack.enter_context(case_database(self, root, disposable=True))
                 admin, system = secrets.token_urlsafe(36), secrets.token_urlsafe(36)
                 control = start_node(stack, root, "control", "control", {**db, "CONTROL_ACCOUNTS_ENABLED": "true",
                                      "CONTROL_ACCOUNTS_ADMIN_TOKEN": admin, "CONTROL_ACCOUNTS_SERVICE_TOKEN": system})

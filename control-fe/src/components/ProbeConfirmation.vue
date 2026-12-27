@@ -4,48 +4,81 @@ import { demoHints } from '../i18n/demoHints.js'
 import { computed } from 'vue'
 import { ShieldCheck } from 'lucide-vue-next'
 import { probePrice } from '../utils/probe.js'
+import { compareDecimalStrings, formatExactDecimal } from '../utils/format.js'
 import { bailianRegions } from '../utils/bailian.js'
+import { teamLabel } from '../utils/teamLabel.js'
+import { ElButton, ElAlert, ElOption, ElSelect, ElTag, ElTooltip } from '../utils/ui.js'
 
 const props = defineProps({ plan: { type: Object, required: true }, demo: Boolean })
 const emit = defineEmits(['confirm', 'cancel', 'change-model'])
 const quote = computed(() => props.plan.estimate)
+// Allow a line break before the separator, never between it and its label.
+const separator = ' ·\u00a0'
 const region = computed(() => bailianRegions.find(r => r.code === quote.value.region)?.name || quote.value.region || tr('未声明地域'))
+const saleLabel = computed(() => ({
+  FIXED_LIST: tr('固定价目卡'), ENDPOINT_LIST: tr('接入点报价'), CONTRACT_NET: tr('合同净价'),
+})[quote.value.saleMode])
 </script>
 
 <template>
   <section class="sub-box confirmation" :aria-label="tr('检测费用确认')">
     <div class="top">
       <strong>{{ quote.media ? tr('单次媒体检测') : tr('协议兼容性体检') }}</strong>
-      <span class="badge badge-warn">{{ demo ? demoHints.probeBadge : tr('确认后可能产生费用') }}</span>
+      <ElTag type="warning" effect="light" size="small">{{ demo ? demoHints.probeBadge : tr('确认后可能产生费用') }}</ElTag>
     </div>
     <dl>
-      <dt>{{ tr('接入点') }}</dt><dd>{{ quote.endpointId }} · {{ quote.providerId }} · {{ region }}</dd>
+      <dt>{{ tr('接入点') }}</dt><dd>{{ quote.endpointId }}{{ separator }}{{ quote.providerId }}{{ separator }}{{ region }}</dd>
       <dt>{{ tr('协议') }}</dt><dd>{{ quote.protocol }}</dd>
       <dt>{{ tr('公开模型') }}</dt><dd>
-        <select v-if="plan.publicModels?.length > 1" class="select" :aria-label="tr('计费公开模型')"
-          :value="quote.publicModel" @change="emit('change-model', $event.target.value)">
-          <option v-for="model in plan.publicModels" :key="model" :value="model">{{ model }}</option>
-        </select>
+        <ElSelect
+          v-if="plan.publicModels?.length > 1"
+          class="probe-model-select"
+          :aria-label="tr('计费公开模型')"
+          :model-value="quote.publicModel"
+          popper-class="zw-select-popper"
+          :teleported="false"
+          @change="emit('change-model', $event)"
+        >
+          <ElOption v-for="model in plan.publicModels" :key="model" :value="model" :label="model" />
+        </ElSelect>
         <template v-else>{{ quote.publicModel }}</template>
-        <span class="muted"> {{ tr('· 上游型号 {0}', quote.providerModel) }}</span>
+        <span class="muted">{{ separator }}{{ tr('上游型号 {0}', quote.providerModel) }}</span>
       </dd>
-      <dt>{{ tr('测试规格') }}</dt><dd>{{ quote.spec }}</dd>
-      <dt>{{ tr('调用次数') }}</dt><dd>{{ tr('{0}{1} 次{2}', quote.media ? '' : tr('最多 '), quote.calls, quote.media ? tr(' · 不重试、不换站') : tr(' · 部分项目可能被网关拦截')) }}</dd>
+      <dt>{{ tr('测试规格') }}</dt><dd>{{ quote.spec?.replaceAll(' · ', separator) }}</dd>
+      <dt>{{ tr('调用次数') }}</dt><dd>
+        {{ quote.media ? tr('{0} 次', quote.calls) : tr('最多 {0} 次', quote.calls) }}{{ separator }}{{ quote.media ? tr('不重试、不换站') : tr('部分项目可能被网关拦截') }}
+      </dd>
       <dt>{{ tr('预计采购费') }}</dt><dd><strong>{{ probePrice(quote) }}</strong>
-        <span v-if="quote.priceSource === 'DEFAULT_ZERO'" class="muted"> {{ tr('· 缺采购价卡') }}</span>
-        <span v-else-if="quote.cardId" class="muted"> · {{ quote.cardId }}</span>
+        <span v-if="quote.priceSource === 'DEFAULT_ZERO'" class="muted">{{ separator }}{{ tr('缺采购价卡') }}</span>
+        <span v-else-if="quote.cardId" class="muted">{{ separator }}{{ quote.cardId }}</span>
+      </dd>
+      <dt>{{ tr('付款团队') }}</dt><dd>
+        <ElTooltip :content="quote.teamId || ''" :disabled="!quote.teamId">
+          <span :tabindex="quote.teamId ? 0 : undefined">
+            {{ quote.teamName ? teamLabel({ name: quote.teamName, diagnostic: true }) : '—' }}
+            <ElTag v-if="quote.teamName" type="info" effect="light" size="small">{{ tr('内置') }}</ElTag>
+          </span>
+        </ElTooltip>
+      </dd>
+      <dt>{{ tr('诊断团队报价') }}</dt><dd>
+        <strong>{{ probePrice({ currency: quote.saleCurrency, amount: quote.saleAmount }) }}</strong>
+        <span v-if="saleLabel" class="muted">{{ separator }}{{ saleLabel }}</span>
       </dd>
     </dl>
-    <p v-if="quote.blocked" class="alert alert-warn" role="alert">{{ tr('{0} 本次不会调用上游。', quote.blocked) }}</p>
+    <ElAlert v-if="quote.blocked" type="warning" :closable="false" show-icon role="alert">{{ tr('{0} 本次不会调用上游。', quote.blocked) }}</ElAlert>
+    <ElAlert v-else-if="quote.insufficientFunds" type="warning" :closable="false" show-icon role="alert">{{ tr('可用额度不足，请先核对诊断团队的余额或授信。') }}</ElAlert>
     <p v-else class="hint">
-      <template v-if="!quote.media && quote.inputTokens != null">{{ tr('按请求字节数加余量估算输入 {0}、输出 {1} Token。', quote.inputTokens, quote.outputTokens) }}</template>
-      {{ demo ? demoHints.probeReceipt : tr('使用管理员诊断团队额度，实际费用以供应商回执和账单为准。') }}
+      <template v-if="!demo && !quote.media && quote.inputTokens != null">{{ tr('按请求字节数加余量估算输入 {0}、输出 {1} Token。', quote.inputTokens, quote.outputTokens) }}</template>
+      {{ demo ? demoHints.probeReceipt : tr('本次体检由诊断团队结算，实际费用以供应商回执和账单为准。') }}
+    </p>
+    <p v-if="!quote.blocked && compareDecimalStrings(quote.visionHold, '0') > 0" class="hint">
+      {{ tr('图像检查需临时预留 {0}，请另留前几项的费用。', formatExactDecimal(quote.visionHold, quote.saleCurrency)) }}
     </p>
     <div class="actions">
-      <button type="button" class="btn btn-sm" @click="emit('cancel')">{{ tr('取消') }}</button>
-      <button type="button" class="btn btn-sm btn-primary" :disabled="Boolean(quote.blocked) || !quote.calls" @click="emit('confirm')">
+      <ElButton class="btn btn-sm" @click="emit('cancel')">{{ tr('取消') }}</ElButton>
+      <ElButton class="btn btn-sm btn-primary" :disabled="Boolean(quote.blocked) || quote.insufficientFunds || !quote.calls" @click="emit('confirm')">
         <ShieldCheck :size="14" />{{ demo ? demoHints.probeConfirm : tr('确认发起') }}
-      </button>
+      </ElButton>
     </div>
   </section>
 </template>
@@ -54,8 +87,8 @@ const region = computed(() => bailianRegions.find(r => r.code === quote.value.re
 .confirmation { margin: 12px 0; }
 .top, .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .actions { justify-content: flex-end; margin-top: 12px; }
-dl { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; font-size: 13px; }
+dl { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
 dt, .muted { color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-select { width: auto; max-width: 100%; }
+.el-select.probe-model-select { width: min(260px, 100%); max-width: 100%; vertical-align: middle; }
 </style>

@@ -16,12 +16,17 @@ public final class WalletReservation {
 
     public record Request(UUID teamId, String requestId, String publicModel, String api,
                           List<String> endpointIds, Instant acceptedAt, String gatewayInstance, UUID keyId,
-                          Long requestedMaxOutputTokens, Long bodyBytes, InferenceMeasure inference, Long rateEstimate, Boolean webSearch) {
+                          Long requestedMaxOutputTokens, Long bodyBytes, InferenceMeasure inference, Long rateEstimate,
+                          Boolean webSearch, Long catalogRevision) {
         public Request withOutputLimit(long output) {
-            return new Request(teamId,requestId,publicModel,api,endpointIds,acceptedAt,gatewayInstance,keyId,output,bodyBytes,inference,rateEstimate,webSearch);
+            return new Request(teamId,requestId,publicModel,api,endpointIds,acceptedAt,gatewayInstance,keyId,output,bodyBytes,inference,rateEstimate,webSearch,catalogRevision);
         }
         public Request withRateEstimate(Long estimate) {
-            return new Request(teamId,requestId,publicModel,api,endpointIds,acceptedAt,gatewayInstance,keyId,requestedMaxOutputTokens,bodyBytes,inference,estimate,webSearch);
+            return new Request(teamId,requestId,publicModel,api,endpointIds,acceptedAt,gatewayInstance,keyId,requestedMaxOutputTokens,bodyBytes,inference,estimate,webSearch,catalogRevision);
+        }
+        public Request(UUID teamId, String requestId, String publicModel, String api,List<String> endpointIds, Instant acceptedAt,
+                       String gatewayInstance, UUID keyId,Long requestedMaxOutputTokens,Long bodyBytes,InferenceMeasure inference,Long rateEstimate,Boolean webSearch) {
+            this(teamId,requestId,publicModel,api,endpointIds,acceptedAt,gatewayInstance,keyId,requestedMaxOutputTokens,bodyBytes,inference,rateEstimate,webSearch,null);
         }
         public Request(UUID teamId, String requestId, String publicModel, String api,List<String> endpointIds, Instant acceptedAt,
                        String gatewayInstance, UUID keyId,Long requestedMaxOutputTokens,Long bodyBytes,InferenceMeasure inference,Long rateEstimate) {

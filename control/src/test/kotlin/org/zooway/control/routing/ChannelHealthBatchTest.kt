@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test
 
 internal class ChannelHealthBatchTest {
     @Test fun `mixed scope reports keep distinct samples and competing Controls grant one probe for both scopes`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val nodes = List(2) {
                 val policy = ChannelHealthSettings()
                 ChannelHealthService(ChannelHealthManager(ChannelHealthRepo(pg.db), AlertRepo(pg.db), policy),

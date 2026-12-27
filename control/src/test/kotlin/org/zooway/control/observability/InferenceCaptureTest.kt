@@ -87,6 +87,61 @@ internal class InferenceCaptureTest {
         }
     }
 
+    @Test fun `portal filters are applied to the original member and key before retention count and pagination`() {
+        PostgresFixture.open().retainingOnFailure { pg ->
+            val team = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'Filter owner')", team)
+            val key = pg.apiKey(team)
+            val peerKey = pg.apiKey(team)
+            fun owner(id: UUID) = pg.db.queryForObject("SELECT user_id FROM account_api_key WHERE id=?", UUID::class.java, id)!!
+            val user = owner(key)
+            pg.db.update("UPDATE account_user SET show_inference_logs=true,last_update_time=clock_timestamp() WHERE id=?", user)
+            val at = Instant.now()
+            val retention = InferenceRetention(Duration.ofDays(1))
+            pg.partitions(retention).inference(at)
+            val history = pg.requestHistory(retention.retention)
+            val records = inferenceRecords(pg.db, pg.mapper, retention, pg.tx)
+            val reads = history.queries(traceService(pg.db, pg.mapper), records)
+            var sequence = 0L
+            fun log(status: Int?, model: String = "public/text", id: UUID = key, member: UUID = user, body: Boolean = true): String {
+                val requestId = GatewayRequestId.create(at)
+                val event = pg.mapper.createObjectNode().put("timestamp", at.plusMillis(sequence++).toString())
+                    .put("requestId", requestId).put("attemptId", "last").put("event", "gateway_request_finished")
+                    .put("teamId", team.toString()).put("userId", member.toString()).put("keyId", id.toString())
+                    .put("api", "chat/completions").put("service", "gateway").put("publicModel", model)
+                if (status != null) event.put("httpStatus", status)
+                history.store(listOf(event))
+                if (body) records.store(listOf(event.deepCopy().put("event", "chat_requesting").put("eventIndex", 0)
+                    .put("piece", 0).put("complete", true).put("body", "e30=")))
+                return requestId
+            }
+            val first = log(200)
+            val next = log(302)
+            val error = log(400)
+            val unknown = log(null)
+            log(200, "public/text-extra")
+            log(200, id = UUID.randomUUID())
+            log(200, id = peerKey, member = owner(peerKey))
+            log(200, body = false)
+            pg.db.update("UPDATE account_api_key SET deleted=true,last_update_time=clock_timestamp() WHERE id=?", key)
+            fun page(number: Int, outcome: String, selected: UUID = key, scope: UUID = team) =
+                reads.ownRequests(user, scope, number, 1, at.minusSeconds(5), at.plusSeconds(5), "public/text", selected, outcome) {}
+            for ((index, expected) in listOf(next, first).withIndex()) {
+                val filtered = page(index + 1, "ok")
+                assertEquals(2L, filtered.total)
+                assertEquals(expected, filtered.items.single()["requestId"])
+            }
+            assertTrue(page(3, "ok").items.isEmpty())
+            assertEquals(error, page(1, "error").items.single()["requestId"])
+            assertEquals(unknown, page(1, "unknown").items.single()["requestId"])
+            assertEquals(0L, page(1, "ok", peerKey).total)
+            assertEquals(400, assertThrows(ResponseStatusException::class.java) { page(1, "anything") }.statusCode.value())
+            assertEquals(404, assertThrows(ResponseStatusException::class.java) { page(1, "ok", scope = UUID.randomUUID()) }.statusCode.value())
+            pg.db.update("UPDATE account_user SET show_inference_logs=false,last_update_time=clock_timestamp() WHERE id=?", user)
+            assertEquals(404, assertThrows(ResponseStatusException::class.java) { page(1, "ok") }.statusCode.value())
+        }
+    }
+
     @Test fun `disable after authentication hides retained request bodies and prevents archive downloads`() {
         PostgresFixture.open().retainingOnFailure { pg ->
             val team = UUID.randomUUID()

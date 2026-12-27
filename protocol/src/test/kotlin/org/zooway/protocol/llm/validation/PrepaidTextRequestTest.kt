@@ -82,6 +82,59 @@ internal class PrepaidTextRequestTest {
         assertThrows(ResponseStatusException::class.java) { profiles.preparePrepaid(request, ChatApi.GEMINI, headers, "A") }
     }
 
+    @Test fun `Gemini prepaid accepts bounded string labels without widening generation options`() {
+        fun prepare(labels: String, extra: String = ""): ObjectNode {
+            val request = mapper.readValue(
+                """{"contents":[{"parts":[{"text":"hi"}]}],"labels":$labels$extra}""", ObjectNode::class.java)
+            profiles.preparePrepaid(request, ChatApi.GEMINI, headers, "A")
+            return request
+        }
+        val labels = """{"client":"antigravity-cli","request_id":"local-request"}"""
+        val prepared = prepare(labels)
+        assertEquals(mapper.readTree(labels), prepared.get("labels"))
+        assertEquals(32, prepared.at("/generationConfig/maxOutputTokens").intValue())
+        val bound = "a".repeat(63)
+        val full = (1..63).associate { "tag_$it" to "" } + (bound to bound)
+        assertEquals(64, prepare(mapper.writeValueAsString(full)).get("labels").size())
+        for (invalid in listOf("null", "[]", """{"":"x"}""", """{"key":1}""", """{"key":{"text":"x"}}""",
+                """{"${bound}x":"x"}""", """{"key":"${bound}x"}""", mapper.writeValueAsString(full + ("extra" to "x")))) {
+            assertThrows(RequestProfileRejection::class.java) { prepare(invalid) }
+        }
+        for (extra in listOf(""","unknown":true""", ""","generationConfig":{"candidateCount":2}""",
+                ""","generationConfig":{"maxOutputTokens":33}""")) {
+            assertThrows(RequestProfileRejection::class.java) { prepare(labels, extra) }
+        }
+    }
+
+    @Test fun `foreground Chat accepts only a single text reasoning alias in assistant history`() {
+        fun prepare(history: String, api: ChatApi = ChatApi.CHAT_COMPLETIONS, foreground: Boolean = true,
+                    options: String = ""): ObjectNode {
+            val field = if (api == ChatApi.RESPONSES) "input" else "messages"
+            val request = body(""" "$field":[{"role":"user","content":"first"},$history,{"role":"user","content":"next"}]$options""")
+            profiles.preparePrepaid(request, api, headers, "A", foreground)
+            return request
+        }
+        val history = """{"role":"assistant","content":"ok","reasoning":"previous"}"""
+        val request = prepare(history)
+        assertEquals(mapper.readTree(history), request.at("/messages/1"))
+        assertEquals(32, request.path("max_tokens").intValue())
+        val call = """{"role":"assistant","reasoning":"previous","content":null,"tool_calls":[{"id":"t","type":"function","function":{"name":"weather","arguments":"{}"}}]}"""
+        val reply = """{"role":"tool","tool_call_id":"t","content":"rain"}"""
+        assertEquals(mapper.readTree(call), prepare("$call,$reply").at("/messages/1"))
+        for (role in listOf("user", "system", "developer", "tool"))
+            assertThrows(RequestProfileRejection::class.java) { prepare(history.replace("assistant", role)) }
+        for (value in listOf("null", "{}", "[]", "true", "12"))
+            assertThrows(RequestProfileRejection::class.java) { prepare(history.replace("\"previous\"", value)) }
+        for (field in listOf("reasoning_content", "other")) {
+            val conflicting = """{"role":"assistant","content":"ok","reasoning":"text","$field":"other"}"""
+            assertThrows(RequestProfileRejection::class.java) { prepare(conflicting) }
+        }
+        assertThrows(RequestProfileRejection::class.java) { prepare(history, ChatApi.MESSAGES) }
+        assertThrows(RequestProfileRejection::class.java) { prepare(history, ChatApi.RESPONSES) }
+        assertThrows(RequestProfileRejection::class.java) { prepare(history, foreground = false) }
+        assertThrows(RequestProfileRejection::class.java) { prepare(history, options = ""","max_tokens":33""") }
+    }
+
     @Test fun `a client function and its replayed result consume a single capped generation on every protocol`() {
         val invocations = mapOf(
             ChatApi.MESSAGES to """{"messages":[{"role":"user","content":"weather"},{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"weather","input":{}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t","content":"rain"}]}],"tools":[{"name":"weather","input_schema":{"type":"object"}}],"tool_choice":{"type":"auto"}}""",

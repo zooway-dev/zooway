@@ -27,10 +27,10 @@ internal class WalletFundsUnavailable : ResponseStatusException(HttpStatus.PAYME
 internal inline fun coversChatInput(input: WalletReservation.Request, maxInput: Long?, contextWindow: (String) -> Long?): Boolean {
     if (maxInput == null || maxInput <= 0) return false
     if (estimateChatInputTokens(input.bodyBytes(), Long.MAX_VALUE) <= maxInput) return true
-    // An input capped at the model's window also covers a replay without a byte count.
-    val endpoint = input.endpointIds().firstOrNull() ?: return false
-    val window = contextWindow(endpoint) ?: return false
-    return window in 1L..maxInput
+    // A mixed quote always has byte evidence. Replays must fit the original grant, even after a model edit.
+    if (input.catalogRevision() != null) return false
+    // Legacy full-window holds also cover provider-expanded input, but every permitted target must fit.
+    return input.endpointIds().isNotEmpty() && input.endpointIds().all { (contextWindow(it) ?: return false) in 1L..maxInput }
 }
 
 internal fun walletReason(value: String): String = value.trim().also {

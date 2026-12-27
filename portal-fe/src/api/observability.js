@@ -1,9 +1,34 @@
 import { tr } from '../i18n/index.js'
-import { keyPrefix } from '../utils/modelKey.js'
+import { keyPrefix, validModelKey } from '../utils/modelKey.js'
+import { isUuid } from '../utils/supportReport.js'
 import { demoBuild, filterByWindow } from './http.js'
+
+// User-entered IDs and model names travel in a URL. Reject pasted credentials before building it.
+export function safeHistoryText(value) {
+  const text = value.trim().toLowerCase()
+  if (text.length > 256 || text.startsWith('sk-') || ['bearer ', 'lgk_', 'lgs_', 'lgo_'].some(prefix => text.includes(prefix))) return false
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i)
+    if (code < 32 || (code >= 127 && code <= 159)) return false
+    // A pasted command can wrap a key in quotes. The shortest wire form is sk- plus 43 URL-safe characters.
+    if (text.startsWith('sk-', i) && validModelKey(text.slice(i, i + 46))) return false
+  }
+  return true
+}
+
+function checkHistoryFilter(text, keyId = '') {
+  if (keyId && !isUuid(keyId)) throw new Error(tr('请填写 Key 的 UUID，勿粘贴密钥。'))
+  if (!safeHistoryText(text)) throw new Error(tr('请填写请求号或对外调用名，最多 256 个字符，勿粘贴密钥。'))
+}
 
 export function createObservabilityApi({ session, liveFetch, liveDownload }) {
   const seriesColors = ['#0071e3', '#34c759', '#ff9500', '#5856d6', '#af52de', '#8e8e93']
+
+  function demoRows(teamId, records) {
+    if (!session.user?.teams?.some(team => team.id === teamId)) throw Object.assign(new Error('HTTP 404'), { status: 404 })
+    return (records?.[teamId] || []).filter(item =>
+      (!item.teamId || item.teamId === teamId) && (!item.userId || item.userId === session.user.id))
+  }
 
   return {
     async setInferenceVisibility(visible) {
@@ -16,27 +41,35 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
       if (user && user === session.user) user.showInferenceLogs = visible
     },
 
-    async listInferenceLogs(teamId, { page = 1, size = 25, from, to, signal } = {}) {
+    async listInferenceLogs(teamId, { page = 1, size = 25, from, to, publicModel = '', keyId = '', outcome = '', signal } = {}) {
+      publicModel = publicModel.trim()
+      keyId = keyId.trim().toLowerCase()
+      checkHistoryFilter(publicModel, keyId)
+      if (!['', 'ok', 'error', 'unknown'].includes(outcome)) throw new Error(tr('请选择 HTTP 结果。'))
       if (demoBuild && session.mode === 'demo') {
-        if (!session.user?.showInferenceLogs || !session.user.teams.some(team => team.id === teamId)) {
-          throw Object.assign(new Error('HTTP 404'), { status: 404 })
-        }
-        const all = filterByWindow(session.demo.inferenceLogs?.[teamId] || [], from, to, item => item.timestamp)
+        if (!session.user?.showInferenceLogs) throw Object.assign(new Error('HTTP 404'), { status: 404 })
+        const all = filterByWindow(demoRows(teamId, session.demo.inferenceLogs), from, to, item => item.timestamp).filter(row => {
+          if (publicModel && publicModel !== row.publicModel || keyId && keyId !== row.keyId) return false
+          const result = row.httpStatus >= 400 ? 'error' : row.httpStatus >= 100 ? 'ok' : 'unknown'
+          return !outcome || outcome === result
+        })
         return { page, size, total: all.length, items: all.slice((page - 1) * size, page * size) }
       }
       const query = new URLSearchParams({ page: String(page), size: String(size) })
+      if (publicModel) query.set('publicModel', publicModel)
+      if (keyId) query.set('keyId', keyId)
+      if (outcome) query.set('outcome', outcome)
       if (from) query.set('from', from)
       if (to) query.set('to', to)
       return liveFetch(`/account/teams/${encodeURIComponent(teamId)}/inference-logs?${query}`, { signal })
     },
 
     async getInferenceLog(teamId, requestId, { after = '0', limit, signal } = {}) {
+      checkHistoryFilter(requestId)
       if (demoBuild && session.mode === 'demo') {
-        if (!session.user?.showInferenceLogs || !session.user.teams.some(team => team.id === teamId)) {
-          throw Object.assign(new Error('HTTP 404'), { status: 404 })
-        }
+        if (!session.user?.showInferenceLogs) throw Object.assign(new Error('HTTP 404'), { status: 404 })
         const detail = session.demo.inferenceLogDetails?.[requestId]
-        const row = session.demo.inferenceLogs?.[teamId]?.find(r => r.requestId === requestId)
+        const row = demoRows(teamId, session.demo.inferenceLogs).find(r => r.requestId === requestId)
         if (!detail || !row) throw Object.assign(new Error(tr('记录不存在。')), { status: 404 })
         const allEvents = detail.events || []
         const start = Math.max(0, Number(after) || 0)
@@ -60,8 +93,9 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
 
     // [EXISTING] GET /account/teams/{team}/archives
     async listArchives(teamId, { requestId = '', keyId = '', from, to, after = '0', limit = 50, signal } = {}) {
+      checkHistoryFilter(requestId, keyId)
       if (demoBuild && session.mode === 'demo') {
-        let list = session.demo.archives?.[teamId] || []
+        let list = demoRows(teamId, session.demo.archives)
         if (requestId) list = list.filter(a => a.requestId === requestId)
         if (keyId) list = list.filter(a => a.keyId === keyId)
         if (!requestId) list = filterByWindow(list, from, to, a => a.createdAt)
@@ -84,26 +118,36 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
         if (!session.user?.showInferenceLogs) {
           throw Object.assign(new Error(tr('个人推理记录已关闭，无法下载原件归档。')), { status: 404 })
         }
-        const item = (session.demo.archives?.[teamId] || []).find(a => a.id === archiveId)
+        const item = demoRows(teamId, session.demo.archives).find(a => a.id === archiveId)
         if (!item) throw Object.assign(new Error(tr('归档记录不存在。')), { status: 404 })
         const blob = new Blob([item.demoContent || `Demo archive ${item.id}`], { type: item.mediaType || 'text/plain;charset=utf-8' })
-        return { blob, contentType: item.mediaType || 'text/plain', filename: item.filename || `${item.id}.txt`, requestId: 'demo-download' }
+        return { blob, contentType: item.mediaType || 'text/plain', filename: item.filename || `${item.id}.txt`, requestId: 'demo-download', archiveComplete: item.complete !== false }
       }
       return liveDownload(`/account/teams/${encodeURIComponent(teamId)}/archives/${encodeURIComponent(archiveId)}/content`, { signal })
     },
 
-    async listTeamTasks(teamId, { page = 1, size = 10, kind = '', from, to } = {}) {
+    async listTeamTasks(teamId, { page = 1, size = 10, kind = '', scope = 'team', from, to } = {}) {
       if (demoBuild && session.mode === 'demo') {
-        let items = (session.demo.tasks[teamId] || []).filter(task => !kind || task.kind === kind)
+        let items = demoRows(teamId, session.demo.tasks).filter(task => !kind || task.kind === kind)
         items = filterByWindow(items, from, to, t => t.createdAt)
-        return { supported: true, items: items.slice((page - 1) * size, page * size), total: items.length }
+        let summary
+        if (scope === 'own') {
+          items = items.filter(task => session.user?.id && task.ownerUserId === session.user.id)
+          const counts = new Map()
+          for (const { taskStatus } of items) counts.set(taskStatus, (counts.get(taskStatus) || 0) + 1)
+          summary = Array.from(counts, ([status, tasks]) => ({ status, tasks }))
+        }
+        return { supported: true, items: items.slice((page - 1) * size, page * size), total: items.length, summary }
       }
       try {
         const query = new URLSearchParams({ page: String(page), size: String(size) })
+        if (scope === 'own') query.set('scope', scope)
         if (kind) query.set('kind', kind)
         if (from) query.set('from', from)
         if (to) query.set('to', to)
         const data = await liveFetch(`/account/teams/${encodeURIComponent(teamId)}/tasks?${query}`)
+        // Older servers ignore scope and return the whole team. Never label those rows as personal.
+        if (scope === 'own' && !Array.isArray(data?.summary)) return { supported: false, items: [] }
         return { supported: true, ...data }
       } catch (err) {
         if (err.status === 404) return { supported: false, items: [] }

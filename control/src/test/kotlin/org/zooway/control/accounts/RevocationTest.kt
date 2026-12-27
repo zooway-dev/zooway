@@ -16,10 +16,29 @@ import org.springframework.web.server.ResponseStatusException
 import java.util.UUID
 
 internal class RevocationTest {
+    @Test fun `quick grant compares explicit grants including empty and preserves concurrent changes`() {
+        PostgresFixture.dml().use { pg ->
+            val service = AccountFixture(pg.db, pg.tx).administration
+            val team = service.createTeam(AccountAdministrationService.NewTeam("Demo"), false).id
+            fun save(names: Set<String>, expected: Set<String>? = null) =
+                service.models(team, AccountAdministrationService.Models(names, expected))
+            save(setOf("a", "b"), emptySet())
+            val stale = assertThrows(ResponseStatusException::class.java) { save(setOf("c"), emptySet()) }
+            assertEquals(HttpStatus.CONFLICT, stale.statusCode)
+            save(setOf("a", "b", "c"), setOf("b", "a"))
+            save(setOf("a", "c"))
+            val revoked = assertThrows(ResponseStatusException::class.java) {
+                save(setOf("a", "b", "c", "d"), setOf("a", "b", "c"))
+            }
+            assertEquals(HttpStatus.CONFLICT, revoked.statusCode)
+            assertEquals(listOf("a", "c"), service.team(team)["models"])
+        }
+    }
+
     private fun request(token: String) = MockHttpServletRequest().also { it.addHeader("Authorization", "Bearer $token") }
 
     @Test fun `rejoining a team issues new keys and preserves the revoked key and affinity records`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val operatorToken = UUID.randomUUID().toString()
             val serviceToken = UUID.randomUUID().toString()
             val operator = request(operatorToken).asTestOperator()
@@ -28,7 +47,7 @@ internal class RevocationTest {
                 .withProperty("control.accounts.service-token", serviceToken)
             val fixture = AccountFixture(pg.db, pg.tx)
             val credentials = fixture.credentials(env)
-            val admin = AccountAdminController(credentials, fixture.administration)
+            val admin = AccountAdminController(credentials, fixture.administration, fixture.pricingPreview)
             val account = pg.portalAccount(credentials)
             val gateway = GatewayAccessController(credentials, fixture.gatewayAccess)
             val login = UUID.randomUUID().toString()

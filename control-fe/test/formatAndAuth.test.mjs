@@ -13,10 +13,33 @@ import {
   formatExactDecimal,
   formatNativeMetric,
   formatPriceRate,
+  formatTokenLimit,
+  parseTokenLimit,
+  tokenLimitDraft,
   resolveTimeRange,
   shiftTimeRange,
   zonedDateTimeToIso,
 } from '../src/utils/format.js'
+
+test('列表兼容两种 K 口径，输入单位固定 1024，切换绝不改变原始整数', () => {
+  for (const [value, label] of [[0, '0'], [1025, '1025'], [131072, '128K'], [128000, '128K'], [1000000, '1000K'], [393216, '384K']]) {
+    assert.equal(formatTokenLimit(value), label)
+    assert.equal(formatTokenLimit(String(value)), label)
+  }
+  for (const value of [-1, '-1', null, undefined, '', NaN, Infinity, 0.5]) assert.equal(formatTokenLimit(value, '?'), '?')
+  for (const value of [1, 1023, 1024, 1025, 128000, 131072, 393216, 1000000, Number.MAX_SAFE_INTEGER]) {
+    for (const kilo of [false, true]) assert.equal(parseTokenLimit(tokenLimitDraft(value, kilo), kilo), String(value))
+  }
+  assert.equal(tokenLimitDraft('128000', true), '125')
+  assert.equal(tokenLimitDraft('1025', true), '1.0009765625')
+  assert.equal(parseTokenLimit('1.5', true), '1536')
+  assert.equal(parseTokenLimit('0.000976562500', true), '1')
+  assert.equal(parseTokenLimit('1.5', false), null)
+  assert.equal(parseTokenLimit(' ', true), '')
+  for (const value of ['0', '-1', '1e3', '3.4.5', '0.1', '10000000000000000', '9'.repeat(4096)]) {
+    assert.equal(parseTokenLimit(value, true), null)
+  }
+})
 
 test('汇总按分显示，单笔在万分之一以下保留两位有效数字，临界值按原文判断', () => {
   const cases = [

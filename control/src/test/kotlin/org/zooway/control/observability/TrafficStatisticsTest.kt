@@ -1,6 +1,8 @@
 package org.zooway.control.observability
 
 import org.zooway.control.PostgresFixture
+import org.zooway.control.billing.reports.CostAnalyticsQuery
+import org.zooway.control.billing.reports.CostSelection
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.http.ControlProblem
 import org.zooway.control.http.HistoryWindow
@@ -21,7 +23,7 @@ import tools.jackson.databind.JsonNode
 
 internal class TrafficStatisticsTest {
     @Test fun absoluteCrossMidnightWindowIncludesPartialBucketAndChecksOwnership() {
-        PostgresFixture.dml().retainingOnFailure { pg ->
+        PostgresFixture.open().retainingOnFailure { pg ->
             val team = UUID.randomUUID()
             pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'team')", team)
             val mine = pg.apiKey(team)
@@ -218,6 +220,59 @@ internal class TrafficStatisticsTest {
             assertEquals(2L, broad["affectedEndpoints"])
             assertEquals(1L, (broad["selected"] as ObservedTraffic).count5xx)
             assertEquals(3L, (broad["platform"] as ObservedTraffic).count5xx)
+        }
+    }
+
+    @Test fun `an unpriced trial prevents a misleading gross margin while a known zero or a refusal does not`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val team = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'Trial')", team)
+            val key = pg.apiKey(team)
+            pg.db.update("INSERT INTO catalog_provider(id,name) VALUES ('actual','Provider A')")
+            val from = Instant.now().truncatedTo(ChronoUnit.SECONDS)
+            val ts = Timestamp.from(from)
+            pg.db.update("""INSERT INTO billing_request(request_id,first_seen_at,accepted_at,sale_status,sale_currency,sale_amount)
+                VALUES ('paid',?,?,'priced','CNY',10)""", ts, ts)
+            pg.db.update("""INSERT INTO billing_request(request_id,first_seen_at,accepted_at,sale_status,sale_quote,
+                    team_id,key_id,delivered_attempt_id,public_model)
+                VALUES ('trial',?,?,'not_billable','{"reason":"site_trial"}',?,?,'c','private-model')""", ts, ts, team, key)
+            pg.db.update("""INSERT INTO billing_attempt(request_id,attempt_id,started_at,usage_status,purchase_status,
+                    purchase_currency,purchase_amount,purchase_quote)
+                VALUES ('paid','a',?,'consistent','priced','CNY',0,'{"priceSource":"CARD"}'),
+                       ('paid','b',?,'not_billable','priced','CNY',0,'{"priceSource":"DEFAULT_ZERO","reason":"rejected_before_execution"}')""", ts, ts)
+            fun summary() = pg.db.operatingAmounts(from, from.plusSeconds(60)).single()
+            val selection = CostSelection(window = HistoryWindow.require(from, from.plusSeconds(60)))
+            fun report() = CostAnalyticsQuery(pg.reporting.named).overview("24h", null, null, "CNY", selection = selection)
+            val priced = summary()
+            assertEquals(0L, priced["defaultZeroAttempts"])
+            assertEquals(0, BigDecimal.ONE.compareTo(priced["grossMarginRate"] as BigDecimal))
+            val known = report()["summary"] as Map<*, *>
+            assertEquals(0, (known["purchaseCost"] as BigDecimal).signum())
+            assertEquals(10, (known["grossProfit"] as BigDecimal).intValueExact())
+            pg.db.update("""INSERT INTO billing_attempt(request_id,attempt_id,started_at,usage_status,purchase_status,
+                    purchase_currency,purchase_amount,purchase_quote,provider_id,start_fact,cache_hit,cache_miss,output_tokens)
+                VALUES ('trial','c',?,'consistent','priced','CNY',0,'{"priceSource":"DEFAULT_ZERO"}',
+                    'actual','{"model":"sample-chat"}',80,20,12)""", ts)
+            val pending = summary()
+            assertEquals(1L, pending["defaultZeroAttempts"])
+            assertNull(pending["grossMarginRate"])
+            val costs = report()
+            val totals = costs["summary"] as Map<*, *>
+            assertEquals(1L, totals["defaultZeroAttempts"])
+            assertNull(totals["purchaseCost"])
+            assertNull(totals["grossProfit"])
+            assertNull(totals["grossMarginPct"])
+            fun missingPrice(group: String) = (costs[group] as List<*>).map { it as Map<*, *> }
+                .single { it["defaultZeroAttempts"] == 1L }
+            for (group in listOf("dailyTrend", "byKey", "byTeam", "byUser", "byModelCost", "byProviderCost")) {
+                assertNull(missingPrice(group)["cost"], group)
+            }
+            assertEquals(112, (missingPrice("byKey")["tokens"] as BigDecimal).intValueExact())
+            assertEquals("sample-chat", missingPrice("byModelCost")["trialModel"])
+            val supplier = missingPrice("byProviderCost")
+            assertEquals("Provider A", supplier["providerName"])
+            assertNull(supplier["sharePct"])
+            assertNull(supplier["avgCostPer1k"])
         }
     }
 

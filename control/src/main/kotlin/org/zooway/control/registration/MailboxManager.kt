@@ -22,9 +22,13 @@ internal class MailboxManager(private val codes: SignupRepo, private val account
         codes.reserve(email, purpose, subject, digest, limit, clock)
     }
 
-    fun reset(code: MailCode, passwordHash: String) = tx.executeWithoutResult {
+    fun operatorHash(code: MailCode) = accounts.localOperatorHash(code.subject.id)
+
+    fun reset(code: MailCode, passwordHash: String, operatorHash: String? = null) = tx.executeWithoutResult {
         consume(code)
         if (!accounts.reset(code.subject.id, code.email, code.subject.epoch, passwordHash)) invalidMailCode()
+        // The UPDATE now owns the user row, also used by operator changes. Reject a stale BCrypt check.
+        if (accounts.localOperatorHash(code.subject.id) != operatorHash) invalidMailCode()
         audit.auditChange("user.password_reset", "user", code.subject.id, actor = code.subject.id)
     }
 

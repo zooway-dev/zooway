@@ -1,16 +1,18 @@
 <script setup>
-import { computed, nextTick, ref, shallowReactive, shallowRef } from 'vue'
+import { computed, nextTick, ref, shallowReactive, shallowRef, useId } from 'vue'
 import { ArrowDown, ArrowUp, ChevronDown, Crop, Headset, Plus, Trash2, Undo2, Upload } from 'lucide-vue-next'
 import { tr } from '../../i18n/index.js'
 import { channelDraft, channelLimit, compressSupportImage, savedSupportImage, validateImageBudget } from '../../utils/supportChannels.js'
-import { supportSchemes } from '../../utils/supportMedia.js'
+import { supportSchemes } from '../../../../common-fe/src/utils/supportMedia.js'
 import ChannelThumbnail from './ChannelThumbnail.vue'
 import SupportImageCropper from './SupportImageCropper.vue'
+import { ElButton, ElCheckbox, ElInput } from '../../utils/ui.js'
 
 defineProps({ disabled: Boolean })
 const channels = defineModel({ type: Array, required: true })
 const busy = defineModel('busy', { type: Boolean, required: true })
 const editing = ref(null)
+const contactId = useId()
 const issue = ref('')
 const selected = computed(() => channels.value.find(row => row.key === editing.value))
 // Draft-only sources follow the row when reordered and never enter the settings payload.
@@ -85,45 +87,45 @@ async function setImage(row, source, area = null) {
   <fieldset class="support-editor" :disabled="disabled || busy">
     <div class="support-heading">
       <h3><Headset :size="15" /> {{ tr('支持渠道') }} <small>{{ channels.length }} / {{ channelLimit }}</small></h3>
-      <button type="button" class="btn btn-sm" :disabled="channels.length >= channelLimit" @click="add">
+      <ElButton class="btn btn-sm" :disabled="channels.length >= channelLimit" @click="add">
         <Plus :size="14" /> {{ tr('添加渠道') }}
-      </button>
+      </ElButton>
     </div>
     <p class="hint">{{ tr('门户顶栏按此顺序展示渠道。关闭“对游客可见”后，仅登录用户可见。未添加时隐藏入口。') }}</p>
     <div v-for="(row, i) in channels" :key="row.key" class="contact" :class="{ expanded: selected === row }">
       <div class="contact-head">
-        <button type="button" class="btn btn-ghost summary" :aria-expanded="selected === row" @click="toggle(row)">
+        <ElButton class="btn btn-ghost summary" :aria-expanded="selected === row" :aria-controls="contactId + '-' + i" @click="toggle(row)">
           <ChannelThumbnail :value="row.imageUrl" />
           <span>{{ row.name || tr('新渠道') }}</span>
           <ChevronDown :size="14" />
-        </button>
-        <label class="visibility">
-          <input type="checkbox" v-model="row.guestVisible" /> {{ tr('对游客可见') }}
-        </label>
+        </ElButton>
+        <ElCheckbox v-model="row.guestVisible" class="visibility" :disabled="disabled || busy">
+          {{ tr('对游客可见') }}
+        </ElCheckbox>
         <div class="actions">
-          <button type="button" class="btn btn-sm btn-icon btn-ghost" :disabled="!i" :aria-label="tr('上移')" :title="tr('上移')" @click="move(i, -1)"><ArrowUp :size="15" /></button>
-          <button type="button" class="btn btn-sm btn-icon btn-ghost" :disabled="i === channels.length - 1" :aria-label="tr('下移')" :title="tr('下移')" @click="move(i, 1)"><ArrowDown :size="15" /></button>
-          <button type="button" class="btn btn-sm btn-icon btn-ghost delete" :aria-label="tr('删除')" :title="tr('删除')" @click="remove(i)"><Trash2 :size="14" /></button>
+          <ElButton class="btn btn-sm btn-icon btn-ghost" :disabled="!i" :aria-label="tr('上移')" @click="move(i, -1)"><ArrowUp :size="15" /></ElButton>
+          <ElButton class="btn btn-sm btn-icon btn-ghost" :disabled="i === channels.length - 1" :aria-label="tr('下移')" @click="move(i, 1)"><ArrowDown :size="15" /></ElButton>
+          <ElButton class="btn btn-sm btn-icon btn-ghost delete" :aria-label="tr('删除')" @click="remove(i)"><Trash2 :size="14" /></ElButton>
         </div>
       </div>
-      <div v-if="selected === row" class="contact-fields">
+      <div v-if="selected === row" :id="contactId + '-' + i" class="contact-fields form-grid">
         <div class="field">
           <label for="support-channel-name">{{ tr('渠道名称') }} *</label>
-          <input id="support-channel-name" class="input" v-model="row.name" maxlength="32" required :placeholder="tr('例如，售前咨询')" />
+          <ElInput id="support-channel-name" v-model="row.name" :maxlength="32" required :disabled="disabled || busy" :placeholder="tr('例如，售前咨询')" />
         </div>
         <div class="field">
           <label for="support-channel-note">{{ tr('说明') }}</label>
-          <input id="support-channel-note" class="input" v-model="row.note" maxlength="120" :placeholder="tr('群号、账号或值班时间')" />
+          <ElInput id="support-channel-note" v-model="row.note" :maxlength="120" :disabled="disabled || busy" :placeholder="tr('群号、账号或值班时间')" />
         </div>
-        <div class="field wide">
+        <div class="field form-wide">
           <label :for="row.imageUrl.startsWith('data:') ? 'channel-file' : 'support-channel-image'">{{ tr('渠道图片') }}</label>
           <div class="image-row">
             <template v-if="row.imageUrl.startsWith('data:')">
-              <button type="button" class="btn btn-sm crop-image" @click="editCrop(row)"><Crop :size="13" />{{ tr('裁剪') }}</button>
-              <button v-if="originals.get(row)?.area" type="button" class="btn btn-sm restore-image" @click="setImage(row, originals.get(row))"><Undo2 :size="13" />{{ tr('恢复整图') }}</button>
-              <button type="button" class="btn btn-sm remove-image" @click="clearImage(row)">{{ tr('移除图片') }}</button>
+              <ElButton class="btn btn-sm crop-image" @click="editCrop(row)"><Crop :size="13" />{{ tr('裁剪') }}</ElButton>
+              <ElButton v-if="originals.get(row)?.area" class="btn btn-sm restore-image" @click="setImage(row, originals.get(row))"><Undo2 :size="13" />{{ tr('恢复整图') }}</ElButton>
+              <ElButton class="btn btn-sm remove-image" @click="clearImage(row)">{{ tr('移除图片') }}</ElButton>
             </template>
-            <input v-else id="support-channel-image" v-model.trim="row.imageUrl" class="input" maxlength="2048" :placeholder="tr('图片网址或站内路径')" />
+            <ElInput v-else id="support-channel-image" v-model.trim="row.imageUrl" :maxlength="2048" :disabled="disabled || busy" :placeholder="tr('图片网址或站内路径')" />
             <input id="channel-file" class="file" type="file" accept="image/png,image/jpeg,image/webp" @change="upload($event, row)" />
             <label for="channel-file" class="btn btn-sm"><Upload :size="13" />{{ busy ? tr('正在压缩…') : tr('上传图片') }}</label>
           </div>
@@ -132,9 +134,9 @@ async function setImage(row, source, area = null) {
           <div class="hint">{{ tr('图片网址和站内路径每张最多 512 KiB。外链需允许后台和门户跨域读取。') }}</div>
           <div v-if="issue && !crop" role="alert" class="issue">{{ issue }}</div>
         </div>
-        <div class="field wide">
+        <div class="field form-wide">
           <label for="support-channel-link">{{ tr('跳转链接') }}</label>
-          <input id="support-channel-link" class="input" v-model.trim="row.linkUrl" maxlength="2048" :placeholder="tr('留空时仅展示，不可点击')" />
+          <ElInput id="support-channel-link" v-model.trim="row.linkUrl" :maxlength="2048" :disabled="disabled || busy" :placeholder="tr('留空时仅展示，不可点击')" />
           <div class="hint">{{ tr('网页将在新窗口打开。客户端链接直接唤起应用。') }}</div>
           <div class="hint schemes">{{ supportSchemes.join(' · ') }}</div>
         </div>
@@ -147,7 +149,7 @@ async function setImage(row, source, area = null) {
 
 <style scoped>
 .support-editor { border: 0; border-top: 1px solid var(--border); padding: 18px 0 0; margin: 0; min-width: 0; }
-.support-heading, .support-heading h3, .contact-head, .visibility, .actions, .image-row { display: flex; align-items: center; gap: 8px; }
+.support-heading, .support-heading h3, .contact-head, .actions, .image-row { display: flex; align-items: center; gap: 8px; }
 .support-heading { justify-content: space-between; flex-wrap: wrap; }
 .support-heading h3 { font-size: 14px; margin: 0; }
 small, .hint, .issue { font-size: 12px; color: var(--text-muted); font-weight: 400; line-height: 1.5; }
@@ -158,20 +160,17 @@ small, .hint, .issue { font-size: 12px; color: var(--text-muted); font-weight: 4
 .summary { flex: 1 1 140px; min-width: 0; height: auto; padding: 2px 4px; justify-content: flex-start; color: var(--text); }
 .summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .summary[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.visibility { font-size: 12px; gap: 5px; cursor: pointer; }
-.visibility input { accent-color: var(--accent); }
+.visibility { --el-checkbox-font-size: 12px; }
 .actions { gap: 2px; margin-left: auto; }
 .delete:hover, .issue { color: var(--danger); }
-.contact-fields { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 14px; padding: 14px; border-top: 1px solid var(--border-subtle); }
-.wide { grid-column: 1 / -1; }
+.contact-fields { padding: 14px; border-top: 1px solid var(--border-subtle); }
 .image-row { flex-wrap: wrap; }
-.image-row .input { flex: 1 1 180px; min-width: 0; }
+.image-row .el-input { flex: 1 1 180px; width: auto; min-width: 0; }
 .image-row label { cursor: pointer; }
 .file { width: 1px; height: 1px; position: absolute; clip-path: inset(50%); }
 .file:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
 .schemes { overflow-wrap: anywhere; }
 @media (max-width: 680px) {
-  .contact-fields { grid-template-columns: minmax(0, 1fr); }
   .summary { flex-basis: 100%; }
 }
 </style>

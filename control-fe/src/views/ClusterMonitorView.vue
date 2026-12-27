@@ -17,11 +17,12 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-vue-next'
-import MultiSeriesChart from '../components/MultiSeriesChart.vue'
-import TimeRangePicker from '../components/TimeRangePicker.vue'
-import ContextTip from '../components/ContextTip.vue'
+import MultiSeriesChart from '../../../common-fe/src/components/MultiSeriesChart.vue'
+import TimeRangePicker from '../../../common-fe/src/components/TimeRangePicker.vue'
+import ContextTip from '../../../common-fe/src/components/ContextTip.vue'
 import { DEMO_MODE_ENABLED, adminSession, controlApi, fmtTime } from '../api/client.js'
 import { createRelativeRange, resolveTimeRange } from '../utils/format.js'
+import { ElButton, ElAlert, ElTag, ElTooltip } from '../utils/ui.js'
 
 const emit = defineEmits(['toast', 'navigate'])
 
@@ -54,6 +55,7 @@ const isSingleEmbedded = computed(() =>
 
 const filteredNodes = computed(() => {
   if (nodeFilter.value === 'offline') return offlineNodes.value
+  if (nodeFilter.value === 'abnormal') return onlineNodes.value.filter(n => n.status !== 'healthy')
   if (nodeFilter.value === 'online') return onlineNodes.value
   return onlineNodes.value.filter(n => n.modules.includes(nodeFilter.value))
 })
@@ -110,9 +112,9 @@ const deployModeLabel = computed(() => {
 })
 
 const moduleLabelMap = {
-  gateway: { short: 'GW', full: 'Gateway', cls: 'badge-brand' },
-  protocol: { short: 'PROTO', full: 'Protocol', cls: 'badge-info' },
-  control: { short: 'CTRL', full: 'Control', cls: '' },
+  gateway: { short: 'GW', full: 'Gateway', tagType: 'primary' },
+  protocol: { short: 'PROTO', full: 'Protocol', tagType: 'info' },
+  control: { short: 'CTRL', full: 'Control', tagType: 'info' },
 }
 
 function metricOrNull(v) {
@@ -308,8 +310,8 @@ watch(timeRange, load, { deep: true })
       <div style="flex: 1; min-width: 280px">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
           <h1>{{ tr('节点与 JVM / Netty 监控') }}</h1>
-          <span class="badge badge-info">{{ deployModeLabel }}</span>
-          <span class="badge mono">{{ clusterMeta.seriesMode || 'latest-30m' }}</span>
+          <ElTag type="primary" effect="light" size="small">{{ deployModeLabel }}</ElTag>
+          <ElTag type="info" effect="light" size="small" class="mono">{{ clusterMeta.seriesMode || 'latest-30m' }}</ElTag>
         </div>
         <p>
           {{ tr('以真实 JVM / Pod 实例为主体，动态组合 Gateway / Protocol / Control 运行态；支持最近 {0} 小时任意绝对时段回查，同时兼容 Prometheus + Grafana 外接。', clusterMeta.retentionHours || 72) }}
@@ -324,25 +326,29 @@ watch(timeRange, load, { deep: true })
           :time-zone="adminSession.timeZone"
           :max-hours="clusterMeta.retentionHours || 72"
         />
-        <div v-if="adminSession.mode === 'demo'" class="tabs" style="margin: 0" :title="demoHints.topology">
-          <button type="button" class="tab-btn" :class="{ active: demoTopology === 'multi-pod' }" @click="demoTopology = 'multi-pod'">{{ tr('独立多 Pod') }}</button>
-          <button type="button" class="tab-btn" :class="{ active: demoTopology === 'hybrid' }" @click="demoTopology = 'hybrid'">{{ tr('混合嵌入') }}</button>
-          <button type="button" class="tab-btn" :class="{ active: demoTopology === 'embedded' }" @click="demoTopology = 'embedded'">{{ tr('单进程') }}</button>
-        </div>
-        <button class="btn" type="button" @click="openGrafana" :title="tr('配置 CONTROL_GRAFANA_URL 后可一键跳转外置 Grafana')">
-          <ExternalLink :size="14" :stroke-width="1.8" />
-          <span>Grafana</span>
-        </button>
-        <button class="btn" type="button" @click="load" :disabled="loading">
+        <ElTooltip v-if="adminSession.mode === 'demo'" :content="demoHints.topology" :disabled="!demoHints.topology">
+          <div class="tabs" style="margin: 0">
+            <button type="button" class="tab-btn" :class="{ active: demoTopology === 'multi-pod' }" @click="demoTopology = 'multi-pod'">{{ tr('独立多 Pod') }}</button>
+            <button type="button" class="tab-btn" :class="{ active: demoTopology === 'hybrid' }" @click="demoTopology = 'hybrid'">{{ tr('混合嵌入') }}</button>
+            <button type="button" class="tab-btn" :class="{ active: demoTopology === 'embedded' }" @click="demoTopology = 'embedded'">{{ tr('单进程') }}</button>
+          </div>
+        </ElTooltip>
+        <ElTooltip :content="tr('配置 CONTROL_GRAFANA_URL 后可一键跳转外置 Grafana')">
+          <ElButton class="btn" @click="openGrafana">
+            <ExternalLink :size="14" :stroke-width="1.8" />
+            <span>Grafana</span>
+          </ElButton>
+        </ElTooltip>
+        <ElButton class="btn" @click="load" :disabled="loading">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
           <span>{{ tr('刷新') }}</span>
-        </button>
+        </ElButton>
       </div>
     </div>
 
-    <div v-if="!supported" class="alert alert-warn" style="margin-bottom: 16px">
+    <ElAlert v-if="!supported" type="warning" :closable="false" show-icon style="margin-bottom: 16px">
       {{ tr('当前实时后端尚未接入实例指标接口') }} <code class="mono">GET /admin/cluster/nodes</code>{{ tr('（详见') }} <code class="mono">docs/frontend-api-gaps.md</code>{{ tr('）') }}<template v-if="DEMO_MODE_ENABLED">{{ demoHints.cluster }}</template>{{ tr('。') }}
-    </div>
+    </ElAlert>
 
     <template v-if="nodes.length">
       <!-- ADAPTIVE TOP AREA: Single-Process Embedded Banner vs Multi-Pod Cluster Summary & Selector -->
@@ -351,10 +357,10 @@ watch(timeRange, load, { deep: true })
           <div class="eb-title-row">
             <span class="pod-dot" :class="activeNode.status === 'healthy' ? 'dot-ok' : 'dot-warn'" />
             <span class="mono eb-name">{{ activeNode.instance }}</span>
-            <span v-for="m in activeNode.modules" :key="m" class="badge" :class="moduleLabelMap[m]?.cls">{{ moduleLabelMap[m]?.full }}</span>
-            <span class="badge" :class="activeNode.status === 'healthy' ? 'badge-ok' : 'badge-warn'">
+            <ElTag v-for="m in activeNode.modules" :key="m" :type="moduleLabelMap[m]?.tagType || 'info'" effect="light" size="small">{{ moduleLabelMap[m]?.full }}</ElTag>
+            <ElTag :type="activeNode.status === 'healthy' ? 'success' : 'warning'" effect="light" size="small">
               {{ tr('单 JVM 共享内存 · {0}', activeNode.status === 'healthy' ? tr('健康') : tr('异常')) }}
-            </span>
+            </ElTag>
           </div>
           <div class="eb-meta mono">
             {{ tr('{0} · PID {1} · {2} · 运行 {3} · Load {4} · FD {5}/{6}', activeNode.host, activeNode.pid, activeNode.jvm.version, activeNode.uptime, fmtNum(activeNode.hostMetrics.load1m, 2), activeNode.hostMetrics.fdUsed ?? '—', activeNode.hostMetrics.fdMax ?? '—') }}
@@ -415,6 +421,7 @@ watch(timeRange, load, { deep: true })
         <div class="filter-row">
           <div class="tabs" style="margin: 0">
             <button type="button" class="tab-btn" :class="{ active: nodeFilter === 'online' }" :aria-pressed="nodeFilter === 'online'" @click="nodeFilter = 'online'">{{ tr('在线实例 ({0})', onlineNodes.length) }}</button>
+            <button v-if="clusterTotals.warnCount" type="button" class="tab-btn" :class="{ active: nodeFilter === 'abnormal' }" :aria-pressed="nodeFilter === 'abnormal'" @click="nodeFilter = 'abnormal'">{{ tr('仅异常 ({0})', clusterTotals.warnCount) }}</button>
             <button v-for="(label, mod) in moduleLabelMap" :key="mod" type="button" class="tab-btn"
               :class="{ active: nodeFilter === mod }" :aria-pressed="nodeFilter === mod" @click="nodeFilter = mod">{{ tr('含 {0}', label.full) }}</button>
             <button v-if="offlineNodes.length" type="button" class="tab-btn" :class="{ active: nodeFilter === 'offline' }"
@@ -441,7 +448,7 @@ watch(timeRange, load, { deep: true })
                 <span class="mono pod-name" :title="n.instance">{{ n.instance }}</span>
               </div>
               <div class="pod-mods">
-                <span v-for="m in n.modules" :key="m" class="badge pod-role" :class="moduleLabelMap[m]?.cls">{{ moduleLabelMap[m]?.short }}</span>
+                <ElTag v-for="m in n.modules" :key="m" :type="moduleLabelMap[m]?.tagType || 'info'" effect="light" size="small" class="pod-role">{{ moduleLabelMap[m]?.short }}</ElTag>
               </div>
             </div>
 
@@ -471,10 +478,9 @@ watch(timeRange, load, { deep: true })
 
       <!-- SELECTED INSTANCE DEEP TELEMETRY -->
       <template v-if="activeNode">
-        <div v-if="activeNode.warningNote" class="alert alert-warn" style="margin-bottom: 16px; display: flex; align-items: flex-start; gap: 8px">
-          <AlertTriangle :size="15" style="flex-shrink: 0; margin-top: 2px" />
-          <span><strong>{{ activeNode.instance }}</strong>{{ tr('：{0}', activeNode.warningNote) }}</span>
-        </div>
+        <ElAlert v-if="activeNode.warningNote" type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+          <strong>{{ activeNode.instance }}</strong>{{ tr('：{0}', activeNode.warningNote) }}
+        </ElAlert>
 
         <!-- ROW 1: Host CPU/Mem & Network Bandwidth -->
         <div class="charts-2col">
@@ -744,7 +750,7 @@ watch(timeRange, load, { deep: true })
                     <span style="font-size: 12.5px; font-weight: 550">{{ pool.name }}</span>
                     <span class="num" style="font-size: 12px">
                       {{ tr('活跃') }} <strong>{{ pool.active }}</strong> {{ tr('· 空闲 {0} · 上限 {1}', pool.idle, pool.max) }}
-                      <span v-if="pool.pending > 0" class="badge badge-danger" style="margin-left: 6px">{{ tr('排队 {0}', pool.pending) }}</span>
+                      <ElTag v-if="pool.pending > 0" type="danger" effect="light" size="small" style="margin-left: 6px">{{ tr('排队 {0}', pool.pending) }}</ElTag>
                       <span v-else style="color: var(--text-muted); margin-left: 6px">{{ tr('排队 0') }}<template v-if="metricOrNull(pool.acquireP99Ms) !== null"> · P99 {{ fmtNum(pool.acquireP99Ms, 1) }} ms</template></span>
                     </span>
                   </div>
@@ -867,7 +873,7 @@ watch(timeRange, load, { deep: true })
 
 .pod-grid {
   display: grid;
-  grid-template-columns: repeat(var(--cols, 5), minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 10px;
   margin-bottom: 16px;
   align-items: stretch;
@@ -901,8 +907,8 @@ watch(timeRange, load, { deep: true })
 .dot-warn { background: #ff9500; box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.2); }
 .pod-name { font-weight: 650; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pod-mods { display: flex; gap: 3px; flex-shrink: 0; }
-.pod-role { padding: 1px 5px; font-size: 9.5px; letter-spacing: 0.02em; flex-shrink: 0; }
-.pod-meta { font-size: 11px; color: var(--text-muted); }
+.pod-role { height: 18px; line-height: 16px; padding: 0 5px; font-size: 9.5px; letter-spacing: 0.02em; flex-shrink: 0; }
+.pod-meta { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .pod-bars { display: flex; flex-direction: column; gap: 5px; }
 .pb-row { display: grid; grid-template-columns: 28px 1fr 32px; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }

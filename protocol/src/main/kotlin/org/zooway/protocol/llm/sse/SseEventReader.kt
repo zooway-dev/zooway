@@ -193,6 +193,9 @@ internal class SseEventReader(
         }
         if (result.unreadable) archive.issue(eventIndex, "invalid_json", bytes)
         else if (result.reportedError || result.reason == "upstream_error") archive.issue(eventIndex, "upstream_error", bytes)
+        val rewritten = result.data?.let { replaceData(text, it) }
+        if (archive.inspectBeforeCapture && !result.unreadable)
+            archive.inspected(eventIndex, rewritten ?: bytes, result.output, result.reportedError || result.reason == "upstream_error")
         // A usage event can also change the EventSource resume cursor or reconnection delay.
         hiddenFrame = result.hide && !hasControlField
         if (result.reportedError) reportedError = true
@@ -201,8 +204,7 @@ internal class SseEventReader(
             result.frames?.forEach(emit)
             if (dataLines == 0 && text.startsWith(':')) emit(KEEP_ALIVE)
         } else if (publish && !hiddenFrame) {
-            val replacement = result.data
-            emit(if (replacement == null) bytes else replaceData(text, replacement))
+            emit(rewritten ?: bytes)
         }
         return result.output
     }

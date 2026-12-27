@@ -45,6 +45,10 @@ import org.zooway.control.accounts.teams.TeamEligibilityQuery
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.billing.WalletFixture
 import org.zooway.control.config.SystemConfigRepo
+import org.zooway.control.config.bootstrap.ControlDatabaseSettings
+import org.zooway.control.pricing.lookup.EndpointCostsQuery
+import org.zooway.control.pricing.preview.PricingPreviewFacade
+import org.zooway.control.pricing.preview.PricingPreviewQuery
 import org.zooway.control.credentials.ManagedCredentials
 import org.zooway.control.pricing.PricingQuery
 import org.springframework.core.env.Environment
@@ -95,7 +99,10 @@ internal class AccountFixture(
     val lifecycle = UserLifecycleService(lifecycleManager, UserProfileQuery(db), operatorQuery, UserKeyImpactQuery(db))
 
     val wallets by lazy { existingWallets ?: WalletFixture(db, tx, PricingQuery(db)) }
-    val administrationManager by lazy { AccountAdministrationManager(tx, accounts, teams, wallets.repo, audit, systemRepo) }
+    val pricingPreview by lazy {
+        PricingPreviewFacade(PricingPreviewQuery(db, tx, ControlDatabaseSettings("", "", "")), PricingQuery(db), EndpointCostsQuery(db))
+    }
+    val administrationManager by lazy { AccountAdministrationManager(tx, accounts, teams, wallets.repo, audit, systemRepo, config) }
     val administration by lazy {
         AccountAdministrationService(passwords, administrationManager, memberships, TeamAdminQuery(db), system)
     }

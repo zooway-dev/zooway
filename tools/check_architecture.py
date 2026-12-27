@@ -9,13 +9,13 @@ from pathlib import Path, PurePosixPath
 
 from architecture_rules import source_rules
 from check_service_boundaries import source_checks
+from postgres_migrations import migration_sql
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("common", "control", "gateway", "protocol")
 TOOLS = ROOT / "tools"
 BASELINE = "tools/control_legacy.json"
 WIDTH_LIMIT = 15
-V1 = "control/src/main/resources/db/postgresql/V1__init.sql"
 
 
 def ddl_tokens(source):
@@ -59,10 +59,51 @@ def ddl_tokens(source):
             i += 1
 
 
+def altered_column_errors(tokens, table, start_index):
+    # Split only top-level ALTER actions. Commas inside numeric precision or a CHECK
+    # do not start a new column. An ADD cannot rely on a later migration for NOT NULL.
+    action, depth = [], 0
+    for index in range(start_index, len(tokens) + 1):
+        token = tokens[index] if index < len(tokens) else ";"
+        if not depth and token in (",", ";"):
+            if action[:1] == ["add"] and action[1:2] not in (["constraint"], ["primary"], ["unique"], ["foreign"], ["check"]):
+                start = 2 if action[1:2] == ["column"] else 1
+                if action[start:start+3] == ["if", "not", "exists"]:
+                    start += 3
+                if start < len(action) and ("not", "null") not in zip(action, action[1:]):
+                    yield f"{table}.{action[start]}: missing NOT NULL"
+            if action[:1] == ["alter"] and action[-3:] == ["drop", "not", "null"]:
+                yield f"{table}: DROP NOT NULL is forbidden"
+            if token == ";":
+                return
+            action = []
+        elif token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif not depth:
+            action.append(token)
+
+
 def schema_errors(ddl, owners):
     tokens = list(ddl_tokens(ddl))
     tables = set()
     for i,t in enumerate(tokens):
+        if t == "alter" and tokens[i+1:i+2] == ["table"]:
+            table = i + 2
+            if tokens[table:table+2] == ["if", "exists"]:
+                table += 2
+            if tokens[table:table+1] == ["only"]:
+                table += 1
+            if tokens[table+1:table+2] == ["."]:
+                table += 2
+            if table >= len(tokens):
+                yield "ALTER TABLE: missing table name"
+                continue
+            start = table + 1
+            if tokens[start:start+1] == ["*"]:
+                start += 1
+            yield from altered_column_errors(tokens, tokens[table], start)
         if t!="create" or tokens[i+1:i+2]!=["table"]:
             continue
         table = tokens[i+2]
@@ -92,7 +133,7 @@ def schema_errors(ddl, owners):
         for missing in {"create_time","last_update_time","deleted"} - fields.keys():
             yield f"{table}: missing {missing}"
     for table in sorted(tables ^ owners.keys()):
-        yield f"{table}: V1 and Repo ownership manifest differ"
+        yield f"{table}: migrations and Repo ownership manifest differ"
     for table, owner in owners.items():
         parts = owner.split("/")
         if len(parts)<2 or any(not part.isidentifier() for part in parts) or not parts[-1].endswith("Repo"):
@@ -255,10 +296,11 @@ def main():
     if args.base or (ROOT/".git").exists():
         errors.extend(verify_baseline(args.base or "HEAD", owners, baseline, not args.no_cache))
     if args.module in (None,"zooway-parent","control"):
-        sql = sorted(p.name for p in (ROOT/V1).parent.glob("*.sql"))
-        if sql != ["V1__init.sql"]:
-            errors.append("PostgreSQL migrations must contain only V1__init.sql")
-        errors.extend(schema_errors((ROOT/V1).read_text(encoding="utf-8"),owners))
+        try:
+            ref = args.base or ("HEAD" if (ROOT / ".git").exists() else None)
+            errors.extend(schema_errors(migration_sql(ROOT, ref), owners))
+        except (OSError, ValueError, subprocess.CalledProcessError) as failure:
+            errors.append(f"PostgreSQL migrations: {failure}")
     modules = MODULES if args.module is None else ((args.module,) if args.module in MODULES else ())
     for module in modules:
         paths = module_paths[module]

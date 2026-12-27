@@ -1,7 +1,8 @@
 <script setup>
+import { ElAlert, ElButton, ElInput, ElTag, ElTooltip } from '../../../common-fe/src/utils/ui.js'
 import { tr } from '../i18n/index.js'
 import { computed, onMounted, ref } from 'vue'
-import { AlertTriangle, Calendar, CheckCircle2, Copy, Play, Search, Sparkles, Tag } from 'lucide-vue-next'
+import { Calendar, CheckCircle2, Copy, Play, Search, Sparkles, Tag } from 'lucide-vue-next'
 import { portalApi } from '../api/client.js'
 
 const emit = defineEmits(['toast', 'navigate', 'open-playground'])
@@ -11,11 +12,11 @@ const category = ref('all')
 const query = ref('')
 
 const catMeta = {
-  protocol: { get label() { return tr('协议与入口') }, cls: 'badge-brand' },
-  model: { get label() { return tr('新模型上架') }, cls: 'badge-ok' },
-  feature: { get label() { return tr('网关能力') }, cls: 'badge-info' },
-  pricing: { get label() { return tr('价格调整') }, cls: 'badge-warn' },
-  deprecation: { get label() { return tr('下线预告') }, cls: 'badge-danger' },
+  protocol: { get label() { return tr('协议与入口') }, cls: 'primary' },
+  model: { get label() { return tr('新模型上架') }, cls: 'success' },
+  feature: { get label() { return tr('网关能力') }, cls: 'info' },
+  pricing: { get label() { return tr('价格调整') }, cls: 'warning' },
+  deprecation: { get label() { return tr('下线预告') }, cls: 'danger' },
 }
 
 const filtered = computed(() => {
@@ -52,19 +53,18 @@ onMounted(async () => {
         <p>{{ tr('实时同步 Zooway 新模型上架、OpenAI / Anthropic / Gemini 协议支持演进、刊例价调整与模型下线迁移公告。') }}</p>
       </div>
       <div class="cl-search">
-        <Search :size="14" class="cl-search-ic" />
-        <input v-model="query" class="input cl-search-in" :placeholder="tr('搜索模型名、协议或版本变更…')" />
+        <ElInput v-model="query" :prefix-icon="Search" clearable :placeholder="tr('搜索模型名、协议或版本变更…')" />
       </div>
     </div>
 
     <div style="margin-bottom: 18px">
       <div class="tabs" style="margin: 0">
-        <button type="button" class="tab-btn" :class="{ active: category === 'all' }" @click="category = 'all'">{{ tr('全部记录 ({0})', [items.length]) }}</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'protocol' }" @click="category = 'protocol'">{{ tr('协议与入口') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'model' }" @click="category = 'model'">{{ tr('新模型上架') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'feature' }" @click="category = 'feature'">{{ tr('网关能力') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'pricing' }" @click="category = 'pricing'">{{ tr('价格调整') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: category === 'deprecation' }" @click="category = 'deprecation'">{{ tr('下线预告') }}</button>
+        <ElButton link class="tab-btn" :class="{ active: category === 'all' }" @click="category = 'all'">{{ tr('全部记录 ({0})', [items.length]) }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: category === 'protocol' }" @click="category = 'protocol'">{{ tr('协议与入口') }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: category === 'model' }" @click="category = 'model'">{{ tr('新模型上架') }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: category === 'feature' }" @click="category = 'feature'">{{ tr('网关能力') }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: category === 'pricing' }" @click="category = 'pricing'">{{ tr('价格调整') }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: category === 'deprecation' }" @click="category = 'deprecation'">{{ tr('下线预告') }}</ElButton>
       </div>
     </div>
 
@@ -81,7 +81,7 @@ onMounted(async () => {
 
         <div class="card tl-card">
           <div class="tl-head">
-            <span class="badge" :class="catMeta[rel.category]?.cls || ''">{{ catMeta[rel.category]?.label || rel.category }}</span>
+            <ElTag size="small" :type="catMeta[rel.category]?.cls || 'info'">{{ catMeta[rel.category]?.label || rel.category }}</ElTag>
             <h2>{{ rel.title }}</h2>
           </div>
 
@@ -89,17 +89,14 @@ onMounted(async () => {
 
           <div v-if="rel.models?.length" class="tl-models">
             <span class="tl-models-label"><Tag :size="12" /> {{ tr('涉及模型：') }}</span>
-            <button
-              v-for="m in rel.models"
-              :key="m"
-              type="button"
-              class="model-pill mono"
-              :title="tr('点击前往 Playground 试调此模型')"
-              @click="emit('open-playground', { publicModel: m })"
-            >
-              <span>{{ m }}</span>
-              <Play :size="10" />
-            </button>
+            <ElTooltip v-for="m in rel.models" :key="m" :content="tr('点击前往 Playground 试调此模型')">
+              <ElButton
+                link class="model-pill mono"
+              @click="emit('open-playground', { publicModel: m })">
+                <span>{{ m }}</span>
+                <Play :size="10" />
+              </ElButton>
+            </ElTooltip>
           </div>
 
           <ul v-if="rel.highlights?.length" class="tl-list">
@@ -109,10 +106,10 @@ onMounted(async () => {
             </li>
           </ul>
 
-          <div v-if="rel.migrationNote" class="alert alert-warn" style="margin: 12px 0 0; display: flex; align-items: flex-start; gap: 8px">
-            <AlertTriangle :size="15" style="flex-shrink: 0; margin-top: 2px" />
+          <ElAlert :closable="false" show-icon type="warning" v-if="rel.migrationNote"
+            style="margin-top: 12px">
             <span><strong>{{ tr('迁移指引：') }}</strong> {{ rel.migrationNote }}</span>
-          </div>
+          </ElAlert>
         </div>
       </article>
     </div>
@@ -122,8 +119,6 @@ onMounted(async () => {
 <style scoped>
 .cl-wrap { max-width: 1120px; }
 .cl-search { position: relative; display: inline-flex; align-items: center; width: min(290px, 100%); }
-.cl-search-ic { position: absolute; left: 10px; color: var(--text-muted); pointer-events: none; }
-.cl-search-in { padding-left: 30px; width: 100%; }
 
 .timeline { display: flex; flex-direction: column; gap: 16px; }
 .tl-row {

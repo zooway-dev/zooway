@@ -1,6 +1,6 @@
 import { reactive, watch } from 'vue'
 import { tr } from '../i18n/index.js'
-import { loadSupportImage, supportLink } from '../utils/supportMedia.js'
+import { loadSupportImage, supportLink } from '../../../common-fe/src/utils/supportMedia.js'
 import { browserTimeZone, sanitizeSiteSettings } from '../utils/format.js'
 import { keyPrefix, validKeyTag } from '../utils/modelKey.js'
 import { demoBuild, filterByWindow, uuid } from './http.js'
@@ -290,23 +290,42 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
       const revision = ++modelBaseRevision
       if (demoBuild && session.mode === 'demo') {
         session.modelApiBase = session.demo.modelApiBase || '/gateway/'
+        session.modelBaseStatus = 'ready'
         return { baseUrl: session.modelApiBase }
       }
-      const data = await liveFetch('/settings/model-api-base')
-      if (revision === modelBaseRevision && session.mode === 'live' && data?.baseUrl) session.modelApiBase = data.baseUrl
-      return data
+      session.modelBaseStatus = 'loading'
+      try {
+        const data = await liveFetch('/settings/model-api-base')
+        if (revision === modelBaseRevision && session.mode === 'live') {
+          if (data?.baseUrl) session.modelApiBase = data.baseUrl
+          session.modelBaseStatus = data?.baseUrl ? 'ready' : 'error'
+        }
+        return data
+      } catch (error) {
+        if (revision === modelBaseRevision && session.mode === 'live') session.modelBaseStatus = 'error'
+        throw error
+      }
     },
 
     // [EXISTING] DELETE /account/session
-    async logout() {
+    async logout({ revoked = false } = {}) {
       const revision = ++session.authRevision
-      if (session.mode === 'live' && session.token) {
+      if (!revoked && session.mode === 'live' && session.token) {
         await liveFetch('/account/session', { method: 'DELETE' }).catch(() => {})
       }
       if (revision !== session.authRevision) return
       setToken('')
       session.user = null
       session.activeTeamId = ''
+    },
+
+    async changePassword(currentPassword, newPassword) {
+      const revision = session.authRevision
+      if (demoBuild && session.mode === 'demo') return true
+      await liveFetch('/account/me/password', {
+        method: 'PUT', body: JSON.stringify({ currentPassword, newPassword }),
+      })
+      return revision === session.authRevision
     },
 
     // [EXISTING] GET /account/me
@@ -423,7 +442,7 @@ export function createAccountsApi({ session, setToken, liveFetch }) {
           .slice(0, 43).replaceAll('+', '-').replaceAll('/', '_')
         const secret = prefix + random
         const team = session.demo.me.teams.find(t => t.id === input.teamId)
-        const allowConv = !!input.allowProtocolConversion
+        const allowConv = input.allowProtocolConversion ?? true
         session.demo.keys.unshift({
           id,
           ownerUserId: session.user?.id || '11a0bc23-5d12-4e78-8b20-001122334455',

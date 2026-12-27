@@ -1,4 +1,5 @@
 <script setup>
+import { ElButton, ElCheckbox, ElInput, ElTag } from '../../../common-fe/src/utils/ui.js'
 import { computed, nextTick, ref } from 'vue'
 import { tr } from '../i18n/index.js'
 
@@ -57,25 +58,20 @@ function searchKey(event) {
 
 <template>
   <div class="model-allowlist" role="group" :aria-label="tr('授权模型')">
-    <input ref="search" v-model="query" class="input" type="search" autocomplete="off" spellcheck="false"
-      :aria-label="tr('搜索公开模型名或渠道别名')" :placeholder="tr('搜索公开模型名或渠道别名')"
-      @keydown="searchKey" />
+    <ElInput ref="search" v-model="query" type="search" autocomplete="off" spellcheck="false"
+      :aria-label="tr('搜索公开模型名或渠道别名')" :placeholder="tr('搜索公开模型名或渠道别名')" @keydown="searchKey" />
     <div class="allowlist-tools">
       <strong role="status">{{ tr('已选 {0} 个模型', [selected.size]) }}</strong>
-      <label><input v-model="onlySelected" type="checkbox" /> {{ tr('仅看已选') }}</label>
-      <button class="btn btn-sm" type="button" :disabled="allSelected"
-        @click="selectResults">{{ tr('全选搜索结果（{0}）', [selectable.length]) }}</button>
-      <button class="btn btn-sm" type="button" :disabled="!selected.size" @click="clearSelection">{{ tr('清空选择') }}</button>
+      <ElCheckbox v-model="onlySelected">{{ tr('仅看已选') }}</ElCheckbox>
+      <ElButton class="btn btn-sm" :disabled="allSelected" @click="selectResults">{{ tr('全选搜索结果（{0}）', [selectable.length]) }}</ElButton>
+      <ElButton class="btn btn-sm" :disabled="!selected.size" @click="clearSelection">{{ tr('清空选择') }}</ElButton>
     </div>
     <div v-if="results.length" ref="list" class="allowlist-models" @keydown.esc.prevent.stop="search.focus()">
-      <label v-for="(name, index) in results" :key="name" :class="{ active: selected.has(name) }">
-        <input type="checkbox" :checked="selected.has(name)" @change="toggle(name, index)"
-          @keydown.enter.prevent="toggle(name, index)" @keydown.up.prevent="focusOption(index - 1)"
-          @keydown.down.prevent="focusOption(index + 1)" @keydown.home.prevent="focusOption(0)"
-          @keydown.end.prevent="focusOption(results.length - 1)" />
+      <ElCheckbox v-for="(name, index) in results" :key="name" :class="{ active: selected.has(name) }"
+        :model-value="selected.has(name)" @change="toggle(name, index)" @keydown.enter.prevent="toggle(name, index)" @keydown.up.prevent="focusOption(index - 1)" @keydown.down.prevent="focusOption(index + 1)" @keydown.home.prevent="focusOption(0)" @keydown.end.prevent="focusOption(results.length - 1)">
         <span class="mono">{{ name }}</span>
-        <span v-if="!granted.has(name)" class="badge badge-warn">{{ tr('已不在团队授权范围') }}</span>
-      </label>
+        <ElTag size="small" type="warning" v-if="!granted.has(name)">{{ tr('已不在团队授权范围') }}</ElTag>
+      </ElCheckbox>
     </div>
     <div v-else class="hint" role="status">{{ granted.size ? tr('没有匹配项') : tr('当前团队暂无授权模型。') }}</div>
     <div v-if="error && (granted.size || selected.size)" class="allowlist-warning" role="status">{{ error }}</div>
@@ -84,15 +80,15 @@ function searchKey(event) {
 
 <style scoped>
 .model-allowlist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 4px; }
-.allowlist-tools, .model-allowlist label { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.allowlist-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
 .allowlist-tools strong { margin-right: auto; }
-.model-allowlist label { cursor: pointer; min-height: 30px; }
-.model-allowlist input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
+.model-allowlist .el-checkbox { min-height: 30px; margin: 0; height: auto; }
+.allowlist-models :deep(.el-checkbox__label) { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px; white-space: normal; }
 .allowlist-models { max-height: min(200px, 35vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.allowlist-models label { padding: 6px 8px; border-radius: 6px; }
-.allowlist-models label:hover { background: var(--surface-hover); }
-.allowlist-models label.active { background: var(--accent-soft); color: var(--accent-soft-text); }
-.allowlist-models label:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
+.allowlist-models .el-checkbox { display: flex; padding: 6px 8px; border-radius: 6px; }
+.allowlist-models .el-checkbox:hover { background: var(--surface-hover); }
+.allowlist-models .el-checkbox.active { background: var(--accent-soft); color: var(--accent-soft-text); }
+.allowlist-models .el-checkbox:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .allowlist-models .mono { flex: 1; overflow-wrap: anywhere; min-width: 0; }
 .allowlist-warning { color: var(--warn); font-size: 12px; }
 </style>

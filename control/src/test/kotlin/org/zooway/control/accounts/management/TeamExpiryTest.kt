@@ -4,6 +4,7 @@ import org.zooway.control.PostgresFixture
 import org.zooway.control.accounts.AccountFixture
 import org.zooway.control.accounts.credentialDigest
 import org.zooway.control.accounts.keys.KeyRequest
+import org.zooway.control.accounts.portal.AccountProfileQuery
 import org.zooway.control.accounts.management.AccountAdministrationService.NewTeam
 import org.zooway.control.accounts.management.AccountAdministrationService.NewUser
 import org.zooway.control.accounts.management.AccountAdministrationService.TeamExpiry
@@ -30,7 +31,7 @@ internal class TeamExpiryTest {
             val accounts = AccountFixture(pg.db, pg.tx)
             val credentials = accounts.credentials(env)
             val wallets = accounts.wallets
-            val admin = AccountAdminController(credentials, accounts.administration)
+            val admin = AccountAdminController(credentials, accounts.administration, accounts.pricingPreview)
             val operator = MockHttpServletRequest().asTestOperator()
             val deadline = Instant.ofEpochSecond(Instant.now().epochSecond + 3600)
             val earlier = deadline.minusSeconds(60)
@@ -46,6 +47,13 @@ internal class TeamExpiryTest {
             val short = keys.issue(user, KeyRequest(team, "short", expiresAt = earlier))
             val long = keys.issue(user, KeyRequest(team, "long"))
             val session = credentialDigest(credentials.login("trial-user", password))
+            fun portalDeadline(): Instant? {
+                val me = AccountProfileQuery(pg.db).me(session)
+                val membership = (me["teams"] as List<*>).filterIsInstance<Map<*, *>>().single { it["id"] == team }
+                assertTrue("expiresAt" in membership)
+                return (membership["expiresAt"] as Timestamp?)?.toInstant()
+            }
+            assertEquals(deadline, portalDeadline())
             val playground = pg.tx.execute { keys.playground(session, team) }
             val snapshots = accounts.gatewayAccess
             fun deadlines() = snapshots.access().keys().values.filter { it.teamId() == team }
@@ -71,6 +79,7 @@ internal class TeamExpiryTest {
             assertEquals(expected, deadlines())
             val past = deadline.minusSeconds(7200)
             admin.updateTeam(operator, team, TeamExpiry(past))
+            assertEquals(past, portalDeadline())
             assertEquals(expected.keys.associateWith { past }, deadlines())
             assertEquals(true, admin.team(operator, team)["expired"])
             val page = (admin.teamsPage(operator, 1, 50)["items"] as List<*>).filterIsInstance<Map<*,*>>()
@@ -92,6 +101,7 @@ internal class TeamExpiryTest {
             assertEquals("POSTPAID", wallets.query.view(team).billingMode)
             assertEquals(0, BigDecimal.TEN.compareTo(wallets.query.view(team).creditLimit))
             admin.updateTeam(operator, team, TeamExpiry(neverExpires = true))
+            assertNull(portalDeadline())
             assertNull(admin.team(operator, team)["expiresAt"])
             assertEquals(mapOf(short.id to earlier, long.id to null, playground.keyId to null), deadlines())
             assertEquals(listOf(true, false, true), versions().map { it["active"] })

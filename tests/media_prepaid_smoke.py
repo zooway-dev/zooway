@@ -21,12 +21,7 @@ from http_report_smoke import transfer
 from local_mode_smoke import wait_for
 from operations_checks import check_invoice
 from runtime_catalog_fixture import control_connection
-
-
-def share_cluster(case):
-    """Only opt in tests which leave prices, limits, processes and deadlines alone."""
-    case.share_cluster = True
-    return case
+from smoke_cluster import share_cluster
 
 
 class MediaPrepaidFixture(unittest.TestCase):

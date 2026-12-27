@@ -20,6 +20,8 @@ internal class EndpointDiagnosticService(
 ) {
     fun authorizeDiscovery(id: String): Long = repo.authorizeDiscovery(label(id, 256))
 
+    fun authorizeTrialSync(id: String): Long = repo.authorizeTrialSync(label(id, 256))
+
     fun validation(revision: Long, checks: List<RuntimeCatalog.EndpointCheck>) {
         revisions.tryChange(revision) { repo.applyEndpointChecks(checks) }
     }

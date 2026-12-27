@@ -4,7 +4,7 @@ import org.zooway.control.catalog.ImportResult
 import org.zooway.control.http.badInput
 import tools.jackson.databind.JsonNode
 
-internal data class ChannelImportRequest(val items: List<JsonNode>, val dryRun: Boolean = true) {
+internal data class ChannelImportRequest(val items: List<JsonNode>, val dryRun: Boolean = true, val expectedRevision: Long? = null) {
     override fun toString() = "ChannelImportRequest(items=${items.size}, dryRun=$dryRun)"
 
     fun rows(): List<ImportResult> {

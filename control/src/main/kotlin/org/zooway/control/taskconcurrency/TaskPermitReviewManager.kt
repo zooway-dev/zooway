@@ -17,9 +17,7 @@ internal class TaskPermitReviewManager(
             // A late provider receipt can change this job to running or terminal while an operator reviews it.
             val task = permits.lockTaskPermitState(requestId) ?: missing()
             if (task.released && task.reason == reason) return@executeWithoutResult
-            val unresolved = task.timedOut || task.status in setOf("acceptance_unknown", "unknown") ||
-                (task.conflictingJobs && task.status in setOf("succeeded", "failed", "cancelled", "expired", "rejected"))
-            if (!task.hasRights || task.released || !unresolved || task.replayable) {
+            if (!task.releasable) {
                 throw ResponseStatusException(HttpStatus.CONFLICT, "Only an unresolved task with active rights and no pending submission may be released")
             }
             permits.release(requestId, reason)

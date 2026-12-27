@@ -42,7 +42,7 @@ internal class EmailRegistrationRetentionTest {
     }
 
     @Test fun `failed delivery invalidates only its digest and permits immediate resend`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val email = "resend@example.test"
             var failed = ""
             val sender = signup(pg) { failed = it; throw IOException("SMTP unavailable") }
@@ -58,7 +58,7 @@ internal class EmailRegistrationRetentionTest {
     }
 
     @Test fun `registration with matching mailbox names picks two root teams and grants each a manual owner`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             var token = ""
             val service = signup(pg) { token = it }
             val registrations = listOf("sam@first.test", "sam@second.test").map { email ->
@@ -79,7 +79,7 @@ internal class EmailRegistrationRetentionTest {
     }
 
     @Test fun `email invitation binds at registration and invalid code rolls back both account and verification consumption`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             var token = ""
             val sender = signup(pg) { token = it }
             val email = "owner@example.test"

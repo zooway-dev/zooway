@@ -3,13 +3,17 @@ package org.zooway.gateway.diagnostics
 import org.zooway.common.i18n.UiLanguage
 import org.zooway.common.config.HttpClientPools
 import org.zooway.common.access.AuditOrigin
+import org.zooway.common.billing.BillingMode
+import org.zooway.common.catalog.CatalogRefresh
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.config.ControlClientSettings
+import org.zooway.common.access.TrialAuthorization
 import org.zooway.common.delegation.*
 import org.zooway.common.media.MediaApi
 import org.zooway.common.observability.AttemptRef
 import org.zooway.common.access.ModelKeyIdentity
 import org.zooway.gateway.access.DiagnosticDispatch
+import org.zooway.gateway.access.ManagedAccess
 import org.zooway.gateway.access.ModelTickets
 import org.zooway.gateway.api.paths.ChatEndpoints
 import org.zooway.gateway.api.paths.MediaEndpoints
@@ -17,6 +21,7 @@ import org.zooway.gateway.control.ControlDestination
 import org.zooway.gateway.config.GatewaySettings
 import org.zooway.gateway.http.GatewayAdmissionFailure
 import org.zooway.gateway.observability.GatewayAttempts
+import org.zooway.gateway.routing.ChannelAdmission
 import org.zooway.gateway.routing.GatewayModels
 import java.net.URI
 import java.time.Duration
@@ -48,13 +53,60 @@ internal data class ProbeInput(val protocol: String = "openai-chat", val publicM
                                 val confirmation: ObjectNode? = null)
 
 @Component
-internal class OperatorDiagnostics(destination: ControlDestination, private val models: GatewayModels,
-    private val transport: DiagnosticTransport, private val tickets: ModelTickets,
+internal class OperatorDiagnostics(destination: ControlDestination, private val models: GatewayModels, private val catalogs: CatalogRefresh,
+    private val channels: ChannelAdmission,
+    private val transport: DiagnosticTransport, private val tickets: ModelTickets, private val access: ManagedAccess,
     pools: HttpClientPools, settings: ControlClientSettings, gateway: GatewaySettings) {
     private val metadataTimeout = gateway.diagnosticMetadataTimeout
     private val serviceToken = settings.catalogToken
     private val control = pools.controlClient().baseUrl(destination.uri.toString()).build()
     private val loopback = pools.internalClient().codecs { it.defaultCodecs().maxInMemorySize(16 * 1024 * 1024) }.build()
+
+    // An unapproved route can request validation, never a model ticket. The client must read
+    // the approved endpoint again before the separate, rate-limited trial authorization.
+    fun syncForTrial(exchange: ServerWebExchange, id: String, input: ObjectNode): Mono<Boolean> = Mono.deferContextual { context ->
+        val ref = context.get<GatewayAttempts>(GatewayAttempts::class.java).current
+        val language = exchange.uiLanguage
+        val expected = trialRevision(input, language)
+        authorization(exchange, "trial-sync", id, ref).bodyToMono(Long::class.javaObjectType).awaitControl()
+            .flatMap { revision ->
+                if (revision < expected) throw ResponseStatusException(HttpStatus.CONFLICT, language.text("trial.refresh"))
+                transport.syncForTrial(revision, ref, language).thenReturn(true)
+            }
+    }
+
+    fun trial(exchange: ServerWebExchange, id: String, input: ObjectNode): Mono<ObjectNode> = Mono.deferContextual { context ->
+        val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
+        val language = exchange.uiLanguage
+        val revision = trialRevision(input, language)
+        val ref = attempts.current
+        val deadline = attempts.startedAt.toEpochMilli() + 30_000
+        metadata(exchange, "trial", id, ref, null, revision).bodyToMono(TrialAuthorization::class.java).awaitControl()
+            .onErrorMap(ResponseStatusException::class.java) { error ->
+                when (error.statusCode.value()) {
+                    403, 404 -> ResponseStatusException(error.statusCode, language.text("trial.unavailable"))
+                    429 -> ResponseStatusException(error.statusCode, language.text("trial.limit"))
+                    else -> error
+                }
+            }
+            .flatMap { grant ->
+                val target = grant.target
+                if (target.catalogRevision != revision || target.endpointId != id)
+                    throw ResponseStatusException(HttpStatus.CONFLICT)
+                val call = DiagnosticCall(id, target.protocol, target.publicModel, false, true,
+                    prompt = language.text("trial.prompt"), maxOutputTokens = target.outputCap,
+                    trial = TrialExecution(revision, target.providerId, BillingMode.current))
+                awaitTrialReady(target, channels, language, catalogs::syncForTrial) { models.installedRevision }
+                    .then(Mono.defer { transport.prepare(call, ref, deadline, language) })
+                    .flatMap { body -> dispatch(exchange, grant.identity, call.copy(body = body), ref, deadline, grant) }
+                    .map { trialResult(it, target, language) }
+            }
+            .timeout(remaining(deadline))
+            .onErrorMap(TimeoutException::class.java) { ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT, language.text("trial.timeout")) }
+            .onErrorMap({ it is ResponseStatusException && it.statusCode.value() == 409 }) {
+                ResponseStatusException(HttpStatus.CONFLICT, language.text("trial.refresh"))
+            }
+    }
 
     fun invoke(exchange: ServerWebExchange, input: OperatorInvocation): Mono<ObjectNode> = Mono.deferContextual { context ->
         val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
@@ -72,13 +124,32 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
         }.timeout(remaining(deadline))
     }
 
-    fun discover(exchange: ServerWebExchange, providerId: String): Mono<ObjectNode> = Mono.deferContextual { context ->
+    fun presetCredentials(exchange: ServerWebExchange): Mono<ObjectNode> = Mono.deferContextual { context ->
+        val ref = context.get<GatewayAttempts>(GatewayAttempts::class.java).current
+        exchange.response.headers.cacheControl = "no-store"
+        authorization(exchange, "preset-credentials", "providers", ref).toBodilessEntity().awaitControl()
+            .flatMap { transport.presetCredentials(ref, exchange.uiLanguage) }
+    }
+
+    fun azureIdentities(exchange: ServerWebExchange, host: String): Mono<ObjectNode> = Mono.deferContextual { context ->
+        val ref = context.get<GatewayAttempts>(GatewayAttempts::class.java).current
+        exchange.response.headers.cacheControl = "no-store"
+        authorization(exchange, "azure-identities", "providers", ref).toBodilessEntity().awaitControl()
+            .flatMap { transport.azureIdentities(host, ref, exchange.uiLanguage) }
+    }
+
+    fun discover(exchange: ServerWebExchange, providerId: String, expectedRevision: Long?): Mono<ObjectNode> = Mono.deferContextual { context ->
         val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
         val ref = attempts.current
         val deadline = System.currentTimeMillis() + 12_000
         authorization(exchange, "discover-models", providerId, ref)
             .bodyToMono(ProviderDiscoveryTarget::class.java).awaitControl()
-            .flatMap { target -> transport.discover(target, ref, deadline, exchange.uiLanguage) }
+            .flatMap { target ->
+                // A first connection must contact the address the operator reviewed, even if another admin just edited it.
+                if (target.providerId != providerId || expectedRevision != null && target.catalogRevision != expectedRevision)
+                    throw ResponseStatusException(HttpStatus.CONFLICT, exchange.uiLanguage.text("trial.refresh"))
+                transport.discover(target, ref, deadline, exchange.uiLanguage)
+            }
     }
 
     fun probe(exchange: ServerWebExchange, id: String, input: ProbeInput): Mono<ObjectNode> = Mono.deferContextual { context ->
@@ -119,6 +190,8 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
         // Recompute the full plan for the caller. Never take the body, price or endpoint from a confirmation.
         if (quote != input.confirmation || quote.hasNonNull("blocked"))
             throw ResponseStatusException(HttpStatus.CONFLICT, exchange.uiLanguage.text("probe.quote"))
+        if (quote.path("insufficientFunds").asBoolean(false))
+            throw ResponseStatusException(HttpStatus.PAYMENT_REQUIRED, exchange.uiLanguage.text("probe.credits"))
         val id = plan.path("endpointId").asString()
         val model = quote.path("publicModel").asString()
         val run = if (api == null) chatProbe(exchange, id, model, input.protocol, plan, ref, deadline)
@@ -165,10 +238,12 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
         val call = DiagnosticCall(id, api.id, model, false, false, body)
         val ticket = DiagnosticDispatch(actor, path, call, ref.requestId(), deadline)
         val start = System.nanoTime()
-        return submit(exchange, ticket, body) { response -> readMediaProbe(response, api, plan, exchange.uiLanguage) }
-            .timeout(remaining(deadline).minusMillis(1000).coerceAtLeast(Duration.ofMillis(1)))
-            .onErrorResume { Mono.just(unknownMediaResult(plan, exchange.uiLanguage)) }
-            .doOnNext { result -> ticket.childRequestId?.let { result.put("requestId", it) } }
+        // A failed access refresh precedes submission. Only a submitted probe can have an unknown result.
+        return access.prepareDiagnostic(actor, model).then(Mono.defer {
+            submit(exchange, ticket, body) { response -> readMediaProbe(response, api, plan, exchange.uiLanguage) }
+                .timeout(remaining(deadline).minusMillis(1000).coerceAtLeast(Duration.ofMillis(1)))
+                .onErrorResume { Mono.just(unknownMediaResult(plan, exchange.uiLanguage)) }
+        }).doOnNext { result -> ticket.childRequestId?.let { result.put("requestId", it) } }
             .map { it.put("latencyMs", (System.nanoTime() - start) / 1_000_000).put("parentRequestId", ref.requestId()) }
     }
 
@@ -188,9 +263,10 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
     private fun authorization(exchange: ServerWebExchange, action: String, target: String, ref: AttemptRef) =
         metadata(exchange, action, target, ref, null)
 
-    private fun metadata(exchange: ServerWebExchange, action: String, target: String, ref: AttemptRef, body: Any?)
+    private fun metadata(exchange: ServerWebExchange, action: String, target: String, ref: AttemptRef, body: Any?, revision: Long? = null)
             : org.springframework.web.reactive.function.client.WebClient.ResponseSpec {
-        val request = control.post().uri("$DIAGNOSTIC_AUTHORIZATION_PATH?target={target}", action, target)
+        val query = if (revision == null) "" else "&expectedRevision=$revision"
+        val request = control.post().uri("$DIAGNOSTIC_AUTHORIZATION_PATH?target={target}$query", action, target)
             .headers { operatorHeaders(it, exchange, ref) }
         return (if (body == null) request else request.bodyValue(body)).retrieve()
             .onStatus({ it.isError }) { Mono.just(ResponseStatusException(it.statusCode())) }
@@ -210,7 +286,8 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
         headers.set("X-Request-Id", ref.requestId())
     }
 
-    private fun dispatch(exchange: ServerWebExchange, actor: ModelKeyIdentity, call: DiagnosticCall, ref: AttemptRef, deadline: Long): Mono<ObjectNode> {
+    private fun dispatch(exchange: ServerWebExchange, actor: ModelKeyIdentity, call: DiagnosticCall, ref: AttemptRef, deadline: Long,
+                         trial: TrialAuthorization? = null): Mono<ObjectNode> {
         val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         val path = if (api == ChatApi.GEMINI) {
             ChatEndpoints.GEMINI_MODELS + UriUtils.encodePathSegment(call.publicModel, Charsets.UTF_8) +
@@ -218,8 +295,18 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
         } else ChatEndpoints.post.entries.first { it.value == api }.key
         val body = requireNotNull(call.body).deepCopy()
         if (api != ChatApi.GEMINI) body.put("model", call.publicModel).put("stream", call.stream)
-        val dispatch = DiagnosticDispatch(actor, path, call.copy(body = body), ref.requestId(), deadline)
-        return submit(exchange, dispatch, body) { readDiagnosticResult(it, exchange.uiLanguage) }.timeout(remaining(deadline))
+        val dispatch = DiagnosticDispatch(actor, path, call.copy(body = body), ref.requestId(), deadline, trial)
+        return access.prepareDiagnostic(actor, call.publicModel.takeUnless { trial?.target?.published == false }).then(Mono.defer {
+            submit(exchange, dispatch, body) { response ->
+                val failure = dispatch.trialChannelFailure
+                if (failure == null) readDiagnosticResult(response, exchange.uiLanguage)
+                else {
+                    val reason = if (failure == "channel_unavailable") exchange.uiLanguage.text("trial.cooling")
+                        else exchange.uiLanguage.text("trial.sync")
+                    Mono.error(ResponseStatusException(HttpStatus.PRECONDITION_FAILED, reason))
+                }
+            }
+        }).timeout(remaining(deadline))
     }
 
     private fun submit(exchange: ServerWebExchange, dispatch: DiagnosticDispatch, body: ObjectNode,
@@ -235,6 +322,52 @@ internal class OperatorDiagnostics(destination: ControlDestination, private val 
     }
 
     private fun remaining(deadline: Long) = Duration.ofMillis((deadline - System.currentTimeMillis()).coerceAtLeast(1))
+}
+
+// Only synchronize the local snapshot. Never resubscribe to authorization, preparation or the model POST.
+internal fun awaitTrialReady(target: TrialTarget, channels: ChannelAdmission, language: UiLanguage,
+                             sync: (Long) -> Mono<Void>, installedRevision: () -> Long?): Mono<Void> =
+    sync(target.catalogRevision)
+        .onErrorMap { ResponseStatusException(HttpStatus.PRECONDITION_FAILED, language.text("trial.sync")) }
+        .then(Mono.defer {
+            if (installedRevision() != target.catalogRevision) Mono.error(ResponseStatusException(HttpStatus.CONFLICT))
+            else channels.synchronizeTrialTarget(target.endpointId, target.channel).onErrorReturn(false)
+        }).timeout(Duration.ofSeconds(5), Mono.just(false)).flatMap { ready ->
+            when {
+                !ready -> Mono.error(ResponseStatusException(HttpStatus.PRECONDITION_FAILED, language.text("trial.sync")))
+                channels.cooling(target.endpointId) ->
+                    Mono.error(ResponseStatusException(HttpStatus.PRECONDITION_FAILED, language.text("trial.cooling")))
+                else -> Mono.empty()
+            }
+        }
+
+internal fun trialRevision(input: ObjectNode, language: UiLanguage): Long {
+    val field = input.path("expectedRevision")
+    val value = if (field.isIntegralNumber || field.isString) field.asString("").toLongOrNull() else null
+    if (input.size() != 1 || value == null || value < 0)
+        throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("trial.invalid"))
+    return value
+}
+
+// A successful HTTP status without visible model output is not a successful trial.
+internal fun trialResult(result: ObjectNode, target: TrialTarget, language: UiLanguage): ObjectNode {
+    val reply = result.path("reply").asString("").trim()
+    if (!result.path("ok").asBoolean(false) || reply.isEmpty() ||
+        result.path("endpointId").asString("") != target.endpointId || result.path("providerId").asString("") != target.providerId)
+        throw ResponseStatusException(HttpStatus.BAD_GATEWAY, language.text("trial.noReply"))
+    val cost = when (BillingMode.current) {
+        BillingMode.FULL -> if (target.purchaseConfigured) "pending" else "missing_price"
+        BillingMode.USAGE_ONLY -> "usage_only"
+        BillingMode.OFF -> "off"
+    }
+    val response = JsonNodeFactory.instance.objectNode().put("ok", true).put("reply", reply)
+        .put("requestId", result.path("requestId").asString("")).put("durationMs", result.path("durationMs").asLong(0))
+        .put("costStatus", cost)
+    val usage = result.path("usage")
+    val input = usage.path("promptTokens").asLong(-1)
+    val output = usage.path("completionTokens").asLong(-1)
+    if (input >= 0 && output >= 0) response.putObject("usage").put("promptTokens", input).put("completionTokens", output)
+    return response
 }
 
 internal fun readDiagnosticResult(response: ClientResponse, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode> {

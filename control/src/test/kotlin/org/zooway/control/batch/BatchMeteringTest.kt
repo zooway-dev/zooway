@@ -21,7 +21,7 @@ import org.springframework.web.server.ResponseStatusException
 
 internal class BatchMeteringTest {
     @Test fun `crashed late collection is reclaimed on expiry with a bounded budget`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val team = UUID.randomUUID()
             pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'late-test')", team)
             pg.db.update("""INSERT INTO async_task_resource(id,team_id,kind,endpoint_id,public_model,upstream_id,purpose,created_at_ms)
@@ -135,7 +135,7 @@ internal class BatchMeteringTest {
     }
 
     @Test fun `a job without a submission never releases an unrelated chat hold`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val batchTeam = UUID.randomUUID()
             val chatTeam = UUID.randomUUID()
             pg.db.update("INSERT INTO account_team(id,name) VALUES (?, 'batch'), (?, 'chat')", batchTeam, chatTeam)

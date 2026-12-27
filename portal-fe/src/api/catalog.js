@@ -17,8 +17,9 @@ export function createCatalogApi({ session, liveFetch }) {
 
   function demoCard(model, team) {
     const priceHidden = !team && model.guestPrice?.mode === 'NONE'
-    if (priceHidden) return { ...model, priceHidden, price: null, batchPrice: null }
-    return { ...model, priceHidden, price: team ? model.price : model.guestPrice }
+    const { purchaseReference, metadata, ...card } = model
+    if (priceHidden) return { ...card, priceHidden, price: null, batchPrice: null }
+    return { ...card, priceHidden, price: team ? model.price : model.guestPrice }
   }
 
   return {
@@ -53,7 +54,10 @@ export function createCatalogApi({ session, liveFetch }) {
           if (ignoreKey !== 'modalities' && filter.modalities?.length && !filter.modalities.every(mod => (m.inputModalities || []).includes(mod))) return false
           if (ignoreKey !== 'protocols' && filter.protocols?.length && !filter.protocols.some(pr => (m.protocols || []).includes(pr))) return false
           if (ignoreKey !== 'minContext' && filter.minContext && (!m.contextWindow || m.contextWindow < Number(filter.minContext))) return false
-          if (q && !`${m.publicModel} ${m.displayName} ${m.vendor?.name || ''} ${m.description || ''} ${(m.tags || []).join(' ')} ${(m.protocols || []).join(' ')}`.toLowerCase().includes(q)) return false
+          if (filter.lifecycle && m.lifecycle?.toLowerCase() !== filter.lifecycle.toLowerCase()) return false
+          if (filter.tag && !m.tags?.some(tag => tag.toLowerCase() === filter.tag.toLowerCase())) return false
+          if (q && ![m.publicModel, ...(m.aliases || []).map(alias => alias.publicModel), m.displayName,
+            m.modelCode, m.vendor?.name, m.description, ...(m.tags || []), m.lifecycle].join(' ').toLowerCase().includes(q)) return false
           return true
         }
 
@@ -114,6 +118,8 @@ export function createCatalogApi({ session, liveFetch }) {
       if (teamId && filter.byPublication) params.set('byPublication', 'true')
       if (filter.q) params.set('q', filter.q)
       if (filter.category) params.set('category', filter.category)
+      if (filter.tag) params.set('tag', filter.tag)
+      if (filter.lifecycle) params.set('lifecycle', filter.lifecycle)
       if (filter.vendorId) params.set('vendorId', filter.vendorId)
       for (const field of ['vendorIds', 'capabilities', 'modalities', 'protocols']) {
         for (const value of filter[field] || []) params.append(field, value)

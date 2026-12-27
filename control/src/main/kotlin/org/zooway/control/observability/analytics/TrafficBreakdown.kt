@@ -51,7 +51,8 @@ internal class TrafficBreakdown(private val window: TrafficWindow, private val g
             .groupBy { "${it["model"]} · ${it["status"]}" }
         val keys = dimensions("key", "key_id").map {
             metrics(it) + mapOf("id" to it["key_id"], "name" to it["name"], "prefix" to it["prefix"]) +
-                if (admin) mapOf("teamId" to it["team"], "team" to it["team_name"], "ownerUser" to it["login"]) else emptyMap()
+                if (admin) mapOf("teamId" to it["team"], "team" to it["team_name"],
+                    "diagnosticTeam" to it["diagnostic_team"], "ownerUser" to it["login"]) else emptyMap()
         }
         val result = base + mapOf("summary" to summary + usage(total) + mapOf("totalTokens" to (total["tokens"] ?: -1), "cacheHitRate" to hitRate),
             "timeSeries" to timeSeries, "slowRequests" to slow, "byKey" to keys,
@@ -70,6 +71,7 @@ internal class TrafficBreakdown(private val window: TrafficWindow, private val g
         val counts = keys.associate { it["id"] to it.count("requests") }
         val errors = dimensions("keyStatus", "key_id").filter(::unusual).map {
             mapOf("keyId" to it["key_id"], "keyName" to it["name"], "prefix" to it["prefix"], "team" to it["team_name"],
+                "diagnosticTeam" to it["diagnostic_team"],
                 "status" to it["status"].toString(), "count" to it["requests"], "lastSeen" to it["latest"],
                 "sharePct" to 100.0 * it.count("requests") / counts.getValue(it["key_id"]))
         }

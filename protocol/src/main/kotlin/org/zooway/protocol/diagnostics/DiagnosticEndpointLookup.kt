@@ -9,6 +9,7 @@ import org.zooway.protocol.llm.ChatRoute
 
 /** A probe must report the same revision that supplied its route. */
 internal interface DiagnosticEndpointLookup {
+    fun presetCredentials(): Map<String, Boolean>
     fun diagnostic(id: String, api: ChatApi): Pair<Long, ChatRoute>?
     fun diagnosticMedia(id: String, api: String): Pair<Long, UpstreamEndpoint>?
     fun diagnosticTransport(provider: String): ProviderTransportFactory

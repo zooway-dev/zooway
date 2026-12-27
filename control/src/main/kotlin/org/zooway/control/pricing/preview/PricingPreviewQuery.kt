@@ -4,6 +4,9 @@ import org.zooway.common.i18n.uiText
 import org.zooway.common.access.BusinessPoolGrants
 import org.zooway.control.routing.pools.businessPools
 import org.zooway.control.accounts.teams.poolPreferences
+import org.zooway.control.catalog.CONFIGURED_TEAM_MODELS
+import org.zooway.control.accounts.store.AUTO_DIAGNOSTIC_TEAM_IDS
+import org.zooway.control.accounts.store.CONTRACT_TEAM
 import org.zooway.control.catalog.TEAM_PUBLICATION_AUDIENCE
 import org.zooway.control.catalog.catalogRead
 import org.zooway.control.catalog.catalogRoutes
@@ -26,22 +29,35 @@ internal class PricingPreviewQuery(private val db: JdbcTemplate, tx: Transaction
 
     fun <T : Any> snapshot(read: () -> T): T = reads.execute { read() }
 
+    fun catalogRevision(): String? = db.query("SELECT revision::text FROM catalog_global_policy WHERE id=1 AND NOT deleted",
+        { row, _ -> row.getString(1) }).singleOrNull()
+
+    fun grantBasis(team: UUID): String = db.query("""SELECT t.last_update_time,c.revision
+        FROM account_team t CROSS JOIN catalog_global_policy c
+        WHERE t.id=? AND NOT t.deleted AND t.expires_at>statement_timestamp()
+          AND $CONTRACT_TEAM AND c.id=1 AND NOT c.deleted""",
+        { row, _ -> "${row.getTimestamp(1).toInstant()}/${row.getLong(2)}" }, team)
+        .singleOrNull() ?: badInput(uiText("pricing.grantTeam"))
+
     data class Subject(val configured: Set<String>, val granted: Set<String>, val conversion: Boolean,
-                       val prepaid: Boolean, val currency: String?)
+                       val prepaid: Boolean, val currency: String?, val autoDiagnosticAccess: Boolean = false)
 
     fun subject(team: UUID?): Subject {
-        if (team == null) return db.query("""SELECT default_personal_models, $PERSONAL_SIGNUP_MODELS
-            FROM $CONFIGURED_PERSONAL_MODELS s""") { row, _ ->
+        if (team == null) return db.query("""SELECT coalesce((SELECT default_personal_models FROM $CONFIGURED_PERSONAL_MODELS s),'{}') || scope.models,
+            $PERSONAL_SIGNUP_MODELS || scope.models FROM (SELECT ARRAY(SELECT public_model::text FROM catalog_publication
+                WHERE open_to_all_teams AND NOT deleted) AS models) scope""") { row, _ ->
             Subject((row.getArray(1).array as Array<*>).filterIsInstance<String>().toSet(),
                 (row.getArray(2).array as Array<*>).filterIsInstance<String>().toSet(), false, true, personalCurrency)
         }.singleOrNull() ?: Subject(emptySet(), emptySet(), false, true, personalCurrency)
-        return db.query("""SELECT t.granted_models,t.allow_protocol_conversion,t.billing_mode='PREPAID',
-            CASE WHEN t.billing_mode='PREPAID' THEN w.currency WHEN t.credit_limit>=0 THEN t.credit_currency END
+        return db.query("""SELECT ARRAY(SELECT m.model FROM $CONFIGURED_TEAM_MODELS m WHERE m.team_id=t.id),
+            t.allow_protocol_conversion,t.billing_mode='PREPAID',
+            CASE WHEN t.billing_mode='PREPAID' THEN w.currency WHEN t.credit_limit>=0 THEN t.credit_currency END,
+            t.id IN $AUTO_DIAGNOSTIC_TEAM_IDS
             FROM account_team t LEFT JOIN billing_wallet w ON w.team_id=t.id AND NOT w.deleted
             WHERE t.id=? AND NOT t.deleted""",
             { row, _ ->
                 val models = (row.getArray(1).array as Array<*>).filterIsInstance<String>().toSet()
-                Subject(models, models, row.getBoolean(2), row.getBoolean(3), row.getString(4))
+                Subject(models, models, row.getBoolean(2), row.getBoolean(3), row.getString(4), row.getBoolean(5))
             }, team).singleOrNull() ?: badInput(uiText("pricing.team"))
     }
 

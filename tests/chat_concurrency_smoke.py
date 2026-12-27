@@ -180,10 +180,10 @@ class TwoGateways(unittest.TestCase):
             active = {ep: state for ep,state in states.items() if ep in ("a","b") and any(s["untilMs"] for s in state.values())}
             due = max((max(s["untilMs"], s["leaseUntilMs"]) for state in active.values() for s in state.values()), default=0)
             if due <= time.time() * 1000:
-                # Control may already have accepted the probe while a Gateway still has the old view.
-                # Each test that asserts A then B starts only after both public ports actually reach both sites.
+                # A successful half-open probe can clear Control midway through this pass.
+                # Both Gateways must reach both sites in a pass that starts with no cooldown.
                 results = [self.health_request(gateway, model) for gateway in self.gateways for model in ("one", "one-b")]
-                if all(status == 200 for status in results):
+                if not active and all(status == 200 for status in results):
                     return
             time.sleep(.25)
         self.fail("Previous fixture fault did not recover: " + str(active))

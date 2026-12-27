@@ -110,7 +110,8 @@
         { "type": "object", "required": ["role", "content"], "additionalProperties": false, "properties": {
           "role": { "enum": ["user", "assistant", "system", "developer"] }, "name": { "type": "string" },
           "type": { "const": "message" }, "id": { "type": "string" }, "status": { "type": "string" },
-          "reasoning_content": { "type": ["string", "null"] }, "content": { "$ref": "#/$defs/content" } } },
+          "reasoning_content": { "type": ["string", "null"] }, "reasoning": { "type": "string" },
+          "content": { "$ref": "#/$defs/content" } } },
         { "type": "object", "required": ["role", "content"], "additionalProperties": false, "properties": {
           "role": { "const": "user" }, "name": { "type": "string" }, "type": { "const": "message" },
           "id": { "type": "string" }, "status": { "type": "string" },
@@ -119,7 +120,8 @@
           ] } } } },
         { "type": "object", "required": ["role", "tool_calls"], "additionalProperties": false,
           "properties": { "role": { "const": "assistant" }, "content": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/textContent" }] },
-            "reasoning_content": { "type": ["string", "null"] }, "tool_calls": { "type": "array", "items": { "$ref": "#/$defs/chatToolCall" } } } },
+            "reasoning_content": { "type": ["string", "null"] }, "reasoning": { "type": "string" },
+            "tool_calls": { "type": "array", "items": { "$ref": "#/$defs/chatToolCall" } } } },
         { "type": "object", "required": ["role", "tool_call_id", "content"], "additionalProperties": false,
           "properties": { "role": { "const": "tool" }, "tool_call_id": { "type": "string" }, "content": { "$ref": "#/$defs/textContent" } } },
         { "type": "object", "required": ["type", "call_id", "name", "arguments"], "additionalProperties": false,

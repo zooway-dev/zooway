@@ -2,6 +2,7 @@ package org.zooway.control.observability.traffic
 
 import org.zooway.control.accounts.auth.PORTAL_MEMBERS
 import org.zooway.control.accounts.portal.requirePortalMember
+import org.zooway.control.accounts.store.DIAGNOSTIC_TEAM_IDS
 import org.zooway.control.config.DeploymentTime
 import org.zooway.control.http.HistoryWindow
 import org.zooway.control.observability.analytics.ErrorDistribution
@@ -134,7 +135,8 @@ private class TrafficCalls(
                 CASE WHEN a.usage_status IS DISTINCT FROM 'conflicting_records' AND a.usage_status IS DISTINCT FROM 'inconsistent'
                     AND p.data->>'usageFinal' IS DISTINCT FROM 'false' AND p.data->>'reason' IS DISTINCT FROM 'missing_terminal'
                     AND p.data->'reconciliation'->>'status' IN ('consistent','incomplete') THEN p.data->'reconciliation' END AS usage,
-                k.name AS key_name,k.key_prefix,t.name AS team_name,u.login AS owner_login
+                k.name AS key_name,k.key_prefix,t.name AS team_name,u.login AS owner_login,
+                t.id IN $DIAGNOSTIC_TEAM_IDS AS diagnostic_team
             FROM finished g LEFT JOIN routes r USING(request_id) LEFT JOIN attempts p USING(request_id)
             LEFT JOIN billing_attempt a ON a.request_id=g.request_id AND a.attempt_id=g.attempt_id AND NOT a.deleted
                 AND a.ledger_week=coalesce(billing_uuid_week(g.request_id),
@@ -160,6 +162,7 @@ private class TrafficCalls(
         val detailFields = if (details) """,sum(tokens) AS tokens,count(tokens) AS measured,
             sum(hit) FILTER (WHERE input IS NOT NULL) AS hits,sum(input) FILTER (WHERE hit IS NOT NULL) AS inputs,
             max(key_name) AS name,max(key_prefix) AS prefix,max(team_id) AS team,max(team_name) AS team_name,
+            bool_or(diagnostic_team) AS diagnostic_team,
             max(owner_login) AS login,max(provider) AS provider,max(occurred_at) AS latest""" else ""
         val rows = sql.queryForList("""$calls, quantities AS (
             SELECT calls.*,coalesce((usage->>'inputTokens')::numeric,
@@ -182,6 +185,7 @@ private class TrafficCalls(
 
     fun slow(): List<Map<String, Any?>> {
         val adminFields = if (admin) """,endpoint AS "endpointId",team_id AS "teamId",team_name AS "teamName",
+            diagnostic_team AS "diagnosticTeam",
             owner_login AS "ownerUser",business AS "businessId" """ else ""
         return sql.queryForList("""$calls, ranked AS (
             (SELECT request_id FROM calls WHERE duration_ms IS NOT NULL ORDER BY duration_ms DESC,request_id LIMIT 100) UNION

@@ -42,7 +42,7 @@ internal class PlaygroundKeyTest {
     }
 
     @Test fun `tagged and untagged keys have a fixed entropy suffix and only the masked display is listed`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Account(pg)
             assertEquals("sk-aB12••••xY90", ModelKeyFormat.masked("sk-aB12" + "_".repeat(35) + "xY90"))
             for (tag in listOf(null, "0", "userapi-dev", "a--b", "0123456789abcdef")) {
@@ -67,7 +67,7 @@ internal class PlaygroundKeyTest {
     }
 
     @Test fun `first calls in parallel transactions share a hidden identity that ordinary key actions cannot reach`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Account(pg)
             assertEquals(0, a.active())
             val ready = CountDownLatch(4)
@@ -100,7 +100,7 @@ internal class PlaygroundKeyTest {
     }
 
     @Test fun `membership removal and user disable revoke hidden credentials in the same transaction`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Account(pg)
             val b = Account(pg)
             val old = a.experience()

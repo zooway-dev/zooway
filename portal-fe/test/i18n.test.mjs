@@ -5,7 +5,8 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createRenderer, createSSRApp, nextTick, proxyRefs, reactive, ssrContextKey } from 'vue'
+import { createRenderer, nextTick, proxyRefs, reactive, ssrContextKey } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { babelParse, compileTemplate, parse, walk } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 import { createAccountsApi } from '../src/api/accounts.js'
@@ -191,7 +192,7 @@ async function portalServer(t) {
   globalThis.localStorage = globalThis.sessionStorage = { getItem: () => '', setItem() {} }
   globalThis.window = { location: { origin: 'https://fixture.invalid', search: '', hash: '' } }
   const vite = await createServer({
-    root, configFile: false, envDir: false, plugins: [vue()],
+    root, configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })

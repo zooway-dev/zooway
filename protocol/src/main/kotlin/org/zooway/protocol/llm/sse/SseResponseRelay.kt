@@ -33,9 +33,11 @@ internal class SseResponseRelay(
     val answer: SseAnswer? = null,
     indexText: Boolean = true,
     private val cancelUpstream: Boolean = false,
+    inspectBeforeCapture: Boolean = false,
 ) {
     val archive = SseInferenceLog(attempt, rawFrames = captureMode == "raw-frames" || captureMode == "full",
-        answer = answer, indexText = indexText, captureFault = if (captureMode == "errors-only") ::isAttached else null)
+        answer = answer, indexText = indexText, captureFault = if (captureMode == "errors-only") ::isAttached else null,
+        inspectBeforeCapture = inspectBeforeCapture)
     var flushPrivateHeaders = false
     @Volatile var providerAccepted = false
     var onProviderEnd: ((String) -> Unit)? = null

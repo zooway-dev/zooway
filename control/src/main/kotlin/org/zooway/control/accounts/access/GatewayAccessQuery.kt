@@ -33,7 +33,7 @@ internal class GatewayAccessQuery(private val db: JdbcTemplate, transactions: Tr
                 nullif(least(k.expires_at,t.expires_at),'infinity'),k.allowed_models,nullif(k.rpm_limit,-1),(t.allow_protocol_conversion AND k.allow_protocol_conversion),k.allowed_ips,
                 (k.rpm_limit>0)::int + 2*(p.customer_rpm_limit>0)::int + 4*(t.customer_rpm_limit>0)::int,
                 (k.tpm_limit>0)::int + 2*(p.customer_tpm_limit>0)::int + 4*(t.customer_tpm_limit>0)::int,
-                t.billing_mode='POSTPAID' AND t.credit_limit<0 AND k.budget_limit<0,
+                t.internal_use AND k.budget_limit<0,
                 t.billing_mode='PREPAID' AND t.prepaid_reserve_mode<>'strict' AND k.budget_limit<0 AND NOT k.diagnostic
                 FROM account_api_key k JOIN account_team t ON t.id=k.team_id
                 JOIN account_member p ON p.team_id=k.team_id AND p.user_id=k.user_id AND NOT p.deleted

@@ -15,6 +15,7 @@ import org.zooway.common.lifecycle.ServiceStopping
 import org.zooway.common.observability.AttemptRef
 import org.zooway.common.observability.reporting.capture.InferenceLog
 import org.zooway.common.observability.reporting.BillingSpoolFull
+import org.zooway.common.routing.ChannelRouting
 import org.zooway.protocol.catalog.ChatAuthorization
 import org.zooway.protocol.lifecycle.untilAttemptDeadline
 import org.zooway.protocol.llm.conversion.ConversationConversion
@@ -99,6 +100,7 @@ internal class NativeChatTransport(
         val errorsOnly = reporting.captureMode == "errors-only"
         val billingMode = BillingMode.forDelegation(execution.requestHeaders.getFirst(BillingMode.HEADER))
         val framed = wire.frames
+        val sanitize = wire.sanitizeReply
         execution.inspection?.outboundBody = request
         fun newSseResponseRelay(): SseResponseRelay {
             val answer = if (reporting.captureMode == "answer" && InferenceLog.enabled)
@@ -108,7 +110,7 @@ internal class NativeChatTransport(
                         indexText = reporting.indexBodyText)
                 } else null
             return SseResponseRelay(execution.attempt, execution.expiresAt, shutdown, reporting.captureMode, answer, reporting.indexBodyText,
-                billingMode == BillingMode.OFF)
+                billingMode == BillingMode.OFF, inspectBeforeCapture = sanitize != null)
         }
         var sseRelay = if (streaming) newSseResponseRelay() else null
         fun upstreamCall(post: WebClient.RequestBodyUriSpec, record: ChatUsageLog, outbound: AtomicReference<ByteArray?>) = Mono.deferContextual { context ->
@@ -135,6 +137,7 @@ internal class NativeChatTransport(
                     message.writeWith(Mono.just(message.bufferFactory().wrap(bytes)))
                 }
                 .exchangeToMono { upstream ->
+                    if (upstream.statusCode().value() == 401 || upstream.statusCode().value() == 403) auth.rejected()
                     val headers = upstream.headers().asHttpHeaders()
                     val providerRequestId = providerRequestIdHeaders.firstNotNullOfOrNull { name ->
                         headers.getFirst(name)?.takeIf(String::isNotBlank)
@@ -173,7 +176,7 @@ internal class NativeChatTransport(
                     }
                     val reportRejection = !successful && execution.publicModel != null &&
                         upstream.statusCode().value().toString() in execution.requestHeaders.getValuesAsList(FAILOVER_HEADER)
-                    val hideError = endpoint.hideProviderInErrors && execution.publicModel != null
+                    val hideError = sanitize != null || endpoint.hideProviderInErrors && execution.publicModel != null
                     val result = if (eventStream && !reportRejection && (successful || !hideError)) {
                         // An unmasked final refusal can itself be a stream. Do not wait for EOF to deliver its first frame.
                         if (!successful) reportRefusal(downstream, upstream.statusCode().value(), null, record, endpoint.forbiddenRules)
@@ -182,15 +185,17 @@ internal class NativeChatTransport(
                             ConvertedStream(it, publicModel ?: endpoint.outboundModel, execution.attempt.attemptId(), record::observedTokens)
                         }
                         val events = adapter.events(replyReader, mapper, record, publicModel, hideError, conversion, execution.hideUsageFrame,
-                            relay.answer?.let { it::accept })
-                        relay.forward(upstream, downstream, adapter.maxEventBytes, publicModel != null || conversion != null, events, conversion?.let { it::eof })
+                            sanitize, relay.answer?.let { it::accept })
+                        relay.forward(upstream, downstream, adapter.maxEventBytes, publicModel != null || conversion != null || sanitize != null,
+                            events, conversion?.let { it::eof })
                     } else {
                         val reportResult = execution.requestHeaders.getFirst(ATTEMPT_RESULT_HEADER) == "report"
                         val captureBody = reporting.capture && (!errorsOnly || (!successful && sseRelay?.isAttached() != false))
-                        val response = if (captureBody && InferenceLog.enabled) upstream.withInferenceBody(execution.attempt, reporting.indexBodyText) else upstream
+                        val response = if (sanitize == null && captureBody && InferenceLog.enabled)
+                            upstream.withInferenceBody(execution.attempt, reporting.indexBodyText) else upstream
                         response.forwardJson(downstream, adapter, record, sseRelay,
                             publicModel, reportResult, reportRejection, hideError, execution.conversion?.takeIf { successful },
-                            execution.attempt, endpoint.forbiddenRules, errorsOnly && successful)
+                            execution.attempt, endpoint.forbiddenRules, errorsOnly && successful, sanitize, captureBody)
                     }
                     if (successful) result else result.thenReturn("http_error")
                 }
@@ -262,10 +267,11 @@ internal class NativeChatTransport(
     }
 
     private fun reportRefusal(downstream: ServerHttpResponse, status: Int, body: ObjectNode?, record: ChatUsageLog,
-                              rules: List<ForbiddenRule>) {
+                              rules: List<ForbiddenRule>): ChannelRouting.Cause {
         val cause = classifyProviderRefusal(status, body, rules)
         record.refusal(cause, chatRejection(status, body, cause))
-        downstream.headers.set(org.zooway.common.routing.ChannelRouting.OUTCOME, cause.name)
+        downstream.headers.set(ChannelRouting.OUTCOME, cause.name)
+        return cause
     }
 
     private fun ClientResponse.forwardJson(
@@ -281,34 +287,41 @@ internal class NativeChatTransport(
         attempt: AttemptRef,
         forbiddenRules: List<ForbiddenRule>,
         captureError: Boolean,
+        sanitize: ((ObjectNode) -> Boolean)?,
+        captureBody: Boolean,
     ): Mono<String> {
         val body = bodyToMono(ByteArray::class.java).onErrorMap(Exception::class.java, ::upstreamReadFailure)
         return body.defaultIfEmpty(ByteArray(0)).flatMap { bytes ->
             val reply = readObject { replyReader.readValue(bytes) }
-            if (captureError && (reply == null || adapter.isErrorEnvelope(reply)))
+            if (sanitize == null && captureError && (reply == null || adapter.isErrorEnvelope(reply)))
                 InferenceLog.body(attempt, "received_no_stream_info", bytes, reporting.indexBodyText)
             if (reply == null && (publicModel != null || conversion != null)) throw InvalidUpstreamResponse()
             val observed = adapter.observeJson(reply, record)
+            if (sanitize != null && statusCode().is2xxSuccessful && reply != null && filteredOutput(reply))
+                record.refusal(ChannelRouting.Cause.CONTENT, null)
             val publicError = publicModel != null && reply != null && adapter.isErrorEnvelope(reply)
             val reason = if (publicError) "upstream_error" else observed
             if (conversion != null && sseRelay != null && !publicError) throw InvalidUpstreamResponse()
-            val masked = hideError && (publicError || !statusCode().is2xxSuccessful)
+            val masked = hideError && (publicError || !statusCode().is2xxSuccessful || sanitize != null &&
+                (reply == null || reply.hasNonNull("error") || reply.text("type") == "error" || observed == "upstream_error"))
+            val changed = !masked && reply != null && sanitize?.invoke(reply) == true
             val output = when {
                 masked -> maskedProviderError
                 conversion != null && !publicError && reply != null -> mapper.writeValueAsBytes(
                     conversion.reply(reply, publicModel ?: reply.text("model") ?: reply.text("modelVersion") ?: throw InvalidUpstreamResponse(),
                         attempt.attemptId(), java.time.Instant.now().epochSecond)
                         .json(conversion.inbound, record.observedTokens()))
-                !publicError && reply != null && adapter.expose(reply, publicModel) -> mapper.writeValueAsBytes(reply)
+                !publicError && reply != null && (adapter.expose(reply, publicModel) || changed) -> mapper.writeValueAsBytes(reply)
                 else -> bytes
             }
+            if (sanitize != null && InferenceLog.enabled && (captureBody || captureError && masked))
+                InferenceLog.body(attempt, "received_no_stream_info", output, reporting.indexBodyText)
             copyStatusAndTypeTo(downstream, MediaType.APPLICATION_JSON_VALUE)
-            if (!statusCode().is2xxSuccessful) {
-                reportRefusal(downstream, statusCode().value(), reply, record, forbiddenRules)
-            }
+            val refusal = if (!statusCode().is2xxSuccessful)
+                reportRefusal(downstream, statusCode().value(), reply, record, forbiddenRules) else null
             if (masked) downstream.headers.contentType = MediaType.APPLICATION_JSON
             // A complete provider refusal is safe to hand back to the scheduler. A read failure never reaches here.
-            if (reportRejection) downstream.headers.set(FAILOVER_HEADER, PROVIDER_HTTP_ERROR)
+            if (reportRejection && refusal != ChannelRouting.Cause.CONTENT) downstream.headers.set(FAILOVER_HEADER, PROVIDER_HTTP_ERROR)
             if (publicError) downstream.statusCode = HttpStatus.BAD_GATEWAY
             if (reportResult && publicModel != null && sseRelay == null && reason == "complete") {
                 downstream.headers.set(ATTEMPT_RESULT_HEADER, "complete")

@@ -38,7 +38,7 @@ internal class KeyInventoryTest {
         val fixture = AccountFixture(pg.db, pg.tx)
         val credentials = fixture.credentials(env)
         accounts = pg.portalAccount(credentials)
-        admin = AccountAdminController(credentials, fixture.administration)
+        admin = AccountAdminController(credentials, fixture.administration, fixture.pricingPreview)
     }
 
     @AfterEach fun close() {

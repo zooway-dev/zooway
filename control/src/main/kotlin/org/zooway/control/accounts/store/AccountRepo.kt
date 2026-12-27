@@ -35,12 +35,21 @@ internal class AccountRepo(private val db: JdbcTemplate) {
             WHERE id=? AND (email,display_name) IS DISTINCT FROM (coalesce(?,email),coalesce(?,display_name))""",email,display,user,email,display)
     }
 
+    fun localOperatorHash(user: UUID): String? =
+        db.queryForList("""SELECT password_hash FROM operator_account
+            WHERE user_id=? AND local_password_enabled AND NOT deleted""", String::class.java, user).singleOrNull()
+
     fun reset(user: UUID, email: String, epoch: Long, hash: String): Boolean {
         val updated = db.update("""UPDATE account_user SET password_hash=?,session_epoch=session_epoch+1,last_update_time=clock_timestamp()
             WHERE id=? AND email=? AND session_epoch=? AND status='active' AND local_password_enabled AND NOT deleted""",
             hash, user, email, epoch)
         return updated == 1
     }
+
+    fun changePortalPassword(user: UUID, digest: String, previous: String, hash: String): Boolean =
+        db.update("""UPDATE account_user u SET password_hash=?,session_epoch=u.session_epoch+1,last_update_time=clock_timestamp()
+            FROM account_session s WHERE s.user_id=u.id AND $PORTAL_SESSION_VALID
+            AND u.id=? AND u.local_password_enabled AND u.password_hash=?""", hash, digest, user, previous) == 1
 
     fun contacts(user: UUID, email: String?, phone: String?, proofEpoch: Long?) {
         val updated = db.update("""UPDATE account_user SET email=coalesce(?,email),phone=coalesce(?,phone),last_update_time=clock_timestamp()
@@ -64,13 +73,21 @@ internal class AccountRepo(private val db: JdbcTemplate) {
             UUID::class.java, digest).singleOrNull()
 
     fun initialize(id: UUID, name: String, hash: String) {
-        db.update("UPDATE account_user SET last_update_time=clock_timestamp(), login=?,password_hash=? WHERE id=?", name, hash, id)
+        db.update("""UPDATE account_user SET last_update_time=clock_timestamp(),login=?,password_hash=?,
+            local_password_enabled=? WHERE id=?""", name, hash, hash.isNotEmpty(), id)
     }
 
     fun lockPortalPassword(user: UUID): PortalPassword =
         db.query("""SELECT local_password_enabled,password_hash FROM account_user
             WHERE id=? AND status='active' AND NOT deleted FOR UPDATE""",
             { row, _ -> PortalPassword(row.getBoolean(1), row.getString(2)) }, user).singleOrNull() ?: missing()
+
+    fun setInitialPortalPassword(user: UUID, digest: String, operatorHash: String, hash: String): Boolean =
+        db.update("""UPDATE account_user a SET password_hash=?,local_password_enabled=true,
+            session_epoch=session_epoch+1,last_update_time=clock_timestamp()
+            WHERE a.id=? AND NOT a.local_password_enabled AND a.password_hash='' AND EXISTS (
+                SELECT 1 $ACTIVE_OPERATOR_SESSION AND o.user_id=a.id AND o.password_hash=? AND $PORTAL_PASSWORD_SETUP)""",
+            hash, user, digest, operatorHash) == 1
 
     fun insertPortal(id: UUID, name: String, password: PortalPassword, displayName: String) {
         val added = db.update("""INSERT INTO account_user(id,login,password_hash,local_password_enabled,display_name)
@@ -112,7 +129,7 @@ internal class AccountRepo(private val db: JdbcTemplate) {
             UUID::class.java, user).isNotEmpty()
 
     fun lockMemberOwner(team: UUID, user: UUID, adding: Boolean): Boolean {
-        val active = if (adding) " AND u.status='active'" else ""
+        val active = if (adding) " AND u.status='active' AND t.id NOT IN $DIAGNOSTIC_TEAM_IDS" else ""
         return db.queryForList("""SELECT u.id FROM account_user u JOIN account_team t ON t.id=? AND NOT t.deleted
             WHERE u.id=? AND NOT u.deleted$active FOR SHARE OF u""", UUID::class.java, team, user).isNotEmpty()
     }
@@ -160,6 +177,7 @@ internal class AccountRepo(private val db: JdbcTemplate) {
 internal const val ACTIVE_KEY = """NOT k.deleted AND EXISTS (SELECT 1 FROM account_member m
     JOIN account_user u ON u.id=m.user_id JOIN account_team t ON t.id=m.team_id
     WHERE m.user_id=k.user_id AND m.team_id=k.team_id AND NOT m.deleted AND NOT u.deleted AND u.status='active' AND NOT t.deleted
+    AND k.diagnostic=(m.team_id IN $DIAGNOSTIC_TEAM_IDS)
     AND ((NOT k.diagnostic AND m.portal_access) OR (k.diagnostic AND EXISTS (SELECT FROM operator_account o
         WHERE o.user_id=k.user_id AND o.enabled AND NOT o.deleted AND NOT o.must_change_password AND 'catalog'=ANY(o.permissions)))))"""
 

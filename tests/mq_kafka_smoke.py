@@ -6,7 +6,7 @@ import select
 import socket
 import secrets
 import subprocess
-import tempfile
+import sys
 import time
 import unittest
 import uuid
@@ -19,10 +19,14 @@ from http.client import HTTPConnection, HTTPException
 from accounts_smoke import call, postgres, wait_for_model_key
 from benchmarks.capacity_metrics import parse as parse_metrics
 from billing_latency_smoke import MODEL, SALE, chat, configure
-from chat_chain_smoke import HOST, fake_deepseek, post, service
+from chat_chain_smoke import HOST, fake_deepseek, post, service, service_directory
+from smoke_cluster import ClusterCase
 from control_modes_smoke import unused_port
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+from postgres_migrations import migration_sql
+
 TOPIC = "billing-evidence"
 GROUP = "billing-smoke"
 OBSERVATIONS = TOPIC + ".observability"
@@ -127,19 +131,20 @@ class Broker:
         return sum(line.split()[:1] == [GROUP] for line in text.splitlines())
 
 
-class KafkaBillingSmoke(unittest.TestCase):
+class KafkaBillingSmoke(ClusterCase, unittest.TestCase):
     def setUp(self):
-        self.stack = ExitStack()
-        self.addCleanup(self.stack.close)
-        self.tmp = Path(self.stack.enter_context(tempfile.TemporaryDirectory()))
-        self.pg, self.container, self.docker = self.stack.enter_context(postgres(measure_commits=True))
+        # No case opts into sharing. Pass failures through to log and PG retention.
+        self.stack = self.cluster.stack
+        self.tmp = Path(self.stack.enter_context(service_directory()))
+        self.pg, self.container, self.docker = self.stack.enter_context(
+            postgres(measure_commits=True, retain_on_failure=self.tmp))
 
     def sql(self, statement, database="llm_gateway"):
         return self.docker("exec", "-i", self.container, "psql", "-U", "postgres", "-d", database,
                            "-XAtq", "-v", "ON_ERROR_STOP=1", input=statement)
 
     def test_two_pristine_databases(self):
-        ddl = (ROOT / "control/src/main/resources/db/postgresql/V1__init.sql").read_text(encoding="utf-8")
+        ddl = migration_sql(ROOT)
         snapshots = []
         for name in ("billing_mq_a", "billing_mq_b"):
             self.sql("CREATE DATABASE " + name, "postgres")
@@ -166,11 +171,12 @@ class KafkaBillingSmoke(unittest.TestCase):
         print(f"PG15 two clean databases: {len(columns.splitlines())} non-null columns, {len(indices.splitlines())} indexes, "
               f"{len(checks.splitlines())} constraints, {len(seqs)} fresh sequences", flush=True)
 
-    def node(self, stack, role, label, *, port=None, **extra):
+    def node(self, stack, role, label, *, port=None, wait_ready=False, **extra):
         path = self.tmp / label
         path.mkdir()
         config = dict(self.settings, **extra, ZOOWAY_INSTANCE_ID=label, ZOOWAY_LOG_DIR=str(path / "logs"))
-        return stack.enter_context(service(role, config, path, real_catalog=True, controlled_shutdown=True, port=port))
+        return stack.enter_context(service(role, config, path, real_catalog=True, controlled_shutdown=True,
+                                           port=port, wait_ready=wait_ready))
 
     def evidence(self, request):
         return self.sql(f"""SELECT (SELECT count(*) FROM billing_evidence WHERE request_id='{request}' AND NOT deleted),
@@ -338,8 +344,10 @@ class KafkaBillingSmoke(unittest.TestCase):
             team, key = configure(control, upstream, admin)
             call(control, "PUT", f"/admin/v1/api/accounts/teams/{team}/customer-rate-limits", admin,
                  {"tpmLimit": 120000}, expect=204)
-        gateway, process = self.node(self.stack, "gateway", "usage-only", CONTROL_BILLING_MODE="usage-only",
-                               CONTROL_ACCOUNTS_ADMIN_TOKEN=admin, GATEWAY_CONTROL_EMBEDDED_PORT=str(unused_port()))
+        # Model discovery can precede MQ readiness. Never retry the single SSE.
+        gateway, process = self.node(self.stack, "gateway", "usage-only", wait_ready=True,
+                                     CONTROL_BILLING_MODE="usage-only", CONTROL_ACCOUNTS_ADMIN_TOKEN=admin,
+                                     GATEWAY_CONTROL_EMBEDDED_PORT="0")
         wait_for_model_key(gateway, key, [MODEL])
         rid = chat(gateway, key, True)[0]
         # Close immediately after the SSE response. Kafka must retain both reports even across a consumer restart.

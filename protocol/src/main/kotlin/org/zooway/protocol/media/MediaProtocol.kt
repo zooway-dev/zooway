@@ -69,12 +69,11 @@ class MediaProtocol internal constructor(private val registry: NativeEndpointLoo
     }
 
     private fun request(endpoint: UpstreamEndpoint, method: HttpMethod, uri: URI, asyncHeader: Pair<String, String>? = null): WebClient.RequestBodySpec {
-        val key = endpoint.staticKey()
-            ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Media provider credentials unavailable")
+        val key = endpoint.staticCredential()
         return httpClients.clientFor(endpoint.proxy).method(method).uri(uri).httpRequest { wire ->
             wire.headers.clear()
             wire.cookies.clear()
-            wire.headers.setBearerAuth(key)
+            endpoint.applyStaticAuth(wire.headers, key)
             wire.headers.accept = listOf(MediaType.APPLICATION_JSON)
             if (method == HttpMethod.POST) wire.headers.contentType = MediaType.APPLICATION_JSON
             if (asyncHeader != null) wire.headers.set(asyncHeader.first, asyncHeader.second)

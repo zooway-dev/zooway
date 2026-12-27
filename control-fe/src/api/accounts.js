@@ -1,7 +1,9 @@
 import { locale, tr } from '../i18n/index.js'
-import { maskManagedCredential, sanitizeSiteSettings } from '../utils/format.js'
+import { containsModelSecret, maskManagedCredential, sanitizeSiteSettings } from '../utils/format.js'
 import { channelDraft } from '../utils/supportChannels.js'
-import { ALL_ADMIN_SCOPES, demoBuild, demoListPage, uuid } from './http.js'
+import { ALL_ADMIN_SCOPES, checkedKeyId, demoBuild, demoListPage, uuid } from './http.js'
+import { demoEffectiveModels, demoPersonal } from './modelAccessDemo.js'
+import { explicitDiagnostics } from '../utils/teamLabel.js'
 
 // ModelKeyFormat shows a tag of up to 16 characters, four characters before the mask
 // and four after it. Never submit a pasted credential, including one inside a header.
@@ -23,7 +25,123 @@ function keyChoice({ id, name, prefix }) {
   return { id, name, prefix: prefix?.includes('••••') && safeKeyQuery(prefix) ? prefix : '' }
 }
 
-export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) {
+function demoTeam(payload, preset, id = uuid()) {
+  const internalUse = payload.internalUse === true
+  if (internalUse && (preset !== 'internal' || payload.currency ||
+      payload.billingMode && payload.billingMode !== 'POSTPAID' || payload.creditLimit != null && payload.creditLimit !== '-1')) {
+    throw new Error(tr('请核对站点用途和内部部门设置。'))
+  }
+  const billingMode = internalUse ? 'POSTPAID' : payload.billingMode || 'PREPAID'
+  return {
+    id, name: payload.name, expiresAt: payload.expiresAt || null, billingMode, internalUse,
+    allowProtocolConversion: true,
+    parentTeamId: payload.parentTeamId || null, orgPath: '/', orgDepth: 0, costCenter: payload.costCenter || '',
+    externalSourceId: '', externalDeptId: '', members: [], models: [],
+    wallet: internalUse ? null : billingMode === 'POSTPAID'
+      ? { billingMode: 'POSTPAID', currency: null, creditCurrency: payload.currency || null, creditLimit: payload.creditLimit, creditUsed: '0' }
+      : { billingMode: 'PREPAID', currency: payload.currency || 'CNY', balance: '0', reserved: '0', available: '0' },
+  }
+}
+
+function invalidDepartment() {
+  throw new Error(tr('请核对部门标识、上级部门、结算方式和导入字段。'))
+}
+
+// Quoted commas and newlines in a name must not move the internalUse column.
+function demoOrgCsv(raw) {
+  const text = String(raw).trim() + '\n'
+  const rows = []
+  let headers, cells = [], field = '', quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]
+    if (c === '"') {
+      if (quoted && text[i + 1] === '"') { field += '"'; i++; continue }
+      if (quoted ? ![',', '\r', '\n'].includes(text[i + 1]) : field.length) invalidDepartment()
+      quoted = !quoted
+    } else if (quoted || ![',', '\r', '\n'].includes(c)) {
+      field += c
+    } else {
+      cells.push(field)
+      field = ''
+      if (c === ',') continue
+      if (c === '\r' && text[i + 1] === '\n') i++
+      if (!headers) {
+        headers = cells.map(name => name.trim())
+        if (headers.includes('') || headers.length > 32 || new Set(headers).size !== headers.length) invalidDepartment()
+      } else {
+        if (cells.length !== headers.length || rows.length >= 200) invalidDepartment()
+        rows.push(Object.fromEntries(headers.map((key, n) => [key, cells[n]]).filter(([, value]) => value !== '')))
+      }
+      cells = []
+    }
+  }
+  if (quoted) invalidDepartment()
+  return rows
+}
+
+function demoOrganization(session, payload, format, dryRun) {
+  const rows = format === 'csv' ? demoOrgCsv(payload) : Array.isArray(payload) ? payload : payload?.items
+  if (!Array.isArray(rows) || !rows.length || rows.length > 200) invalidDepartment()
+  const teams = session.demo.teams
+  const fields = new Set(['type', 'teamId', 'name', 'externalSourceId', 'externalDeptId', 'parentTeamId',
+    'parentExternalDeptId', 'costCenter', 'billingMode', 'internalUse'])
+  const pending = []
+  const seen = new Set()
+  const byId = new Map(teams.map(team => [team.id, team]))
+  const key = (source, dept) => JSON.stringify([source, dept])
+  const mapped = new Map(teams.filter(t => t.externalSourceId && t.externalDeptId)
+    .map(team => [key(team.externalSourceId, team.externalDeptId), team]))
+  const items = rows.map((row, index) => {
+    if (!row || !['team', 'user', 'member'].includes(row.type)) invalidDepartment()
+    if (row.type !== 'team') {
+      if (Object.hasOwn(row, 'internalUse') || row.teamAdmin != null || row.adminLoginApproved != null) invalidDepartment()
+      return { index, type: row.type, id: row.teamId || row.userId || uuid(), changed: true }
+    }
+    if (Object.keys(row).some(field => !fields.has(field))) invalidDepartment()
+    const { teamId, externalSourceId: source, externalDeptId: dept, billingMode } = row
+    if ((!teamId && !source) || Boolean(source) !== Boolean(dept) || row.parentExternalDeptId && (row.parentTeamId || !source)) invalidDepartment()
+    if (billingMode != null && !['PREPAID', 'POSTPAID'].includes(billingMode)) invalidDepartment()
+    if (row.internalUse != null && ![true, false, 'true', 'false'].includes(row.internalUse)) invalidDepartment()
+    const internalUse = row.internalUse === true || row.internalUse === 'true'
+    const match = mapped.get(key(source, dept))
+    const id = teamId || match?.id || uuid()
+    if (seen.has(id) || match && id !== match.id) invalidDepartment()
+    seen.add(id)
+    const old = byId.get(id)
+    if (old?.diagnostic || !old && !row.name) invalidDepartment()
+    if (old?.externalSourceId && source && match !== old) invalidDepartment()
+    if (old && (row.internalUse != null && !!old.internalUse !== internalUse || billingMode && billingMode !== old.billingMode))
+      throw new Error(tr('导入不能改变已有团队的结算方式。'))
+    const team = old || demoTeam({ ...row, internalUse }, session.sitePreset, id)
+    if (!old) {
+      Object.assign(team, { externalSourceId: source || '', externalDeptId: dept || '' })
+      byId.set(id, team)
+      if (source) mapped.set(key(source, dept), team)
+      pending.push({ team, row })
+    }
+    return { index, type: 'team', id, changed: !old, internalUse: !!team.internalUse, billingMode: team.billingMode }
+  })
+  for (const { team, row } of pending) {
+    if (!row.parentExternalDeptId) continue
+    const parent = mapped.get(key(row.externalSourceId, row.parentExternalDeptId))
+    if (!parent) invalidDepartment()
+    team.parentTeamId = parent.id
+  }
+  for (const { team } of pending) {
+    let parentId = team.parentTeamId
+    while (parentId && parentId !== '00000000-0000-0000-0000-000000000000') {
+      const parent = byId.get(parentId)
+      if (!parent || parent.diagnostic || team.orgDepth >= 16) invalidDepartment()
+      team.orgPath = '/' + parent.id + team.orgPath
+      team.orgDepth++
+      parentId = parent.parentTeamId
+    }
+  }
+  if (!dryRun) teams.push(...pending.map(p => p.team))
+  return { dryRun, rowCount: items.length, items }
+}
+
+export function createAccountsApi({ adminSession, hasPerm, liveRequest, setPortalPassword }, demo) {
   let siteRevision = 0
 
   async function publicationItems(path) {
@@ -35,11 +153,11 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     }
   }
 
-  async function boundedAccountItems(resource, { maxPages = 5, pageSize = 200 } = {}) {
+  async function boundedAccountItems(resource, { maxPages = 5, pageSize = 200, excludeDiagnostic = false } = {}) {
     const items = []
     let total = 0
     for (let page = 1; page <= maxPages; page++) {
-      const result = await liveRequest(`/accounts/${resource}?page=${page}&size=${pageSize}`)
+      const result = await liveRequest(`/accounts/${resource}?page=${page}&size=${pageSize}${excludeDiagnostic ? '&excludeDiagnostic=true' : ''}`)
       const batch = Array.isArray(result?.items) ? result.items : (Array.isArray(result) ? result : [])
       total = Number.isFinite(Number(result?.total)) ? Number(result.total) : (items.length + batch.length)
       items.push(...batch)
@@ -51,6 +169,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
   }
 
   return {
+    setPortalPassword,
     loginOperator(login, password) {
       return liveRequest('/auth/login', { token: '', method: 'POST', body: { login, password } })
     },
@@ -233,16 +352,7 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       return liveRequest(`/accounts/users/${encodeURIComponent(userId)}/status`, { scope: 'accounts', method: 'PUT', body })
     },
     async importOrganization(rawPayload, { dryRun = true, format = 'json' } = {}) {
-      if (demoBuild && adminSession.mode === 'demo') {
-        const rows = format === 'csv'
-          ? String(rawPayload || '').trim().split('\n').slice(1).filter(Boolean).map((line, index) => ({
-              index, type: (line.split(',')[0] || 'team').trim(), id: uuid(), changed: true,
-            }))
-          : (Array.isArray(rawPayload) ? rawPayload : (rawPayload?.items || [])).map((row, index) => ({
-              index, type: row?.type || 'team', id: row?.teamId || row?.userId || uuid(), changed: true,
-            }))
-        return { dryRun: !!dryRun, rowCount: rows.length, items: rows }
-      }
+      if (demoBuild && adminSession.mode === 'demo') return demoOrganization(adminSession, rawPayload, format, dryRun)
       const headers = { 'Content-Type': format === 'csv' ? 'text/csv; charset=utf-8' : 'application/json' }
       return liveRequest(`/accounts/org/import?dryRun=${dryRun ? 'true' : 'false'}`, {
         scope: 'accounts', method: 'POST', headers, body: rawPayload,
@@ -449,9 +559,12 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     },
     async getKeyOwner(keyId) {
       if (demoBuild && adminSession.mode === 'demo') {
-        return { keyId, userId: adminSession.demo.users[0]?.id, login: adminSession.demo.users[0]?.login, teamId: adminSession.demo.teams[0]?.id, teamName: adminSession.demo.teams[0]?.name }
+        const { teams, users } = adminSession.demo
+        return { keyId, userId: users[0]?.id, login: users[0]?.login, teamId: teams[0]?.id, teamName: teams[0]?.name,
+          allowProtocolConversion: true, teamAllowsProtocolConversion: !!teams[0]?.allowProtocolConversion,
+          protocolConversionEffective: !!teams[0]?.allowProtocolConversion }
       }
-      return liveRequest(`/accounts/keys/${encodeURIComponent(keyId)}/owner`, { scope: 'accounts' })
+      return liveRequest(`/accounts/keys/${checkedKeyId(keyId)}/owner`, { scope: 'accounts' })
     },
 
     async testEmailSettings() {
@@ -476,11 +589,32 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       return boundedAccountItems('users', { maxPages, pageSize })
     },
     // Pickers query one filtered page. The bounded lists above cannot find a match beyond their cap.
-    async getAccountPage(resource, page = 1, size = 50, q = '', availableForTeam = '') {
+    async searchAccountChoices(kind, { page = 1, size = 50, q = '' }, teamId) {
+      const scope = kind === 'users' && teamId && hasPerm('audit') ? 'audit'
+        : kind === 'teams' && ['catalog', 'pricing', 'finance', 'audit'].find(hasPerm)
+      if (!scope) throw Object.assign(new Error(tr('当前账号无权搜索这些选项。')), { status: 403 })
+      const term = q.trim()
+      const empty = { items: [], total: 0 }
+      if (containsModelSecret(term)) return { ...empty, hint: tr('请勿输入完整 API Key。') }
+      if (term.includes('@')) return { ...empty, hint: tr('不支持按邮箱搜索。') }
+      if (term.length > 120 || Array.from(term).length < 2) {
+        return { ...empty, hint: tr('请输入 2 到 120 个字符的名称或完整 ID。') }
+      }
+      const params = new URLSearchParams({ page: String(page), size: String(size), q: term })
+      if (kind === 'users') params.set('teamId', teamId)
+      const result = await liveRequest(`/accounts/choices/${kind}?${params}`, { scope })
+      return { total: result.total, items: result.items.map(({ id, name }) => ({ id, name })) }
+    },
+    async getAccountPage(resource, page = 1, size = 50, q = '', availableForTeam = '', { excludeDiagnostic, diagnosticOnly, internalOnly, commercialOnly } = {}) {
       if (!['users', 'teams'].includes(resource)) throw new Error(tr('未知账号列表'))
       const term = String(q ?? '').trim()
       if (demoBuild && adminSession.mode === 'demo') {
         let rows = adminSession.demo[resource]
+        if (resource === 'teams' && excludeDiagnostic) rows = rows.filter(row => !row.diagnostic)
+        if (resource === 'teams' && diagnosticOnly) rows = rows.filter(row => row.diagnostic)
+        if (resource === 'teams' && internalOnly) rows = rows.filter(row => row.internalUse && !row.deleted)
+        if (resource === 'teams') rows = rows.map(row => ({ ...row, personal: demoPersonal(adminSession.demo, row) }))
+        if (resource === 'teams' && commercialOnly) rows = rows.filter(row => !row.diagnostic && !row.personal && !row.internalUse && !row.deleted)
         if (resource === 'users' && availableForTeam) {
           const team = adminSession.demo.teams.find(row => row.id === availableForTeam && !row.deleted)
           const members = new Set(team?.members?.map(user => user.id))
@@ -500,6 +634,10 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       const params = new URLSearchParams({ page: String(page), size: String(size) })
       if (term) params.set('q', term)
       if (resource === 'users' && availableForTeam) params.set('availableForTeam', availableForTeam)
+      if (resource === 'teams' && excludeDiagnostic) params.set('excludeDiagnostic', 'true')
+      if (resource === 'teams' && diagnosticOnly) params.set('diagnosticOnly', 'true')
+      if (resource === 'teams' && internalOnly) params.set('internalOnly', 'true')
+      if (resource === 'teams' && commercialOnly) params.set('commercialOnly', 'true')
       return liveRequest(`/accounts/${resource}?${params}`)
     },
     async createUser(payload) {
@@ -522,37 +660,27 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       }
       return liveRequest('/accounts/users', { method: 'POST', body: payload })
     },
-    async listTeams({ maxPages = 5, pageSize = 200 } = {}) {
+    async listTeams({ maxPages = 5, pageSize = 200, excludeDiagnostic = false } = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const items = adminSession.demo.teams.map(t => ({
-          id: t.id, name: t.name, billingMode: t.billingMode, expiresAt: t.expiresAt,
+        const items = adminSession.demo.teams.filter(t => !excludeDiagnostic || !t.diagnostic).map(t => ({
+          id: t.id, name: t.name, diagnostic: t.diagnostic === true, billingMode: t.billingMode, internalUse: !!t.internalUse, expiresAt: t.expiresAt,
           parentTeamId: t.parentTeamId || null, orgPath: t.orgPath || '/', orgDepth: t.orgDepth || 0, costCenter: t.costCenter || '',
         }))
         items.total = items.length
         items.truncated = false
         return items
       }
-      return boundedAccountItems('teams', { maxPages, pageSize })
+      return boundedAccountItems('teams', { maxPages, pageSize, excludeDiagnostic })
     },
     async getTeam(teamId) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const { teams, publications, endpoints } = adminSession.demo
+        const { teams } = adminSession.demo
         const team = teams.find(t => t.id === teamId)
         if (!team) return
-        const effectiveModels = (team.models || []).filter(id => {
-          const pub = publications?.find(p => p.publicModel === id)
-          if (!pub) return true // Static routes have no publication row.
-          const audience = (!pub.groupIds?.length && !pub.contractTags?.length)
-            || pub.groupIds?.includes(team.pricingGroup) || pub.contractTags?.some(tag => team.tags?.includes(tag))
-          return !pub.deleted && pub.active && audience && pub.endpoints?.some(link => {
-            const ep = endpoints?.find(e => e.id === link.endpointId && !e.deleted && e.enabled)
-            if (!ep) return false
-            const routes = Object.entries(pub.apiEndpoints || {})
-            const apis = ep.approvedProtocols ?? ep.protocols ?? []
-            return routes.length ? routes.some(([api, ids]) => apis.includes(api) && ids.includes(ep.id)) : apis.length > 0
-          })
-        })
-        return { ...team, effectiveModels }
+        const effectiveModels = demoEffectiveModels(adminSession.demo, team)
+        const members = team.members?.map(row => ({ ...row, status: adminSession.demo.users?.find(user => user.id === row.id)?.status ?? row.status }))
+        return { diagnostic: false, deniedModels: [], allowProtocolConversion: false, ...team, members, personal: demoPersonal(adminSession.demo, team),
+          expired: !!team.expiresAt && Date.parse(team.expiresAt) <= Date.now(), effectiveModels }
       }
       return liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}`)
     },
@@ -617,25 +745,10 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     },
     async createTeam(payload) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const id = uuid()
-        adminSession.demo.teams.push({
-          id,
-          name: payload.name,
-          expiresAt: payload.expiresAt || null,
-          billingMode: payload.billingMode || 'PREPAID',
-          parentTeamId: payload.parentTeamId || null,
-          orgPath: '/',
-          orgDepth: 0,
-          costCenter: payload.costCenter || '',
-          externalSourceId: '',
-          externalDeptId: '',
-          members: [],
-          models: [],
-          wallet: payload.billingMode === 'POSTPAID'
-            ? { billingMode: 'POSTPAID', currency: null, creditCurrency: payload.currency || null, creditLimit: payload.creditLimit, creditUsed: '0' }
-            : { billingMode: 'PREPAID', currency: payload.currency || 'CNY', balance: '0', reserved: '0', available: '0' },
-        })
-        return { id, billingMode: payload.billingMode || 'PREPAID' }
+        const team = demoTeam(payload, adminSession.sitePreset)
+        adminSession.demo.teams.push(team)
+        const { id, billingMode, internalUse } = team
+        return { id, billingMode, internalUse }
       }
       return liveRequest('/accounts/teams', { method: 'POST', body: payload })
     },
@@ -650,10 +763,11 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
     async addTeamMember(teamId, userId, teamAdmin) {
       if (demoBuild && adminSession.mode === 'demo') {
         const t = adminSession.demo.teams.find(x => x.id === teamId)
+        if (t?.diagnostic) throw new Error(tr('请选择普通团队。'))
         const u = adminSession.demo.users.find(x => x.id === userId)
         const member = t?.members.find(m => m.id === userId)
         if (member && teamAdmin !== undefined) member.teamAdmin = teamAdmin
-        else if (t && u && !member) t.members.push({ id: u.id, login: u.login, teamAdmin: teamAdmin ?? false })
+        else if (t && u && !member) t.members.push({ id: u.id, login: u.login, teamAdmin: teamAdmin ?? false, joinedAt: new Date().toISOString() })
         return
       }
       await liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`,
@@ -672,13 +786,44 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest }, demo) 
       }
       await liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}/members/${encodeURIComponent(userId)}`, { method: 'DELETE' })
     },
-    async setTeamModels(teamId, models) {
+    async setTeamModels(teamId, models, { expectedModels, grantPreview } = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
         const t = adminSession.demo.teams.find(x => x.id === teamId)
-        if (t) t.models = [...models]
+        if (t?.diagnostic && !explicitDiagnostics(t)) throw new Error(tr('请选择普通团队。'))
+        const existing = new Set(t?.models)
+        if (expectedModels && (!t || expectedModels.length !== existing.size || expectedModels.some(name => !existing.has(name)))) {
+          throw Object.assign(new Error(tr('团队或模型授权已变化，请刷新后重新核对。')), { status: 409 })
+        }
+        if (grantPreview) {
+          const { publicModel, api, revision } = grantPreview
+          const result = demo.demoPricingPreview(adminSession.demo, { targetMode: 'proposed_team_grant', teamId, publicModel, api })
+          if (!expectedModels || !revision || result.grantRevision !== revision || existing.has(publicModel) ||
+              models.length !== existing.size + 1 || !models.includes(publicModel) || !expectedModels.every(name => models.includes(name))) {
+            throw Object.assign(new Error(tr('团队或模型授权已变化，请刷新后重新核对。')), { status: 409 })
+          }
+        }
+        if (t) {
+          if (t.internalUse) t.grantedAt = new Date().toISOString()
+          t.models = [...models]
+        }
         return
       }
-      await liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}/models`, { method: 'PUT', body: { models } })
+      const body = expectedModels == null ? { models } : { models, expectedModels }
+      if (grantPreview) body.grantPreview = grantPreview
+      await liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}/models`, { method: 'PUT', body })
+    },
+    async setDiagnosticExclusions(teamId, deniedModels, expectedDeniedModels) {
+      if (demoBuild && adminSession.mode === 'demo') {
+        const team = adminSession.demo.teams.find(row => row.id === teamId && row.diagnostic)
+        const prior = new Set(team?.deniedModels)
+        if (!team || explicitDiagnostics(team) || expectedDeniedModels.length !== prior.size || expectedDeniedModels.some(name => !prior.has(name))) {
+          throw Object.assign(new Error(tr('团队或模型授权已变化，请刷新后重新核对。')), { status: 409 })
+        }
+        team.deniedModels = [...deniedModels]
+        return
+      }
+      await liveRequest(`/accounts/teams/${encodeURIComponent(teamId)}/models`,
+        { method: 'PUT', body: { deniedModels, expectedDeniedModels } })
     },
 
     async listAdminAnnouncements() {

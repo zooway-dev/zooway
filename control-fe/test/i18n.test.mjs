@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { readFileSync, readdirSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { NodeTypes, parse as parseHtml } from '@vue/compiler-dom'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { babelParse, compileTemplate, parse, walk } from 'vue/compiler-sfc'
 import { renderToString } from 'vue/server-renderer'
 import { createAccountsApi } from '../src/api/accounts.js'
@@ -18,6 +20,14 @@ import { formatChargeMoney, formatExactDecimal, formatSummaryMoney } from '../sr
 
 const sourceRoot = new URL('../src/', import.meta.url)
 const hasHan = text => [...text].some(char => char >= '一' && char <= '鿿')
+
+function hasButton(html, label) {
+  const content = node => node.type === NodeTypes.TEXT ? node.content : (node.children ?? []).map(content).join('')
+  const matches = node => node.tag === 'button'
+    ? node.props.some(prop => prop.name === 'type' && prop.value?.content === 'button') && content(node).trim() === label
+    : node.children?.some(matches)
+  return matches(parseHtml(html))
+}
 
 // Treat numbered slots and examples like {index} as tokens. Ignore JSON braces.
 function slots(text) {
@@ -190,10 +200,10 @@ before(async () => {
   const values = new Map([['llm_control_mode', 'live']])
   globalThis.localStorage = { getItem: key => values.get(key), setItem: (key, value) => values.set(key, value) }
   globalThis.sessionStorage = { getItem: () => '' }
-  globalThis.window = { localStorage, location: { origin: 'https://fixture.invalid', hash: '#/catalog' } }
-  globalThis.document = { documentElement: {}, querySelector: () => null }
+  globalThis.window = { localStorage, navigator: { userAgent: '' }, location: { origin: 'https://fixture.invalid', hash: '#/catalog' }, addEventListener() {}, removeEventListener() {} }
+  globalThis.document = { documentElement: {}, querySelector: () => null, addEventListener() {}, removeEventListener() {} }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
 })
@@ -241,13 +251,14 @@ test('后台登录后右侧首项为语言开关，模型管理和企业目录�
   })
   Object.assign(adminSession, { signedIn: true, permissions: ['catalog', 'security'] })
   for (const [lang, models, identity] of [
-    ['zh-CN', '模型与渠道', '企业身份与目录同步'],
-    ['en', 'Models &amp; Channels', 'Identity &amp; sync'],
+    ['zh-CN', '模型接入管理', '统一登录身份源'],
+    ['en', 'Model onboarding', 'Identity providers'],
   ]) {
     language.setLocale(lang)
     const { html } = await render('/src/App.vue')
     const actions = html.split('class="topbar-right"')[1].split('</header>')[0]
-    const firstAction = actions.slice(actions.indexOf('>') + 1).trimStart()
+    let firstAction = actions.slice(actions.indexOf('>') + 1).trimStart()
+    while (firstAction.startsWith('<!--')) firstAction = firstAction.slice(firstAction.indexOf('-->') + 3).trimStart()
     assert.ok(firstAction.startsWith('<button') && firstAction.split('</button>')[0].includes('language-switch'))
     assert.ok(actions.includes('topbar-env') && actions.includes('topbar-user'))
     assert.ok(html.includes(models) && html.includes(identity), lang)
@@ -302,10 +313,11 @@ test('模型与渠道的新增操作归属当前页签，审计只读用户只�
   })
   const toolbar = async () => {
     const { html } = await render('/src/views/CatalogView.vue', view => { view.tab = 'models' })
-    const tabs = html.indexOf('class="tabs catalog-tabs"')
+    const head = html.indexOf('class="page-head"')
     const start = html.indexOf('class="catalog-actions"')
     const table = html.indexOf('class="table-wrap"')
-    assert.ok(tabs >= 0 && tabs < start && start < table)
+    assert.ok(!html.includes('catalog-tabs'))
+    assert.ok(head >= 0 && head < start && start < table)
     return html.slice(start, table)
   }
   for (const [locale, add, refresh] of [['zh-CN', '新增模型', '刷新'], ['en', 'Add Model', 'Refresh']]) {
@@ -347,7 +359,7 @@ test('五类模型与渠道列表按实际权限显示查看或编辑，审计�
       }, { data, loadAll: async () => {} })
       assert.ok(dialog.page.editorTitle.startsWith(view))
       assert.ok(dialog.html.includes('<fieldset class="editor-fields" disabled'))
-      assert.ok(dialog.html.includes(`>${close}</button>`) && !dialog.html.includes('type="submit"'))
+      assert.ok(hasButton(dialog.html, close) && !dialog.html.includes('type="submit"'))
       await dialog.page.saveEditor()
       adminSession.permissions = ['catalog']
       const editor = await list()
@@ -404,8 +416,11 @@ test('切换语言通过规则 ID 导航，不按告警正文或厂商名推测�
 
 test('切换报价语言沿用同一时点、渠道别名与原生费项精度，不重新选择团队或重置草稿', async t => {
   const language = await vite.ssrLoadModule('/src/i18n/index.js')
-  const { controlApi } = await vite.ssrLoadModule('/src/api/client.js')
-  const preview = t.mock.method(controlApi, 'pricingPreview', async () => ({ models: [] }))
+  const { controlApi, adminSession } = await vite.ssrLoadModule('/src/api/client.js')
+  const previous = adminSession.permissions
+  t.after(() => { adminSession.permissions = previous })
+  adminSession.permissions = ['pricing']
+  const preview = t.mock.method(controlApi, 'pricingPreview', async ({ teamId }) => ({ teamId, models: [] }))
   language.setLocale('zh-CN')
   const { page } = await render('/src/components/PricingPreview.vue')
   await page.refreshQuoteLanguage()
@@ -418,7 +433,11 @@ test('切换报价语言沿用同一时点、渠道别名与原生费项精度�
   assert.ok(hasHan(page.units.audioInput))
   await page.simulate()
   language.setLocale('en')
-  await page.refreshQuoteLanguage()
+  const previousQuote = page.results[0]
+  const refreshing = page.refreshQuoteLanguage()
+  assert.equal(page.pending, true)
+  assert.equal(page.results[0], previousQuote)
+  await refreshing
   assert.ok(page.units.audioInput && !hasHan(page.units.audioInput))
   assert.equal(preview.mock.callCount(), 2)
   const [first] = preview.mock.calls[0].arguments
@@ -559,7 +578,8 @@ test('目录同步历史只更新失败摘要，保留分页、确认状态与�
   page.runs = Array.from({ length: 21 }, (_, i) => ({ runId: String(i), errorSummary: i === 20 ? zh : '' }))
   page.runsHasMore = true
   page.runDetail = { sourceId: 'local-idp', runId: '20', errorSummary: zh }
-  page.runDlg = { open: true }
+  page.editor = { open: true }
+  page.panel = 'run'
   page.confirmChecked = true
   page.srcForm.id = 'unsaved'
   const list = t.mock.method(controlApi, 'listDirectoryRuns', async () => [{ runId: '20', errorSummary: en }])
@@ -575,4 +595,161 @@ test('目录同步历史只更新失败摘要，保留分页、确认状态与�
   assert.equal(page.runsHasMore, true)
   assert.equal(page.confirmChecked, true)
   assert.equal(page.srcForm.id, 'unsaved')
+})
+
+test('六大拆分视图按子页签渲染独立标题与精简局部页签，内部自建模式启用默认分摊与后付不限额', async t => {
+  const language = await vite.ssrLoadModule('/src/i18n/index.js')
+  const { adminSession } = await vite.ssrLoadModule('/src/api/client.js')
+  const prev = {
+    mode: adminSession.mode,
+    permissions: [...adminSession.permissions],
+    sitePreset: adminSession.sitePreset,
+    locale: language.locale.value,
+  }
+  t.after(() => {
+    adminSession.mode = prev.mode
+    adminSession.permissions = prev.permissions
+    adminSession.sitePreset = prev.sitePreset
+    language.setLocale(prev.locale)
+  })
+  adminSession.mode = 'live'
+  adminSession.permissions = ['catalog', 'accounts', 'pricing', 'finance', 'security', 'audit', 'operations']
+  language.setLocale('zh-CN')
+
+  // 1. CatalogView: all 8 tabs resolve cleanly, no top tab bar, discovery showImport jumps to import
+  for (const [tabId, title] of [
+    ['publications', '模型发布'],
+    ['endpoints', '接入模型'],
+    ['models', '模型型号'],
+    ['providers', '供应商'],
+    ['vendors', '模型厂商'],
+    ['health', '渠道健康与冷却'],
+    ['import', '批量导入'],
+    ['prepaidBatch', 'Kimi 预付 Batch'],
+  ]) {
+    const { page, html } = await render('/src/views/CatalogView.vue', null, { initialFilter: { tab: tabId } })
+    assert.equal(page.tab, tabId)
+    assert.ok(html.includes(title) && !html.includes('catalog-tabs'), tabId)
+  }
+  const cat = await render('/src/views/CatalogView.vue', null, { initialFilter: { tab: 'providers' } })
+  cat.page.showImport()
+  assert.equal(cat.page.tab, 'import')
+
+  // 2. PricingView: all 7 tabs, static CTA labels, no automatic resale for departments.
+  adminSession.sitePreset = 'full'
+  for (const [tabId, title, cta] of [
+    ['cards', '价目卡', '发布价目卡'],
+    ['endpoints', '采购与对客定价', '绑定接入点价格'],
+    ['models', '模型发布报价策略', '发布模型报价'],
+    ['groups', '客户组折扣', '发布客户组折扣'],
+    ['teams', '团队合同条款', '发布团队合同'],
+    ['prepaidMedia', '媒体预扣上界', '新增预扣上界'],
+    ['sync', '上游盯价同步', ''],
+  ]) {
+    const { page, html } = await render('/src/views/PricingView.vue', null, { initialFilter: { tab: tabId } })
+    assert.equal(page.tab, tabId)
+    assert.ok(html.includes(title) && !html.includes('pricing-tabs'), tabId)
+    if (cta) assert.ok(html.includes(cta), tabId)
+  }
+  adminSession.sitePreset = 'internal'
+  const internalPricing = await render('/src/views/PricingView.vue', null, { initialFilter: { tab: 'endpoints' } })
+  assert.ok(internalPricing.html.includes('接入点采购价'))
+  internalPricing.page.openPublish()
+  assert.equal(internalPricing.page.endpointScheme, 'PURCHASE:CARD')
+  assert.ok(internalPricing.html.includes('无需对客报价'))
+  internalPricing.page.endpointScheme = 'SALE:COST_PLUS'
+  assert.equal(internalPricing.page.endpointForm.mode, 'COST_PLUS')
+
+  // 3. BillingOpsView: pending merges into requests quick filter; zero sub-tabs across all billing views; zero bill lookup on 5 commercial pages
+  for (const [tabId, title, hasSubTabs, hasLookup] of [
+    ['pending', '全部账单', false, true],
+    ['requests', '全部账单', false, true],
+    ['holds', '超时冻结', false, true],
+    ['reconcile', '供应商对账', false, false],
+    ['nativeUsage', '原生用量', false, false],
+    ['tasks', '异步任务', false, false],
+    ['batches', 'Batch 详情与补查', false, false],
+    ['rechargeChannels', '支付设置', false, false],
+    ['rechargeOffers', '充值档位', false, false],
+    ['rechargeOrders', '充值订单', false, false],
+    ['referrals', '邀请返佣', false, false],
+    ['checkinPolicy', '签到赠金', false, false],
+  ]) {
+    const { page, html } = await render('/src/views/BillingOpsView.vue', null, { initialFilter: { tab: tabId } })
+    assert.equal(page.tab, tabId === 'holds' ? 'alerts' : tabId === 'pending' ? 'requests' : tabId)
+    if (tabId === 'pending') assert.equal(page.reqFilter.pendingOnly, true)
+    assert.ok(html.includes(title) && !html.includes('billing-ops-tabs'), tabId)
+    assert.equal(html.includes('billing-sub-tabs'), hasSubTabs, tabId)
+    assert.equal(html.includes('按 Request ID 单查账单'), hasLookup, tabId)
+  }
+
+  // 4. Both roles can create departments. Ordinary commercial credit still requires finance.
+  adminSession.sitePreset = 'internal'
+  const accInternal = await render('/src/views/AccountsView.vue', null, { initialFilter: { tab: 'teams' } })
+  assert.ok(accInternal.html.includes('部门与团队') && !accInternal.html.includes('签约团队与组织 ('))
+  accInternal.page.openNewTeam()
+  assert.equal(accInternal.page.newTeam.billingMode, 'INTERNAL')
+  assert.equal(accInternal.page.newTeamModeOptions.find(row => row.value === 'POSTPAID').disabled, false)
+  accInternal.page.onNewTeamModeChange('PREPAID')
+  assert.equal(accInternal.page.newTeam.unlimited, false)
+  accInternal.page.onNewTeamModeChange('POSTPAID')
+  assert.equal(accInternal.page.newTeam.unlimited, false)
+
+  adminSession.permissions = ['accounts']
+  const accNoFin = await render('/src/views/AccountsView.vue', null, { initialFilter: { tab: 'teams' } })
+  accNoFin.page.openNewTeam()
+  assert.equal(accNoFin.page.newTeam.billingMode, 'INTERNAL')
+  assert.equal(accNoFin.page.newTeamModeOptions.find(row => row.value === 'POSTPAID').disabled, true)
+  assert.equal(accNoFin.page.newTeam.unlimited, false)
+
+  adminSession.sitePreset = 'full'
+  adminSession.permissions = ['accounts', 'finance']
+  for (const [tabId, title] of [
+    ['teams', '签约团队与组织'],
+    ['users', '门户用户'],
+    ['personalModels', '注册默认模型'],
+    ['orgImport', '组织批量导入'],
+    ['keyLookup', 'Key 归属与速率排查'],
+  ]) {
+    const { page, html } = await render('/src/views/AccountsView.vue', null, { initialFilter: { tab: tabId } })
+    assert.equal(page.tab, tabId)
+    assert.ok(html.includes(title), tabId)
+  }
+
+  // 5. IdentityDirectoryView: 2 prop-driven pages, no .tabs bar
+  adminSession.permissions = ['security']
+  for (const [tabId, title, cta] of [
+    ['providers', '统一登录身份源', '登记身份源'],
+    ['directory', '目录同步与 SCIM', '新建同步源'],
+  ]) {
+    const { page, html } = await render('/src/views/IdentityDirectoryView.vue', null, { initialFilter: { tab: tabId } })
+    assert.equal(page.activeTab, tabId)
+    assert.ok(html.includes(title) && html.includes(cta) && !html.includes('class="tabs"'), tabId)
+  }
+
+  // 6. PlatformSettingsView: each sidebar leaf renders its own page without in-page sub-tabs
+  adminSession.permissions = ['security', 'audit', 'operations', 'accounts', 'catalog']
+  adminSession.sitePreset = 'full'
+  for (const [tabId, title] of [
+    ['operators', '运维账号与权限'],
+    ['audit', '操作审计日志'],
+    ['site', '站点白标'],
+    ['navigation', '导航与功能'],
+    ['mail', '邮件服务'],
+    ['turnstile', '人机验证'],
+    ['headers', '认证头策略'],
+    ['baseUrl', '对外 API 基址'],
+    ['prefixes', '系统提示词前缀'],
+  ]) {
+    const { html } = await render('/src/views/PlatformSettingsView.vue', null, { initialFilter: { tab: tabId } })
+    assert.ok(html.includes(title) && !html.includes('settings-tabs') && !html.includes('settings-sub-tabs'), tabId)
+  }
+  adminSession.sitePreset = 'internal'
+  const internalMail = await render('/src/views/PlatformSettingsView.vue', null, { initialFilter: { tab: 'mail' } })
+  assert.ok(internalMail.html.includes('邮件服务') && !internalMail.html.includes('settings-sub-tabs'))
+
+  adminSession.permissions = ['catalog']
+  const catGateway = await render('/src/views/PlatformSettingsView.vue', null, { initialFilter: { tab: 'headers' } })
+  assert.equal(catGateway.page.tab, 'prefixes')
+  assert.ok(!catGateway.html.includes('settings-sub-tabs'))
 })

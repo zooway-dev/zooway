@@ -6,7 +6,10 @@ import org.zooway.control.catalog.CatalogParty
 import org.zooway.control.catalog.CatalogRevisionManager
 import org.zooway.control.catalog.ModelCatalogRepo
 import org.zooway.control.catalog.catalogId
+import org.zooway.control.http.badInput
+import org.zooway.control.http.forbidden
 import org.zooway.control.http.missing
+import org.zooway.control.http.validationMessage
 import org.springframework.stereotype.Service
 
 @Service
@@ -21,15 +24,25 @@ internal class CatalogItemService(
         channels.vendor(id, body)
     }
 
-    fun model(id: String, body: CatalogModel, createOnly: Boolean = false) = revisions.change {
+    fun model(id: String, body: CatalogModel, createOnly: Boolean = false,
+              expectedRevision: Long? = null, canEditReference: Boolean = false) = revisions.change(expectedRevision) {
+        if (!canEditReference && body.purchaseReference?.isNull == false) forbidden()
         if (createOnly) listings.requireUnused("models", id)
+        listings.requirePublishedSpecs(id, body)
         channels.model(id, body)
     }
 
-    fun provider(id: String, body: CatalogParty, createOnly: Boolean = false) = revisions.change {
+    fun provider(id: String, body: CatalogParty, createOnly: Boolean = false, onlyIfUnconfigured: Boolean = false,
+                 expectedRevision: Long? = null) = revisions.change(expectedRevision) {
+        if (onlyIfUnconfigured) {
+            if (createOnly || expectedRevision == null || body.managedApiKey == null || body != CatalogParty(managedApiKey = body.managedApiKey))
+                badInput(validationMessage("400.catalog.initialCredential"))
+            listings.requireUnconfigured(id)
+        }
         if (createOnly) listings.requireUnused("providers", id)
         val change = channels.provider(id, body)
-        repo.audit("catalog.provider_updated", "provider", catalogId(id), change?.summary().orEmpty())
+        val summary = change?.summary().orEmpty() + body.providerAuth?.let { mapOf("authMode" to it.mode()) }.orEmpty()
+        repo.audit("catalog.provider_updated", "provider", catalogId(id), summary)
     }
 
     fun endpoint(id: String, body: CatalogEndpoint, createOnly: Boolean = false): Boolean = revisions.tryChange {

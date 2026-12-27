@@ -30,6 +30,7 @@ from unittest.mock import patch
 from urllib.parse import quote
 
 from runtime_catalog_fixture import catalog_environment, fixture_headers, request_body
+from smoke_cluster import ClusterCase, SharedLast, share_cluster
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -297,23 +298,27 @@ class DeepSeekHandler(BaseHTTPRequestHandler):
             self.close_connection = True
 
 
+def reset_deepseek(server):
+    server.calls = queue.Queue()
+    server.content_types = {}
+    server.request_id_headers = {"/chat/completions": "x-ds-trace-id", NATIVE_PATHS["messages"]: "request-id",
+                                 NATIVE_PATHS["responses"]: "x-request-id"}
+    server.stream = StreamGate()
+    server.allow_json = threading.Event()
+    server.allow_json.set()
+    server.request_messages = queue.SimpleQueue()
+    server.json_reply = None
+    server.reported_model = None
+    server.unfinished_json = None
+    server.truncated_error = None
+    server.native_stream = None
+
+
 @contextmanager
 def fake_deepseek(*, keep_alive=False):
     with ThreadingHTTPServer((HOST, 0), DeepSeekHandler) as server:
         server.keep_alive = keep_alive
-        server.calls = queue.Queue()
-        server.content_types = {}
-        server.request_id_headers = {"/chat/completions": "x-ds-trace-id", NATIVE_PATHS["messages"]: "request-id",
-                                     NATIVE_PATHS["responses"]: "x-request-id"}
-        server.stream = StreamGate()
-        server.allow_json = threading.Event()
-        server.allow_json.set()
-        server.request_messages = queue.SimpleQueue()
-        server.json_reply = None
-        server.reported_model = None
-        server.unfinished_json = None
-        server.truncated_error = None
-        server.native_stream = None
+        reset_deepseek(server)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -350,6 +355,25 @@ def service_directory():
                 time.sleep(.1)
 
 
+class PendingListener:
+    """Reserve the address an earlier producer needs while its target is offline."""
+
+    def __init__(self, stack):
+        self.hold = stack.enter_context(socket.socket())
+        self.hold.bind((HOST, 0))  # No listen: offline clients still get connection refused.
+        self.port = self.hold.getsockname()[1]
+
+    def handoff(self):
+        # Linux lets a reuse-enabled JVM listener bind over a non-listening
+        # reuse-enabled socket. Keep the port out of the ephemeral allocator
+        # throughout startup. Elsewhere release it immediately before launch.
+        if sys.platform.startswith("linux"):
+            self.hold.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        else:
+            self.hold.close()
+        return self.port
+
+
 @contextmanager
 def service(module, config, directory, *, include_test_classes=False, controlled_shutdown=False, port=None, real_catalog=False,
             catalog_providers=None, wait_ready=False):
@@ -361,10 +385,10 @@ def service(module, config, directory, *, include_test_classes=False, controlled
     java = str(Path(java_home) / "bin" / "java") if java_home else shutil.which("java")
     if not java:
         raise RuntimeError("Set JAVA_HOME to a JDK 21 installation.")
+    # Let the JVM bind its own listener. Closing a temporary socket before
+    # launch let another script's mock receive the operator bootstrap.
     if port is None:
-        with socket.socket() as reserved:
-            reserved.bind((HOST, 0))
-            port = reserved.getsockname()[1]
+        port = 0
     # Pass only OS process essentials. Caller credentials, proxies and Spring overrides stay out.
     keys = ("PATH", "SystemRoot", "WINDIR", "SystemDrive", "TEMP", "TMP", "TMPDIR", "LANG")
     env = {k: os.environ[k] for k in keys if k in os.environ}
@@ -384,8 +408,12 @@ def service(module, config, directory, *, include_test_classes=False, controlled
     else:
         launch = ["-jar", str(jars[0])]
     log = Path(directory) / f"{module}.log"
-    with catalog_environment(module, config, port, real_catalog=real_catalog, catalog_providers=catalog_providers) as settings:
+    with catalog_environment(module, config, real_catalog=real_catalog, catalog_providers=catalog_providers) as fixture:
+        settings, register = fixture
         env.update(settings, SERVER_ADDRESS=HOST, SERVER_PORT=str(port))
+        # With server.port=0 the default lease identity would collide across pods.
+        if module == "gateway" and port == 0 and "ZOOWAY_INSTANCE_ID" not in env:
+            env.setdefault("GATEWAY_PREPAID_LEASE_POD_ID", Path(directory).name[:96] + "-" + secrets.token_hex(8))
         cpu_limit = int(os.environ.get("SMOKE_JVM_PROCESSORS", "0"))
         jvm_options = [f"-XX:ActiveProcessorCount={cpu_limit}"] if cpu_limit > 0 else []
         with log.open("wb") as output:
@@ -395,22 +423,9 @@ def service(module, config, directory, *, include_test_classes=False, controlled
         try:
             # The embedded Gateway starts a servlet context and applies database migrations before its public listener.
             deadline = time.monotonic() + (120 if module == "gateway" and real_catalog else 60)
-            while time.monotonic() < deadline and process.poll() is None:
-                if port == 0:
-                    # The OS selects the public Netty port. An embedded servlet Control can bind a different port first.
-                    server = "Tomcat" if module == "control" else "Netty"
-                    _, marker, tail = log.read_text(encoding="utf-8", errors="replace").rpartition(f"{server} started on port ")
-                    number = tail.partition(" ")[0]
-                    if not marker or not number.isascii() or not number.isdecimal():
-                        time.sleep(0.1)
-                        continue
-                    port = int(number)
-                if node_ready(port, wait_ready):
-                    break
-                time.sleep(0.1)
-            else:
-                tail = log.read_text(encoding="utf-8", errors="replace")[-2500:]
-                raise RuntimeError(f"{module} failed to start.\n{tail}")
+            port = wait_for_listener(module, process, log, port, wait_ready, deadline)
+            if register is not None:
+                register(port)
             embeds_control = module == "gateway" and real_catalog and config.get("GATEWAY_CONTROL_MODE", "embedded") == "embedded"
             if (module == "control" or embeds_control) and config.get("CONTROL_ACCOUNTS_ADMIN_TOKEN"):
                 from accounts_smoke import fixture_operator
@@ -429,6 +444,26 @@ def service(module, config, directory, *, include_test_classes=False, controlled
                     process.wait()
 
 
+def wait_for_listener(module, process, log, expected, check_health, deadline):
+    # The embedded servlet may come up before Gateway's public Netty listener.
+    # Even a fixed restart port must be confirmed by this JVM, not by a TCP probe alone.
+    server = "Tomcat" if module == "control" else "Netty"
+    bound = None
+    while time.monotonic() < deadline and process.poll() is None:
+        if bound is None:
+            _, marker, tail = log.read_text(encoding="utf-8", errors="replace").rpartition(f"{server} started on port ")
+            number, space, _ = tail.partition(" ")
+            if marker and space and number.isascii() and number.isdecimal():
+                bound = int(number)
+                if expected and expected != bound:
+                    raise RuntimeError(f"{module} bound a different port than requested")
+        if bound and node_ready(bound, check_health):
+            return bound
+        time.sleep(0.1)
+    tail = log.read_text(encoding="utf-8", errors="replace")[-2500:]
+    raise RuntimeError(f"{module} failed to start.\n{tail}")
+
+
 def node_ready(port, check_health):
     try:
         if not check_health:
@@ -443,20 +478,16 @@ def node_ready(port, check_health):
         return False
 
 
-def start_node(stack, root, module, label, config, *, controlled_shutdown=False, port=0):
+def start_node(stack, root, module, label, config, *, controlled_shutdown=False, port=0,
+               real_catalog=False, wait_ready=True):
     """Real Control clusters can bind port 0. Mock catalogs and readiness tests use service directly."""
     folder = root / label
     folder.mkdir()
-    # server.port is 0 on every dynamically bound pod, including fresh JVMs in restart tests.
-    if module == "gateway" and port == 0 and "ZOOWAY_INSTANCE_ID" not in config:
-        config = {"GATEWAY_PREPAID_LEASE_POD_ID": label + "-" + secrets.token_hex(8), **config}
     return stack.enter_context(service(module, config, folder, port=port, controlled_shutdown=controlled_shutdown,
-                                       wait_ready=True))
+                                       wait_ready=wait_ready, real_catalog=real_catalog))
 
 
-@contextmanager
 def gateway_pair(root, protocol_env, embedded_env, remote_env, *, controlled_protocol=False, controlled_gateways=False):
-    """Start embedded alongside Protocol, then remote as soon as Protocol is ready."""
     def gateway(stack, label, env):
         config = dict(env)
         if controlled_gateways:
@@ -466,17 +497,29 @@ def gateway_pair(root, protocol_env, embedded_env, remote_env, *, controlled_pro
         node = start_node(stack, root, "gateway", label, config, controlled_shutdown=controlled_gateways)
         return (*node, config) if controlled_gateways else node
 
+    def remote(stack, protocol):
+        port = protocol[0] if controlled_protocol else protocol
+        return gateway(stack, "remote", {**remote_env, "GATEWAY_PROTOCOL_MODE": "remote",
+                                         "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{port}"})
+
+    return parallel_gateways(
+        lambda stack: gateway(stack, "embedded", embedded_env),
+        lambda stack: start_node(stack, root, "protocol", "protocol", protocol_env,
+                                 controlled_shutdown=controlled_protocol),
+        remote)
+
+
+@contextmanager
+def parallel_gateways(start_embedded, start_protocol, start_remote):
+    """Start embedded alongside Protocol, then remote as soon as Protocol is ready."""
     # Each startup owns its own stack. Always join a partial startup before closing either
     # Gateway, and keep Protocol available until both Gateways have drained.
     left, right = ExitStack(), ExitStack()
     with ExitStack() as services, ThreadPoolExecutor(max_workers=1) as worker:
-        embedded = worker.submit(gateway, left, "embedded", embedded_env)
+        embedded = worker.submit(start_embedded, left)
         try:
-            protocol = start_node(services, root, "protocol", "protocol", protocol_env,
-                                  controlled_shutdown=controlled_protocol)
-            port = protocol[0] if controlled_protocol else protocol
-            remote = gateway(right, "remote", {**remote_env, "GATEWAY_PROTOCOL_MODE": "remote",
-                                               "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{port}"})
+            protocol = start_protocol(services)
+            remote = start_remote(right, protocol)
             yield embedded.result(), remote, protocol
         finally:
             wait([embedded])  # Protocol may have failed while the other thread was still starting.
@@ -773,6 +816,14 @@ def wait_for_channels(test, gateway):
 
 
 class ChatChainSmoke(AttemptLogChecks):
+    def run(self, result=None):
+        result = result or self.defaultTestResult()
+        before = len(result.errors) + len(result.failures)
+        super().run(result)
+        if len(result.errors) + len(result.failures) > before:
+            result.stop()  # Preserve the first failure on the class-wide Gateway and Protocol.
+        return result
+
     @classmethod
     def setUpClass(cls):
         stack = ExitStack()
@@ -1757,22 +1808,39 @@ class ChatChainSmoke(AttemptLogChecks):
         self.assertTrue(self.upstream.calls.empty(), "expired delegation reached DeepSeek")
 
 
-class PublicModelRoutesSmoke(AttemptLogChecks):
+class PublicModelRoutesSmoke(ClusterCase, AttemptLogChecks):
     def setUp(self):
         self.resources = ExitStack()
         self.addCleanup(self.resources.close)
         self.directory = self.resources.enter_context(tempfile.TemporaryDirectory())
         self.protocol_log = Path(self.directory) / "protocol.log"
-        self.upstream = self.resources.enter_context(fake_deepseek())
-        self.base = f"http://{HOST}:{self.upstream.server_port}"
         self.key_a, self.key_b = (secrets.token_hex(24) for _ in range(2))
+        if self.reusing:
+            self.upstream, self.key_a, self.protocol_log = self.cluster.peer
+            reset_deepseek(self.upstream)
+        else:
+            scope = self.cluster.stack if self.shared else self.resources
+            self.upstream = scope.enter_context(fake_deepseek())
+        self.base = f"http://{HOST}:{self.upstream.server_port}"
         self.metrics_token = secrets.token_urlsafe(24)
         self.accounted_requests = {}
 
     def start_routes(self, protocol_env, models=None):
         config = {**protocol_env, "LOGGING_LEVEL_ORG_ZOOWAY_PROTOCOL_LLM": "DEBUG"}
-        protocol = self.resources.enter_context(service("protocol", config, self.directory))
-        return self.start_gateway(protocol, models)
+        if not self.shared:
+            protocol = self.resources.enter_context(service("protocol", config, self.directory))
+            return self.start_gateway(protocol, models)
+        # Only Protocol and the reset mock persist. Each Gateway gets a fresh
+        # loopback Control, team, client Key, event log and metrics token.
+        if not self.reusing:
+            stack = self.cluster.stack
+            folder = stack.enter_context(service_directory())
+            self.protocol_log = Path(folder) / "protocol.log"
+            self.cluster.peer = self.upstream, self.key_a, self.protocol_log
+            self.cluster.config = config
+            self.cluster.protocol = stack.enter_context(service("protocol", config, folder))
+        self.assertTrue(self.cluster.config == config, "Only identical Protocol settings may share a JVM")
+        return self.start_gateway(self.cluster.protocol, models)
 
     def start_gateway(self, protocol, models, *, retry=False):
         config = {"GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}",
@@ -1842,6 +1910,7 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
         self.assertTrue(self.upstream.calls.empty(), "rejected parameters reached the upstream")
         self.assertFalse(self.protocol_records("attempt_started", request_id), "rejected request opened a billable attempt")
 
+    @share_cluster
     def test_deepseek_chat_documented_parameters_and_defaults(self):
         gateway = self.start_routes({"DEEPSEEK_BASE_URL": self.base, "DEEPSEEK_API_KEY": self.key_a})
         model = "deepseek-flash"
@@ -2193,6 +2262,7 @@ class PublicModelRoutesSmoke(AttemptLogChecks):
                            "reportedModel": reported}, model=model, endpoint=endpoint, provider=provider,
                           upstream_id=raw["id"])
 
+    @share_cluster
     def test_default_flash_and_pro_on_each_native_api(self):
         gateway = self.start_routes({"DEEPSEEK_BASE_URL": self.base, "DEEPSEEK_API_KEY": self.key_a})
         flash = {"chat/completions": "ds-flash", "responses": "ds-flash", "messages": "ds-flash"}
@@ -2481,4 +2551,4 @@ class GracefulShutdownSmoke(AttemptLogChecks):
 
 
 if __name__ == "__main__":
-    unittest.main(verbosity=2)
+    unittest.main(verbosity=2, testLoader=SharedLast())

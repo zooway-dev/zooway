@@ -1,12 +1,15 @@
 package org.zooway.protocol.catalog
 
 import org.zooway.common.catalog.ChatApi
+import org.zooway.common.catalog.AzureBinding
 import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.protocol.transport.OutboundHeaders
 import org.zooway.protocol.transport.UpstreamProxy
 import org.zooway.protocol.transport.upstreamEnvironment
 import java.net.URI
 import org.springframework.http.HttpHeaders
+import org.springframework.http.HttpStatus
+import org.springframework.web.server.ResponseStatusException
 import reactor.core.publisher.Mono
 
 internal interface NativeEndpointLookup {
@@ -31,13 +34,33 @@ class UpstreamEndpoint internal constructor(
     val forbiddenRules: List<RuntimeCatalog.ForbiddenRule> = emptyList(),
     private val managedKey: String? = null,
     internal val authProvider: UpstreamAuthProvider = StaticKeyAuth,
+    private val authHeader: String? = null,
+    internal val azure: AzureBinding? = null,
 ) {
     val outboundModel: String get() = providerEndpointId ?: model
-    internal fun staticKey(): String? = managedKey ?: staticEnvironmentKey(apiKeyEnv)
+    internal fun staticKey(): String? = if (auth == UpstreamAuth.NONE) null else managedKey ?: staticEnvironmentKey(apiKeyEnv)
+
+    internal fun staticCredential(): String? {
+        if (auth == UpstreamAuth.NONE) return null
+        return staticKey() ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Provider credential unavailable")
+    }
+
+    internal fun applyStaticAuth(headers: HttpHeaders, token: String?) {
+        if (auth == UpstreamAuth.NONE) return
+        requireNotNull(token)
+        when (auth) {
+            UpstreamAuth.BEARER -> if (authHeader == null) headers.setBearerAuth(token) else headers.set(authHeader, token)
+            UpstreamAuth.X_API_KEY -> headers.set("x-api-key", token)
+            UpstreamAuth.AZURE_KEY -> headers.set("api-key", token)
+            UpstreamAuth.GOOGLE_KEY -> headers.set("x-goog-api-key", token)
+            else -> error("Unexpected static authentication")
+        }
+    }
 }
 
 internal fun interface ChatAuthorization {
     fun apply(headers: HttpHeaders, uri: URI, body: ByteArray)
+    fun rejected() {}
 }
 
 /** Bound with the endpoint. Access tokens and signatures are still obtained at send time. */
@@ -51,21 +74,14 @@ internal interface UpstreamAuthProvider {
 }
 
 internal object StaticKeyAuth : UpstreamAuthProvider {
-    override val methods = setOf(UpstreamAuth.BEARER, UpstreamAuth.X_API_KEY, UpstreamAuth.GOOGLE_KEY)
+    override val methods = setOf(UpstreamAuth.BEARER, UpstreamAuth.X_API_KEY, UpstreamAuth.GOOGLE_KEY, UpstreamAuth.AZURE_KEY, UpstreamAuth.NONE)
     override fun validate(reference: String, url: URI, trustedBase: URI, proxy: UpstreamProxy) {
         requireNotNull(staticEnvironmentKey(reference)) { "Provider credential unavailable on this Protocol" }
     }
 
     override fun authorize(endpoint: UpstreamEndpoint): Mono<ChatAuthorization> = Mono.fromSupplier {
-        val token = requireNotNull(endpoint.staticKey()) { "Provider credential unavailable on this Protocol" }
-        ChatAuthorization { headers, _, _ ->
-            when (endpoint.auth) {
-                UpstreamAuth.BEARER -> headers.setBearerAuth(token)
-                UpstreamAuth.X_API_KEY -> headers.set("x-api-key", token)
-                UpstreamAuth.GOOGLE_KEY -> headers.set("x-goog-api-key", token)
-                else -> error("Unexpected static authentication")
-            }
-        }
+        val token = endpoint.staticCredential()
+        ChatAuthorization { headers, _, _ -> endpoint.applyStaticAuth(headers, token) }
     }
 }
 

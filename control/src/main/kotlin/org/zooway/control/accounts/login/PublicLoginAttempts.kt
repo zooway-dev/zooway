@@ -60,7 +60,9 @@ internal class PublicLoginAttempts(env: Environment, private val currentMinute: 
         try {
             return check()
         } catch (error: ResponseStatusException) {
-            invalid = error.statusCode == HttpStatus.UNAUTHORIZED || external && error.statusCode in setOf(HttpStatus.FORBIDDEN,HttpStatus.CONFLICT)
+            // A wrong re-entered password consumes the same budget without invalidating a valid session.
+            invalid = error.statusCode == HttpStatus.UNAUTHORIZED || error.body.properties?.get("code") == "CURRENT_PASSWORD_INVALID" ||
+                external && error.statusCode in setOf(HttpStatus.FORBIDDEN,HttpStatus.CONFLICT)
             if (invalid) report(request, audience, auditSourceIp(request), window.minute, "invalid_credentials")
             throw error
         } finally {

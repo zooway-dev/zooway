@@ -119,7 +119,7 @@ def running(mode):
 
 
 class BailianChatSmoke(unittest.TestCase):
-    def call(self, gateway, calls, model, api, *, stream=False, expected_status=200):
+    def call(self, gateway, calls, model, api, *, stream=False, expected_status=200, mirror_key=False):
         public = "bailian/" + model if model in ("kimi-k3", "kimi-k3.1-pro") else model
         body = {"model":public}
         if api == "openai-responses":
@@ -135,7 +135,10 @@ class BailianChatSmoke(unittest.TestCase):
         before = len(calls)
         headers = {"Cookie":"private=client", "X-Request-Id":"spoof",
                    "anthropic-version":"2023-06-01", "anthropic-beta":"fixture-beta"}
-        if api == "anthropic-messages":
+        if mirror_key:
+            key = FIXTURE_CREDENTIALS[gateway]
+            headers.update({"Authorization": "Bearer " + key, "X-Api-Key": key})
+        elif api == "anthropic-messages":
             headers["X-Api-Key"] = FIXTURE_CREDENTIALS[gateway]
         with post(gateway, "/gateway" + PATHS[api], body, headers) as response:
             self.assertEqual(response.status, expected_status, (model, api, response.reason))
@@ -178,7 +181,7 @@ class BailianChatSmoke(unittest.TestCase):
             self.assertIsNone(upstream_headers.get("Authorization"))
             self.assertEqual(upstream_headers.get("anthropic-beta"), "fixture-beta")
         else:
-            self.assertEqual(upstream_headers.get("Authorization"), "Bearer fixture-beijing")
+            self.assertEqual(upstream_headers.get_all("Authorization"), ["Bearer fixture-beijing"])
             self.assertIsNone(upstream_headers.get("x-api-key"))
             self.assertIsNone(upstream_headers.get("anthropic-beta"))
         return request_id, (public, model, api, ref, stream)
@@ -200,6 +203,12 @@ class BailianChatSmoke(unittest.TestCase):
             keys = ("inputTokens", "cacheHitTokens", "cacheMissTokens", "cacheWriteTokens", "cacheWrite1hTokens", "outputTokens", "totalTokens")
             self.assertEqual([counts[key] for key in keys], [100, 40, 60, 15, 10, 11, 111], (model, api))
 
+    def check_mirrored_key(self, gateway, calls, expected):
+        # WorkBuddy 5.13.2 sends both headers during a conversation, unlike its connection test.
+        for api in APIS:
+            request_id, record = self.call(gateway, calls, "qwen3.8-flash", api, stream=True, mirror_key=True)
+            expected[request_id] = record
+
     def test_remote_complete_matrix(self):
         with running("remote") as (gateway, calls, directory):
             expected = {}
@@ -217,6 +226,7 @@ class BailianChatSmoke(unittest.TestCase):
                     self.assertEqual(rejected.status, 400)
                     rejected.read()
             self.assertEqual(len(calls), sent)
+            self.check_mirrored_key(gateway, calls, expected)
             self.check_usage(directory, expected)
 
     def test_embedded_json_and_sse(self):
@@ -227,6 +237,7 @@ class BailianChatSmoke(unittest.TestCase):
                     with self.subTest(api=api, stream=stream):
                         request_id, record = self.call(gateway, calls, model, api, stream=stream)
                         expected[request_id] = record
+            self.check_mirrored_key(gateway, calls, expected)
             self.check_usage(directory, expected)
 
 

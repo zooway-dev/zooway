@@ -1,8 +1,11 @@
 package org.zooway.protocol.diagnostics
 
 import org.zooway.common.i18n.UiLanguage
+import org.zooway.common.catalog.CatalogRefresh
+import org.zooway.common.catalog.AzureBinding
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.RuntimeCatalog
+import org.zooway.common.delegation.PROBE_OUTPUT_TOKENS
 import org.zooway.common.delegation.ProbeDelegation
 import org.zooway.common.delegation.ProbeTarget
 import org.zooway.common.delegation.ProviderDiscoveryTarget
@@ -22,7 +25,20 @@ import tools.jackson.databind.node.ObjectNode
 @Component
 class ProviderProbes internal constructor(private val registry: DiagnosticEndpointLookup, private val mapper: ObjectMapper,
                                          private val discovery: ProviderDiscovery, private val mediaProtocol: MediaProtocol,
+                                         private val catalogs: CatalogRefresh,
                                          private val transports: List<ProviderTransportFactory>) : ProbeDelegation {
+    override fun presetCredentials(): ObjectNode = mapper.createObjectNode().apply {
+        for ((id, configured) in registry.presetCredentials()) putObject(id).put("configured", configured)
+    }
+
+    override fun syncForTrial(revision: Long) = catalogs.syncForTrial(revision)
+
+    override fun azureIdentities(host: String): ObjectNode = mapper.createObjectNode().apply {
+        val aliases = putArray("aliases")
+        if (AzureBinding.validHost(host))
+            transports.singleOrNull { it.catalogMode == AzureBinding.MODE }?.identities(host)?.forEach { aliases.add(it) }
+    }
+
     override fun discover(target: ProviderDiscoveryTarget, language: UiLanguage) = discovery.discover(target, language)
 
     override fun plan(target: ProbeTarget, language: UiLanguage): ObjectNode {
@@ -51,7 +67,7 @@ class ProviderProbes internal constructor(private val registry: DiagnosticEndpoi
                 "structuredOutput" -> "Return JSON conforming to the provided schema."
                 else -> "Reply with JSON {\"ok\":true}."
             }
-            val limit = if (field == "base_liveness") 16 else 64
+            val limit = if (field == "base_liveness") 16 else PROBE_OUTPUT_TOKENS
             val body = diagnosticBody(mapper, api, prompt, limit, setOf(field), language)
             input += mapper.writeValueAsBytes(body).size + 128L
             output += limit

@@ -14,7 +14,8 @@ internal data class WalletHold(val request: String, val team: UUID, val currency
                                val endpoints: List<String>, val acceptedAt: Instant?, val amount: BigDecimal, val maxInput: Long?,
                                val maxOutput: Long?, val state: String, val reason: String?, val mediaLimits: MediaPrepaidLimits?,
                                val nativeBillingId: String?, val walletBacked: Boolean, val keyId: UUID?,val tokensOnly: Boolean,
-                               val salePosted: Boolean, val leaseQuoteAt: Instant? = null, val week: java.time.LocalDate)
+                               val salePosted: Boolean, val leaseQuoteAt: Instant? = null, val week: java.time.LocalDate,
+                               val catalogRevision: Long? = null)
 
 internal fun ResultSet.readHold(request: String): WalletHold {
     val r = this
@@ -22,7 +23,8 @@ internal fun ResultSet.readHold(request: String): WalletHold {
         (r.getArray("hold_endpoints").array as Array<*>).map { it as String }, r.getTimestamp("hold_accepted_at").toInstant().takeUnless { it == Instant.EPOCH }, r.getBigDecimal("hold_amount"),
         r.getLong("hold_max_input_tokens").takeIf { it >= 0 }, r.getLong("hold_max_output_tokens").takeIf { it >= 0 },
         r.getString("hold_state"), r.getString("hold_reason").ifEmpty { null }, r.getString("hold_media_limits").takeUnless { it == "{}" }?.let { mediaLimitJson.readValue(it, MediaPrepaidLimits::class.java) },
-        r.getString("hold_native_billing_id").ifEmpty { null },r.getBoolean("hold_wallet_backed"),r.getObject("hold_key_id", UUID::class.java).takeUnless { it == UUID(0, 0) },r.getBoolean("hold_tokens_only"),r.getBoolean("sale_posted"),r.getTimestamp("lease_quote_at")?.toInstant(),r.getObject("ledger_week", java.time.LocalDate::class.java))
+        r.getString("hold_native_billing_id").ifEmpty { null },r.getBoolean("hold_wallet_backed"),r.getObject("hold_key_id", UUID::class.java).takeUnless { it == UUID(0, 0) },r.getBoolean("hold_tokens_only"),r.getBoolean("sale_posted"),r.getTimestamp("lease_quote_at")?.toInstant(),r.getObject("ledger_week", java.time.LocalDate::class.java),
+        r.getLong("hold_catalog_revision").takeIf { it >= 0 })
 }
 
 internal data class FileQuote(val file: String, val endpoint: String, val window: Long, val inputPrice: BigDecimal,

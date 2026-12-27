@@ -5,6 +5,7 @@ import org.zooway.common.delegation.STREAM_RESULT_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
 import org.zooway.common.delegation.PROVIDER_HTTP_ERROR
 import org.zooway.common.delegation.UNEXPECTED_EVENT_STREAM
+import org.zooway.common.routing.ChannelRouting
 import org.zooway.gateway.observability.GatewayAttempts
 import org.reactivestreams.Publisher
 import org.springframework.core.io.buffer.DataBuffer
@@ -34,11 +35,12 @@ internal class CandidateResponse(private val downstream: ServerHttpResponse, pri
 
     fun retryBeforeCommit(nonStreaming: Boolean, statuses: Set<Int>, reserveNext: () -> Mono<Boolean>) {
         beforeCommit {
-            val eligible = when (headers.getFirst(FAILOVER_HEADER)) {
-                UNEXPECTED_EVENT_STREAM -> nonStreaming && statusCode == HttpStatus.BAD_GATEWAY
-                PROVIDER_HTTP_ERROR -> statusCode?.value() in statuses
-                else -> false
-            }
+            val eligible = headers.getFirst(ChannelRouting.OUTCOME) != ChannelRouting.Cause.CONTENT.name &&
+                when (headers.getFirst(FAILOVER_HEADER)) {
+                    UNEXPECTED_EVENT_STREAM -> nonStreaming && statusCode == HttpStatus.BAD_GATEWAY
+                    PROVIDER_HTTP_ERROR -> statusCode?.value() in statuses
+                    else -> false
+                }
             if (eligible && !downstream.isCommitted) reserveNext().doOnNext { retry = it }.then() else Mono.empty()
         }
     }
@@ -59,7 +61,7 @@ internal class CandidateResponse(private val downstream: ServerHttpResponse, pri
             if (remaining.isEmpty()) downstream.headers.remove(HttpHeaders.TRAILER) else downstream.headers.put(HttpHeaders.TRAILER, remaining)
         }
         downstream.headers.remove(org.zooway.common.delegation.PROVIDER_ACCEPTED_HEADER)
-        downstream.headers.remove(org.zooway.common.routing.ChannelRouting.OUTCOME)
+        downstream.headers.remove(ChannelRouting.OUTCOME)
     }
 
     override fun applyCookies() {

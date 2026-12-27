@@ -1,5 +1,7 @@
 package org.zooway.control.catalog.channel
 
+import org.zooway.common.catalog.AzureBinding
+import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.common.credentials.CredentialKeyring
 import org.zooway.control.catalog.BEDROCK_CONVERSE
 import org.zooway.control.catalog.CatalogEndpoint
@@ -17,10 +19,12 @@ import org.zooway.control.catalog.ModelCatalogRepo
 import org.zooway.control.catalog.names
 import org.zooway.control.catalog.normalizedProfiles
 import org.zooway.control.catalog.optionalText
+import org.zooway.control.catalog.purchaseReferencePatch
 import org.zooway.control.catalog.streamUsageSetting
 import org.zooway.control.config.SystemConfigRepo
 import org.zooway.control.http.badInput
 import org.zooway.control.http.label
+import org.zooway.control.http.validationMessage
 import org.springframework.http.HttpStatus
 import org.springframework.web.server.ResponseStatusException
 import java.net.URI
@@ -33,6 +37,7 @@ internal class CatalogChannelManager(
     private val config: SystemConfigRepo,
 ) {
     fun vendor(id: String, body: CatalogParty) {
+        if (body.providerAuth != null) badInput(validationMessage("400.catalog.providerAuth"))
         if (body.managedApiKey != null || body.clearManagedApiKey == true) badInput("Managed credentials belong to providers or endpoints")
         val key = catalogId(id)
         val fields = buildMap {
@@ -46,6 +51,7 @@ internal class CatalogChannelManager(
 
     fun model(id: String, body: CatalogModel) {
         val key = catalogId(id)
+        val reference = body.purchaseReference?.takeUnless { it.isNull }?.let(::purchaseReferencePatch).orEmpty()
         val fields = buildMap<String, Any?> {
             body.vendorId?.let { put("vendor_id", label(it, 256)) }
             body.displayName?.let { put("display_name", label(it, 256)) }
@@ -71,23 +77,31 @@ internal class CatalogChannelManager(
         val required = mapOf("vendor_id" to "vendorId", "display_name" to "displayName", "category" to "category")
         repo.saveModel(key, fields, restore = body.restore == true,
             createDefaults = mapOf("model_code" to key), required = required)
-        repo.audit("catalog.model_updated", "model", key, summary = mapOf("fields" to fields.keys))
+        if (reference.isNotEmpty()) repo.mergePurchaseReference(key, reference)
+        val changed = if (reference.isEmpty()) fields.keys else fields.keys + "purchaseReference"
+        repo.audit("catalog.model_updated", "model", key, summary = mapOf("fields" to changed))
     }
 
     private fun tokenLimit(value: Long): Long = if (value == -1L || value > 0) value
         else badInput("Token limits must be positive or -1 to clear")
 
-    fun provider(id: String, body: CatalogParty): ManagedKeyChange? {
-        val origin = body.baseUrl?.optionalText { locator ->
+    fun provider(id: String, body: CatalogParty, onDeployment: (String) -> Unit = {}): ManagedKeyChange? {
+        val key = catalogId(id)
+        val saved = repo.providerAddress(key)
+        val azure = body.providerAuth?.mode()?.let { it == AzureBinding.MODE } ?: (saved?.second != null)
+        if (saved != null && azure != (saved.second != null)) badInput(validationMessage("400.catalog.azureProvider"))
+        val parsed = if (azure) azureAddress(body.baseUrl ?: saved?.first) else null
+        val auth = if (parsed == null) body.providerAuth else azureAuth(key, body, parsed, saved)
+        val origin = parsed?.origin() ?: body.baseUrl?.optionalText { locator ->
             val uri = URI(documentationUrl(locator))
             if (uri.query != null || uri.fragment != null) badInput("Provider base URL cannot have a query or fragment")
             uri.toString()
         }
-        val key = catalogId(id)
+        if (auth?.validFor(key) == false) badInput(validationMessage("400.catalog.providerAuth"))
         val change = credentialChange("provider", key, body.managedApiKey, body.clearManagedApiKey, body.apiKeyEnv)
         val credential = if (body.managedApiKey != null) "" else body.apiKeyEnv?.optionalText(::credentialName)
         if (origin != null || credential != null || change != null) {
-            repo.recheckProviderEndpoints(key, origin, credential, change != null)
+            repo.recheckProviderEndpoints(key, origin, credential, change != null, azure)
         }
         val fields = buildMap {
             body.name?.let { put("name", label(it, 256)) }
@@ -97,7 +111,32 @@ internal class CatalogChannelManager(
             change?.let { putAll(it.columns) }
         }
         repo.saveProvider(key, fields, restore = body.restore == true, required = mapOf("name" to "name"))
+        auth?.let { repo.writeProviderAuth(key, it) }
+        repo.checkProviderAuth(provider = key)
+        parsed?.deployment()?.let(onDeployment)
         return change
+    }
+
+    private fun azureAddress(input: String?) = try {
+        AzureBinding.Address.parse(input?.trim())
+    } catch (_: IllegalArgumentException) {
+        badInput(validationMessage("400.catalog.azureAddress"))
+    }
+
+    private fun azureAuth(key: String, body: CatalogParty, address: AzureBinding.Address,
+                          saved: Pair<String, AzureBinding?>?): RuntimeCatalog.ProviderAuth {
+        val requested = body.providerAuth?.azure()
+        val previous = saved?.second
+        val version = requested?.version() ?: address.version() ?: previous?.version() ?: AzureBinding.V1
+        val alias = requested?.identity() ?: previous?.identity().orEmpty()
+        val binding = AzureBinding(version, alias)
+        if (!binding.valid() || !body.providerAuth?.header().isNullOrEmpty() ||
+            address.version() != null && address.version() != version) badInput(validationMessage("400.catalog.azureAddress"))
+        if (saved != null && address.origin() != saved.first) {
+            val rebound = !requested?.identity().isNullOrEmpty() || !body.managedApiKey.isNullOrEmpty() || !body.apiKeyEnv.isNullOrEmpty()
+            if (!rebound || repo.hasEndpointCredential(key)) badInput(validationMessage("400.catalog.azureRebind"))
+        }
+        return RuntimeCatalog.ProviderAuth(AzureBinding.MODE, null, binding)
     }
 
     fun endpoint(id: String, body: CatalogEndpoint, onCredential: (ManagedKeyChange) -> Unit): Boolean {
@@ -113,6 +152,9 @@ internal class CatalogChannelManager(
         val previous = repo.savedEndpoint(key)
         val old = previous?.config
         val config = resolve(body, old)
+        val azure = repo.providerAddress(config.providerId)?.second
+        if (azure != null && (!AzureBinding.validName(config.upstreamModel) || config.providerEndpointId != null ||
+                !config.protocols.all(azure::supports))) badInput(validationMessage("400.catalog.azureDeployment"))
         if (config.protocols.isEmpty()) badInput("Specify at least one protocol")
         if (!config.protocols.containsAll(config.requestProfiles.keys)) badInput("An endpoint profile must belong to an enabled protocol")
         if (config.capabilitySupport.any { (api, flags) -> api !in config.protocols || flags.keys.any { it !in chatCapabilities } })
@@ -132,10 +174,14 @@ internal class CatalogChannelManager(
         if (old?.enabled == true && !previous.deleted && (!config.protocols.containsAll(old.protocols) || !config.supported().containsAll(old.supported()))) {
             throw ResponseStatusException(HttpStatus.CONFLICT, "Disable the endpoint before removing supported protocols")
         }
-        val recheck = previous != null && !previous.deleted && previous.config.enabled && config.enabled &&
+        val recheck = azure == null && previous != null && !previous.deleted && previous.config.enabled && config.enabled &&
             previous.approved == config.supported() && previous.config.protocols == config.protocols && previous.config.protocolConversions == config.protocolConversions &&
             previous.config.requestProfiles == config.requestProfiles
-        val approved = if (recheck) previous.approved else previous?.stillApproved(config).orEmpty()
+        val approved = when {
+            azure != null -> emptySet()
+            recheck -> previous.approved
+            else -> previous?.stillApproved(config).orEmpty()
+        }
         // Previously accepted jobs keep their adapter even when an edit requires fresh approval for new calls.
         val retired = previous?.retiredProtocols.orEmpty() + previous?.approved.orEmpty().intersect(old?.protocols.orEmpty())
         repo.saveEndpoint(key, mapOf("provider_id" to config.providerId, "model_id" to config.modelId,
@@ -146,6 +192,7 @@ internal class CatalogChannelManager(
             "validation_error" to "", "profile" to config.profile.orEmpty(), "request_profiles" to catalogJson.writeValueAsString(config.requestProfiles),
             "request_stream_usage" to streamUsageSetting(config.requestStreamUsage), "api_key_env" to config.apiKeyEnv.orEmpty()) + change?.columns.orEmpty())
         repo.resetProbedCapabilities(key, config.capabilitySupport)
+        repo.checkProviderAuth(provider = config.providerId)
         change?.let(onCredential)
         return true
     }

@@ -183,6 +183,10 @@ internal class RuntimeCatalogTest {
             assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException::class.java) { snapshots.validation(internal, first, ok) }.statusCode)
             snapshots.validation(internal, snapshot().revision(), listOf(EndpointCheck("review", "Unconfigured profile")))
             assertFalse(visible())
+            val failed = snapshot().revision()
+            snapshots.validation(internal, failed, listOf(EndpointCheck("review", "Credential unavailable")))
+            assertEquals(failed, snapshot().revision())
+            assertEquals("Unconfigured profile", api.detail(operator, "endpoints", "review")["validationError"])
             snapshots.validation(internal, snapshot().revision(), ok)
             assertTrue(visible())
             api.endpoint(operator, "review", expanded.copy(providerEndpointId = "ep-replacement"))
@@ -190,6 +194,7 @@ internal class RuntimeCatalogTest {
             assertTrue(visible())
             snapshots.validation(internal, snapshot().revision(), listOf(EndpointCheck("review", "Credential unavailable")))
             assertFalse(visible())
+            assertEquals("Credential unavailable", api.detail(operator, "endpoints", "review")["validationError"])
             snapshots.validation(internal, snapshot().revision(), ok)
             val smaller = original.copy(protocols = setOf("openai-chat"))
             assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException::class.java) { api.endpoint(operator, "review", smaller) }.statusCode)
@@ -243,6 +248,13 @@ internal class RuntimeCatalogTest {
             alias("glm-5.3-flash", "ZHIPU/GLM-5.3-Flash", "bl-zhipu-glm-5.3-flash", chat)
             alias("glm-5.3-flash", "glm-5-3-flash-260828", "ark-glm-5-3-flash-260828", ark)
             alias("qwen3.8-max-0902", "qwen3.8-max-2026-09-02", "bl-qwen3.8-max-2026-09-02", bailian)
+            for (id in listOf("bl-qwen3.8-max-0902", "bl-qwen3.8-max-2026-09-02")) {
+                assertEquals(131_072L, endpoints.getValue(id).maxOutputTokens() ?: -1L, id)
+            }
+            // A positive cap would rewrite uploaded Batch files even for postpaid teams.
+            for (id in kimiProCandidates + listOf("kimi-k3", "kimi-k3-batch", "bl-kimi-k3", "bl-kimi-kimi-k3")) {
+                assertNull(endpoints.getValue(id).maxOutputTokens(), id)
+            }
             assertEquals(false, endpoints.getValue("ark-deepseek-v4-1-flash-261017").requestStreamUsage())
 
             for (name in listOf("deepseek-v4-1-flash-economy-261017", "deepseek-flash", "deepseek-v4-pro",
@@ -259,15 +271,27 @@ internal class RuntimeCatalogTest {
             val snapshots = RuntimeCatalogController(tokens, store.runtime)
             val api = store.admin(tokens)
             val initial = snapshots.snapshot(request(service)).body!!
+            assertEquals(393_216L, initial.endpoints().single { it.id() == "ds-flash" }.maxOutputTokens() ?: -1L)
+            assertEquals(1_048_576L, pg.db.endpointContextWindow("ds-flash"))
+            api.model(request(admin), "deepseek-flash", CatalogModel(
+                contextWindow = 32_768, maxOutputTokens = 512, description = "Custom limits"))
+            api.model(request(admin), "deepseek-v4-pro", CatalogModel(contextWindow = -1, maxOutputTokens = -1))
             val kimi = initial.publications().single { it.publicModel() == "kimi-k3.1-pro" }
             assertEquals(kimiProCandidates, kimi.endpointIds())
             checkTaskRetryPublication(store)
             checkChatFailoverPublication(store)
             api.provider(request(admin), "kimi-official", CatalogParty("Studio Kimi", baseUrl = "https://example.invalid/v1", apiKeyEnv = "STUDIO_KIMI_KEY"))
             val edited = snapshots.snapshot(request(service)).body!!
+            assertEquals(512L, edited.endpoints().single { it.id() == "ds-flash" }.maxOutputTokens() ?: -1L)
+            assertNull(edited.endpoints().single { it.id() == "ds-pro" }.maxOutputTokens())
             pg.migrate()
             val reopened = snapshots.snapshot(request(service)).body!!
             assertEquals(edited, reopened)
+            val flash = api.detail(request(admin), "models", "deepseek-flash")
+            assertEquals(32_768L, flash["contextWindow"])
+            assertEquals(512L, flash["maxOutputTokens"])
+            assertEquals("Custom limits", flash["description"])
+            assertEquals(-1L, pg.db.endpointContextWindow("ds-pro"))
             assertEquals("STUDIO_KIMI_KEY", reopened.providers().single { it.id() == "kimi-official" }.apiKeyEnv())
             assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM account_team WHERE cardinality(granted_models)>0", Int::class.java))
         }

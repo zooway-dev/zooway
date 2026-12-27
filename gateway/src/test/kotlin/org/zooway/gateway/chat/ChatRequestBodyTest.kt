@@ -9,6 +9,22 @@ import tools.jackson.databind.json.JsonMapper
 internal class ChatRequestBodyTest {
     private val mapper = JsonMapper.builder().build()
 
+    @Test fun crossModelFailoverOnlyAcceptsSelfContainedText() {
+        fun permits(api: ChatApi, fields: String) =
+            ChatRequestBody.scan("""{"model":"public",$fields}""".toByteArray(), mapper, api).allowsMixedText(mapper)
+        val prompt = """"messages":[{"role":"user","content":[{"type":"text","text":"你好"}]}]"""
+        assertTrue(permits(ChatApi.CHAT_COMPLETIONS, """$prompt,"stream":true,"stream_options":{"include_usage":true}"""))
+        assertTrue(permits(ChatApi.MESSAGES, """$prompt,"system":"Keep it short","max_tokens":500"""))
+        assertTrue(permits(ChatApi.RESPONSES, """"input":"hello","store":false"""))
+        assertTrue(permits(ChatApi.GEMINI, """"contents":[{"parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":20}"""))
+        assertFalse(permits(ChatApi.RESPONSES, """"input":"hi","previous_response_id":"prior""""))
+        assertFalse(permits(ChatApi.RESPONSES, """"input":"hi","store":true"""))
+        assertFalse(permits(ChatApi.GEMINI, """"contents":[{"parts":[{"fileData":{"fileUri":"sample"}}]}]"""))
+        assertFalse(permits(ChatApi.CHAT_COMPLETIONS, """"messages":[{"role":"tool","content":"ok"}]"""))
+        assertFalse(permits(ChatApi.MESSAGES, """$prompt,"tools":[{"name":"f","input_schema":{}}]"""))
+        assertFalse(permits(ChatApi.CHAT_COMPLETIONS, """$prompt,"provider_extension":{"opaque":true}"""))
+    }
+
     @Test fun searchAndImagesBothUseTheWindowButOnlyHostedSearchAddsACall() {
         fun scan(fields: String) = ChatRequestBody.scan("""{"model":"m",$fields}""".toByteArray(), mapper, ChatApi.RESPONSES)
         val tools = """"tools":[{"type":"web_search","external_web_access":false}]"""

@@ -16,6 +16,7 @@ internal class PricingPreviewController(private val credentials: AccountCredenti
     @GetMapping("/admin/pricing/preview")
     fun preview(request: HttpServletRequest, @ModelAttribute input: PricingPreviewInput): PricingPreview {
         credentials.admin(request)
+        if (input.proposedGrant) credentials.verifyOperatorRead(request, "/admin/accounts/teams")
         return quotes.preview(input)
     }
 }

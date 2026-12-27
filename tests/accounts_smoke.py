@@ -111,6 +111,10 @@ def postgres(*, measure_commits=False, measure_sql=False, retain_on_failure=None
     env["WSLENV"] = ":".join(filter(None, (env.get("WSLENV"), "POSTGRES_PASSWORD")))
     def docker(*args, input=None, stderr=None):
         return subprocess.check_output([*cli, *args], env=env, input=input, stderr=stderr, encoding="utf-8", timeout=60).strip()
+    def preserve():
+        # A per-file PG template points to the *current* case's evidence directory.
+        target = retain_on_failure() if callable(retain_on_failure) else retain_on_failure
+        retain_postgres(Path(target), cli, container, port, password)
     # A failed disposable smoke keeps the live container and a host-side pg_dump.
     # Retained fixtures also include physical WAL replicas, so opt those callers in explicitly.
     transient = not measure_commits and data_dir is None and (disposable or not retain_on_failure)
@@ -139,13 +143,13 @@ def postgres(*, measure_commits=False, measure_sql=False, retain_on_failure=None
                "CONTROL_ACCOUNTS_DB_USER": "postgres", "CONTROL_ACCOUNTS_DB_PASSWORD": password}, container, docker
     except BaseException:
         if retain_on_failure:
-            retain_postgres(Path(retain_on_failure), cli, container, port, password)
+            preserve()
         else:
             docker("stop", "--time", "5", container)
         raise
     else:
         if retain_on_failure and os.environ.get("ZOOWAY_TEST_KEEP_PG") == "1":
-            retain_postgres(Path(retain_on_failure), cli, container, port, password)
+            preserve()
         elif transient:
             docker("rm", "-f", "-v", container)
         else:
@@ -178,11 +182,13 @@ def provision_operator(port, admin, login, permissions, user_id=None):
     return raw_call(port, "POST", "/admin/v1/api/auth/login", body={"login": login, "password": permanent})
 
 
-def authorize_fixture_diagnostics(port, admin, models):
+def prepare_fixture_diagnostics(port, admin, *, denied=()):
     operators = call(port, "GET", "/admin/v1/api/accounts/operators", admin)
     team = next(row["diagnosticTeamId"] for row in operators if row["login"] == "fixture-operator")
     call(port, "PUT", f"/admin/billing/wallets/{team}", admin, {"billingMode": "POSTPAID"}, expect=204)
-    call(port, "PUT", f"/admin/accounts/teams/{team}/models", admin, {"models": models}, expect=204)
+    if denied:
+        call(port, "PUT", f"/admin/accounts/teams/{team}/models", admin,
+             {"deniedModels": list(denied), "expectedDeniedModels": []}, expect=204)
 
 
 def confirmed_probe(gateway, admin, endpoint, protocol, *, expect=200):
@@ -519,6 +525,85 @@ class AccountsFixture(unittest.TestCase):
 
 
 class AccountsSmoke(AccountsFixture):
+    def test_navigation_conflicts_and_inheritance_across_gateways(self):
+        defaults = "/admin/v1/api/settings/site/navigation"
+        personal = "/admin/v1/api/me/navigation-preferences"
+        session = "/admin/v1/api/auth/session"
+        token = provision_operator(self.remote, self.admin, "prefs-" + self.login_name, ["pricing"])["sessionToken"]
+        original = call(self.embedded, "GET", defaults, self.admin)
+        call(self.remote, "GET", defaults, token, expect=403)
+        call(self.embedded, "PUT", defaults, token, {"revision": original["revision"], "pins": []}, expect=403)
+        site = call(self.embedded, "PUT", defaults, self.admin, {
+            "revision": original["revision"], "pins": ["pricing.cards"], "packages": {"routing": True, "operations": False}
+        })
+        restore = {**original, "revision": site["revision"]}
+        if "packages" not in original:
+            restore["resetFields"] = ["packages"]
+        self.addCleanup(call, self.remote, "PUT", defaults, self.admin, restore)
+        self.assertEqual({"routing": True, "operations": False}, site["packages"])
+        login = call(self.remote, "GET", session, token)
+        self.assertEqual(site, login["navigationDefaults"])
+        self.assertNotIn("pins", login["navigationPreferences"])
+        initial = call(self.embedded, "GET", personal, token)
+        self.assertNotIn("packages", initial)
+        for switches in ({"security": "false"}, {"unknown": True}, ["routing"]):
+            call(self.remote, "PUT", personal, token, {"revision": initial["revision"], "packages": switches}, expect=400)
+        first = call(self.remote, "PUT", personal, token, {
+            "revision": initial["revision"], "pins": [], "packages": {"routing": False}
+        })
+        self.assertEqual([], first["pins"])
+        self.assertEqual({"routing": False}, first["packages"])
+        call(self.embedded, "PUT", personal, token, {"revision": initial["revision"], "pins": ["pricing.teams"]}, expect=409)
+        self.assertEqual(first, call(self.embedded, "GET", session, token)["navigationPreferences"])
+        self.assertNotIn("pins", call(self.remote, "GET", personal, self.admin))
+        call(self.embedded, "PUT", personal, token, {"revision": first["revision"], "userId": self.user}, expect=400)
+        reset = call(self.remote, "PUT", personal, token, {"revision": first["revision"], "resetFields": ["pins", "packages"]})
+        self.assertNotIn("pins", reset)
+        self.assertNotIn("packages", reset)
+        self.assertEqual(reset, call(self.embedded, "GET", session, token)["navigationPreferences"])
+
+    def test_internal_department_without_sales_or_credit(self):
+        preset = "/admin/v1/api/settings/site/preset"
+        teams = "/admin/v1/api/accounts/teams"
+        portal = "/portal/v1/api/account"
+        token = provision_operator(self.remote, self.admin, "org-" + self.login_name, ["accounts"])["sessionToken"]
+        original = call(self.embedded, "GET", preset, self.admin)
+        self.addCleanup(call, self.remote, "PUT", preset, self.admin, original)
+        call(self.embedded, "PUT", preset, self.admin, {"sitePreset": "internal"})
+        call(self.remote, "POST", teams, token, {"name": "client", "billingMode": "POSTPAID"}, expect=403)
+        call(self.remote, "POST", teams, token, {"name": "dept", "internalUse": True, "creditLimit": "1"}, expect=400)
+        team = call(self.remote, "POST", teams, token, {"name": "dept-" + self.login_name, "internalUse": True})["id"]
+        path = teams + "/" + team
+        self.assertTrue(call(self.embedded, "GET", path, token)["internalUse"])
+        call(self.embedded, "PUT", path + "/members/" + self.user, token)
+        call(self.remote, "PUT", path + "/models", token, {"models": ["chat"]})
+        mine = call(self.remote, "GET", portal + "/me", self.session)["teams"]
+        self.assertTrue(next(row for row in mine if row["id"] == team)["internalUse"])
+        new_key = {"teamId": team, "name": "usage-only"}
+        call(self.remote, "POST", portal + "/keys", self.session, {**new_key, "budgetLimit": "10"}, expect=400)
+        issued = call(self.remote, "POST", portal + "/keys", self.session, {**new_key, "rpmLimit": 24})
+        # Both model lists and the chat consume quota. Start with two grants per Gateway.
+        wait_for_key_rate(self.query_db, issued["id"], "rpm", 4)
+        key = issued["apiKey"]
+        self.wait_for_chat_key(key)
+        call(self.remote, "PUT", preset, self.admin, {"sitePreset": "b2b"})
+        call(self.embedded, "POST", teams, token, {"name": "not-internal", "internalUse": True}, expect=403)
+        body = {"model": "chat", "messages": [{"role": "user", "content": "usage"}]}
+        with post(self.embedded, "/gateway/v1/chat/completions", body, {"Authorization": "Bearer " + key}) as response:
+            self.assertEqual(200, response.status)
+            request = response.getheader("X-Request-Id")
+            response.read()
+        receipt = portal + "/teams/" + team + "/billing/requests/" + request
+        bill = wait_for(lambda: call(self.remote, "GET", receipt, self.session),
+                        lambda row: row.get("ready") and row.get("saleStatus") == "not_billable", "department usage receipt")
+        self.assertTrue(bill["delivered"])
+        self.assertEqual("personal", bill["credentialKind"])
+        self.assertGreater(int(bill["outputTokens"]), 0)
+        self.assertEqual("-1", bill["saleAmount"])
+        self.assertEqual("none", bill["holdState"])
+        self.assertNotIn("purchaseAmount", bill)
+        self.assertEqual("0", self.query_db(f"SELECT count(*) FROM billing_wallet_entry WHERE team_id='{team}'"))
+
     def test_default_receiver_archives_refusal_across_gateway_nodes(self):
         key = self.key()["apiKey"]
         rejected = {"error": {"type": "content_policy", "message": "mock provider refuses the prompt"}}
@@ -931,15 +1016,22 @@ class AccountsSmoke(AccountsFixture):
         settings = admin + "/settings/model-key-headers"
         path = "/gateway/v1/models"
         key = self.key()["apiKey"]
+        second = self.key()
         operator = provision_operator(self.control, self.admin, self.login_name, ["catalog", "audit"], self.user)["sessionToken"]
         lookup = {"audience": "PORTAL", "digest": hashlib.sha256(self.session.encode()).hexdigest()}
         raw_call(self.control, "POST", "/internal/accounts/web-sessions", self.session, lookup, expect=401)
         for port in (self.embedded, self.remote):
             wait_for_model_key(port, key)
-            for header in ("ApiKey", "API-KEY", "X-Api-Key"):
+            wait_for_model_key(port, second["apiKey"])
+            for header in ("ApiKey", "API-KEY", "X-Api-Key", "X-Goog-Api-Key"):
                 self.assertTrue(raw_call(port, "GET", path, headers={header: key})["data"])
-            raw_call(port, "GET", path, headers={"api-key": key, "apikey": key}, expect=401)
-            raw_call(port, "GET", path, key, headers={"api-key": key}, expect=401)
+            self.assertTrue(raw_call(port, "GET", path, headers={"api-key": key, "apikey": key})["data"])
+            self.assertTrue(raw_call(port, "GET", path, key, headers={"api-key": key})["data"])
+            raw_call(port, "GET", path, headers={"api-key": key, "apikey": second["apiKey"]}, expect=401)
+            raw_call(port, "GET", path, key, headers={"api-key": second["apiKey"]}, expect=401)
+            raw_call(port, "GET", path, headers={"Authorization": "Basic ignored", "api-key": "placeholder"}, expect=401)
+            raw_call(port, "GET", portal + "/me", headers={"x-goog-api-key": key}, expect=401)
+            raw_call(port, "GET", admin + "/auth/session", headers={"x-api-key": key}, expect=401)
             raw_call(port, "GET", portal + "/me", key, expect=401)
             raw_call(port, "GET", admin + "/auth/session", self.session, expect=401)
             raw_call(port, "GET", portal + "/me", headers={"X-Gateway-Web-Session": "untrusted"}, expect=401)
@@ -950,24 +1042,37 @@ class AccountsSmoke(AccountsFixture):
         bad = call(self.embedded, "PUT", settings, self.admin, {"additionalHeaders": ["X-Forwarded-For"]}, expect=400)
         self.assertIn("additionalHeaders", bad["message"])
         update = {"additionalHeaders": ["Tenant-Key", "tenant-key"]}
+        def tenant_key_status(port, value):
+            with closing(http.client.HTTPConnection(HOST, port, timeout=3)) as conn:
+                conn.request("GET", path, headers={"Tenant-Key": value})
+                with conn.getresponse() as response:
+                    response.read()
+                    return response.status
+
         saved = call(self.embedded, "PUT", settings, self.admin, update)
         try:
             self.assertEqual(["tenant-key"], saved["additionalHeaders"])
             self.assertIn("api-key", saved["requiredHeaders"])
             self.assertEqual(saved, call(self.remote, "PUT", settings, self.admin, {"additionalHeaders": None}))
             for port in (self.embedded, self.remote):
-                def status():
-                    with closing(http.client.HTTPConnection(HOST, port, timeout=3)) as conn:
-                        conn.request("GET", path, headers={"Tenant-Key": key})
-                        with conn.getresponse() as response:
-                            response.read()
-                            return response.status
-                wait_for(status, lambda s: s == 200, "custom model header propagated")
+                wait_for(lambda: tenant_key_status(port, key), lambda s: s == 200, "custom model header propagated")
                 body = {"model": "chat", "messages": [{"role": "user", "content": "header-check"}]}
-                raw_call(port, "POST", "/gateway/v1/chat/completions", body=body, headers={"Tenant-Key": key})
+                raw_call(port, "POST", "/gateway/v1/chat/completions", second["apiKey"], body,
+                         headers={"Tenant-Key": key}, expect=401)
+                self.seen("")
+                raw_call(port, "POST", "/gateway/v1/chat/completions", body=body,
+                         headers={"Tenant-Key": key, "Authorization": "Basic ignored",
+                                  "X-Api-Key": "placeholder", "x-goog-api-key": "external"})
                 headers = self.seen("A")["A"]
                 self.assertFalse(headers.get("tenant-key") or headers.get("api-key") or headers.get("apikey"))
+                self.assertFalse(headers.get("x-api-key") or headers.get("x-goog-api-key"))
+                self.assertNotEqual("Basic ignored", headers.get("Authorization"))
                 self.assertNotEqual("Bearer " + key, headers.get("Authorization"))
+            call(self.control, "DELETE", portal + "/keys/" + second["id"], self.session, expect=204)
+            for port in (self.embedded, self.remote):
+                wait_for(lambda: tenant_key_status(port, second["apiKey"]), lambda s: s == 401,
+                         "revoked key removed from snapshot")
+                self.assertTrue(raw_call(port, "GET", path, second["apiKey"], headers={"Tenant-Key": key})["data"])
         finally:
             call(self.embedded, "PUT", settings, self.admin, {"additionalHeaders": []})
 
@@ -1282,7 +1387,8 @@ class AccountsSmoke(AccountsFixture):
         def fund(amount):
             admin("PUT", wallet + "/entries/" + str(uuid.uuid4()), {"currency": "CNY", "amount": str(amount), "reason": "test"})
         fund(192)
-        key = self.key(retryEnabled=True)["apiKey"]
+        issued = self.key(retryEnabled=True)
+        key = issued["apiKey"]
         self.wait_for_published_catalog()
         wait_for_model_key(self.remote, key)
         wait_for_model_key(self.embedded, key)
@@ -1308,7 +1414,8 @@ class AccountsSmoke(AccountsFixture):
         final_usage = self.upstreams["B"].stream.allow_usage
         final_usage.clear()
         self.addCleanup(final_usage.set)
-        with post(self.embedded, path, {**body, "max_tokens": 16, "stream": True}, headers) as response:
+        mirrored = {**headers, "x-api-key": key, "x-goog-api-key": "placeholder", "api-key": "sk-" + "Z" * 43}
+        with post(self.embedded, path, {**body, "max_tokens": 16, "stream": True}, mirrored) as response:
             first = self.check_short_response(response, "opening prepaid SSE")
             self.assertIn(b"first token", read_sse_frame(response))
             seen_limits("max_tokens", 16)
@@ -1318,6 +1425,7 @@ class AccountsSmoke(AccountsFixture):
         settled = {first: WalletRecord(16, 192, "settled", "priced", 148, 1, -148)}
         self.assert_wallet_records(settled)
         bill = admin("GET", "/admin/billing/requests/" + first, status=200)
+        self.assertEqual(issued["id"], self.query_db("SELECT key_id FROM billing_request WHERE request_id='" + first + "'"))
         attempts = {row["endpoint_id"]: row["attempt_id"] for row in bill["attempts"]}
         self.assertEqual({"A", "B"}, set(attempts))
         self.assertEqual(attempts["B"], bill["delivered_attempt_id"])
@@ -1459,7 +1567,7 @@ class AccountsSmoke(AccountsFixture):
         self.models([public, converted])
         signed = self.key(retryEnabled=True)
         key = signed["apiKey"]
-        native_key = self.key(retryEnabled=True)["apiKey"]
+        native_key = self.key(retryEnabled=True, allowProtocolConversion=False)["apiKey"]
         self.wait_for_published_catalog()
         for gw in (self.embedded, self.remote):
             wait_for_model_key(gw, key)
@@ -1468,6 +1576,13 @@ class AccountsSmoke(AccountsFixture):
         card = call(self.control, "GET", "/portal/v1/api/catalog/models/" + public)
         modes = {item["protocol"]: item["mode"] for item in card["protocolSupport"]}
         self.assertEqual({native: "mixed", "google-gemini": "converted"}, modes)
+        admin_card = call(self.remote, "GET", "/admin/v1/api/catalog/publications/" + public, self.admin)
+        self.assertEqual(card["protocolSupport"], admin_card["protocolSupport"])
+        owner_url = "/admin/v1/api/accounts/keys/" + signed["id"] + "/owner"
+        initial = call(self.embedded, "GET", owner_url, self.admin)
+        self.assertTrue(initial["allowProtocolConversion"])
+        self.assertTrue(initial["teamAllowsProtocolConversion"])
+        self.assertTrue(initial["protocolConversionEffective"])
         team_policy = "/portal/v1/api/account/teams/" + self.team + "/protocol-conversion"
         key_policy = "/portal/v1/api/account/keys/" + signed["id"] + "/protocol-conversion"
         on, off = {"allowProtocolConversion": True}, {"allowProtocolConversion": False}
@@ -1485,18 +1600,29 @@ class AccountsSmoke(AccountsFixture):
                  {"contents": [{"parts": [{"text": "hi"}]}]}, headers={"X-Gateway-Allow-Protocol-Conversion": "true"}, expect=404)
             self.seen("")
 
+        active_on_both(True)
+        call(self.embedded, "PUT", key_policy, self.session, off, expect=204)
         active_on_both(False)
+        call(self.control, "PUT", self.membership, self.admin, {"teamAdmin": True}, expect=204)
+        call(self.remote, "PUT", team_policy, self.session, off, expect=204)
+        call(self.control, "PUT", self.membership, self.admin, {"teamAdmin": False}, expect=204)
         denied(self.remote, key)
         call(self.remote, "PUT", team_policy, self.session, on, expect=403)
         call(self.embedded, "PUT", key_policy, self.session, on, expect=204)
         prefs = next(k for k in call(self.remote, "GET", "/portal/v1/api/account/keys", self.session) if k["id"] == signed["id"])
         self.assertTrue(prefs["allowProtocolConversion"])
         self.assertFalse(prefs["protocolConversionEffective"])
+        owner = call(self.remote, "GET", owner_url, self.admin)
+        self.assertTrue(owner["allowProtocolConversion"])
+        self.assertFalse(owner["teamAllowsProtocolConversion"])
+        self.assertFalse(owner["protocolConversionEffective"])
         denied(self.embedded, key)
         call(self.control, "PUT", self.membership, self.admin, {"teamAdmin": True}, expect=204)
         call(self.remote, "PUT", team_policy, self.session, on, expect=204)
         self.assertTrue(next(t for t in call(self.embedded, "GET", "/portal/v1/api/account/me", self.session)["teams"]
                              if t["id"] == self.team)["allowProtocolConversion"])
+        self.assertTrue(call(self.embedded, "GET", "/admin/v1/api/accounts/teams/" + self.team, self.admin)["allowProtocolConversion"])
+        self.assertTrue(call(self.remote, "GET", owner_url, self.admin)["protocolConversionEffective"])
         active_on_both(True)
         denied(self.remote, native_key)
         call(self.remote, "POST", "/gateway/v1beta/models/" + public + ":countTokens", key,
@@ -1807,6 +1933,9 @@ class AccountsSmoke(AccountsFixture):
         before = get(release)
         other_model = name + "-other"
         put("models/" + other_model, {"vendorId": "fixture", "displayName": other_model, "category": "chat"})
+        # The revision is site-wide. Only committed edits advance it, even across gateways.
+        before = {**before, "catalogRevision": before["catalogRevision"] + 1}
+        self.assertEqual(before, get(release))
         error = put(release, {"modelId": other_model}, expect=409)
         self.assertTrue(any(field in error["message"] for field in ("endpoints[0].endpointId", "endpoints[1].endpointId")))
         self.assertEqual(before, get(release))
@@ -1817,7 +1946,8 @@ class AccountsSmoke(AccountsFixture):
         put(release, {"endpoints": links, "active": None, "modelId": None, "contractTags": None,
                       "guestPriceMode": None, "requestProfiles": None, "apiEndpoints": None})
         after = get(release)
-        self.assertEqual({**before, "endpoints": [{"endpointId": "C", "publicQuote": False}, *reversed(before["endpoints"])]}, after)
+        self.assertEqual({**before, "catalogRevision": before["catalogRevision"] + 1,
+                          "endpoints": [{"endpointId": "C", "publicQuote": False, "modelId": "native"}, *reversed(before["endpoints"])]}, after)
         call(self.embedded, "GET", "/portal/v1/api/catalog/models/" + name, expect=404)
         put(release, {"endpoints": [{"endpointId": "A"}]}, expect=400)
         self.assertEqual(after, get(release))
@@ -1826,7 +1956,8 @@ class AccountsSmoke(AccountsFixture):
             two = pool.submit(put, release, {"guestPriceMode": "MAX"}, self.embedded)
             one.result()
             two.result()
-        self.assertEqual({**after, "contractTags": ["enterprise"], "guestPriceMode": "MAX"}, get(release))
+        self.assertEqual({**after, "catalogRevision": after["catalogRevision"] + 2,
+                          "contractTags": ["enterprise"], "guestPriceMode": "MAX"}, get(release))
         put(release, {"endpoints": [], "apiEndpoints": {}, "requestProfiles": {}, "contractTags": []})
         cleared = get(release)
         self.assertEqual([False, [], {}, {}, []], [cleared[k] for k in ("active", "endpoints", "apiEndpoints", "requestProfiles", "contractTags")])
@@ -2039,11 +2170,12 @@ class AccountsSmoke(AccountsFixture):
                 raw_call(self.embedded, "DELETE", prefix + "/session", token, expect=204)
                 raw_call(self.control, "GET", prefix + read, token, expect=401)
             wait_for(lambda: len(calls[health]), lambda n: n >= 5, "five regular health snapshots", timeout=26)
-            # The other Pod still caches both identities. Control rechecks the portal
-            # digest on /me and rejects it immediately, even during that cache hit.
+            # Both Gateway identities are still cached. Control rechecks the
+            # digest before returning private profile or navigation data.
             self.assertEqual(2, len(calls[sessions_path]))
             raw_call(gateway, "GET", "/portal/v1/api/account/me", self.session, expect=401)
-            raw_call(gateway, "GET", "/admin/v1/api/auth/session", operator)
+            raw_call(gateway, "GET", "/admin/v1/api/auth/session", operator, expect=401)
+            raw_call(gateway, "GET", "/admin/v1/api/me/navigation-preferences", operator, expect=401)
             self.assertEqual(2, len(calls[sessions_path]))
             wait_for(lambda: [len(calls[p]) for p in (key, catalog, health, media)],
                      lambda n: all(got >= want for got, want in zip(n, (3, 2, 5, 6))),

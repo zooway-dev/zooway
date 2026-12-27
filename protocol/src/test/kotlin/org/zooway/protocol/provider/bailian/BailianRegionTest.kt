@@ -58,6 +58,33 @@ internal class BailianRegionTest {
             mapper, credentials, clients, listOf(transport), emptyList(), TestProviders.prepaidPolicies, TestProviders.formatProviders)
     }
 
+    @Test fun mixedDispatchRequiresCurrentRevisionPublishedTargetAndOutputGrant() {
+        val pools = HttpClientPools(StandardEnvironment())
+        try {
+            val registry = registry(pools)
+            val api = ChatApi.CHAT_COMPLETIONS
+            val chat = setOf(api.profile)
+            val providers = listOf(RuntimeCatalog.Provider(BailianSettings.PROVIDER, null, null),
+                RuntimeCatalog.Provider(singapore, origin, "SG_FIXTURE"))
+            val endpoints = providers.map { RuntimeCatalog.Endpoint(it.id(), it.id(), it.id(), null, null, chat,
+                null, emptyMap(), null, null, true, emptySet(), chat, "passed", "", emptyMap(), 4096L, emptyMap()) }
+            val ids = providers.map { it.id() }
+            val mixed = mapOf(api.profile to RuntimeCatalog.MixedRoute(ids, 32768L, 4096L))
+            val publication = RuntimeCatalog.Publication("alias", BailianSettings.PROVIDER, ids,
+                emptyMap(), mapOf(api.profile to emptyList()), mixed)
+            registry.prepare(RuntimeCatalog(7, providers, endpoints, listOf(publication), emptyList(), null))()
+            assertNull(registry.mixedRoute(singapore, api, "alias", 6, 100L))
+            assertNull(registry.mixedRoute(singapore, api, "other", 7, 100L))
+            assertNull(registry.mixedRoute(singapore, api, "alias", 7, null))
+            assertNull(registry.mixedRoute(singapore, api, "alias", 7, 4097L))
+            assertNull(registry.mixedRoute(singapore, ChatApi.RESPONSES, "alias", 7, 100L))
+            assertEquals(singapore, registry.mixedRoute(singapore, api, "alias", 7, 4096L)?.endpoint?.providerId)
+            assertNotNull(registry.mixedRoute(BailianSettings.PROVIDER, api, "alias", 7, null))
+        } finally {
+            pools.close()
+        }
+    }
+
     @Test fun regionalCatalogKeepsHostsCredentialsAndAsyncTraceSeparate() {
         val pools = HttpClientPools(StandardEnvironment())
         try {

@@ -166,8 +166,10 @@ export function createHttp(demo) {
       }
     }
     const blob = await res.blob()
+    const archiveComplete = res.headers.get('X-Archive-Complete')
     return {
       blob,
+      ...(archiveComplete == null ? {} : { archiveComplete: archiveComplete === 'true' }),
       contentType: res.headers.get('Content-Type') || 'application/octet-stream',
       filename: parseFilenameFromDisposition(res.headers.get('Content-Disposition')),
       requestId,

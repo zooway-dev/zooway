@@ -22,7 +22,7 @@ internal class ProviderPoolTransactionTest {
 
     @Test
     fun `unknown endpoint rolls back creation of the pool through the HTTP handler`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             AnnotationConfigApplicationContext().use { context ->
                 val env = MockEnvironment().withProperty("control.accounts.admin-token", UUID.randomUUID().toString())
                     .withProperty("control.accounts.service-token", UUID.randomUUID().toString())

@@ -4,6 +4,7 @@ import org.zooway.common.i18n.UiLanguage
 import org.zooway.gateway.api.paths.ChatEndpoints
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.billing.BillingMode
+import org.zooway.common.billing.mixedChatOutputLimit
 import org.zooway.common.billing.mq.BillingMqNode
 import org.zooway.common.billing.mq.BillingMqMessage
 import org.zooway.common.catalog.GeminiAction
@@ -15,6 +16,7 @@ import org.zooway.common.delegation.ChatDelegation
 import org.zooway.common.delegation.ENDPOINT_ID_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
 import org.zooway.common.delegation.INFERENCE_INPUT_ATTEMPT_HEADER
+import org.zooway.common.delegation.MIXED_CATALOG_REVISION_HEADER
 import org.zooway.common.delegation.NOT_DISPATCHED
 import org.zooway.common.delegation.PREPAID_MAX_OUTPUT_HEADER
 import org.zooway.common.delegation.PROVIDER_ACCEPTED_HEADER
@@ -32,6 +34,7 @@ import org.zooway.gateway.access.ModelAccess
 import org.zooway.gateway.billing.WalletAdmission
 import org.zooway.gateway.config.GatewayNodeSettings
 import org.zooway.gateway.config.GatewaySettings
+import org.zooway.gateway.http.GatewayAdmissionFailure
 import org.zooway.gateway.http.writeChatError
 import org.zooway.gateway.observability.GatewayAttempts
 import org.zooway.gateway.observability.GatewayRequestLifecycle
@@ -237,6 +240,8 @@ internal class ChatGateway(
                 val error = failure as? ResponseStatusException ?: ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR).also {
                     log.error("Gateway request failed requestId={} cause={}", attempts.current.requestId(), failure.javaClass.simpleName)
                 }
+                if (attempts.siteTrial != null && error is GatewayAdmissionFailure && error.stage == "channel_health")
+                    exchange.getAttribute<DiagnosticDispatch>(DiagnosticDispatch.attribute)?.trialChannelFailure = error.failureCode
                 writeChatError(mapper, response, target.api, attempts.current, error)
             }
             .doOnCancel { input?.clientLeft() }
@@ -263,11 +268,22 @@ internal class ChatGateway(
         val name = body.model
         val client = access.client
         attempts.client = client
-        val model = models.byName[name] ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown model")
-        val published = access.requireChatCandidates(model, target.api.profile, nativeOnly = body.geminiAction == GeminiAction.COUNT)
         val diagnostic = exchange.getAttribute<DiagnosticDispatch>(DiagnosticDispatch.attribute)
+        val trial = diagnostic?.trial
+        val model = if (trial != null) {
+            val route = trial.target
+            if (route.publicModel != name || route.protocol != target.api.profile || route.endpointId != diagnostic.call.endpointId ||
+                !body.nonStreaming || body.geminiAction == GeminiAction.COUNT || route.catalogRevision != diagnostic.call.trial?.revision)
+                throw ResponseStatusException(HttpStatus.FORBIDDEN)
+            models.trial(route)
+        } else models.byName[name] ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Unknown model")
+        val published = access.requireChatCandidates(model, target.api.profile,
+            nativeOnly = trial != null || body.geminiAction == GeminiAction.COUNT)
+        val mixed = model.mixedRoutes[target.api.profile]
+        val crossModel = mixed != null && body.allowsMixedText(mapper)
         val prompts = if (target.api == ChatApi.SYSTEM_ONE) emptyMap() else model.systemPrompts(client, published)
         val candidates = published.filter { endpoint ->
+            if (mixed != null && !crossModel && endpoint !in model.primaryEndpoints) return@filter false
             if (diagnostic == null) {
                 val features = if (endpoint in prompts) body.requiredCapabilities + "systemInstruction" else body.requiredCapabilities
                 model.supports(endpoint, target.api.profile, features)
@@ -281,19 +297,32 @@ internal class ChatGateway(
             val mq = BillingMqNode.active
             if (mq != null) mq.requireReady() else attempts.reserveOutcome()
         }
+        if (trial != null) {
+            if (candidates.singleOrNull() != trial.target.endpointId) throw ResponseStatusException(HttpStatus.FORBIDDEN)
+            attempts.siteTrial = trial
+        }
         attempts.publicModel = model.name
         val extra = if (prompts.isEmpty()) 0 else candidates.maxOf { prompts[it]?.bytes ?: 0 }
         val inputBytes = body.inputBytes(extra)
+        val mixedLimit = if (mixed != null && crossModel) {
+            val limit = mixedChatOutputLimit(inputBytes, mixed.contextWindow(), mixed.maxOutputTokens())
+            if (limit <= 0 || (body.requestedMaxOutputTokens ?: 0L) > limit)
+                throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Input and requested output exceed the published model limits")
+            // Opting in to an additional supplier must not increase a pre-existing default grant.
+            body.requestedMaxOutputTokens ?: minOf(limit, model.defaultOutput ?: limit)
+        } else null
         val ordered = accounts.order(client, name, target.api.profile, candidates, deadline, access.pool?.source?.businessId())
             .flatMap { ranking.order(it, access.pool?.source?.routing(), client.teamId(), name, target.api.path, !body.nonStreaming) }
         return concurrency.withRequest(access.concurrency, name, deadline) { slots ->
             fun dispatch(maxOutputTokens: Long?): Mono<Void> {
-                val plan = Delegation(exchange, chain, target, attempts, deadline, body, model, access, slots, maxOutputTokens, prompts, input)
+                val plan = Delegation(exchange, chain, target, attempts, deadline, body, model, access, slots,
+                    maxOutputTokens ?: mixedLimit, prompts, input)
                 return ordered.flatMap(plan::start)
             }
             if (body.geminiAction == GeminiAction.COUNT) dispatch(null)
             else wallet.chat(client.teamId(), name, target.api.profile, candidates, attempts,
-                body.requestedMaxOutputTokens ?: model.defaultOutput, inputBytes, body.webSearch, ::dispatch)
+                mixedLimit ?: body.requestedMaxOutputTokens ?: model.defaultOutput, inputBytes, body.webSearch,
+                model.catalogRevision.takeIf { crossModel }, ::dispatch)
         }
     }
 
@@ -462,7 +491,12 @@ internal class ChatGateway(
         lifecycle.routeSelected(model.name, endpoint, attempt, target.api.path, attempts, access.pool?.source)
         val diagnostic = exchange.getAttribute<DiagnosticDispatch>(DiagnosticDispatch.attribute)
         if (diagnostic != null) {
-            val call = diagnostic.call.copy(endpointId = endpoint, maxOutputTokens = maxOutputTokens, systemPromptVersions = prompts[endpoint]?.versions)
+            if (diagnostic.trial != null && diagnostic.trial.target.channel != permit.target) {
+                attempts.confirmNotDispatched()
+                return Mono.error(ResponseStatusException(HttpStatus.CONFLICT))
+            }
+            val call = diagnostic.call.copy(endpointId = endpoint, maxOutputTokens = maxOutputTokens,
+                systemPromptVersions = prompts[endpoint]?.versions, trial = diagnostic.call.trial?.copy(partitionKey = billingKey))
             val language = UiLanguage.from(exchange.request.headers.getFirst(HttpHeaders.ACCEPT_LANGUAGE))
             return diagnostics.execute(call, attempt, minOf(deadline, diagnostic.deadline, permit.deadline), language).flatMap { result ->
                 if (result.path("notDispatched").asBoolean(false)) {
@@ -494,6 +528,7 @@ internal class ChatGateway(
             permit.probe?.let { headers.set(org.zooway.common.routing.ChannelRouting.PROBE, it.toString()) }
             headers.set("X-Gateway-Public-Model", model.headerValue)
             headers.set(ENDPOINT_ID_HEADER, UriUtils.encode(endpoint, Charsets.UTF_8))
+            if (target.api.profile in model.mixedRoutes) headers.set(MIXED_CATALOG_REVISION_HEADER, model.catalogRevision.toString())
             inferenceInput?.let { headers.set(INFERENCE_INPUT_ATTEMPT_HEADER, it) }
             prompts[endpoint]?.let { headers.set(SYSTEM_PROMPT_VERSIONS_HEADER, it.versions) }
             if (access.client.allowProtocolConversion() && body.geminiAction != GeminiAction.COUNT) headers.set(ALLOW_CONVERSION_HEADER, "true")

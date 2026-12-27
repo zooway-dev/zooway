@@ -6,6 +6,7 @@ import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.billing.RealtimeFunding
 import org.zooway.common.billing.WalletReservation
 import org.zooway.common.billing.estimateChatInputTokens
+import org.zooway.common.billing.mixedChatOutputLimit
 import org.zooway.control.catalog.publication.AVAILABLE_ENDPOINTS
 import org.zooway.control.http.badInput
 import java.math.BigDecimal
@@ -58,12 +59,16 @@ internal class PricingQuery(private val db: JdbcTemplate) {
         return expected != null && expected != provider
     }
 
-    private fun knownTeam(teamId: UUID, at: Instant): TeamTerms? = priceAt(ReceiptPriceKind.TEAM,teamId,at) { db.query("""SELECT v.version_id,g.id AS group_id,v.tags FROM account_team t
+    // Team purpose is immutable. A later site preset change must never reprice a late receipt.
+    private fun knownTeam(teamId: UUID, at: Instant): TeamTerms? = priceAt(ReceiptPriceKind.TEAM,teamId,at) { db.query("""
+        SELECT v.version_id,g.id AS group_id,v.tags,t.internal_use,s.diagnostic_team_id FROM account_team t
         CROSS JOIN $AS_OF LEFT JOIN LATERAL (SELECT version_id,group_id,tags FROM pricing_team_terms terms
             WHERE terms.team_id=t.id AND effective_at<=moment.at AND ${validAt("terms")} ORDER BY effective_at DESC LIMIT 1) v ON true
+        LEFT JOIN operator_system_state s ON s.singleton AND s.diagnostic_team_id=t.id AND ${validAt("s")}
         LEFT JOIN pricing_group g ON g.id=v.group_id AND ${validAt("g")} WHERE t.id=? AND ${validAt("t")}""", { row, _ ->
         TeamTerms(row.getString("group_id"), (row.getArray("tags")?.array as? Array<*>)?.map { it as String }?.toSet() ?: emptySet(),
-            row.getObject("version_id", UUID::class.java))
+            row.getObject("version_id", UUID::class.java), row.getBoolean("internal_use"),
+            row.getObject("diagnostic_team_id", UUID::class.java))
     }, cutoff(at), teamId).singleOrNull() }
 
     fun membership(teamId: UUID, at: Instant): TeamTerms = knownTeam(teamId, at) ?: TeamTerms()
@@ -76,10 +81,30 @@ internal class PricingQuery(private val db: JdbcTemplate) {
 
     fun undeliveredPolicy(publicModel: String, acceptedAt: Instant): String = policy(publicModel, acceptedAt)?.undelivered ?: "WAIVE"
 
+    fun deliveryPolicy(publicModel: String, acceptedAt: Instant, team: UUID?): String {
+        val mode = undeliveredPolicy(publicModel, acceptedAt)
+        return if (mode == "REVIEW" && team != null && knownTeam(team, acceptedAt)?.internalUse == true) "WAIVE" else mode
+    }
+
+    // Only the designated payer can reach this lookup. Keep it out of the shared commercial
+    // policy cache, whose keys intentionally do not include a team or the diagnostic timeline.
+    private fun diagnosticPrice(team: UUID, model: String, at: Instant) = db.query("""
+        SELECT v.version_id,v.card_id FROM pricing_diagnostic_version v
+        JOIN catalog_publication p USING(public_model) CROSS JOIN $AS_OF
+        WHERE v.team_id=? AND v.public_model=? AND v.effective_at<=moment.at
+        AND ${validAt("v")} AND ${validAt("p")} ORDER BY v.effective_at DESC LIMIT 1""",
+        { r, _ -> r.getObject(1, UUID::class.java) to r.getString(2) }, cutoff(at), team, model).singleOrNull()
+
     private fun agreement(terms: TeamTerms, model: String, at: Instant): Agreement? {
-        val policy = policy(model, at) ?: return null
-        val rule = policy.rules.firstOrNull { it.matches(terms) } ?: return null
-        val evidence = mapOf("policyVersion" to policy.version, "ruleId" to rule.id, "mode" to rule.mode,
+        if (terms.internalUse) return null
+        val policy = policy(model, at)
+        val matched = policy?.rules?.firstOrNull { it.matches(terms) }
+        // A matched but incomplete price remains an error. Never mask it with a diagnostic rate.
+        val (rule, source) = if (matched != null) matched to ("policyVersion" to policy.version) else {
+            val (version, card) = diagnosticPrice(terms.diagnosticTeamId ?: return null, model, at) ?: return null
+            QuoteRule("diagnostic", "FIXED_LIST", card) to ("diagnosticPriceVersion" to version)
+        }
+        val evidence = mapOf(source, "ruleId" to rule.id, "mode" to rule.mode,
             "teamTermsVersion" to terms.versionId, "groupId" to terms.groupId, "matchedTag" to rule.tag)
         if (rule.mode == "CONTRACT_NET" || terms.groupId == null) return Agreement(rule, BigDecimal.ONE, evidence)
         val group = priceAt(ReceiptPriceKind.GROUP,terms.groupId,at) { db.query("""SELECT version_id,discount FROM pricing_group_version v CROSS JOIN $AS_OF
@@ -87,6 +112,16 @@ internal class PricingQuery(private val db: JdbcTemplate) {
             ORDER BY effective_at DESC LIMIT 1""", { r, _ -> r.getObject(1, UUID::class.java) to r.getBigDecimal(2) },
             cutoff(at), terms.groupId).singleOrNull() }
         return Agreement(rule, group?.second, evidence + ("discountVersion" to group?.first))
+    }
+
+    // Called inside the existing catalog revision and price publication transaction.
+    fun diagnosticCard(model: String, binding: DiagnosticVersion, at: Instant): Tariff? {
+        val terms = knownTeam(binding.teamId, at) ?: return null
+        if (terms.diagnosticTeamId != binding.teamId || terms.internalUse || terms.versionId != binding.expectedTermsVersionId ||
+            agreement(terms, model, at) != null) return null
+        return card(binding.cardId, at)?.takeIf {
+            it.rates.cacheHit != null && it.rates.cacheMiss != null && it.rates.output != null
+        }
     }
 
     private fun card(id: String?, at: Instant): Tariff? = priceAt(ReceiptPriceKind.CARD,id,at) { db.query("""SELECT v.* FROM pricing_card_version v
@@ -101,6 +136,11 @@ internal class PricingQuery(private val db: JdbcTemplate) {
         WHERE endpoint_id=? AND purpose=? AND effective_at<=moment.at AND ${validAt("v")} AND ${validAt("e")} ORDER BY effective_at DESC LIMIT 1""",
         { r, _ -> Binding(r.getObject(1, UUID::class.java), r.getString(2), r.getString(3), r.getString(4), r.getBigDecimal(5)) },
         cutoff(at), endpoint, purpose).singleOrNull() }
+
+    fun textPurchaseConfigured(endpoint: String, at: Instant): Boolean {
+        val rates = purchaseCard(endpoint, at)?.rates ?: return false
+        return rates.cacheMiss != null && rates.output != null
+    }
 
     private fun purchaseCard(endpoint: String, at: Instant): Tariff? {
         val purchase = binding(endpoint, "PURCHASE", at) ?: return null
@@ -143,6 +183,7 @@ internal class PricingQuery(private val db: JdbcTemplate) {
     internal data class PreviewRates(
         val rule: QuoteRule?, val discount: BigDecimal?,
         val purchases: Map<String, Tariff?>, val sales: Map<String, Tariff?>,
+        val evidence: Map<String, Any?>,
     )
 
     /** A new personal account has ordinary empty terms, not a guest quote or a synthetic team in the ledger. */
@@ -150,7 +191,7 @@ internal class PricingQuery(private val db: JdbcTemplate) {
         val offer = agreement(terms, model, at)
         val purchases = endpoints.associateWith { purchaseRate(it, at) }
         val sales = endpoints.associateWith { id -> offer?.let { teamTariff(it.rule, id, at) } }
-        return PreviewRates(offer?.rule, offer?.discount, purchases, sales)
+        return PreviewRates(offer?.rule, offer?.discount, purchases, sales, offer?.evidence.orEmpty())
     }
 
     fun checkPriceWindow(start: Instant, change: PriceChange, id: String) =
@@ -194,24 +235,30 @@ internal class PricingQuery(private val db: JdbcTemplate) {
     }
 
     fun prepaidChatQuote(teamId: UUID, publicModel: String, api: String, endpointIds: List<String>, acceptedAt: Instant,
-                         requestedMaxOutputTokens: Long?, bodyBytes: Long? = null, webSearch: Boolean = false): PrepaidChatQuote {
+                         requestedMaxOutputTokens: Long?, bodyBytes: Long? = null, webSearch: Boolean = false,
+                         catalogRevision: Long? = null): PrepaidChatQuote {
         if (api !in prepaidChatApis) unavailablePrepaidPrice("Prepaid pricing is unavailable on this API")
+        // Bind approval, actual models and the Gateway revision in one statement. A legacy quote can only use the primary model.
+        val permitted = if (catalogRevision == null) "e.model_id=p.model_id"
+            else """p.allow_mixed_models AND EXISTS (SELECT FROM catalog_global_policy g WHERE g.id=1 AND NOT g.deleted AND g.revision=?)"""
         val endpoints = db.query("""SELECT a.endpoint_id,e.provider_id,m.context_window,m.max_output_tokens
             FROM $AVAILABLE_ENDPOINTS a JOIN catalog_endpoint e ON e.id=a.endpoint_id
-            JOIN catalog_model m ON m.id=e.model_id
-            WHERE a.public_model=? AND ?=ANY(a.protocols) AND a.endpoint_id=ANY(?::text[])""", { r, _ ->
+            JOIN catalog_publication p ON p.public_model=a.public_model JOIN catalog_model m ON m.id=e.model_id
+            WHERE a.public_model=? AND ?=ANY(a.protocols) AND a.endpoint_id=ANY(?::text[]) AND $permitted""", { r, _ ->
             PrepaidEndpoint(r.getString(1), r.getString(2), r.getLong(3), r.getLong(4))
-        }, publicModel, api, endpointIds.toTypedArray())
-        if (endpoints.isEmpty() || endpoints.size != endpointIds.toSet().size) {
+        }, *listOfNotNull(publicModel, api, endpointIds.toTypedArray(), catalogRevision).toTypedArray())
+        if (endpoints.isEmpty() || endpoints.size != endpointIds.size) {
             unavailablePrepaidPrice("Prepaid candidates have changed. Refresh the model route")
         }
-        // A publication and all linked endpoints reference the same catalog model through composite foreign keys.
-        val limits = endpoints.first()
-        if (limits.contextWindow <= 0 || limits.maxOutputTokens <= 0) {
+        val context = endpoints.minOf { it.contextWindow }
+        val output = endpoints.minOf { it.maxOutputTokens }
+        if (context <= 0 || output <= 0) {
             unavailablePrepaidPrice("Set contextWindow and maxOutputTokens for the prepaid model")
         }
-        val inputTokens = estimateChatInputTokens(bodyBytes, limits.contextWindow)
-        val outputLimit = minOf(requestedMaxOutputTokens ?: limits.maxOutputTokens, limits.maxOutputTokens)
+        val ceiling = if (catalogRevision == null) output else mixedChatOutputLimit(bodyBytes, context, output)
+        if (catalogRevision != null && (webSearch || ceiling <= 0 || (requestedMaxOutputTokens ?: 0L) > ceiling))
+            unavailablePrepaidPrice("Mixed chat candidates cannot cover this input and output")
+        val outputLimit = minOf(requestedMaxOutputTokens ?: ceiling, ceiling)
         if (outputLimit <= 0) badInput("Expected a positive output token limit")
         val terms = knownTeam(teamId, acceptedAt) ?: unavailablePrepaidPrice("Unknown prepaid team")
         val offer = agreement(terms, publicModel, acceptedAt) ?: unavailablePrepaidPrice("Missing team sale price")
@@ -221,11 +268,12 @@ internal class PricingQuery(private val db: JdbcTemplate) {
         val quotes = endpoints.map { endpoint ->
             val rate = (if (byEndpoint) saleRate(endpoint.id, acceptedAt) else fixedTariff)
                 ?: unavailablePrepaidPrice("Missing candidate sale price")
+            val inputTokens = estimateChatInputTokens(bodyBytes, endpoint.contextWindow)
             val amount = prepaidTextAmount(rate, discount, endpoint, outputLimit, inputTokens, webSearch)
             PrepaidChatQuote(rate.currency, amount, outputLimit, inputTokens)
         }
         if (quotes.any { it.currency != quotes.first().currency }) unavailablePrepaidPrice("Prepaid candidates have different currencies")
-        return quotes.maxBy { it.amount }
+        return quotes.maxBy { it.amount }.copy(maxInputTokens = quotes.maxOf { it.maxInputTokens })
     }
 
     /** Only the next minute matters. A new unrelated group/card revision may shorten a lease safely. */
@@ -326,6 +374,7 @@ internal class PricingQuery(private val db: JdbcTemplate) {
             "endpointId" to endpointId, "attemptStartedAt" to attemptStartedAt) +
             if (endpointPriceAt == attemptStartedAt) emptyMap() else mapOf("endpointPriceAt" to endpointPriceAt)
         val terms = knownTeam(teamId, acceptedAt) ?: return Charge("missing_team", detail = context)
+        if (terms.internalUse) return Charge("not_billable", detail = context + ("reason" to "internal_use"))
         val offer = agreement(terms, publicModel, acceptedAt) ?: return missingPrice("missing_team_rule", context)
         val evidence = context + offer.evidence
         val discount = offer.discount ?: return missingPrice("missing_group_discount", evidence)
@@ -350,6 +399,7 @@ internal class PricingQuery(private val db: JdbcTemplate) {
 
     fun teamQuote(teamId: UUID, publicModel: String, endpointIds: List<String>, at: Instant): Map<String, Any?>? {
         val terms = knownTeam(teamId, at) ?: return null
+        if (terms.internalUse) return mapOf("mode" to "INTERNAL", "prices" to emptyList<Any>())
         val offer = agreement(terms, publicModel, at) ?: return null
         val discount = offer.discount ?: return null
         val endpointBased = offer.rule.mode == "ENDPOINT_LIST"

@@ -3,11 +3,15 @@ package org.zooway.control.pricing
 import org.zooway.common.media.MediaPrepaidLimits
 import org.zooway.common.id.UuidV7
 import org.zooway.control.PostgresFixture
+import org.zooway.control.pricing.admin.PricePublicationGuard
 import org.zooway.control.pricing.lookup.EndpointCostsQuery
 import java.math.BigDecimal
 import java.sql.Timestamp
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.springframework.web.server.ResponseStatusException
@@ -108,6 +112,139 @@ internal class PricingTest {
         for (id in endpoints) pg.db.update("""INSERT INTO catalog_endpoint(id,provider_id,model_id,protocols,enabled,validation_status,approved_protocols)
             VALUES (?,'provider','model',ARRAY[?]::text[],true,'passed',ARRAY[?]::text[])""", id, api, api)
         pg.db.update("INSERT INTO catalog_publication VALUES ('public','model',true,true,'AVG','{}','{}')")
+    }
+
+    private fun racePublication(publish: () -> VersionStamp) {
+        val start = CyclicBarrier(2)
+        val attempt = java.util.concurrent.Callable {
+            start.await(10, TimeUnit.SECONDS)
+            try {
+                publish()
+                201
+            } catch (e: ResponseStatusException) {
+                e.statusCode.value()
+            }
+        }
+        Executors.newFixedThreadPool(2).use { pool ->
+            val results = listOf(pool.submit(attempt), pool.submit(attempt))
+            assertEquals(listOf(201, 409), results.map { it.get(20, TimeUnit.SECONDS) }.sorted())
+        }
+    }
+
+    @Test fun `first pricing cannot replace another publication or bind a stale quote`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            catalog(pg, "chat", "openai-chat", "A", "B")
+            val admin = pricingAdmin(pg.db, pg.tx)
+            val revision = pg.db.queryForObject("SELECT revision FROM catalog_global_policy WHERE id=1", Long::class.java)!!
+            val first = PricePublicationGuard(createOnly = true)
+            val card = CardVersion("CNY", rates("0", "0", "0"))
+            racePublication { admin.card("free", card, guard = first) }
+            assertEquals(1, admin.history("cards", "free").size)
+            val original = admin.card("offer", card)
+            val price = admin.card("offer", card.copy(rates = rates("1", "2", "4")))
+            val binding = first.copy(expectedCardVersionId = price.versionId, expectedCatalogRevision = revision)
+            val purchase = EndpointVersion(cardId = "offer")
+            val sale = PolicyVersion(listOf(QuoteRule("default", "FIXED_LIST", "offer")))
+            fun status(code: Int, act: () -> Unit) =
+                assertEquals(code, assertThrows(ResponseStatusException::class.java, act).statusCode.value())
+            status(400) { admin.policy("public", sale, first) }
+            status(409) { admin.policy("public", sale, binding.copy(expectedCatalogRevision = revision + 1)) }
+            status(409) { admin.endpoint("A", "PURCHASE", purchase, guard = binding.copy(expectedCardVersionId = original.versionId)) }
+            val future = Instant.now().plusSeconds(600)
+            admin.card("offer", card.copy(effectiveAt = future))
+            assertEquals(listOf(false, true, true), admin.history("cards", "offer").map { it["started"] })
+            admin.endpoint("B", "PURCHASE", purchase.copy(effectiveAt = future))
+            status(409) { admin.endpoint("B", "PURCHASE", purchase, guard = binding) }
+            racePublication { admin.endpoint("A", "PURCHASE", purchase, guard = binding) }
+            racePublication { admin.policy("public", sale, binding) }
+            assertEquals(1, admin.history("endpoints", "A").size)
+            assertEquals(1, admin.history("models", "public").size)
+            // The normal editor can still intentionally publish a replacement.
+            admin.policy("public", sale)
+            assertEquals(2, admin.history("models", "public").size)
+        }
+    }
+
+    private fun diagnosticCatalog(pg: PostgresFixture): UUID {
+        catalog(pg, "chat", "openai-chat", "A")
+        pg.db.update("""INSERT INTO catalog_publication_endpoint(public_model,endpoint_id,model_id,public_quote,route_order)
+            VALUES ('public','A','model',true,0)""")
+        return pg.db.queryForObject("SELECT diagnostic_team_id FROM operator_system_state WHERE singleton", UUID::class.java)!!
+    }
+
+    @Test fun `a diagnostic fallback never enters guest or customer pricing and yields to applicable commercial terms`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val payer = diagnosticCatalog(pg)
+            val customer = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?, 'customer')", customer)
+            val admin = pricingAdmin(pg.db, pg.tx)
+            val prices = PricingQuery(pg.db)
+            admin.group("staff", GroupVersion(bd("0.50")))
+            val terms = admin.team(payer, TeamVersion("staff", setOf("ops")))
+            admin.team(customer, TeamVersion("staff", setOf("ops")))
+            val price = admin.card("diagnosis", CardVersion("CNY", rates("1", "4", "8.0000000001")))
+            admin.card("normal", CardVersion("CNY", rates("2", "4", "8")))
+            val regular = QuoteRule("contract", "CONTRACT_NET", "normal")
+            val before = admin.policy("public", PolicyVersion(listOf(regular.copy(tag = "client")), "FIXED_LIST", "normal")).effectiveAt
+            val future = before.plusSeconds(120)
+            admin.policy("public", PolicyVersion(listOf(regular), effectiveAt = future))
+            val revision = pg.db.queryForObject("SELECT revision FROM catalog_global_policy WHERE id=1", Long::class.java)!!
+            val guard = PricePublicationGuard(true, price.versionId, revision)
+            val binding = DiagnosticVersion(payer, "diagnosis", terms.versionId)
+            racePublication { admin.diagnostic("public", binding, guard) }
+            val now = Instant.now()
+            val diagnostic = admin.history("diagnostics", "public").single()
+            assertEquals(2, admin.history("models", "public").size)
+            assertEquals(prices.guestQuote("public", listOf("A"), "AVG", before),
+                prices.guestQuote("public", listOf("A"), "AVG", now))
+            assertNull(prices.previewRates(TeamTerms(), "public", setOf("A"), now).rule)
+            assertEquals("diagnosis", prices.previewRates(prices.membership(payer, now), "public", setOf("A"), now).rule?.cardId)
+            val later = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?, 'later')", later)
+            admin.team(later, TeamVersion("staff", setOf("ops")))
+            val receipts = prices.forReceipts()
+            fun charge(team: UUID, at: Instant) = receipts.receivable(team, "public", at, "A", at, tokens())
+            val actual = charge(payer, now)
+            amount("0.6500000000025", actual.amount)
+            assertEquals(diagnostic.getValue("version_id").toString(), actual.detail["diagnosticPriceVersion"].toString())
+            assertEquals("missing_price", charge(payer, before).status)
+            for (id in listOf(customer, later)) {
+                assertNull(prices.teamQuote(id, "public", listOf("A"), Instant.now()))
+                assertEquals("missing_price", charge(id, Instant.now()).status)
+                amount("1.4", charge(id, future).amount)
+            }
+            amount("1.4", charge(payer, future).amount)
+            assertEquals(actual, charge(payer, now))
+        }
+    }
+
+    @Test fun `diagnostic binding rejects unauthorized customers stale terms and matching incomplete ordinary prices`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val payer = diagnosticCatalog(pg)
+            val other = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_team(id,name) VALUES (?, 'customer')", other)
+            val admin = pricingAdmin(pg.db, pg.tx)
+            val price = admin.card("diagnosis", CardVersion("CNY", rates("0", "0", "0")))
+            val revision = pg.db.queryForObject("SELECT revision FROM catalog_global_policy WHERE id=1", Long::class.java)!!
+            val guard = PricePublicationGuard(true, price.versionId, revision)
+            val binding = DiagnosticVersion(payer, "diagnosis")
+            fun reject(v: DiagnosticVersion, g: PricePublicationGuard = guard) {
+                val ex = assertThrows(ResponseStatusException::class.java) { admin.diagnostic("public", v, g) }
+                assertEquals(409, ex.statusCode.value())
+            }
+            reject(binding.copy(teamId = other))
+            reject(binding, guard.copy(expectedCardVersionId = UUID.randomUUID()))
+            reject(binding, guard.copy(expectedCatalogRevision = revision + 1))
+            pg.db.update("UPDATE operator_system_state SET diagnostic_auto_grant=false,last_update_time=clock_timestamp()")
+            reject(binding)
+            pg.db.update("UPDATE account_team SET granted_models=ARRAY['public'],last_update_time=clock_timestamp() WHERE id=?", payer)
+            val terms = admin.team(payer, TeamVersion(tags = setOf("ops")))
+            reject(binding)
+            admin.policy("public", PolicyVersion(listOf(QuoteRule("partial", "ENDPOINT_LIST", tag = "ops"))))
+            reject(binding.copy(expectedTermsVersionId = terms.versionId))
+            assertTrue(admin.history("diagnostics", "public").isEmpty())
+            assertEquals(1, admin.history("models", "public").size)
+        }
     }
 
     @Test fun `publishing price references checks the named card and group in Control before saving a version`() {

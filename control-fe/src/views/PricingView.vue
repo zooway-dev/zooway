@@ -1,14 +1,22 @@
 <script setup>
+import RowDelete from '../components/RowDelete.vue'
+import TeamName from '../components/TeamName.vue'
 import { locale, tr } from '../i18n/index.js'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { ArrowRightLeft, CheckCircle2, Pencil, Plus, RefreshCw, Search, Trash2, X } from 'lucide-vue-next'
-import PaginationBar from '../components/PaginationBar.vue'
+import PaginationBar from '../../../common-fe/src/components/PaginationBar.vue'
 import PricingPreview from '../components/PricingPreview.vue'
+import PricingCardFields from '../components/PricingCardFields.vue'
+import { cardVersion, hasTextRates, quoteModes, requiredDecString } from '../utils/pricingCard.js'
 import CatalogPicker from '../components/catalog/CatalogPicker.vue'
+import { repeatedLabels, routeLabel } from '../components/catalog/catalogOptions.js'
 import HistoryFilter from '../components/catalog/HistoryFilter.vue'
-import { endpointPage, publicationPage, teamPage } from '../components/catalog/routingChoices.js'
+import { canSearchTeams, endpointPage, publicationPage, teamPage } from '../components/catalog/routingChoices.js'
 import { adminSession, controlApi, fmtTime, hasAnyPerm, hasPerm } from '../api/client.js'
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import { CURRENCY_OPTIONS, currencyFilterOptions, ElAlert, ElButton, ElCheckbox, ElDatePicker, ElInput, ElOption, ElSegmented, ElSelect, ElTable, ElTableColumn, ElTag, ElTooltip } from '../utils/ui.js'
 import { useControlPage } from '../api/useControlPage.js'
+import { useWorkspace } from '../utils/workspace.js'
 import {
   buildPriceSyncApplyItems,
   buildPriceSyncPreviewPayload,
@@ -22,11 +30,45 @@ import {
 } from '../utils/format.js'
 
 const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
+const packages = useWorkspace()
 const emit = defineEmits(['toast', 'navigate'])
 
-const contextTab = () => props.initialFilter.model ? 'models' : props.initialFilter.teamId ? 'teams' : 'cards'
-const contextId = () => props.initialFilter.model || props.initialFilter.teamId || ''
-const tab = ref(contextTab()) // cards | endpoints | models | groups | teams | prepaidMedia
+const syncCurrencyOptions = computed(() => currencyFilterOptions(tr('随卡')))
+const syncPurposeOptions = computed(() => [
+  { value: '', label: tr('全部用途') },
+  { value: 'PURCHASE', label: tr('采购成本') },
+  { value: 'SALE', label: tr('对客售价') },
+])
+const endpointSchemeOptions = computed(() => [
+  { value: 'PURCHASE:CARD', label: tr('采购成本 · 价目卡') },
+  { value: 'SALE:CARD', label: tr('对客售价 · 价目卡') },
+  { value: 'SALE:COST_PLUS', label: tr('对客售价 · 采购加成') },
+])
+const guestModeOptions = computed(() => [
+  { value: 'NONE', label: tr('隐藏报价') },
+  { value: 'FIXED_LIST', label: tr('固定价目卡') },
+  { value: 'ENDPOINT_LIST', label: tr('跟随渠道报价') },
+])
+const undeliveredOptions = computed(() => [
+  { value: 'WAIVE', label: tr('免收') },
+  { value: 'REVIEW', label: tr('待人工复核') },
+])
+
+const canPricing = computed(() => hasPerm('pricing'))
+const PRICING_TABS = ['cards', 'endpoints', 'models', 'groups', 'teams', 'prepaidMedia', 'sync']
+
+function contextTab(filter = props.initialFilter) {
+  const { tab: nextTab, model, teamId, endpointId } = filter || {}
+  if (nextTab === 'sync') return canPricing.value ? 'sync' : 'cards'
+  if (PRICING_TABS.includes(nextTab)) return nextTab
+  return model ? 'models' : teamId ? 'teams' : endpointId ? 'endpoints' : 'cards'
+}
+
+function contextId() {
+  const { endpointId, model, teamId } = props.initialFilter
+  return { endpoints: endpointId, models: model, teams: teamId }[contextTab()] || ''
+}
+const tab = ref(contextTab()) // cards | endpoints | models | groups | teams | prepaidMedia | sync
 const page = ref(1)
 const pageSize = ref(10)
 const filterId = ref(contextId())
@@ -37,8 +79,11 @@ const { items: rows, total, loading, load: loadPaged } = useControlPage(
 )
 const mediaLimits = ref([])
 const mediaLoading = ref(false)
+const mediaRemoval = ref(null)
+const removingMedia = ref(false)
 const publishDialog = ref(null)
 const publishError = ref('')
+const costApproval = ref(null)
 const publishing = ref(false)
 const currentCosts = ref(null)
 const plannedCosts = ref(null)
@@ -51,26 +96,79 @@ const knownCards = ref([])
 const knownGroups = ref([])
 const canReadCatalog = computed(() => hasAnyPerm(['catalog', 'audit']))
 const canReadTeams = computed(() => hasPerm('accounts'))
-const filterChoices = computed(() => {
-  if (tab.value === 'cards') return { items: knownCards.value, label: tr('价目卡 ID') }
-  if (tab.value === 'groups') return { items: knownGroups.value, label: tr('客户组 ID') }
-  if (tab.value === 'teams') return { loadPage: canReadTeams.value ? teamPage : undefined, label: tr('目标团队') }
-  if (tab.value === 'models') return { loadPage: canReadCatalog.value ? publicationPage : undefined, label: tr('公开模型') }
-  if (tab.value === 'endpoints') return { loadPage: canReadCatalog.value ? endpointPage : undefined, label: tr('接入点') }
-  return { label: tr('按目标 ID 过滤…') }
+const contracts = computed(() => packages.value.contracts || adminSession.sitePreset === 'b2b')
+const retail = computed(() => !contracts.value && adminSession.sitePreset === 'b2c' && tab.value === 'models')
+const firstOffer = computed(() => retail.value && appliedId.value && !loading.value && !total.value)
+const basicRoute = computed(() => !packages.value.routing && tab.value === 'endpoints')
+const routeChoices = computed(() => {
+  const costs = currentCosts.value || []
+  const duplicates = repeatedLabels(costs, row => routeLabel(row))
+  return costs.map(row => ({
+    id: row.endpointId,
+    name: routeLabel(row) || tr('线路待核对'),
+    disabled: !row.providerName || !row.upstreamModel || duplicates.has(routeLabel(row)),
+  }))
 })
-const canPricing = computed(() => hasPerm('pricing'))
-const tabs = computed(() => {
-  const list = [
-    { id: 'cards', label: tr('价目卡') },
-    { id: 'endpoints', label: tr('接入点采购价与对客价') },
-    { id: 'models', label: tr('模型发布报价策略') },
-    { id: 'groups', label: tr('客户组折扣') },
-    { id: 'teams', label: tr('团队合同条款') },
-    { id: 'prepaidMedia', label: tr('媒体预扣上界') },
-  ]
-  if (canPricing.value) list.push({ id: 'sync', label: tr('上游盯价同步') })
-  return list
+const routeNames = computed(() => new Map(routeChoices.value.map(row => [row.id, row])))
+const endpointOptions = computed(() => basicRoute.value
+  ? { kind: 'endpoint', namesOnly: true, items: routeChoices.value, placeholder: tr('选择供应商与型号') }
+  : { kind: 'endpoint', loadPage: canReadCatalog.value ? endpointPage : undefined })
+function routeName(id) {
+  return packages.value.routing ? id : routeNames.value.get(id)?.name || tr('线路待核对')
+}
+const filterChoices = computed(() => {
+  if (tab.value === 'cards') return { kind: 'card', items: knownCards.value }
+  if (tab.value === 'groups') return { kind: 'group', items: knownGroups.value }
+  if (tab.value === 'teams') return { kind: 'team', loadPage: canSearchTeams() ? teamPage : undefined, label: tr('目标团队') }
+  if (tab.value === 'models') return { kind: 'model', loadPage: canReadCatalog.value ? publicationPage : undefined }
+  if (tab.value === 'endpoints') return endpointOptions.value
+  return { kind: 'card', label: tr('按目标 ID 过滤…') }
+})
+const pricingPageMeta = computed(() => {
+  const internal = adminSession.sitePreset === 'internal'
+  const meta = {
+    cards: {
+      title: tr('价目卡'),
+      subtitle: tr('按生效时间维护基础价目卡，统一管理文本 Token 与多模态原生计费单价。'),
+      actionLabel: tr('发布价目卡'),
+    },
+    endpoints: {
+      title: internal ? tr('接入点采购价') : tr('采购与对客定价'),
+      subtitle: internal
+        ? tr('内部部门只统计用量和采购成本，无需对客报价。')
+        : tr('为各接入点按生效时间绑定采购成本价卡，并配置对客定价或采购加成倍率。'),
+      actionLabel: tr('绑定接入点价格'),
+    },
+    models: {
+      title: tr('模型发布报价策略'),
+      subtitle: contracts.value ? tr('设置公开模型的游客展示口径、未交付请求收费策略，以及客户组与合同标签匹配规则。')
+        : retail.value ? tr('选择调用名并查询，再为尚无报价的模型设置首价。已有或计划中的报价请在扩展能力中打开合同定价后核对。')
+          : internal ? tr('内部部门只统计用量和采购成本，无需对客报价。')
+            : tr('如需设置或修改报价规则，请在扩展能力中打开合同定价。'),
+      actionLabel: contracts.value ? tr('发布模型报价') : firstOffer.value ? tr('设置首价') : '',
+    },
+    groups: {
+      title: tr('客户组折扣'),
+      subtitle: tr('按生效时间维护不同客户组的实付折扣系数，自动叠加在模型刊例报价之上。'),
+      actionLabel: tr('发布客户组折扣'),
+    },
+    teams: {
+      title: tr('团队合同条款'),
+      subtitle: tr('为签约团队绑定所属客户组与合同标签，精准匹配对应的模型报价规则与折扣。'),
+      actionLabel: tr('发布团队合同'),
+    },
+    prepaidMedia: {
+      title: tr('媒体预扣上界'),
+      subtitle: tr('为预付团队调用图片、视频等异步媒体模型配置单次最大预扣金额上界。'),
+      actionLabel: tr('新增预扣上界'),
+    },
+    sync: {
+      title: tr('上游盯价同步'),
+      subtitle: tr('拉取 OpenRouter、models.dev 或 One API 最新价格，与本地价目卡比对差异后批量发布。'),
+      actionLabel: '',
+    },
+  }
+  return meta[tab.value] || meta.cards
 })
 
 // Upstream Pricing Sync state
@@ -130,7 +228,7 @@ function addSyncTargetRow() {
   const cardId = syncTargetDraft.cardId.trim()
   const provider = syncTargetDraft.provider.trim()
   if (!modelId || !cardId) {
-    syncError.value = tr('添加目标映射需同时填写上游 modelId 与本地目标价卡 ID')
+    syncError.value = tr('请填写上游模型 ID 和本地价目卡 ID')
     return
   }
   if (syncForm.targets.some(t => t.cardId === cardId)) {
@@ -151,7 +249,7 @@ function quickBindTarget(row, cardId) {
     return
   }
   syncForm.targets.push({ provider: row.provider || '', modelId: row.modelId, cardId: cid })
-  emit('toast', tr('已加入映射：{0} → {1}，点击「拉取并预览 Diff」生成对比', row.modelId, cid))
+  emit('toast', tr('已加入映射：{0} → {1}，点击「拉取并对比」查看价格变化', row.modelId, cid))
 }
 
 async function bindRecommendedAndPreview() {
@@ -188,6 +286,14 @@ function toggleSyncRow(row, checked) {
   } else {
     syncSelectedKeys.value = syncSelectedKeys.value.filter(k => k !== key)
   }
+}
+
+function badgeClassToTagType(cls) {
+  if (cls === 'badge-ok') return 'success'
+  if (cls === 'badge-warn') return 'warning'
+  if (cls === 'badge-danger') return 'danger'
+  if (cls === 'badge-brand' || cls === 'badge-info') return 'primary'
+  return 'info'
 }
 
 function fieldDiffArrow(dir) {
@@ -278,6 +384,28 @@ const endpointForm = reactive({
   multiplier: '1',
 })
 
+const endpointScheme = computed({
+  get: () => (endpointForm.purpose === 'SALE' && endpointForm.mode === 'COST_PLUS')
+    ? 'SALE:COST_PLUS'
+    : (endpointForm.purpose === 'SALE' ? 'SALE:CARD' : 'PURCHASE:CARD'),
+  set: value => {
+    if (value === 'SALE:COST_PLUS') {
+      endpointForm.purpose = 'SALE'
+      endpointForm.mode = 'COST_PLUS'
+      return
+    }
+    endpointForm.purpose = value === 'SALE:CARD' ? 'SALE' : 'PURCHASE'
+    endpointForm.mode = 'CARD'
+  },
+})
+let editorRevision = 0
+function invalidatePriceReview() {
+  ++editorRevision
+  costApproval.value = null
+}
+watch([endpointForm, locale], invalidatePriceReview, { flush: 'sync' })
+onBeforeUnmount(invalidatePriceReview)
+
 const modelForm = reactive({
   id: '',
   effectiveAt: '',
@@ -286,6 +414,49 @@ const modelForm = reactive({
   undeliveredPolicy: 'WAIVE',
   rules: [],
 })
+
+const retailCardId = ref('')
+const retailReview = ref(null)
+const reviewingOffer = ref(false)
+async function reviewOffer(id) {
+  const revision = ++editorRevision
+  retailCardId.value = id
+  retailReview.value = null
+  reviewingOffer.value = false
+  publishError.value = ''
+  if (!id || !firstOffer.value || !canPricing.value) return
+  const publicModel = modelForm.id
+  reviewingOffer.value = true
+  try {
+    const [history, cards, preview] = await Promise.all([
+      controlApi.listPricingHistory('models', publicModel),
+      controlApi.listPricingHistory('cards', id),
+      controlApi.pricingPreview({ targetMode: 'personal_product', publicModel }),
+    ])
+    if (revision !== editorRevision) return
+    if (!Array.isArray(history) || history.length) throw new Error(tr('该模型已有或计划发布报价，请刷新并核对完整规则。'))
+    const model = preview?.models?.find(row => row.publicModel === publicModel)
+    if (preview?.targetMode !== 'personal_product' || preview.teamId || !preview.catalogRevision ||
+        !model?.authorized || !preview.settlementCurrency || model.ruleId || !model.apis?.length) {
+      throw new Error(model?.reasons?.[0] || tr('请先核对目标调用名及线路。'))
+    }
+    const card = cards?.find(row => row.started === true && row.cardId === id)
+    if (!card?.versionId || !hasTextRates(card) || card.currency !== preview.settlementCurrency) {
+      throw new Error(tr('请选用生效中、文本单价齐全的 {0} 价目卡。', preview.settlementCurrency))
+    }
+    const routes = model.apis.flatMap(api => api.endpoints || [])
+    if (model.apis.some(api => !api.endpoints?.length || api.reasons?.length) ||
+        routes.some(row => !row.purchaseReady || !row.purchaseCardId || row.priceSource !== 'CARD')) {
+      throw new Error(tr('请先核对全部候选线路的采购价和可用协议。'))
+    }
+    retailReview.value = { publicModel, card, revision: preview.catalogRevision,
+      routes: [...new Set(routes.map(row => row.endpointId))], future: cards.findLast(row => !row.started) }
+  } catch (e) {
+    if (revision === editorRevision) publishError.value = e.message
+  } finally {
+    if (revision === editorRevision) reviewingOffer.value = false
+  }
+}
 
 const groupForm = reactive({
   id: '',
@@ -309,48 +480,25 @@ const mediaForm = reactive({
   maxChargePerRequest: '',
 })
 
-function isValidDecimalText(raw) {
-  const s = String(raw ?? '').trim()
-  if (!s) return false
-  let i = s[0] === '-' || s[0] === '+' ? 1 : 0
-  let sawDigit = false
-  let sawDot = false
-  for (; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c >= 48 && c <= 57) { sawDigit = true; continue }
-    if (c === 46 && !sawDot) { sawDot = true; continue }
-    return false
-  }
-  return sawDigit
-}
-
-function decStringOrNull(raw, fieldLabel) {
-  const s = String(raw ?? '').trim()
-  if (s === '') return null
-  if (!isValidDecimalText(s)) throw new Error(tr('{0} 必须是合法十进制数值字符串', fieldLabel))
-  return s
-}
-
-function requiredDecString(raw, fieldLabel) {
-  const s = String(raw ?? '').trim()
-  if (!s || !isValidDecimalText(s)) throw new Error(tr('{0} 必须是合法十进制数值字符串', fieldLabel))
-  return s
-}
-
+let mediaRevision = 0
 async function loadMediaLimits() {
+  const revision = ++mediaRevision
+  mediaRemoval.value = null
   mediaLoading.value = true
   try {
     const res = await controlApi.listPrepaidMediaLimits()
+    if (revision !== mediaRevision) return
     const list = Array.isArray(res) ? res : (res?.items || [])
     const q = appliedId.value.toLowerCase()
     mediaLimits.value = q
       ? list.filter(x => [x.id, x.publicModel, x.endpointId, x.protocol].some(v => v && String(v).toLowerCase().includes(q)))
       : list
   } catch (e) {
+    if (revision !== mediaRevision) return
     mediaLimits.value = []
     emit('toast', e.message, 'danger')
   } finally {
-    mediaLoading.value = false
+    if (revision === mediaRevision) mediaLoading.value = false
   }
 }
 
@@ -389,8 +537,8 @@ async function loadLookups() {
 }
 
 function rememberTeam(item) {
-  if (canReadTeams.value && item?.name && !knownTeams.value.some(team => team.id === item.id)) {
-    knownTeams.value.push({ id: item.id, name: item.name })
+  if (canSearchTeams() && item?.name && !knownTeams.value.some(team => team.id === item.id)) {
+    knownTeams.value.push({ id: item.id, name: item.name, diagnostic: item.diagnostic })
   }
 }
 
@@ -417,8 +565,8 @@ function formatDiscountLabel(raw) {
   return tr('{0} 折 ({1})', finalText, rawStr)
 }
 
-function teamName(id) {
-  return knownTeams.value.find(t => t.id === id)?.name || id
+function knownTeam(id) {
+  return knownTeams.value.find(t => t.id === id)
 }
 
 function parseNativeRates(raw) {
@@ -448,8 +596,8 @@ function channelWarning(model, costs) {
   if (!costs) return uncheckedCost()
   const unknown = costs.filter(row => row.publicModels.includes(model) && row.priceSource === 'DEFAULT_ZERO')
   if (!unknown.length) return ''
-  const missing = unknown.map(row => row.endpointId).join(tr('、'))
-  const atRisk = unknown.filter(row => row.saleMode === 'COST_PLUS').map(row => row.endpointId)
+  const missing = unknown.map(row => routeName(row.endpointId)).join(tr('、'))
+  const atRisk = unknown.filter(row => row.saleMode === 'COST_PLUS').map(row => routeName(row.endpointId))
   const impact = atRisk.length ? tr('其中 {0} 使用采购加成。', atRisk.join(tr('、'))) : tr('这些接入点当前未使用采购加成。')
   return tr('{0}。接入点 {1} 缺采购价卡。{2}', missingCost(), missing, impact)
 }
@@ -461,6 +609,21 @@ function rowCostWarning(row) {
     return costWarning(costByEndpoint.value.get(row.endpointId), row.currency)
   }
   if (row.publicModel && usesChannels(row)) return channelWarning(row.publicModel, currentCosts.value)
+  return ''
+}
+
+function rowCostBadge(row) {
+  if (!rowCostWarning(row)) return ''
+  if (row.purpose === 'SALE' && row.mode === 'COST_PLUS') {
+    const cost = costByEndpoint.value.get(row.endpointId)
+    if (cost?.priceSource === 'DEFAULT_ZERO') return tr('缺采购价')
+    if (cost?.priceSource !== 'CARD') return tr('成本待核')
+    if (cost.currency !== row.currency) return tr('币种不符')
+    return tr('成本待核')
+  }
+  if (row.publicModel && usesChannels(row)) {
+    return currentCosts.value ? tr('缺采购价') : tr('成本待核')
+  }
   return ''
 }
 
@@ -489,7 +652,12 @@ const formWarning = computed(() => {
 })
 
 function openPublish(seedRow = null) {
+  if (publishing.value || !canPricing.value || removingMedia.value) return
+  if (tab.value === 'models' && !contracts.value && (!firstOffer.value || seedRow)) return
+  const target = tab.value === contextTab() && appliedId.value === contextId() ? contextId() : ''
   publishError.value = ''
+  invalidatePriceReview()
+  mediaRemoval.value = null
   if (tab.value === 'cards') {
     cardForm.id = seedRow?.cardId || ''
     cardForm.effectiveAt = ''
@@ -503,15 +671,18 @@ function openPublish(seedRow = null) {
     const nativeObj = parseNativeRates(seedRow?.nativeRates ?? seedRow?.rates?.native)
     cardForm.nativeRows = Object.entries(nativeObj).map(([key, value]) => ({ key, value: String(value) }))
   } else if (tab.value === 'endpoints') {
-    endpointForm.id = seedRow?.endpointId || ''
+    endpointForm.id = seedRow?.endpointId || target
     endpointForm.purpose = seedRow?.purpose || 'PURCHASE'
     endpointForm.effectiveAt = ''
     endpointForm.mode = seedRow?.mode || 'CARD'
     endpointForm.cardId = seedRow?.cardId || ''
     endpointForm.currency = seedRow?.currency || 'CNY'
     endpointForm.multiplier = seedRow?.multiplier != null ? String(seedRow.multiplier) : '1'
+  } else if (retail.value) {
+    modelForm.id = appliedId.value
+    reviewOffer('')
   } else if (tab.value === 'models') {
-    modelForm.id = seedRow?.publicModel || ''
+    modelForm.id = seedRow?.publicModel || target
     modelForm.effectiveAt = ''
     modelForm.guestMode = seedRow?.guestMode || 'FIXED_LIST'
     modelForm.guestCardId = seedRow?.guestCardId || ''
@@ -529,7 +700,7 @@ function openPublish(seedRow = null) {
     groupForm.effectiveAt = ''
     groupForm.discount = seedRow?.discount != null ? String(seedRow.discount) : '0.85'
   } else if (tab.value === 'teams') {
-    teamForm.id = seedRow?.teamId || ''
+    teamForm.id = seedRow?.teamId || target
     teamForm.effectiveAt = ''
     teamForm.groupId = seedRow?.groupId || ''
     teamForm.tagsText = Array.isArray(seedRow?.tags) ? seedRow.tags.join(', ') : ''
@@ -541,7 +712,13 @@ function openPublish(seedRow = null) {
     mediaForm.currency = seedRow?.currency || 'CNY'
     mediaForm.maxChargePerRequest = seedRow?.maxChargePerRequest != null ? String(seedRow.maxChargePerRequest) : ''
   }
-  publishDialog.value?.showModal()
+  if (!publishDialog.value?.open) publishDialog.value?.showModal()
+}
+
+function dismissPublish() {
+  if (publishing.value) return
+  if (costApproval.value) invalidatePriceReview()
+  else publishDialog.value?.close()
 }
 
 function isoOrNull(localDt) {
@@ -550,47 +727,53 @@ function isoOrNull(localDt) {
   return Number.isNaN(d.getTime()) ? null : d.toISOString()
 }
 
+function mediaDeletionMessage(row) {
+  return tr('确认删除媒体预扣上界「{0}」？', row.id) + ' ' +
+    tr('模型 {0} · 接入点 {1} · 协议 {2}。删除后若没有其他匹配上界，预付调用可能被拒绝，仍按实际用量计费。',
+      row.publicModel || tr('全部'), row.endpointId || tr('全部'), row.protocol || tr('全部'))
+}
+
 async function deleteMediaLimit(row) {
-  if (!window.confirm(tr('确认删除媒体预扣上界「{0}」？', row.id))) return
+  if (!canPricing.value || removingMedia.value || mediaLoading.value || tab.value !== 'prepaidMedia' ||
+      !row?.id || !mediaLimits.value.includes(row) || mediaRemoval.value !== row) return
+  removingMedia.value = true
+  const revision = mediaRevision
   try {
     await controlApi.deletePrepaidMediaLimit(row.id)
-    await loadMediaLimits()
-    emit('toast', tr('已删除 {0}', row.id))
+    if (revision === mediaRevision) emit('toast', tr('已删除 {0}', row.id))
   } catch (e) {
-    emit('toast', e.message, 'danger')
+    if (revision === mediaRevision) emit('toast', tr('删除结果待核对，请查看最新规则。{0}', e.message), 'danger')
+  } finally {
+    if (revision === mediaRevision) await loadMediaLimits()
+    removingMedia.value = false
   }
+}
+
+function confirmCostPlus(params, payload, cost) {
+  const warning = costWarning(cost, payload.currency)
+  const snapshot = JSON.stringify([params, payload, cost])
+  if (costApproval.value?.snapshot === snapshot || (!warning && !costApproval.value)) {
+    costApproval.value = null
+    return true
+  }
+  const message = tr('{0} · {1}\n仍要发布 {2} 采购加成价（×{3}）吗？', routeName(params.id),
+    warning || tr('采购价卡已变化，请重新核对。'), payload.currency, payload.multiplier)
+  costApproval.value = { snapshot, message }
+  return false
 }
 
 async function submitPublish() {
   if (!canPricing.value || publishing.value) return
+  const revision = editorRevision
   publishing.value = true
   publishError.value = ''
   try {
     if (tab.value === 'cards') {
       if (!cardForm.id.trim()) throw new Error(tr('请填写价目卡 ID'))
-      const native = {}
-      for (const item of cardForm.nativeRows) {
-        const k = item.key.trim()
-        const v = String(item.value ?? '').trim()
-        if (k && v !== '') {
-          native[k] = requiredDecString(v, tr('原生费率 {0}', k))
-        }
-      }
-      await controlApi.publishPricing('cards', { id: cardForm.id.trim() }, {
-        effectiveAt: isoOrNull(cardForm.effectiveAt),
-        currency: cardForm.currency.trim().toUpperCase(),
-        multiplier: requiredDecString(cardForm.multiplier || '1', tr('价目倍率')),
-        rates: {
-          cacheHit: decStringOrNull(cardForm.cacheHit, tr('缓存命中单价')),
-          cacheMiss: decStringOrNull(cardForm.cacheMiss, tr('未命中单价')),
-          cacheWrite: decStringOrNull(cardForm.cacheWrite, tr('缓存写入 5m 单价')),
-          cacheWrite1h: decStringOrNull(cardForm.cacheWrite1h, tr('缓存写入 1h 单价')),
-          output: decStringOrNull(cardForm.output, tr('输出生成单价')),
-          native,
-        },
-      })
+      await controlApi.publishPricing('cards', { id: cardForm.id.trim() }, cardVersion(cardForm, isoOrNull(cardForm.effectiveAt)))
     } else if (tab.value === 'endpoints') {
-      if (!endpointForm.id.trim()) throw new Error(tr('请选择或填写 Endpoint ID'))
+      if (basicRoute.value && routeNames.value.get(endpointForm.id)?.disabled !== false) throw new Error(tr('请选择一条可确认的供应商线路。'))
+      if (!endpointForm.id.trim()) throw new Error(tr('请选择或填写接入点 ID'))
       const isCostPlus = editingCostPlus.value
       const params = { id: endpointForm.id.trim(), purpose: endpointForm.purpose }
       const payload = {
@@ -602,11 +785,21 @@ async function submitPublish() {
       }
       if (isCostPlus) {
         const costs = await controlApi.getEndpointCosts(payload.effectiveAt, params.id).catch(() => null)
-        const warning = costWarning(costs?.find(row => row.endpointId === params.id), payload.currency)
-        if (warning && !window.confirm(tr('{0} · {1}\n仍要发布 {2} 采购加成价（×{3}）吗？', params.id, warning, payload.currency, payload.multiplier))) return
+        if (revision !== editorRevision || !canPricing.value || !editingCostPlus.value || publishDialog.value?.open === false) return
+        if (!confirmCostPlus(params, payload, costs?.find(row => row.endpointId === params.id))) return
       }
       await controlApi.publishPricing('endpoints', params, payload)
+    } else if (retail.value) {
+      const reviewed = retailReview.value
+      if (!firstOffer.value || !reviewed || reviewed.publicModel !== appliedId.value ||
+          reviewed.card.cardId !== retailCardId.value || reviewed.publicModel !== modelForm.id) return
+      await controlApi.publishPricing('models', {
+        id: reviewed.publicModel, createOnly: true, expectedCatalogRevision: reviewed.revision,
+        expectedCardVersionId: reviewed.card.versionId,
+      }, { guestMode: 'NONE', undeliveredPolicy: 'WAIVE',
+        rules: [{ id: 'standard', mode: 'FIXED_LIST', cardId: reviewed.card.cardId }] })
     } else if (tab.value === 'models') {
+      if (!contracts.value) return
       if (!modelForm.id.trim()) throw new Error(tr('请选择公开模型'))
       const rules = modelForm.rules.map(r => ({
         id: r.id.trim(),
@@ -647,11 +840,16 @@ async function submitPublish() {
         maxChargePerRequest: requiredDecString(mediaForm.maxChargePerRequest, tr('单次最大预扣金额')),
       })
     }
+    if (revision !== editorRevision || !canPricing.value) return
     publishDialog.value?.close()
     await Promise.all([load(), loadLookups()])
     emit('toast', tab.value === 'prepaidMedia' ? tr('媒体预扣上界已保存') : tr('新定价版本已发布（不回溯已发生的旧事件）'))
   } catch (e) {
-    publishError.value = e.message
+    if (revision === editorRevision) publishError.value = e.message
+    if (revision === editorRevision && retail.value) {
+      retailReview.value = null
+      await load()
+    }
   } finally {
     publishing.value = false
   }
@@ -661,18 +859,28 @@ onMounted(async () => {
   await Promise.all([loadLookups(), load()])
 })
 watch(locale, () => {
+  if (retail.value && reviewingOffer.value) reviewOffer(retailCardId.value)
   if (adminSession.mode === 'demo') Promise.all([loadLookups(), load()])
+  else if (basicRoute.value) loadCurrentCosts()
 })
-watch([() => adminSession.mode, () => adminSession.userId, canReadTeams, canPricing], () => {
+watch([() => adminSession.mode, () => adminSession.userId, () => adminSession.signedIn, canReadTeams, canPricing,
+  () => packages.value.contracts, () => packages.value.routing, () => adminSession.sitePreset], () => {
+  invalidatePriceReview()
+  ++mediaRevision
+  mediaRemoval.value = null
+  mediaLoading.value = false
   publishDialog.value?.close()
   if (!canPricing.value && tab.value === 'sync') tab.value = 'cards'
   knownTeams.value = []
   loadLookups()
-})
-watch(() => [props.initialFilter.model, props.initialFilter.teamId], () => {
+}, { flush: 'sync' })
+watch(() => props.initialFilter, () => {
   tab.value = contextTab()
-})
+}, { deep: true })
 watch(() => [tab.value, adminSession.mode, contextId()], () => {
+  invalidatePriceReview()
+  publishDialog.value?.close()
+  mediaRemoval.value = null
   filterId.value = tab.value === contextTab() ? contextId() : ''
   applyFilter()
 })
@@ -683,34 +891,37 @@ watch([() => syncForm.page, () => syncForm.size], () => {
 </script>
 
 <template>
-  <div>
+  <section :aria-label="tr('价目与定价策略')">
     <div class="page-head">
-      <div style="flex: 1; min-width: 260px">
-        <h1>{{ tr('价目与定价策略') }}</h1>
-        <p>{{ tr('按生效时间版本化维护价目卡、渠道采购/对客价、模型报价策略、客户组折扣、团队合同条款及预付媒体单次冻结上界（所有金融十进制原文保真）。') }}</p>
+      <div>
+        <h1>{{ pricingPageMeta.title }}</h1>
+        <p>{{ pricingPageMeta.subtitle }}</p>
       </div>
-      <div v-if="tab !== 'sync'" class="pricing-actions">
+      <div v-if="tab !== 'sync'" class="pricing-head-actions">
         <PricingPreview :teams="knownTeams"
                         :initial-team-id="tab === 'teams' && appliedId || initialFilter.teamId"
                         :initial-model="tab === 'models' && appliedId || initialFilter.model" />
-        <HistoryFilter :key="tab" v-model="filterId" v-bind="filterChoices" :placeholder="tr('按目标 ID 过滤…')"
-          @select="tab === 'teams' && rememberTeam($event)" @submit="applyFilter" />
-        <button class="btn" type="button" @click="applyFilter" :disabled="loading || mediaLoading">
-          <Search :size="14" :stroke-width="1.8" />
-          <span>{{ tr('查询') }}</span>
-        </button>
-        <button v-if="canPricing" class="btn btn-primary" type="button" @click="openPublish()">
+        <ElButton v-if="canPricing && pricingPageMeta.actionLabel" class="btn btn-primary" @click="openPublish()">
           <Plus :size="15" :stroke-width="2" />
-          <span>{{ tab === 'prepaidMedia' ? tr('新增预扣上界') : tr('发布新版本') }}</span>
-        </button>
+          <span>{{ pricingPageMeta.actionLabel }}</span>
+        </ElButton>
       </div>
     </div>
 
-    <div class="tabs">
-      <button v-for="t in tabs" :key="t.id" class="tab-btn" :class="{ active: tab === t.id }" type="button" @click="tab = t.id">
-        {{ t.label }}
-      </button>
+    <div v-if="tab !== 'sync'" class="pricing-toolbar">
+      <div class="pricing-filter-bar">
+        <HistoryFilter :key="tab" v-model="filterId" :placeholder="tr('按目标 ID 过滤…')" v-bind="filterChoices"
+          @select="tab === 'teams' && rememberTeam($event)" @submit="applyFilter" />
+        <ElButton class="btn" @click="applyFilter" :disabled="loading || mediaLoading">
+          <Search :size="14" :stroke-width="1.8" />
+          <span>{{ tr('查询') }}</span>
+        </ElButton>
+      </div>
     </div>
+
+    <p v-if="basicRoute && routeChoices.some(row => row.disabled)" class="sub" role="status">
+      {{ tr('同一型号有多条相似线路，请在扩展能力中打开「多上游主备与路由治理」后选择。') }}
+    </p>
 
     <!-- 7. Upstream Pricing Sync & Diff Preview (pricing) -->
     <div v-if="tab === 'sync' && canPricing" style="display: flex; flex-direction: column; gap: 16px">
@@ -721,58 +932,54 @@ watch([() => syncForm.page, () => syncForm.size], () => {
               <ArrowRightLeft :size="15" style="color: var(--accent)" />
               <span>{{ tr('上游价格对比') }}</span>
             </h2>
-            <div class="sub">{{ tr('拉取 OpenRouter / models.dev / One-API 报价并与本地价卡逐字段比对；确认后在同一事务发布不可变新版本，原有原生媒体价与未覆盖缓存写价自动保留。') }}</div>
+            <div class="sub">{{ tr('对比上游与本地价格，确认后一起发布新版本。保留现有媒体单价和上游未提供的缓存写入单价。') }}</div>
           </div>
-          <button class="btn btn-primary btn-sm" type="submit" :disabled="syncLoading">
-            <RefreshCw :size="13" :class="{ spin: syncLoading }" />
-            <span>{{ syncLoading ? tr('拉取比对中…') : tr('拉取并预览 Diff') }}</span>
-          </button>
         </div>
         <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
-          <div class="sync-form-grid">
+          <div class="sync-form-grid form-grid">
             <div class="field">
-              <label>{{ tr('上游数据源 (source)') }}</label>
-              <select v-model="syncForm.source" class="select">
-                <option v-for="(source, id) in syncSources" :key="id" :value="id">{{ source.name }}</option>
-              </select>
+              <label>{{ tr('上游数据源') }}</label>
+              <ElSelect v-model="syncForm.source" popper-class="zw-select-popper" :aria-label="tr('上游数据源')">
+                <ElOption v-for="(source, id) in syncSources" :key="id" :value="id" :label="source.name" />
+              </ElSelect>
             </div>
-            <div class="field source-url">
-              <label>{{ tr('数据源 URL ({0})', syncForm.source === 'oneapi' ? tr('必填，完整 /api/pricing 地址') : tr('可选，留空走官方地址')) }}</label>
-              <input
+            <div class="field form-wide">
+              <label>{{ tr('数据源 URL') }}</label>
+              <ElInput
                 v-model="syncForm.sourceUrl"
-                class="input mono"
+                class="mono"
                 :required="syncForm.source === 'oneapi'"
                 :placeholder="syncForm.source === 'oneapi' ? tr('如 https://…{0}', syncSources.oneapi.path) : tr('默认路径 {0}', syncSources[syncForm.source].path)"
               />
+              <span class="field-focus-tip">{{ syncForm.source === 'oneapi' ? tr('必填，完整 /api/pricing 地址') : tr('可选，留空走官方地址') }}</span>
             </div>
             <div class="field">
-              <label>{{ tr('用途推荐 (purpose)') }}</label>
-              <select v-model="syncForm.purpose" class="select">
-                <option value="">{{ tr('全部用途') }}</option>
-                <option value="PURCHASE">{{ tr('采购成本') }}</option>
-                <option value="SALE">{{ tr('对客售价') }}</option>
-              </select>
+              <label>{{ tr('推荐用途') }}</label>
+              <ElSegmented v-model="syncForm.purpose" :options="syncPurposeOptions" :aria-label="tr('推荐用途')" />
             </div>
             <div class="field">
-              <label>{{ tr('目标币种 (可选 3 位)') }}</label>
-              <input v-model="syncForm.currency" class="input mono" maxlength="3" :placeholder="tr('留空随卡或 USD')" />
+              <label>{{ tr('目标币种') }}</label>
+              <ElSegmented v-model="syncForm.currency" :options="syncCurrencyOptions" :aria-label="tr('目标币种')" />
+              <span class="field-focus-tip">{{ tr('可选，默认随各价目卡原币种') }}</span>
             </div>
             <div class="field">
-              <label>{{ tr('USD 汇率 (fxRate)') }}</label>
-              <input v-model="syncForm.fxRate" class="input num" type="text" inputmode="decimal" :placeholder="tr('外币必填，如 7.25')" />
+              <label>{{ tr('美元汇率') }}</label>
+              <ElInput v-model="syncForm.fxRate" class="num" type="text" inputmode="decimal" :placeholder="tr('外币必填，如 7.25')" />
             </div>
             <div class="field">
-              <label>{{ tr('覆盖倍率 (可选)') }}</label>
-              <input v-model="syncForm.multiplier" class="input num" type="text" inputmode="decimal" :placeholder="tr('留空沿用原卡倍率')" />
+              <label>{{ tr('覆盖倍率') }}</label>
+              <ElInput v-model="syncForm.multiplier" class="num" type="text" inputmode="decimal" :placeholder="tr('留空沿用原卡倍率')" />
+              <span class="field-focus-tip">{{ tr('可选，留空沿用原卡倍率') }}</span>
             </div>
             <div class="field">
-              <label>{{ tr('每页条数 (浏览模式)') }}</label>
-              <select v-model.number="syncForm.size" class="select">
-                <option :value="20">{{ tr('20 / 页') }}</option>
-                <option :value="50">{{ tr('50 / 页') }}</option>
-                <option :value="100">{{ tr('100 / 页') }}</option>
-                <option :value="200">{{ tr('200 / 页') }}</option>
-              </select>
+              <label>{{ tr('每页条数') }}</label>
+              <ElSelect v-model="syncForm.size" popper-class="zw-select-popper" :aria-label="tr('每页条数')">
+                <ElOption :value="20" :label="tr('20 / 页')" />
+                <ElOption :value="50" :label="tr('50 / 页')" />
+                <ElOption :value="100" :label="tr('100 / 页')" />
+                <ElOption :value="200" :label="tr('200 / 页')" />
+              </ElSelect>
+              <span class="field-focus-tip">{{ tr('仅在未指定映射的浏览模式下生效') }}</span>
             </div>
           </div>
 
@@ -784,153 +991,170 @@ watch([() => syncForm.page, () => syncForm.size], () => {
                 <div class="sub">{{ tr('不填写映射时，可分页浏览全部上游价格与推荐绑定。') }}</div>
               </div>
               <div style="display: flex; gap: 6px; flex-wrap: wrap">
-                <button v-if="syncHasCandidateBindings" type="button" class="btn btn-sm btn-soft" :disabled="syncLoading" @click="bindRecommendedAndPreview">
-                  {{ tr('按本页推荐绑定生成 Diff') }}
-                </button>
-                <button v-if="syncForm.targets.length" type="button" class="btn btn-sm" @click="syncForm.targets = []">
+                <ElButton v-if="syncHasCandidateBindings" class="btn btn-sm btn-soft" :disabled="syncLoading" @click="bindRecommendedAndPreview">
+                  {{ tr('按本页推荐映射对比') }}
+                </ElButton>
+                <ElButton v-if="syncForm.targets.length" class="btn btn-sm" @click="syncForm.targets = []">
                   {{ tr('清空映射（切回浏览）') }}
-                </button>
+                </ElButton>
               </div>
             </div>
             <div class="sync-target-adder">
-              <input v-model="syncTargetDraft.provider" class="input mono" :placeholder="syncForm.source === 'models_dev' ? tr('provider（models_dev 必填）') : tr('provider（可选）')" />
-              <input v-model="syncTargetDraft.modelId" class="input mono" :placeholder="tr('上游模型 ID')" />
-              <HistoryFilter v-model="syncTargetDraft.cardId" :items="knownCards" :label="tr('目标价目卡 ID')" />
-              <button type="button" class="btn btn-sm" @click="addSyncTargetRow"><Plus :size="13" /> {{ tr('添加映射') }}</button>
+              <ElInput v-model="syncTargetDraft.provider" class="mono" :placeholder="syncForm.source === 'models_dev' ? tr('供应商（必填）') : tr('供应商（可选）')" />
+              <ElInput v-model="syncTargetDraft.modelId" class="mono" :placeholder="tr('上游模型 ID')" />
+              <HistoryFilter kind="card" v-model="syncTargetDraft.cardId" :items="knownCards" :label="tr('目标价目卡 ID')" />
+              <ElButton class="btn btn-sm" @click="addSyncTargetRow"><Plus :size="13" /> {{ tr('添加映射') }}</ElButton>
             </div>
             <div v-if="syncForm.targets.length" class="sync-target-chips">
-              <span v-for="(t, idx) in syncForm.targets" :key="`${t.cardId}-${idx}`" class="badge badge-brand mono sync-target-chip">
+              <ElTag v-for="(t, idx) in syncForm.targets" :key="`${t.cardId}-${idx}`" type="primary" effect="light" size="small" class="mono sync-target-chip">
                 <span>{{ t.provider ? `${t.provider}/` : '' }}{{ t.modelId }} → {{ t.cardId }}</span>
                 <button type="button" class="chip-rm-btn" :aria-label="tr('移除映射')" @click="removeSyncTarget(idx)">×</button>
-              </span>
+              </ElTag>
             </div>
           </div>
 
-          <p v-if="syncError" class="alert alert-danger" style="margin: 0">{{ syncError }}</p>
+          <ElAlert v-if="syncError" type="error" :closable="false" show-icon role="alert">{{ syncError }}</ElAlert>
+          <div style="display: flex; justify-content: flex-end; padding-top: 4px">
+            <ElButton class="btn btn-primary" native-type="submit" :disabled="syncLoading">
+              <RefreshCw :size="14" :class="{ spin: syncLoading }" />
+              <span>{{ syncLoading ? tr('拉取比对中…') : tr('拉取并对比') }}</span>
+            </ElButton>
+          </div>
         </div>
       </form>
 
-      <div v-if="syncPublishedVersions" class="alert alert-ok" style="margin: 0">
-        <strong><CheckCircle2 :size="14" style="vertical-align: -2px; margin-right: 4px" />{{ tr('已发布 {0} 张价目卡的新版本：', Object.keys(syncPublishedVersions).length) }}</strong>
-        <span v-for="(stamp, cid) in syncPublishedVersions" :key="cid" class="badge badge-brand mono" style="margin-left: 6px">
+      <ElAlert v-if="syncPublishedVersions" type="success" :closable="false" show-icon>
+        <strong>{{ tr('已发布 {0} 张价目卡的新版本：', Object.keys(syncPublishedVersions).length) }}</strong>
+        <ElTag v-for="(stamp, cid) in syncPublishedVersions" :key="cid" type="primary" effect="light" size="small" class="mono" style="margin-left: 6px">
           {{ cid }} · {{ String(stamp.versionId || '').slice(-8) }} ({{ fmtTime(stamp.effectiveAt) }})
-        </span>
-      </div>
+        </ElTag>
+      </ElAlert>
 
       <div v-if="syncPreview" class="card">
         <div class="card-header" style="flex-wrap: wrap; gap: 10px">
           <div>
             <h2>
               {{ tr('差异预览结果') }}
-              <span class="badge" style="margin-left: 6px">{{ syncPreview.source }}</span>
-              <span class="badge badge-info" style="margin-left: 4px">{{ tr('共 {0} 条 · 单位：每百万 Tokens', syncPreview.total) }}</span>
+              <ElTag type="info" effect="light" size="small" style="margin-left: 6px">{{ syncPreview.source }}</ElTag>
+              <ElTag type="primary" effect="light" size="small" style="margin-left: 4px">{{ tr('共 {0} 条 · 单位：每百万 Tokens', syncPreview.total) }}</ElTag>
             </h2>
             <div class="sub">{{ tr('只可发布已绑定价目卡且无需人工核查的行。任一项失败，本批价格均不生效。') }}</div>
           </div>
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
-            <input v-model="syncEffectiveAt" class="input" type="datetime-local" style="width: auto; height: 32px; font-size: 12px" :title="tr('生效时间（留空立即生效）')" />
-            <button
-              type="button"
+            <ElDatePicker
+              v-model="syncEffectiveAt"
+              class="sync-effective-picker"
+              type="datetime"
+              value-format="YYYY-MM-DDTHH:mm"
+              format="YYYY-MM-DD HH:mm"
+              value-on-clear=""
+              :placeholder="tr('选择日期')"
+              :aria-label="tr('生效时间（留空立即生效）')"
+              :title="tr('生效时间（留空立即生效）')"
+            />
+            <ElButton
               class="btn btn-primary btn-sm"
               :disabled="!syncSelectedKeys.length || syncApplying"
               @click="submitPriceSyncApply"
             >
               <CheckCircle2 :size="13" />
               <span>{{ syncApplying ? tr('发布中…') : tr('确认发布所选 ({0})', syncSelectedKeys.length) }}</span>
-            </button>
+            </ElButton>
           </div>
         </div>
 
         <div class="table-wrap">
-          <table class="data-table sync-table">
-            <thead>
-              <tr>
-                <th style="width: 36px; text-align: center">
-                  <input
-                    type="checkbox"
-                    :aria-label="tr('全选可发布价卡')"
-                    :disabled="!syncApplicableKeys.length"
-                    :checked="syncAllSelected"
-                    @change="toggleSyncSelectAll($event.target.checked)"
-                  />
-                </th>
-                <th>{{ tr('上游模型 / 目标价卡') }}</th>
-                <th>{{ tr('变化类型') }}</th>
-                <th>{{ tr('现行价 → 换算新价（每 1M Tokens）') }}</th>
-                <th>{{ tr('核查说明 / 推荐绑定') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in syncRows" :key="priceSyncRowKey(row)">
-                <td style="text-align: center">
-                  <input
-                    type="checkbox"
-                    :disabled="!row.applyItem"
-                    :checked="syncSelectedKeys.includes(priceSyncRowKey(row))"
-                    :title="row.applyItem ? tr('勾选加入批量发布') : tr('未绑定目标价卡或需人工核查，不可直接发布')"
-                    @change="toggleSyncRow(row, $event.target.checked)"
-                  />
-                </td>
-                <td>
-                  <div class="mono" style="font-weight: 600; word-break: break-word">
-                    <span v-if="row.provider" style="color: var(--text-muted)">{{ row.provider }}/</span>{{ row.modelId }}
-                  </div>
-                  <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 3px">
-                    <span v-if="row.cardId" class="badge badge-brand mono">{{ row.cardId }}</span>
-                    <span v-else class="badge">{{ tr('未绑定目标卡') }}</span>
-                    <span class="badge mono">{{ row.currency }} ×{{ row.multiplier }}</span>
-                  </div>
-                </td>
-                <td style="white-space: nowrap">
-                  <span class="badge" :class="formatPriceChangeType(row.changeType).cls">
-                    {{ formatPriceChangeType(row.changeType).label }}
+          <ElTable class="zw-table sync-table" table-layout="auto" :data="syncRows" :row-key="priceSyncRowKey"
+            :empty-text="syncLoading ? tr('加载中…') : tr('未返回任何上游报价项。')">
+            <ElTableColumn width="36">
+              <template #header>
+                <ElCheckbox
+                  :aria-label="tr('全选可发布价卡')"
+                  :disabled="!syncApplicableKeys.length"
+                  :model-value="syncAllSelected"
+                  @change="val => toggleSyncSelectAll(Boolean(val))"
+                />
+              </template>
+              <template #default="{ row }">
+                <ElTooltip :content="row.applyItem ? tr('勾选加入批量发布') : tr('未绑定目标价卡或需人工核查，不可直接发布')">
+                  <span style="display: inline-flex">
+                    <ElCheckbox
+                      :disabled="!row.applyItem"
+                      :model-value="syncSelectedKeys.includes(priceSyncRowKey(row))"
+                      @change="val => toggleSyncRow(row, Boolean(val))"
+                    />
                   </span>
-                  <div v-if="row.nativeMultiplierChanged" class="badge badge-warn" style="margin-top: 4px">{{ tr('原生费项倍率变动') }}</div>
-                </td>
-                <td>
-                  <div v-if="rowDiffFields(row).length" class="sync-diff-list">
-                    <div v-for="f in rowDiffFields(row)" :key="f.key" class="sync-diff-chip num">
-                      <span class="diff-lbl">{{ f.label }}</span>
-                      <span v-if="row.current" class="mono diff-old">{{ row.current.rates?.[f.key] ?? '—' }}</span>
-                      <span v-if="row.current" class="diff-sep">→</span>
-                      <strong class="mono">{{ row.converted?.[f.key] ?? (row.upstream?.[f.key] ? `$${row.upstream[f.key]}` : tr('保留原值')) }}</strong>
-                      <span v-if="row.fieldChanges?.[f.key] && row.fieldChanges[f.key] !== 'unknown'" :class="fieldDiffArrow(row.fieldChanges[f.key]).cls">
-                        {{ fieldDiffArrow(row.fieldChanges[f.key]).sym }}
-                      </span>
-                    </div>
+                </ElTooltip>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('上游模型 / 目标价卡')">
+              <template #default="{ row }">
+                <div class="mono" style="font-weight: 600; word-break: break-word">
+                  <span v-if="row.provider" style="color: var(--text-muted)">{{ row.provider }}/</span>{{ row.modelId }}
+                </div>
+                <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap; margin-top: 3px">
+                  <ElTag v-if="row.cardId" type="primary" effect="light" size="small" class="mono">{{ row.cardId }}</ElTag>
+                  <ElTag v-else type="info" effect="light" size="small">{{ tr('未绑定目标卡') }}</ElTag>
+                  <ElTag type="info" effect="light" size="small" class="mono">{{ row.currency }} ×{{ row.multiplier }}</ElTag>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('变化类型')">
+              <template #default="{ row }">
+                <div style="white-space: nowrap">
+                  <ElTag :type="badgeClassToTagType(formatPriceChangeType(row.changeType).cls)" effect="light" size="small">
+                    {{ formatPriceChangeType(row.changeType).label }}
+                  </ElTag>
+                  <div v-if="row.nativeMultiplierChanged" style="margin-top: 4px">
+                    <ElTag type="warning" effect="light" size="small">{{ tr('原生费项倍率变动') }}</ElTag>
                   </div>
-                  <span v-else class="sub">{{ tr('无有效 token 单价') }}</span>
-                  <div v-if="row.current?.native && Object.keys(row.current.native).length" class="sub" style="margin-top: 4px">
-                    {{ tr('自动保留原生费项：{0}', Object.keys(row.current.native).map(formatNativeMetric).join(', ')) }}
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('现行价 → 换算新价（每 1M Tokens）')">
+              <template #default="{ row }">
+                <div v-if="rowDiffFields(row).length" class="sync-diff-list">
+                  <div v-for="f in rowDiffFields(row)" :key="f.key" class="sync-diff-chip num">
+                    <span class="diff-lbl">{{ f.label }}</span>
+                    <span v-if="row.current" class="mono diff-old">{{ row.current.rates?.[f.key] ?? '—' }}</span>
+                    <span v-if="row.current" class="diff-sep">→</span>
+                    <strong class="mono">{{ row.converted?.[f.key] ?? (row.upstream?.[f.key] ? `$${row.upstream[f.key]}` : tr('保留原值')) }}</strong>
+                    <span v-if="row.fieldChanges?.[f.key] && row.fieldChanges[f.key] !== 'unknown'" :class="fieldDiffArrow(row.fieldChanges[f.key]).cls">
+                      {{ fieldDiffArrow(row.fieldChanges[f.key]).sym }}
+                    </span>
                   </div>
-                </td>
-                <td style="font-size: 12px; max-width: 280px">
+                </div>
+                <span v-else class="sub">{{ tr('无有效 token 单价') }}</span>
+                <div v-if="row.current?.native && Object.keys(row.current.native).length" class="sub" style="margin-top: 4px">
+                  {{ tr('自动保留原生费项：{0}', Object.keys(row.current.native).map(formatNativeMetric).join(', ')) }}
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('核查说明 / 推荐绑定')">
+              <template #default="{ row }">
+                <div style="font-size: 12px; max-width: 280px">
                   <div v-if="row.reason" style="color: var(--danger); line-height: 1.45">{{ row.reason }}</div>
-                  <div v-else-if="row.applyItem" class="sub mono">
+                  <div v-else-if="row.applyItem" class="sub mono" :title="row.applyItem.expectedVersionId">
                     {{ tr('可发布 · 基准版本 {0}', String(row.applyItem.expectedVersionId || '').slice(-8)) }}
                   </div>
                   <div v-if="!row.cardId && (row.candidateBindings || []).length" style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px">
-                    <button
+                    <ElButton
                       v-for="b in row.candidateBindings"
                       :key="`${b.endpointId}-${b.purpose}-${b.cardId}`"
-                      type="button"
                       class="btn btn-sm btn-soft"
                       style="height: 24px; font-size: 11px; padding: 0 7px"
                       @click="quickBindTarget(row, b.cardId)"
                     >
-                      + {{ b.cardId }} ({{ b.purpose }})
-                    </button>
+                      + {{ b.cardId }} ({{ b.purpose === 'PURCHASE' ? tr('采购成本') : tr('对客售价') }})
+                    </ElButton>
                   </div>
                   <div v-else-if="!row.cardId && knownCards.length" style="margin-top: 4px">
                     <CatalogPicker append :items="knownCards" :label="tr('手工选择绑定价卡…')" @select="quickBindTarget(row, $event.id)" />
                   </div>
-                </td>
-              </tr>
-              <tr v-if="!syncRows.length && !syncLoading">
-                <td colspan="5" class="empty-state">{{ tr('未返回任何上游报价项。') }}</td>
-              </tr>
-            </tbody>
-          </table>
+                </div>
+              </template>
+            </ElTableColumn>
+          </ElTable>
         </div>
         <PaginationBar
           v-if="!syncForm.targets.length && syncPreview.total > syncForm.size"
@@ -944,24 +1168,24 @@ watch([() => syncForm.page, () => syncForm.size], () => {
     <div v-else class="card">
       <div class="table-wrap">
         <!-- 1. Price Cards -->
-        <table v-if="tab === 'cards'" class="data-table">
-          <thead>
-            <tr>
-              <th>{{ tr('价目卡 ID') }}</th>
-              <th>{{ tr('币种 / 倍率') }}</th>
-              <th>{{ tr('单价明细（文本 / 多模态）') }}</th>
-              <th>{{ tr('生效时间') }}</th>
-              <th v-if="canPricing" style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="({ row, native, showText }, idx) in priceCards" :key="idx">
-              <td class="mono" style="font-weight: 600; white-space: nowrap">{{ row.cardId }}</td>
-              <td style="white-space: nowrap">
-                <span class="badge badge-brand">{{ row.currency }}</span>
-                <span class="badge num" style="margin-left: 4px">×{{ row.multiplier ?? '1' }}</span>
-              </td>
-              <td class="num">
+        <ElTable v-if="tab === 'cards'" class="zw-table" table-layout="auto" :data="priceCards"
+          :empty-text="loading ? tr('加载中…') : tr('暂无价目卡版本。')">
+          <ElTableColumn :label="tr('价目卡 ID')">
+            <template #default="{ row: { row } }">
+              <span class="mono" style="font-weight: 600; white-space: nowrap">{{ row.cardId }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('币种 / 倍率')">
+            <template #default="{ row: { row } }">
+              <div style="white-space: nowrap">
+                <ElTag type="primary" effect="light" size="small">{{ row.currency }}</ElTag>
+                <ElTag type="info" effect="light" size="small" class="num" style="margin-left: 4px">×{{ row.multiplier ?? '1' }}</ElTag>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('单价明细（文本 / 多模态）')">
+            <template #default="{ row: { row, native, showText } }">
+              <div class="num">
                 <div v-if="showText" class="rate-pills">
                   <span v-if="row.cacheHit != null" class="rate-chip">{{ tr('命中 {0}', formatPriceRate(row.cacheHit, row.currency)) }}</span>
                   <span v-if="row.cacheMiss != null" class="rate-chip">{{ tr('未命中 {0}', formatPriceRate(row.cacheMiss, row.currency)) }}</span>
@@ -970,327 +1194,360 @@ watch([() => syncForm.page, () => syncForm.size], () => {
                   <span v-if="row.output != null" class="rate-chip rate-chip-strong">{{ tr('输出 {0}', formatPriceRate(row.output, row.currency)) }}</span>
                 </div>
                 <div v-if="native.length" class="rate-pills" :style="{ marginTop: showText ? '4px' : 0 }">
-                  <span v-for="[k, val] in native" :key="k" :title="k" class="badge mono">
+                  <ElTag v-for="[k, val] in native" :key="k" :title="k" type="info" effect="light" size="small" class="mono">
                     {{ formatNativeMetric(k) }}: {{ formatPriceRate(val, row.currency) }}
-                  </span>
+                  </ElTag>
                 </div>
                 <span v-if="!showText && !native.length" style="color: var(--text-muted)">—</span>
-              </td>
-              <td class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</td>
-              <td v-if="canPricing" style="text-align: right; white-space: nowrap">
-                <button class="btn btn-sm" type="button" :title="tr('基于此版发布调价')" @click="openPublish(row)">
-                  <Pencil :size="13" :stroke-width="1.8" />
-                  <span>{{ tr('调价') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="5" class="empty-state">{{ tr('暂无价目卡版本。') }}</td></tr>
-          </tbody>
-        </table>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('生效时间')">
+            <template #default="{ row: { row } }">
+              <span class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="canPricing" :label="tr('操作')">
+            <template #default="{ row: { row } }">
+              <div style="white-space: nowrap">
+                <ElTooltip :content="tr('基于此版发布调价')">
+                  <ElButton class="btn btn-sm" @click="openPublish(row)">
+                    <Pencil :size="13" :stroke-width="1.8" />
+                    <span>{{ tr('调价') }}</span>
+                  </ElButton>
+                </ElTooltip>
+              </div>
+            </template>
+          </ElTableColumn>
+        </ElTable>
 
         <!-- 2. Endpoint Purchase / Sale -->
-        <table v-else-if="tab === 'endpoints'" class="data-table">
-          <thead>
-            <tr>
-              <th>Endpoint ID</th>
-              <th>{{ tr('用途') }}</th>
-              <th>{{ tr('计价方式') }}</th>
-              <th>{{ tr('关联价目卡 / 采购加成') }}</th>
-              <th>{{ tr('生效时间') }}</th>
-              <th v-if="canPricing" style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in rows" :key="idx">
-              <td class="mono" style="font-weight: 600">{{ row.endpointId }}</td>
-              <td>
-                <span class="badge" :class="row.purpose === 'PURCHASE' ? 'badge-info' : 'badge-brand'">
-                  {{ row.purpose === 'PURCHASE' ? tr('采购成本 (PURCHASE)') : tr('渠道对客 (SALE)') }}
-                </span>
-              </td>
-              <td>
-                <span class="badge">{{ row.mode === 'COST_PLUS' ? tr('采购加成 (COST_PLUS)') : tr('引用价目卡 (CARD)') }}</span>
-              </td>
-              <td class="num">
+        <ElTable v-else-if="tab === 'endpoints'" class="zw-table" table-layout="auto" :data="rows"
+          :empty-text="loading ? tr('加载中…') : tr('暂无接入点定价记录。')">
+          <ElTableColumn :label="tr('接入点')">
+            <template #default="{ row }">
+              <span class="mono" style="font-weight: 600">{{ routeName(row.endpointId) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('用途')">
+            <template #default="{ row }">
+              <ElTag :type="row.purpose === 'PURCHASE' ? 'info' : 'primary'" effect="light" size="small">
+                {{ row.purpose === 'PURCHASE' ? tr('采购成本') : tr('对客售价') }}
+              </ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('计价方式')">
+            <template #default="{ row }">
+              <ElTag type="info" effect="light" size="small">{{ row.mode === 'COST_PLUS' ? tr('采购加成') : tr('引用价目卡') }}</ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('关联价目卡 / 采购加成')">
+            <template #default="{ row }">
+              <div class="num">
                 <template v-if="row.mode === 'COST_PLUS'">
-                  <span>{{ tr('同币种') }} <strong class="mono">{{ row.currency }}</strong> {{ tr('采购价 ×') }} <strong>{{ row.multiplier }}</strong></span>
-                  <div v-if="rowCostWarning(row)" class="alert alert-warn cost-note">{{ tr('当前 · {0}', rowCostWarning(row)) }}</div>
-                  <div v-else class="sub">{{ tr('当前采购价卡 {0}', costByEndpoint.get(row.endpointId)?.cardId) }}</div>
+                  <div class="cost-inline">
+                    <span>{{ tr('同币种') }} <strong class="mono">{{ row.currency }}</strong> {{ tr('采购价 ×') }} <strong>{{ row.multiplier }}</strong></span>
+                    <ElTooltip v-if="rowCostWarning(row)" :content="tr('当前 · {0}', rowCostWarning(row))">
+                      <ElTag type="warning" effect="light" size="small" class="cost-badge" tabindex="0">{{ rowCostBadge(row) }}</ElTag>
+                    </ElTooltip>
+                  </div>
+                  <div v-if="!rowCostWarning(row)" class="sub">{{ tr('当前采购价卡 {0}', costByEndpoint.get(row.endpointId)?.cardId) }}</div>
                 </template>
                 <template v-else>
                   <span class="mono" style="font-weight: 500">{{ row.cardId }}</span>
                 </template>
-              </td>
-              <td class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</td>
-              <td v-if="canPricing" style="text-align: right">
-                <button class="btn btn-sm" type="button" @click="openPublish(row)">
-                  <Pencil :size="13" :stroke-width="1.8" />
-                  <span>{{ tr('发布新版本') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="6" class="empty-state">{{ tr('暂无 Endpoint 定价记录。') }}</td></tr>
-          </tbody>
-        </table>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('生效时间')">
+            <template #default="{ row }">
+              <span class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="canPricing" :label="tr('操作')">
+            <template #default="{ row }">
+              <ElButton class="btn btn-sm" @click="openPublish(row)">
+                <Pencil :size="13" :stroke-width="1.8" />
+                <span>{{ tr('发布新版本') }}</span>
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
 
         <!-- 3. Model Policies -->
-        <table v-else-if="tab === 'models'" class="data-table">
-          <thead>
-            <tr>
-              <th>{{ tr('公开模型') }}</th>
-              <th>{{ tr('游客展示口径') }}</th>
-              <th>{{ tr('未交付收费策略') }}</th>
-              <th>{{ tr('客户组 / 合同标签报价规则') }}</th>
-              <th>{{ tr('生效时间') }}</th>
-              <th v-if="canPricing" style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in rows" :key="idx">
-              <td>
+        <ElTable v-else-if="tab === 'models'" class="zw-table" table-layout="auto" :data="rows"
+          :empty-text="loading ? tr('加载中…') : tr('暂无模型报价策略。')">
+          <ElTableColumn :label="tr('公开模型')">
+            <template #default="{ row }">
+              <div class="cost-inline">
                 <strong class="mono">{{ row.publicModel }}</strong>
-                <div v-if="rowCostWarning(row)" class="alert alert-warn cost-note">{{ tr('当前 · {0}', rowCostWarning(row)) }}</div>
-              </td>
-              <td>
-                <span class="badge">{{ row.guestMode }}</span>
-                <span v-if="row.guestCardId" class="mono" style="margin-left: 6px; color: var(--text-secondary)">{{ row.guestCardId }}</span>
-              </td>
-              <td>
-                <span class="badge" :class="row.undeliveredPolicy === 'REVIEW' ? 'badge-warn' : 'badge-ok'">
-                  {{ row.undeliveredPolicy === 'REVIEW' ? tr('进入待核 (REVIEW)') : tr('免收 (WAIVE)') }}
+                <ElTooltip v-if="rowCostWarning(row)" :content="tr('当前 · {0}', rowCostWarning(row))">
+                  <ElTag type="warning" effect="light" size="small" class="cost-badge" tabindex="0">{{ rowCostBadge(row) }}</ElTag>
+                </ElTooltip>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('游客展示口径')">
+            <template #default="{ row }">
+              <ElTag type="info" effect="light" size="small">{{ quoteModes[row.guestMode] || row.guestMode }}</ElTag>
+              <span v-if="row.guestCardId" class="mono" style="margin-left: 6px; color: var(--text-secondary)">{{ row.guestCardId }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('未交付收费策略')">
+            <template #default="{ row }">
+              <ElTag :type="row.undeliveredPolicy === 'REVIEW' ? 'warning' : 'success'" effect="light" size="small">
+                {{ row.undeliveredPolicy === 'REVIEW' ? tr('待人工复核') : tr('免收') }}
+              </ElTag>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="contracts ? tr('客户组 / 合同标签报价规则') : tr('报价范围')">
+            <template #default="{ row }">
+              <span v-if="!contracts && parseRules(row.rules).length">{{ tr('已设置报价规则') }}</span>
+              <div v-else-if="parseRules(row.rules).length" class="rate-pills">
+                <span v-for="r in parseRules(row.rules)" :key="r.id || r.ruleId" class="rate-chip">
+                  <strong>{{ r.id || r.ruleId }}</strong>
+                  · {{ r.groupId ? tr('组:{0}', r.groupId) : r.tag ? tr('标:{0}', r.tag) : tr('默认') }}
+                  → {{ quoteModes[r.mode] || r.mode }}<template v-if="r.cardId"> ({{ r.cardId }})</template>
                 </span>
-              </td>
-              <td>
-                <div v-if="parseRules(row.rules).length" class="rate-pills">
-                  <span v-for="r in parseRules(row.rules)" :key="r.id || r.ruleId" class="rate-chip">
-                    <strong>{{ r.id || r.ruleId }}</strong>
-                    · {{ r.groupId ? tr('组:{0}', r.groupId) : r.tag ? tr('标:{0}', r.tag) : tr('默认') }}
-                    → {{ r.mode }}<template v-if="r.cardId"> ({{ r.cardId }})</template>
-                  </span>
-                </div>
-                <span v-else style="color: var(--text-muted)">{{ tr('无额外规则') }}</span>
-              </td>
-              <td class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</td>
-              <td v-if="canPricing" style="text-align: right">
-                <button class="btn btn-sm" type="button" @click="openPublish(row)">
-                  <Pencil :size="13" :stroke-width="1.8" />
-                  <span>{{ tr('编辑新版本') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="6" class="empty-state">{{ tr('暂无模型报价策略。') }}</td></tr>
-          </tbody>
-        </table>
+              </div>
+              <span v-else style="color: var(--text-muted)">{{ tr('无额外规则') }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('生效时间')">
+            <template #default="{ row }">
+              <span class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="canPricing && contracts" :label="tr('操作')">
+            <template #default="{ row }">
+              <ElButton class="btn btn-sm" @click="openPublish(row)">
+                <Pencil :size="13" :stroke-width="1.8" />
+                <span>{{ tr('编辑新版本') }}</span>
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
 
         <!-- 4. Customer Groups -->
-        <table v-else-if="tab === 'groups'" class="data-table">
-          <thead>
-            <tr>
-              <th>{{ tr('客户组 ID') }}</th>
-              <th>{{ tr('实付折扣') }}</th>
-              <th>{{ tr('生效时间') }}</th>
-              <th v-if="canPricing" style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in rows" :key="idx">
-              <td class="mono" style="font-weight: 600">{{ row.groupId }}</td>
-              <td class="num">
-                <span class="badge badge-ok">{{ formatDiscountLabel(row.discount) }}</span>
-              </td>
-              <td class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</td>
-              <td v-if="canPricing" style="text-align: right">
-                <button class="btn btn-sm" type="button" @click="openPublish(row)">
-                  <Pencil :size="13" :stroke-width="1.8" />
-                  <span>{{ tr('调整折扣') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="4" class="empty-state">{{ tr('暂无客户组折扣。') }}</td></tr>
-          </tbody>
-        </table>
+        <ElTable v-else-if="tab === 'groups'" class="zw-table" table-layout="auto" :data="rows"
+          :empty-text="loading ? tr('加载中…') : tr('暂无客户组折扣。')">
+          <ElTableColumn :label="tr('客户组 ID')">
+            <template #default="{ row }">
+              <span class="mono" style="font-weight: 600">{{ row.groupId }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('实付折扣')">
+            <template #default="{ row }">
+              <div class="num">
+                <ElTag type="success" effect="light" size="small">{{ formatDiscountLabel(row.discount) }}</ElTag>
+              </div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('生效时间')">
+            <template #default="{ row }">
+              <span class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="canPricing" :label="tr('操作')">
+            <template #default="{ row }">
+              <ElButton class="btn btn-sm" @click="openPublish(row)">
+                <Pencil :size="13" :stroke-width="1.8" />
+                <span>{{ tr('调整折扣') }}</span>
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
 
         <!-- 5. Team Terms -->
-        <table v-else-if="tab === 'teams'" class="data-table">
-          <thead>
-            <tr>
-              <th>{{ tr('团队') }}</th>
-              <th>{{ tr('所属客户组') }}</th>
-              <th>{{ tr('合同标签 (Tags)') }}</th>
-              <th>{{ tr('生效时间') }}</th>
-              <th v-if="canPricing" style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(row, idx) in rows" :key="idx">
-              <td>
-                <div style="font-weight: 600">{{ teamName(row.teamId) }}</div>
-                <div class="mono" style="color: var(--text-muted)">{{ row.teamId }}</div>
-              </td>
-              <td>
-                <span v-if="row.groupId" class="badge badge-brand">{{ row.groupId }}</span>
-                <span v-else style="color: var(--text-muted)">{{ tr('无') }}</span>
-              </td>
-              <td>
-                <span v-for="tg in row.tags || []" :key="tg" class="badge" style="margin-right: 4px">{{ tg }}</span>
-                <span v-if="!(row.tags || []).length" style="color: var(--text-muted)">—</span>
-              </td>
-              <td class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</td>
-              <td v-if="canPricing" style="text-align: right">
-                <button class="btn btn-sm" type="button" @click="openPublish(row)">
-                  <Pencil :size="13" :stroke-width="1.8" />
-                  <span>{{ tr('变更条款') }}</span>
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!rows.length && !loading"><td colspan="5" class="empty-state">{{ tr('暂无团队合同条款。') }}</td></tr>
-          </tbody>
-        </table>
+        <ElTable v-else-if="tab === 'teams'" class="zw-table" table-layout="auto" :data="rows"
+          :empty-text="loading ? tr('加载中…') : tr('暂无团队合同条款。')">
+          <ElTableColumn :label="tr('团队')">
+            <template #default="{ row }">
+              <div style="font-weight: 600"><TeamName :name="knownTeam(row.teamId)?.name || row.teamId" :diagnostic="knownTeam(row.teamId)?.diagnostic" /></div>
+              <div class="mono" style="color: var(--text-muted)">{{ row.teamId }}</div>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('所属客户组')">
+            <template #default="{ row }">
+              <ElTag v-if="row.groupId" type="primary" effect="light" size="small">{{ row.groupId }}</ElTag>
+              <span v-else style="color: var(--text-muted)">{{ tr('无') }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('合同标签')">
+            <template #default="{ row }">
+              <ElTag v-for="tg in row.tags || []" :key="tg" type="info" effect="light" size="small" style="margin-right: 4px">{{ tg }}</ElTag>
+              <span v-if="!(row.tags || []).length" style="color: var(--text-muted)">—</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn :label="tr('生效时间')">
+            <template #default="{ row }">
+              <span class="num" style="white-space: nowrap">{{ fmtTime(row.effectiveAt) }}</span>
+            </template>
+          </ElTableColumn>
+          <ElTableColumn v-if="canPricing" :label="tr('操作')">
+            <template #default="{ row }">
+              <ElButton class="btn btn-sm" @click="openPublish(row)">
+                <Pencil :size="13" :stroke-width="1.8" />
+                <span>{{ tr('变更条款') }}</span>
+              </ElButton>
+            </template>
+          </ElTableColumn>
+        </ElTable>
 
         <!-- 6. Prepaid Media Limits -->
-        <table v-else class="data-table">
-          <thead>
-            <tr>
-              <th>{{ tr('规则 ID') }}</th>
-              <th>{{ tr('公开模型 / Endpoint') }}</th>
-              <th>{{ tr('协议') }}</th>
-              <th>{{ tr('单次最大预扣金额') }}</th>
-              <th v-if="canPricing" style="text-align: right">{{ tr('操作') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="m in mediaLimits" :key="m.id">
-              <td class="mono" style="font-weight: 600">{{ m.id }}</td>
-              <td class="mono">{{ m.publicModel || '—' }} <span v-if="m.endpointId" style="color: var(--text-muted)">/ {{ m.endpointId }}</span></td>
-              <td class="mono">{{ m.protocol || tr('全部') }}</td>
-              <td class="num">
-                <span class="badge badge-brand">{{ formatExactDecimal(m.maxChargePerRequest, m.currency || 'CNY') }}</span>
-              </td>
-              <td v-if="canPricing" style="text-align: right; white-space: nowrap">
-                <button class="btn btn-sm" type="button" style="margin-right: 5px" @click="openPublish(m)">
-                  <Pencil :size="13" /> <span>{{ tr('编辑') }}</span>
-                </button>
-                <button class="btn btn-sm btn-danger btn-icon" type="button" :title="tr('删除')" @click="deleteMediaLimit(m)">
-                  <Trash2 :size="13" />
-                </button>
-              </td>
-            </tr>
-            <tr v-if="!mediaLimits.length && !mediaLoading"><td colspan="5" class="empty-state">{{ tr('暂无媒体预扣上界配置。') }}</td></tr>
-          </tbody>
-        </table>
+        <template v-else>
+          <ElTable :data="mediaLimits" style="width: 100%" :empty-text="mediaLoading ? tr('加载中…') : tr('暂无媒体预扣上界配置。')">
+            <ElTableColumn :label="tr('规则 ID')" min-width="160">
+              <template #default="{ row: m }">
+                <span class="mono" style="font-weight: 600">{{ m.id }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('公开模型 / 接入点')" min-width="210">
+              <template #default="{ row: m }">
+                <span class="mono">{{ m.publicModel || '—' }} <span v-if="m.endpointId" style="color: var(--text-muted)">/ {{ m.endpointId }}</span></span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('协议')" min-width="145">
+              <template #default="{ row: m }">
+                <span class="mono">{{ m.protocol || tr('全部') }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('单次最大预扣金额')" width="165">
+              <template #default="{ row: m }">
+                <ElTag type="primary" effect="light" size="small" class="num">{{ formatExactDecimal(m.maxChargePerRequest, m.currency || 'CNY') }}</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="canPricing" :label="tr('操作')" width="175">
+              <template #default="{ row: m }">
+                <div class="pricing-row-actions">
+                  <ElButton size="small" @click="openPublish(m)">
+                    <Pencil :size="13" />
+                    <span>{{ tr('编辑') }}</span>
+                  </ElButton>
+                  <RowDelete :key="m.id" :disabled="!canPricing || removingMedia || mediaLoading"
+                    :label="tr('确认删除媒体预扣上界「{0}」？', m.id)" :confirm-text="tr('确认删除上界')"
+                    :message="mediaDeletionMessage(m)" @review="mediaRemoval = m" @confirm="deleteMediaLimit(m)" />
+                </div>
+              </template>
+            </ElTableColumn>
+          </ElTable>
+        </template>
       </div>
       <PaginationBar v-if="tab !== 'prepaidMedia'" v-model:page="page" v-model:page-size="pageSize" :total="total" />
     </div>
 
     <!-- Structured Publish Modal -->
-    <dialog ref="publishDialog" class="modal modal-lg" @click.self="!publishing && publishDialog?.close()" @cancel="publishing && $event.preventDefault()">
+    <EditorDialog ref="publishDialog" class="modal" :class="{ 'modal-lg': tab === 'cards' || tab === 'models' || tab === 'endpoints' || tab === 'prepaidMedia' }" @cancel="dismissPublish">
       <form class="modal-inner" :inert="publishing" @submit.prevent="submitPublish">
         <div class="modal-header">
-          <h3>{{ tab === 'prepaidMedia' ? tr('配置媒体预扣上界') : tr('发布新版本') }} · {{ tabs.find(t => t.id === tab)?.label }}</h3>
-          <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="publishDialog?.close()">
+          <h3>{{ tab === 'prepaidMedia' ? tr('配置媒体预扣上界') : tr('发布新版本') }} · {{ pricingPageMeta.title }}</h3>
+          <ElButton class="btn btn-ghost btn-sm btn-icon" :disabled="publishing" :aria-label="tr('关闭')" @click="dismissPublish">
             <X :size="16" :stroke-width="1.8" />
-          </button>
+          </ElButton>
         </div>
 
         <div class="modal-body">
-          <div v-if="formWarning" role="alert" class="alert alert-warn cost-note">
+          <ElAlert v-if="formWarning" type="warning" :closable="false" show-icon role="alert" class="cost-note">
             <strong>{{ scheduledAt ? tr('生效时') : tr('当前') }} · {{ formWarning }}</strong>
-          </div>
-          <div v-else-if="editingCostPlus && purchase" class="alert alert-info" role="status">
+          </ElAlert>
+          <ElAlert v-else-if="editingCostPlus && purchase" type="info" :closable="false" show-icon role="status">
             {{ tr('{0}采购价卡 {1} · {2}', scheduledAt ? tr('生效时') : tr('当前'), purchase.cardId, purchase.currency) }}
-          </div>
+          </ElAlert>
           <!-- Cards Form -->
           <template v-if="tab === 'cards'">
-            <div class="form-grid">
+            <PricingCardFields :card-form="cardForm">
               <div class="field"><label>{{ tr('价目卡 ID') }}</label>
-                <HistoryFilter v-model="cardForm.id" :items="knownCards" :label="tr('价目卡 ID')" required :placeholder="tr('例如：chat-list')" />
+                <HistoryFilter kind="card" v-model="cardForm.id" :items="knownCards" required :placeholder="tr('例如：chat-list')" />
               </div>
-              <div class="field"><label>{{ tr('生效时间（留空立即生效）') }}</label><input v-model="cardForm.effectiveAt" class="input" type="datetime-local" /></div>
-              <div class="field"><label>{{ tr('币种 (ISO 3字母)') }}</label><input v-model="cardForm.currency" class="input mono" maxlength="3" required /></div>
-              <div class="field"><label>{{ tr('价目倍率 (multiplier，十进制原文)') }}</label><input v-model="cardForm.multiplier" class="input num" type="text" inputmode="decimal" required placeholder="1" /></div>
-            </div>
-            <div class="sub-box">
-              <div class="sub-box-title">{{ tr('文本单价（每百万 Token）') }}</div>
-              <div class="sub">{{ tr('留空表示不适用，-1 表示未配置，0 表示免费。') }}</div>
-              <div class="form-grid">
-                <div class="field"><label>{{ tr('缓存命中输入 (cacheHit)') }}</label><input v-model="cardForm.cacheHit" class="input num" type="text" inputmode="decimal" :placeholder="tr('如 0.500000')" /></div>
-                <div class="field"><label>{{ tr('未命中输入 (cacheMiss)') }}</label><input v-model="cardForm.cacheMiss" class="input num" type="text" inputmode="decimal" :placeholder="tr('如 2.000000')" /></div>
-                <div class="field"><label>{{ tr('缓存写入 5m (cacheWrite)') }}</label><input v-model="cardForm.cacheWrite" class="input num" type="text" inputmode="decimal" :placeholder="tr('可选')" /></div>
-                <div class="field"><label>{{ tr('缓存写入 1h (cacheWrite1h)') }}</label><input v-model="cardForm.cacheWrite1h" class="input num" type="text" inputmode="decimal" :placeholder="tr('可选')" /></div>
-                <div class="field"><label>{{ tr('输出生成 (output)') }}</label><input v-model="cardForm.output" class="input num" type="text" inputmode="decimal" :placeholder="tr('如 8.000000')" /></div>
-              </div>
-            </div>
+              <div class="field"><label>{{ tr('生效时间') }}</label><ElDatePicker v-model="cardForm.effectiveAt" type="datetime" value-format="YYYY-MM-DDTHH:mm" format="YYYY-MM-DD HH:mm" value-on-clear="" :placeholder="tr('选择日期')" :aria-label="tr('生效时间')" :teleported="false" /><span class="field-focus-tip">{{ tr('留空立即生效') }}</span></div>
+            </PricingCardFields>
             <div class="sub-box">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
                 <div class="sub-box-title" style="margin: 0">{{ tr('多模态单价') }}</div>
-                <button class="btn btn-sm" type="button" @click="cardForm.nativeRows.push({ key: '', value: '' })">
+                <ElButton class="btn btn-sm" @click="cardForm.nativeRows.push({ key: '', value: '' })">
                   <Plus :size="13" :stroke-width="2" />
                   <span>{{ tr('添加费率项') }}</span>
-                </button>
+                </ElButton>
               </div>
-              <div class="sub">{{ tr('按上游计量单位设置单价，对应 rates.native。') }}</div>
+              <div class="sub">{{ tr('按上游计费项填入单价，例如每张图片、每秒视频或每次搜索的价格。') }}</div>
               <div v-for="(nr, idx) in cardForm.nativeRows" :key="idx" class="inline-pair">
-                <input v-model="nr.key" class="input mono" :placeholder="tr('如 imageOutput / videoSecond720p / audioInput / audioOutput')" />
-                <input v-model="nr.value" class="input num" type="text" inputmode="decimal" :placeholder="tr('十进制单价原文')" />
-                <button class="btn btn-sm btn-danger btn-icon" type="button" :title="tr('移除')" @click="cardForm.nativeRows.splice(idx, 1)">
+                <ElInput v-model="nr.key" class="mono" :placeholder="tr('计费项，如 imageOutput')" />
+                <ElInput v-model="nr.value" class="num" type="text" inputmode="decimal" :placeholder="tr('单价')" />
+                <ElButton class="btn btn-sm btn-danger btn-icon" :aria-label="tr('移除')" @click="cardForm.nativeRows.splice(idx, 1)">
                   <Trash2 :size="13" :stroke-width="1.8" />
-                </button>
+                </ElButton>
               </div>
-              <div v-if="!cardForm.nativeRows.length" class="hint">{{ tr('适用于图片张数、视频秒数、实时语音 token 或搜索次数，按后端原生 camelCase 键名录入。') }}</div>
+              <div v-if="!cardForm.nativeRows.length" class="hint">{{ tr('例如，百炼 720p 视频按秒计费，计费项填 videoSecond.720p。') }}</div>
             </div>
           </template>
 
           <!-- Endpoints Form -->
           <template v-else-if="tab === 'endpoints'">
+            <ElAlert v-if="adminSession.sitePreset === 'internal' && endpointForm.purpose === 'SALE'" type="info" :closable="false" show-icon role="status">
+              {{ tr('售价只影响有结算约定的团队，内部部门不收费。') }}
+            </ElAlert>
             <div class="form-grid">
               <div class="field">
                 <label>{{ tr('接入点') }}</label>
-                <HistoryFilter v-model="endpointForm.id" :load-page="canReadCatalog ? endpointPage : undefined" :label="tr('接入点')" required />
+                <HistoryFilter v-model="endpointForm.id" v-bind="endpointOptions" required />
+                <span v-if="basicRoute && endpointForm.id && routeNames.get(endpointForm.id)?.disabled !== false" class="hint">
+                  {{ tr('请选择一条可确认的供应商线路。') }}
+                </span>
               </div>
-              <div class="field">
-                <label>{{ tr('用途 (purpose)') }}</label>
-                <select v-model="endpointForm.purpose" class="select">
-                  <option value="PURCHASE">{{ tr('采购成本 (PURCHASE)') }}</option>
-                  <option value="SALE">{{ tr('渠道对客 (SALE)') }}</option>
-                </select>
+              <div class="field"><label>{{ tr('生效时间') }}</label><ElDatePicker v-model="endpointForm.effectiveAt" type="datetime" value-format="YYYY-MM-DDTHH:mm" format="YYYY-MM-DD HH:mm" value-on-clear="" :placeholder="tr('选择日期')" :aria-label="tr('生效时间')" :teleported="false" /><span class="field-focus-tip">{{ tr('留空立即生效') }}</span></div>
+              <div class="field" style="grid-column: 1 / -1">
+                <label>{{ tr('定价类型') }}</label>
+                <ElSegmented v-model="endpointScheme" :options="endpointSchemeOptions" :aria-label="tr('定价类型')" />
               </div>
-              <div class="field">
-                <label>{{ tr('计价模式') }}</label>
-                <select v-model="endpointForm.mode" class="select">
-                  <option value="CARD">{{ tr('引用价目卡 (CARD)') }}</option>
-                  <option value="COST_PLUS" :disabled="endpointForm.purpose !== 'SALE'">{{ tr('采购加成 (COST_PLUS，仅对客)') }}</option>
-                </select>
-              </div>
-              <div class="field"><label>{{ tr('生效时间（留空立即生效）') }}</label><input v-model="endpointForm.effectiveAt" class="input" type="datetime-local" /></div>
               <template v-if="endpointForm.purpose === 'SALE' && endpointForm.mode === 'COST_PLUS'">
-                <div class="field"><label>{{ tr('结算币种') }}</label><input v-model="endpointForm.currency" class="input mono" maxlength="3" required /></div>
-                <div class="field"><label>{{ tr('采购加成倍率（十进制原文）') }}</label><input v-model="endpointForm.multiplier" class="input num" type="text" inputmode="decimal" required placeholder="1.25" /></div>
+                <div class="field"><label>{{ tr('结算币种') }}</label><ElSegmented v-model="endpointForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('结算币种')" /></div>
+                <div class="field"><label>{{ tr('采购加成倍率') }}</label><ElInput v-model="endpointForm.multiplier" class="num" type="text" inputmode="decimal" required :placeholder="tr('如：{0}', '1.25')" /></div>
               </template>
               <div v-else class="field" style="grid-column: 1 / -1">
                 <label>{{ tr('引用价目卡 ID') }}</label>
-                <HistoryFilter v-model="endpointForm.cardId" :items="knownCards" :label="tr('引用价目卡 ID')" required :placeholder="tr('例如：chat-buy')" />
+                <HistoryFilter kind="card" v-model="endpointForm.cardId" :items="knownCards" :label="tr('引用价目卡 ID')" required :placeholder="tr('例如：chat-buy')" />
               </div>
             </div>
           </template>
 
           <!-- Model Policy Form -->
-          <template v-else-if="tab === 'models'">
-            <div class="form-grid">
+          <template v-else-if="retail">
+            <div class="form-stack">
+              <div class="field"><label>{{ tr('调用名') }}</label><strong class="mono">{{ modelForm.id }}</strong></div>
+              <div class="field"><label>{{ tr('对客售价') }}</label>
+                <HistoryFilter kind="card" :model-value="retailCardId" :items="knownCards" :label="tr('价目卡')" required
+                  @update:model-value="reviewOffer" />
+              </div>
+              <p v-if="reviewingOffer" role="status" class="sub">{{ tr('读取中…') }}</p>
+              <template v-if="retailReview">
+                <div class="sub">{{ tr('已核对采购价：{0}', retailReview.routes.map(routeName).join(tr('、'))) }}</div>
+                <div class="cost-inline">
+                  <span>{{ retailReview.card.currency }} · {{ tr('每百万 Token') }}</span>
+                  <span class="rate-chip" v-for="field in TOKEN_FIELDS" :key="field.key">
+                    {{ field.label }} {{ formatPriceRate(retailReview.card[field.key], retailReview.card.currency) }}
+                  </span>
+                  <span>{{ tr('价目倍率') }} ×{{ retailReview.card.multiplier }}</span>
+                </div>
+                <p v-if="retailReview.future" class="sub">{{ tr('这张价目卡将于 {0} 切换版本，后续请求随之调价。', fmtTime(retailReview.future.effectiveAt)) }}</p>
+                <ElAlert :closable="false" type="warning" show-icon>
+                  {{ tr('立即适用于当前及未来获权的所有计费团队。未交付免收，不改变模型授权或游客展示。') }}
+                </ElAlert>
+              </template>
+            </div>
+          </template>
+          <template v-else-if="tab === 'models' && contracts">
+            <div class="form-grid" style="align-items: start">
               <div class="field">
                 <label>{{ tr('公开模型') }}</label>
-                <HistoryFilter v-model="modelForm.id" :load-page="canReadCatalog ? publicationPage : undefined" :label="tr('公开模型')" required />
+                <HistoryFilter kind="model" v-model="modelForm.id" :load-page="canReadCatalog ? publicationPage : undefined" required />
               </div>
-              <div class="field"><label>{{ tr('生效时间（留空立即生效）') }}</label><input v-model="modelForm.effectiveAt" class="input" type="datetime-local" /></div>
+              <div class="field"><label>{{ tr('生效时间') }}</label><ElDatePicker v-model="modelForm.effectiveAt" type="datetime" value-format="YYYY-MM-DDTHH:mm" format="YYYY-MM-DD HH:mm" value-on-clear="" :placeholder="tr('选择日期')" :aria-label="tr('生效时间')" :teleported="false" /><span class="field-focus-tip">{{ tr('留空立即生效') }}</span></div>
               <div class="field">
                 <label>{{ tr('游客报价模式') }}</label>
-                <select v-model="modelForm.guestMode" class="select">
-                  <option value="NONE">{{ tr('NONE（隐藏游客报价，提示登录查看）') }}</option>
-                  <option value="FIXED_LIST">{{ tr('FIXED_LIST（按固定价目卡直接展示单价）') }}</option>
-                  <option value="ENDPOINT_LIST">{{ tr('ENDPOINT_LIST（按发布口径 MIN 起 / AVG 均价 / MAX 汇总渠道价）') }}</option>
-                </select>
+                <ElSegmented v-model="modelForm.guestMode" :options="guestModeOptions" :aria-label="tr('游客报价模式')" />
                 <span class="hint">
                   <template v-if="modelForm.guestMode === 'ENDPOINT_LIST'">
-                    {{ tr('游客看到的价格取决于「模型与渠道 → 公开模型发布」中的 guestPriceMode 设置，可展示起价 (MIN)、平均价 (AVG) 或最高价 (MAX)。') }}
+                    {{ tr('在「模型接入管理 → 模型发布」设置游客看到的渠道起价、均价或最高价。') }}
                   </template>
                   <template v-else-if="modelForm.guestMode === 'FIXED_LIST'">
                     {{ tr('游客在模型广场看到的是下方价目卡的单价，不受渠道价格波动影响。') }}
@@ -1302,117 +1559,128 @@ watch([() => syncForm.page, () => syncForm.size], () => {
               </div>
               <div class="field">
                 <label>{{ tr('未交付请求收费策略') }}</label>
-                <select v-model="modelForm.undeliveredPolicy" class="select">
-                  <option value="WAIVE">{{ tr('WAIVE（免收）') }}</option>
-                  <option value="REVIEW">{{ tr('REVIEW（人工复核）') }}</option>
-                </select>
+                <ElSegmented v-model="modelForm.undeliveredPolicy" :options="undeliveredOptions" :aria-label="tr('未交付请求收费策略')" />
               </div>
               <div v-if="modelForm.guestMode === 'FIXED_LIST'" class="field" style="grid-column: 1 / -1">
                 <label>{{ tr('游客价目卡 ID') }}</label>
-                <HistoryFilter v-model="modelForm.guestCardId" :items="knownCards" :label="tr('游客价目卡 ID')" required />
+                <HistoryFilter kind="card" v-model="modelForm.guestCardId" :items="knownCards" :label="tr('游客价目卡 ID')" required />
               </div>
             </div>
 
             <div class="sub-box">
               <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
                 <div class="sub-box-title" style="margin: 0">{{ tr('客户组与合同标签定价') }}</div>
-                <button class="btn btn-sm" type="button" @click="modelForm.rules.push({ id: `rule-${modelForm.rules.length + 1}`, selectorType: 'group', groupId: '', tag: '', mode: 'FIXED_LIST', cardId: '' })">
+                <ElButton class="btn btn-sm" @click="modelForm.rules.push({ id: `rule-${modelForm.rules.length + 1}`, selectorType: 'group', groupId: '', tag: '', mode: 'FIXED_LIST', cardId: '' })">
                   <Plus :size="13" :stroke-width="2" />
                   <span>{{ tr('添加规则') }}</span>
-                </button>
+                </ElButton>
               </div>
               <div class="sub">{{ tr('按从上到下的顺序采用第一条匹配规则。') }}</div>
               <div v-for="(r, idx) in modelForm.rules" :key="idx" class="rule-builder-row">
-                <input v-model="r.id" class="input mono" :placeholder="tr('规则ID')" required />
-                <select v-model="r.selectorType" class="select">
-                  <option value="group">{{ tr('按客户组') }}</option>
-                  <option value="tag">{{ tr('按合同标签') }}</option>
-                  <option value="default">{{ tr('兜底默认') }}</option>
-                </select>
-                <HistoryFilter v-if="r.selectorType === 'group'" v-model="r.groupId" :items="knownGroups" :label="tr('客户组 ID')" required />
-                <input v-else-if="r.selectorType === 'tag'" v-model="r.tag" class="input mono" placeholder="contractTag" />
-                <input v-else class="input" :value="tr('全部团队')" disabled />
-                <select v-model="r.mode" class="select">
-                  <option value="FIXED_LIST">FIXED_LIST</option>
-                  <option value="ENDPOINT_LIST">ENDPOINT_LIST</option>
-                  <option value="CONTRACT_NET">CONTRACT_NET</option>
-                </select>
-                <HistoryFilter v-model="r.cardId" :items="knownCards" :label="tr('价目卡 ID')" :disabled="r.mode === 'ENDPOINT_LIST'"
+                <ElInput v-model="r.id" class="mono" :placeholder="tr('规则 ID')" required />
+                <ElSelect v-model="r.selectorType" popper-class="zw-select-popper" :teleported="false">
+                  <ElOption value="group" :label="tr('按客户组')" />
+                  <ElOption value="tag" :label="tr('按合同标签')" />
+                  <ElOption value="default" :label="tr('兜底默认')" />
+                </ElSelect>
+                <HistoryFilter v-if="r.selectorType === 'group'" kind="group" v-model="r.groupId" :items="knownGroups" required />
+                <ElInput v-else-if="r.selectorType === 'tag'" v-model="r.tag" class="mono" :placeholder="tr('合同标签')" />
+                <ElInput v-else :model-value="tr('全部团队')" disabled />
+                <ElSelect v-model="r.mode" popper-class="zw-select-popper" :teleported="false">
+                  <ElOption value="FIXED_LIST" :label="quoteModes.FIXED_LIST" />
+                  <ElOption value="ENDPOINT_LIST" :label="quoteModes.ENDPOINT_LIST" />
+                  <ElOption value="CONTRACT_NET" :label="quoteModes.CONTRACT_NET" />
+                </ElSelect>
+                <HistoryFilter kind="card" v-model="r.cardId" :items="knownCards" :disabled="r.mode === 'ENDPOINT_LIST'"
                   :required="r.mode !== 'ENDPOINT_LIST'" :placeholder="r.mode === 'ENDPOINT_LIST' ? tr('随交付渠道') : tr('价目卡 ID')" />
-                <button class="btn btn-sm btn-danger btn-icon" type="button" :title="tr('删除')" @click="modelForm.rules.splice(idx, 1)">
+                <ElButton class="btn btn-sm btn-danger btn-icon" :aria-label="tr('删除')" @click="modelForm.rules.splice(idx, 1)">
                   <Trash2 :size="13" :stroke-width="1.8" />
-                </button>
+                </ElButton>
               </div>
             </div>
           </template>
 
           <!-- Group Discount Form -->
           <template v-else-if="tab === 'groups'">
-            <div class="form-grid">
+            <div class="form-stack">
               <div class="field"><label>{{ tr('客户组 ID') }}</label>
-                <HistoryFilter v-model="groupForm.id" :items="knownGroups" :label="tr('客户组 ID')" required :placeholder="tr('例如：enterprise-vip')" />
+                <HistoryFilter kind="group" v-model="groupForm.id" :items="knownGroups" required :placeholder="tr('例如：enterprise-vip')" />
               </div>
-              <div class="field"><label>{{ tr('实付折扣系数（0–1，十进制原文，2 折填 0.20）') }}</label><input v-model="groupForm.discount" class="input num" type="text" inputmode="decimal" required /></div>
-              <div class="field" style="grid-column: 1 / -1"><label>{{ tr('生效时间（留空立即生效）') }}</label><input v-model="groupForm.effectiveAt" class="input" type="datetime-local" /></div>
+              <div class="field"><label>{{ tr('实付折扣系数') }}</label><ElInput v-model="groupForm.discount" class="num" type="text" inputmode="decimal" required /><span class="field-focus-tip">{{ tr('0–1，2 折填 0.20') }}</span></div>
+              <div class="field"><label>{{ tr('生效时间') }}</label><ElDatePicker v-model="groupForm.effectiveAt" type="datetime" value-format="YYYY-MM-DDTHH:mm" format="YYYY-MM-DD HH:mm" value-on-clear="" :placeholder="tr('选择日期')" :aria-label="tr('生效时间')" :teleported="false" /><span class="field-focus-tip">{{ tr('留空立即生效') }}</span></div>
             </div>
           </template>
 
           <!-- Team Terms Form -->
           <template v-else-if="tab === 'teams'">
-            <div class="form-grid">
+            <div class="form-stack">
               <div class="field">
                 <label>{{ tr('目标团队') }}</label>
-                <HistoryFilter v-model="teamForm.id" :load-page="canReadTeams ? teamPage : undefined"
+                <HistoryFilter kind="team" v-model="teamForm.id" :load-page="canSearchTeams() ? teamPage : undefined"
                   :label="tr('目标团队')" required @select="rememberTeam" />
-                <span v-if="!canReadTeams" class="hint">{{ tr('搜索团队需要账号管理权限，可填写已知团队 ID。') }}</span>
-                <span v-else-if="teamForm.id && teamName(teamForm.id) !== teamForm.id" class="hint">{{ teamName(teamForm.id) }}</span>
+                <span v-if="!canSearchTeams()" class="hint">{{ tr('搜索团队需要账号管理权限，可填写已知团队 ID。') }}</span>
+                <TeamName v-else-if="teamForm.id && knownTeam(teamForm.id)" class="hint"
+                  :name="knownTeam(teamForm.id).name" :diagnostic="knownTeam(teamForm.id).diagnostic" />
               </div>
               <div class="field">
-                <label>{{ tr('绑定客户组 ID（留空解除）') }}</label>
-                <HistoryFilter v-model="teamForm.groupId" :items="knownGroups" :label="tr('客户组 ID')" :placeholder="tr('例如：growth-tier')" />
+                <label>{{ tr('绑定客户组 ID') }}</label>
+                <HistoryFilter kind="group" v-model="teamForm.groupId" :items="knownGroups" :placeholder="tr('例如：growth-tier')" />
+                <span class="field-focus-tip">{{ tr('留空解除') }}</span>
               </div>
-              <div class="field"><label>{{ tr('合同标签（逗号分隔）') }}</label><input v-model="teamForm.tagsText" class="input mono" placeholder="standard-sla, batch-enabled" /></div>
-              <div class="field"><label>{{ tr('生效时间（留空立即生效）') }}</label><input v-model="teamForm.effectiveAt" class="input" type="datetime-local" /></div>
+              <div class="field"><label>{{ tr('合同标签') }}</label><ElInput v-model="teamForm.tagsText" class="mono" :placeholder="tr('如：{0}', 'standard-sla, batch-enabled')" /><span class="field-focus-tip">{{ tr('多个标签用逗号分隔') }}</span></div>
+              <div class="field"><label>{{ tr('生效时间') }}</label><ElDatePicker v-model="teamForm.effectiveAt" type="datetime" value-format="YYYY-MM-DDTHH:mm" format="YYYY-MM-DD HH:mm" value-on-clear="" :placeholder="tr('选择日期')" :aria-label="tr('生效时间')" :teleported="false" /><span class="field-focus-tip">{{ tr('留空立即生效') }}</span></div>
             </div>
           </template>
 
           <!-- Prepaid Media Limit Form -->
           <template v-else>
             <div class="form-grid">
-              <div class="field"><label>{{ tr('规则 ID') }}</label><input v-model="mediaForm.id" class="input mono" required :placeholder="tr('例如：wan-video-cap')" /></div>
-              <div class="field"><label>{{ tr('币种 (ISO 3字母)') }}</label><input v-model="mediaForm.currency" class="input mono" maxlength="3" required /></div>
+              <div class="field"><label>{{ tr('规则 ID') }}</label><ElInput v-model="mediaForm.id" class="mono" required :placeholder="tr('例如：wan-video-cap')" /></div>
+              <div class="field"><label>{{ tr('币种') }}</label><ElSegmented v-model="mediaForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('币种')" /></div>
               <div class="field">
                 <label>{{ tr('公开模型') }}</label>
-                <HistoryFilter v-model="mediaForm.publicModel" :load-page="canReadCatalog ? publicationPage : undefined"
-                  :label="tr('公开模型')" :placeholder="tr('例如 wan2.1-t2v')" />
+                <HistoryFilter kind="model" v-model="mediaForm.publicModel" :load-page="canReadCatalog ? publicationPage : undefined"
+                  :placeholder="tr('例如 wan2.1-t2v')" />
               </div>
               <div class="field">
                 <label>{{ tr('接入点') }}</label>
-                <HistoryFilter v-model="mediaForm.endpointId" :load-page="canReadCatalog ? endpointPage : undefined"
-                  :label="tr('接入点')" :placeholder="tr('留空表示按公开模型兜底')" />
+                <HistoryFilter kind="endpoint" v-model="mediaForm.endpointId" :load-page="canReadCatalog ? endpointPage : undefined"
+                  :placeholder="tr('留空表示按公开模型兜底')" />
               </div>
-              <div class="field"><label>{{ tr('协议 (protocol，可选)') }}</label><input v-model="mediaForm.protocol" class="input mono" :placeholder="tr('例如 dashscope-video / ark-video')" /></div>
-              <div class="field"><label>{{ tr('单次最大预扣金额（十进制原文）') }}</label><input v-model="mediaForm.maxChargePerRequest" class="input num" type="text" inputmode="decimal" required :placeholder="tr('例如 18.50')" /></div>
+              <div class="field"><label>{{ tr('协议') }}</label><ElInput v-model="mediaForm.protocol" class="mono" :placeholder="tr('例如 dashscope-video / ark-video')" /><span class="field-focus-tip">{{ tr('可选，留空表示适用全部协议') }}</span></div>
+              <div class="field"><label>{{ tr('单次最大预扣金额') }}</label><ElInput v-model="mediaForm.maxChargePerRequest" class="num" type="text" inputmode="decimal" required :placeholder="tr('例如 18.50')" /></div>
             </div>
           </template>
 
-          <p v-if="publishError" class="alert alert-danger" style="margin: 0">{{ publishError }}</p>
+          <ElAlert v-if="publishError" type="error" :closable="false" show-icon role="alert">{{ publishError }}</ElAlert>
         </div>
 
         <div class="modal-footer">
-          <button class="btn" type="button" @click="publishDialog?.close()">{{ tr('取消') }}</button>
-          <button class="btn btn-primary" type="submit" :disabled="publishing">{{ publishing ? tr('正在保存…') : tab === 'prepaidMedia' ? tr('保存规则') : tr('发布新版本') }}</button>
+          <ElAlert v-if="costApproval" type="warning" :closable="false" show-icon role="alert" class="cost-review">{{ costApproval.message }} · {{ scheduledAt ? fmtTime(scheduledAt) + ' ' + adminSession.timeZone : tr('立即生效') }}</ElAlert>
+          <ElButton class="btn" :disabled="publishing" @click="dismissPublish">{{ costApproval ? tr('不发布，返回修改') : tr('取消') }}</ElButton>
+          <ElButton class="btn btn-primary" native-type="submit" :disabled="publishing || retail && !retailReview">{{ publishing ? tr('正在保存…') : costApproval || retail ? tr('确认发布') : tab === 'prepaidMedia' ? tr('保存规则') : tr('发布新版本') }}</ElButton>
         </div>
       </form>
-    </dialog>
-  </div>
+    </EditorDialog>
+  </section>
 </template>
 
 <style scoped>
-.pricing-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; max-width: 100%; }
-.pricing-actions .history-filter { flex: 1 1 220px; }
+.alert-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.alert-actions .btn { flex-shrink: 0; }
+.modal-footer { flex-wrap: wrap; }
+.cost-review { flex: 1 0 100%; margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.pricing-head-actions { display: flex; gap: 8px; flex-wrap: nowrap; align-items: center; flex-shrink: 0; }
+.pricing-toolbar { display: flex; align-items: center; justify-content: flex-start; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+.pricing-filter-bar { display: flex; align-items: center; gap: 8px; max-width: 100%; }
 .cost-note { margin: 6px 0 0; overflow-wrap: anywhere; white-space: normal; }
-td .cost-note { min-width: 190px; max-width: 320px; }
+.cost-inline { display: inline-flex; align-items: center; gap: 6px; flex-wrap: nowrap; }
+.cost-badge { white-space: nowrap; flex-shrink: 0; cursor: help; }
 .rate-pills { display: flex; flex-wrap: wrap; gap: 5px; }
 .rate-chip {
   display: inline-flex;
@@ -1457,12 +1725,9 @@ td .cost-note { min-width: 190px; max-width: 320px; }
 @media (max-width: 780px) {
   .inline-pair, .rule-builder-row { grid-template-columns: 1fr; }
 }
-.sync-form-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px 12px;
-}
-.sync-form-grid .source-url { grid-column: span 2; }
+.sync-form-grid { max-width: 960px; }
+.card-header :deep(.el-date-editor.sync-effective-picker) { width: 196px; --el-date-editor-width: 196px; flex: 0 0 196px; }
+.modal-body :deep(.el-date-editor) { width: min(220px, 100%); --el-date-editor-width: min(220px, 100%); align-self: flex-start; }
 .sync-target-adder {
   display: grid;
   grid-template-columns: 1fr 1.2fr 1.2fr auto;
@@ -1474,7 +1739,7 @@ td .cost-note { min-width: 190px; max-width: 320px; }
   gap: 6px;
   margin-top: 8px;
 }
-.sync-target-chip {
+.sync-target-chip :deep(.el-tag__content) {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1488,8 +1753,7 @@ td .cost-note { min-width: 190px; max-width: 320px; }
   line-height: 1;
   padding: 0 2px;
 }
-.sync-table th,
-.sync-table td {
+.sync-table :deep(:is(th, td)) {
   padding: 9px 10px;
 }
 .sync-diff-list {
@@ -1515,16 +1779,13 @@ td .cost-note { min-width: 190px; max-width: 320px; }
 .diff-add { color: var(--accent); font-weight: 700; }
 .diff-same { color: var(--text-muted); }
 @media (max-width: 1150px) {
-  .sync-form-grid,
   .sync-target-adder {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (max-width: 600px) {
-  .sync-form-grid,
   .sync-target-adder {
     grid-template-columns: minmax(0, 1fr);
   }
-  .sync-form-grid .source-url { grid-column: auto; }
 }
 </style>

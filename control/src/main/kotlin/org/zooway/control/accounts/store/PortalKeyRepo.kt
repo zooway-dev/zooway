@@ -21,16 +21,17 @@ internal class PortalKeyRepo(private val db: JdbcTemplate) {
             FROM account_member m JOIN account_team t ON t.id=m.team_id JOIN account_user u ON u.id=m.user_id
             LEFT JOIN billing_wallet w ON w.team_id=m.team_id AND NOT w.deleted
             WHERE m.user_id=? AND m.team_id=? AND m.portal_access AND NOT m.deleted AND NOT t.deleted AND NOT u.deleted AND u.status='active'
+            AND m.team_id NOT IN $DIAGNOSTIC_TEAM_IDS
             FOR SHARE OF u,m""", id, digest, name, prefix, retry, affinity, conversion, owner, team) != 0
 
     fun insertDiagnostic(keyId: UUID, digest: String, id: UUID, team: UUID, prefix: String) {
-        db.update("""INSERT INTO account_api_key(id,digest,name,user_id,team_id,diagnostic,key_prefix)
-            VALUES(?,?,'Operator diagnostics',?,?,true,?)""", keyId, digest, id, team, prefix)
+        db.update("""INSERT INTO account_api_key(id,digest,name,user_id,team_id,diagnostic,key_prefix,allow_protocol_conversion)
+            VALUES(?,?,'Operator diagnostics',?,?,true,?,false)""", keyId, digest, id, team, prefix)
     }
 
     fun insertPlayground(id: UUID, digest: String, user: UUID, team: UUID): Boolean =
-        db.update("""INSERT INTO account_api_key(id,digest,name,user_id,team_id,playground,retry_enabled)
-            VALUES (?,?,'Playground',?,?,true,true)
+        db.update("""INSERT INTO account_api_key(id,digest,name,user_id,team_id,playground,retry_enabled,allow_protocol_conversion)
+            VALUES (?,?,'Playground',?,?,true,true,false)
             ON CONFLICT (user_id,team_id) WHERE playground AND NOT deleted DO NOTHING""",
             id, digest, user, team) == 1
 

@@ -12,7 +12,8 @@ import reactor.core.scheduler.Schedulers
 /** One upstream stream owns these frames, including the tail received after its HTTP client detaches. */
 internal class SseInferenceLog(private val attempt: AttemptRef, private val clock: Scheduler = Schedulers.parallel(),
                             private val rawFrames: Boolean = true, private val answer: SseAnswer? = null,
-                            private val indexText: Boolean = true, private val captureFault: (() -> Boolean)? = null) {
+                            private val indexText: Boolean = true, private val captureFault: (() -> Boolean)? = null,
+                            val inspectBeforeCapture: Boolean = false) {
     private class Block(val at: Instant) {
         val frames = mutableListOf<Map<String, Any>>()
         var bytes = 0
@@ -24,7 +25,14 @@ internal class SseInferenceLog(private val attempt: AttemptRef, private val cloc
     private val searchTail = if (rawFrames && indexText) InferenceLog.SearchTail() else null
     // A bad frame can end both the parser and the HTTP exchange. Only those exceptional paths compete.
     private val loggedFault = captureFault?.let { java.util.concurrent.atomic.AtomicLong(-1) }
-    fun wantsFault(): Boolean = captureFault?.invoke() == true
+    fun wantsFault(): Boolean = !inspectBeforeCapture && captureFault?.invoke() == true
+
+    // Never persist uninspected partial data when provider errors can contain private information.
+    fun inspected(index: Long, frame: ByteArray, output: String?, failed: Boolean) {
+        if (failed && captureFault?.invoke() == true)
+            InferenceLog.write("protocol", attempt, "sse_chunk", index, 0, frame, 0, frame.size, true, indexText = indexText)
+        write(index, 0, frame, 0, frame.size, true, output, inspected = true)
+    }
 
     fun issue(index: Long, reason: String, frame: ByteArray? = null, end: Int = frame?.size ?: 0) {
         answer?.issue(index, reason)
@@ -46,7 +54,9 @@ internal class SseInferenceLog(private val attempt: AttemptRef, private val cloc
         InferenceLog.write("protocol", attempt, "sse_chunk", index, 0, frame, 0, frame.size, false, indexText = indexText)
     }
 
-    fun write(index: Long, piece: Long, bytes: ByteArray, start: Int, end: Int, complete: Boolean, output: String? = null): Long {
+    fun write(index: Long, piece: Long, bytes: ByteArray, start: Int, end: Int, complete: Boolean, output: String? = null,
+              inspected: Boolean = false): Long {
+        if (inspectBeforeCapture && !inspected) return piece
         if (!rawFrames) {
             answer?.piece(index, end - start, complete)
             return piece

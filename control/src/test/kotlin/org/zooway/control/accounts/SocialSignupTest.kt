@@ -160,7 +160,7 @@ internal class SocialSignupTest {
     }
 
     @Test fun `both verified social callbacks create one personal prepaid wallet and keep the original invitation`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             Idp(temp).use { idp ->
                 val f = Flow(pg,idp)
                 for (preset in listOf("github","linuxdo")) verifySignup(f,preset)
@@ -206,7 +206,7 @@ internal class SocialSignupTest {
     }
 
     @Test fun `bad invitations roll back signup and Linux DO enforces account state and trust before binding`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             Idp(temp).use { idp ->
                 val f = Flow(pg,idp)
                 f.configure("linuxdo")

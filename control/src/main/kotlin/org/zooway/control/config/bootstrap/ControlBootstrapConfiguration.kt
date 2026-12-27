@@ -52,6 +52,6 @@ internal class ControlBootstrapConfiguration {
 
     @Bean fun initializeOperator(settings: ControlDatabaseSettings, operators: OperatorAccountService) = SmartInitializingSingleton {
         if (settings.initialAdminPassword.isNotEmpty() || settings.initialPortalPassword.isNotEmpty())
-            operators.initialize("admin", settings.initialAdminPassword, settings.initialPortalPassword, null, "installation")
+            operators.initialize("admin", settings.initialAdminPassword, settings.initialPortalPassword.ifEmpty { null }, null, "installation")
     }
 }

@@ -2,24 +2,24 @@
 
 [English](deployment.md) · 简体中文 · [使用手册](README.zh-CN.md)
 
-通过 Docker Compose 一键拉起单机全功能网关（内置 Gateway、Protocol、Control、双端界面与 Nginx）以及独立的 PostgreSQL 15 容器；默认仅在 `127.0.0.1:8080` 暴露统一入口，宿主机无需预装 Java、Node 或数据库。
+默认 Docker Compose 编排运行一个 Zooway 容器（内含 Gateway、Protocol、Control、双端界面与 Nginx）和独立的 PostgreSQL 15 容器。只在 `127.0.0.1:8080` 暴露统一入口，宿主机无需预装 Java、Node 或数据库。
 
-> [!TIP]
-> **已有运行中的 Zooway 站点？** 请直接查看[升级与回退指南](upgrade.zh-CN.md)，保留原有数据库、凭据与日志卷，不要重新初始化。
+> [!IMPORTANT]
+> **已有 v0.0.2 站点**请先看[升级与回退](upgrade.zh-CN.md)，再启动新版镜像。**新装 v0.0.3** 请为 Control 准备空库。Flyway 在同一事务内执行 V1、V2 和出厂初始化，无需手工执行 SQL。
 
 <a id="quick-install"></a>
 ## 1. 一键启动服务
 
-环境要求：**Docker Engine 25.0+**、**Docker Compose v2.20.2+**，官方镜像支持 `linux/amd64`（安装器会自动校验版本；ARM64 支持已列入路线图）。
+使用 **Docker Engine 25.0+**、**Docker Compose v2.20.2+** 和 `linux/amd64` 镜像。安装器会检查这两个版本。
 
-在 Linux 或 macOS 终端按你的宿主机形态任选一条执行：
+在 Linux 或 macOS 上首次试用时，按部署形态**任选一条**命令。下方示例从 `main` 下载文件并使用 `latest` 镜像，可能仍是较早版本。生产部署或希望与本指南版本一致时，请等目标版本可用后[锁定文件和镜像](#production-install)。
 
 ```bash
 # 方式一（推荐 · B 单机合设，适合单台 2C4G）：应用（1536m 固定堆）+ 本地 PostgreSQL 15，目录 ~/.zooway
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash
 
 # 方式二（A 外置 PostgreSQL / 云 RDS，适合应用独占 2C4G）：应用（2560m 固定堆），目录 ~/.zooway-external-pg
-# 在 Bash 中隐藏输入密码，避免写入命令历史；默认端口 5432、默认库名 zooway
+# 在 Bash 中隐藏输入密码，避免写入命令历史。默认端口 5432、默认库名 zooway
 (
   printf 'PostgreSQL password: ' >&2
   IFS= read -r -s CONTROL_ACCOUNTS_DB_PASSWORD || exit 1
@@ -33,15 +33,17 @@ curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh |
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash -s -- --cluster
 ```
 
-启动完成后，即可通过以下三个默认入口访问服务：
+先用 `curl -fsSi http://127.0.0.1:8080/readyz` 确认返回 HTTP 200，再访问下列默认入口。
 
-| 入口 | 默认地址 | 用途 |
+| 入口 | 默认地址 | 凭据 |
 | --- | --- | --- |
-| 运营后台 | `http://127.0.0.1:8080/control/` | 首次初始化、配置上游密钥、定价路由与财务对账 |
-| 租户门户 | `http://127.0.0.1:8080/portal/` | 模型广场、在线体验、签发团队 API Key 与自助查账 |
-| API 统一入口 | `http://127.0.0.1:8080/gateway/v1` | OpenAI / Anthropic / Gemini 协议调用基址 |
+| 运营后台 | `http://127.0.0.1:8080/control/` | 初始化用引导令牌，之后用具名管理员账号 |
+| 租户门户 | `http://127.0.0.1:8080/portal/` | 门户账号 |
+| 模型 API | `http://127.0.0.1:8080/gateway` | 团队 API Key |
 
-本地 PostgreSQL 15 默认保存在独立持久化卷中，重建容器不丢数据；如需挂载宿主机数据盘或更改编排目录，可在安装前指定 `ZOOWAY_PG_DATA=/data/zooway-pg` 或 `ZOOWAY_DIR=/srv/zooway`。三种形态默认使用各自独立的目录与 Compose 项目名，避免混用数据库与待上报日志：
+OpenAI 兼容客户端的基址用 `/gateway/v1`。客户端会自行追加 API 版本时，基址用 `/gateway`，最终请求路径如 `/gateway/v1/messages` 或 `/gateway/v1beta/models/{model}:generateContent`。外层反代须保留这些路径、鉴权头、SSE 和 WebSocket 升级。
+
+本地 PostgreSQL 15 默认保存在独立持久化卷中，重建容器不丢数据。如需挂载宿主机数据盘或更改编排目录，可在安装前指定 `ZOOWAY_PG_DATA=/data/zooway-pg` 或 `ZOOWAY_DIR=/srv/zooway`。三种形态默认使用各自独立的目录与 Compose 项目名，避免混用数据库与待上报日志。
 
 | 部署形态 | 默认目录与 `.env` 路径 |
 | --- | --- |
@@ -51,39 +53,47 @@ curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh |
 
 ### 凭据文件与版本锁定
 
-初始化脚本首次运行会自动生成四项随机密钥并写入对应目录的 `.env`：数据库密码、首次初始化引导令牌、托管凭据主密钥（`ZOOWAY_CREDENTIAL_KEY`）以及三服务内部服务令牌。
+安装器将数据库密码、启动引导令牌、托管凭据主密钥（`ZOOWAY_CREDENTIAL_KEY`）和内部服务令牌写入 `.env`。新装本地编排时会随机生成缺少的凭据。外置 PostgreSQL 需提供已有密码，新站须使用空库。
 
-- 若首次安装前已在 Shell 中导出某项凭据，安装器会将其持久化写入 `.env`；后续重跑遇到与 `.env` 冲突的外部环境变量时会直接报错拦截。
-- 安装器固定读取本目录 `.env` 与 `compose.yaml`，并保留同目录的 `compose.override.yaml`（或 `.yml`）。同一键以最后一次赋值为准；密钥、外置库参数与数据目录须填字面量（含 `$` 时请用单引号包裹）。
-- 生产环境建议在 `.env` 中通过 `ZOOWAY_IMAGE_TAG` 固定[已发布版本](https://github.com/zooway-dev/zooway/releases)（默认为 `latest`；显式指定完整镜像名优先）。`ZOOWAY_REF` 仅决定安装器下载哪一版编排与初始化脚本。
+- 首次安装前若已在 Shell 中提供上述四项凭据，`install.sh` 会保存它们，后续重跑遇到冲突值会报错。密钥、外置库参数与数据目录使用字面量，含 `$` 的值用单引号包裹。
+- 单独安全备份 `.env`。重置数据库密码可能导致应用无法连接原库，更换主密钥可能导致已托管的上游密钥无法解密。
+- 管理时沿用安装器输出的项目名、`.env`、`compose.yaml` 及已有的 `compose.override.yaml` 或 `.yml`。`ZOOWAY_REF` 选择下载的文件，在 `.env` 设置 `ZOOWAY_IMAGE_TAG` 才能持久锁定镜像版本。完整镜像名优先。
 
-> [!IMPORTANT]
-> **请独立备份 `.env`，切勿在已有站点上删除后重新生成。** 新的数据库密码无法连接原有 PostgreSQL，新的 `ZOOWAY_CREDENTIAL_KEY` 也无法解密已托管的上游 API Key。修改端口等启动配置后，在原目录沿用原项目名执行 `docker compose up -d --wait` 应用（重建容器会短暂中断服务）。
+<a id="production-install"></a>
+### 生产安装、Windows 与源码构建
 
-### 手动下载、Windows 与源码构建
-
-如果不习惯管道执行，也可手动下载文件后启动（外置库版请保存为 `compose.yaml` 后先在 `.env` 中填入真实库地址与密码；三服务版请下载 `deploy/cluster/compose.yaml`）：
+新站先确认[目标版本](https://github.com/zooway-dev/zooway/releases)及所需镜像全部可用，文件和镜像使用同一标签。将 `mode` 设为 `standalone`、`external-pg` 或 `cluster`，使用新目录并确认该项目没有沿用旧卷。
 
 ```bash
-# 单机合设版手动启动
-mkdir -p ~/.zooway && cd ~/.zooway
-curl -fsSLO https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/init-env.sh
+set -eu
+version=v0.0.3
+mode=standalone
+case "$mode" in
+  standalone)  dir="$HOME/.zooway";             file=standalone/compose.yaml ;;
+  external-pg) dir="$HOME/.zooway-external-pg"; file=standalone/compose.external-pg.yaml ;;
+  cluster)     dir="$HOME/.zooway-cluster";     file=cluster/compose.yaml ;;
+  *) exit 1 ;;
+esac
+mkdir -m 700 "$dir"
+cd "$dir"
+base="https://raw.githubusercontent.com/zooway-dev/zooway/$version/deploy"
+curl -fsSL "$base/$file" -o compose.yaml
+curl -fsSLO "$base/standalone/init-env.sh"
 bash init-env.sh
-docker compose up -d --wait
-
-# 外置 PostgreSQL / RDS 手动启动
-mkdir -p ~/.zooway-external-pg && cd ~/.zooway-external-pg
-curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/compose.external-pg.yaml -o compose.yaml
-curl -fsSLO https://raw.githubusercontent.com/zooway-dev/zooway/main/deploy/standalone/init-env.sh
-bash init-env.sh
-# 启动前编辑 .env，填入外置库 JDBC 地址、用户名与真实数据库密码
-docker compose up -d --wait
+printf 'ZOOWAY_IMAGE_TAG=%s\n' "$version" >> .env
 ```
 
-Windows PowerShell 用户下载 `compose.yaml` 与 `init-env.ps1` 后，依次运行 `.\init-env.ps1` 与 `docker compose up -d --wait`（WSL 挂载盘无法保持 `0600` 权限时也建议改用 PowerShell 助手）。
+外置 PostgreSQL 15+ 在启动前编辑 `.env`，填写 `CONTROL_ACCOUNTS_JDBC_URL`、`CONTROL_ACCOUNTS_DB_USER`，并替换自动生成的 `CONTROL_ACCOUNTS_DB_PASSWORD`。排查 Shell 环境变量覆盖，确认每个 Zooway 镜像都是所选版本。
 
-如需从本地 Git 源码自行构建而非拉取 GHCR 镜像，先 `build` 再 `up`（调试时可追加 `--build-arg ENABLE_AOT=false` 跳过构建期 AOT 训练以加速）：
+```bash
+docker compose --env-file .env -f compose.yaml config --images
+docker compose --env-file .env -f compose.yaml pull
+docker compose --env-file .env -f compose.yaml up -d --wait
+```
+
+Windows 用户将同版编排下载为 `compose.yaml`，再下载 [init-env.ps1](../deploy/standalone/init-env.ps1)。在 PowerShell 运行 `.\init-env.ps1`，在 `.env` 中设置镜像标签和数据库参数，随后执行上面的三条 Compose 命令。WSL 挂载盘无法保持 `0600` 权限时也可采用此方法。
+
+从源码构建时，在仓库根目录选择下方一组命令。两种形态共用 `deploy/standalone/.env`。开发调试时可在构建命令末尾加 `--build-arg ENABLE_AOT=false` 跳过 AOT 训练。
 
 ```bash
 # 单机版从仓库根目录本地构建并启动
@@ -100,11 +110,11 @@ docker compose --env-file deploy/standalone/.env -f deploy/cluster/compose.yaml 
 <a id="first-time-setup"></a>
 ## 2. 首次初始化与配置上游密钥
 
-按以下 5 步完成首位管理员开户、配置加密上游密钥、创建团队并签发第一把可用的 API Key。
+前四步由站长完成。第 5 步请普通成员从自己的团队发起一次调用，这样才能验证交付和计费。
 
-### 第 1 步：读取生效的引导令牌
+### 第 1 步　读取生效的引导令牌
 
-在私密终端中执行安装器输出的两条读取命令（以下为默认单机版示例；外置库版与三服务版请替换成对应目录和项目名，三服务版从 `control` 容器读取）：
+在私密终端执行安装器输出的命令，默认单机示例如下。外置库使用 `~/.zooway-external-pg` 和 `-p zooway-external-pg`。三服务使用 `~/.zooway-cluster` 和 `-p zooway-cluster`，从 `control` 容器读取。
 
 ```bash
 cd ~/.zooway
@@ -113,101 +123,110 @@ docker compose --env-file .env -p zooway-studio -f compose.yaml exec -T app prin
 
 复制输出的令牌，切勿分享或写入日志。
 
-### 第 2 步：完成首次初始化并登录运营后台
+### 第 2 步　初始化管理员并登录
 
-打开 `http://127.0.0.1:8080/control/`，切换到 **首次初始化**。以下界面截图基于 v0.0.2（登录框右上角可切换中英文；如仍在使用 v0.0.1，界面仅提供简体中文）。
+打开 `http://127.0.0.1:8080/control/`，选择 **首次初始化**。登录框右上角可切换中英文。
 
-![Zooway 首次初始化界面](../assets/setup-bootstrap-zh.png)
+![首次初始化只需引导令牌、运维用户名和运维密码](../assets/setup-bootstrap-zh.png)
 
-按界面填写四项：
+[查看初始化表单大图](../assets/setup-bootstrap-zh.png)
 
-1. **启动引导令牌**：粘贴第 1 步输出的 `CONTROL_ACCOUNTS_ADMIN_TOKEN`。
-2. **初始运维用户名**：默认 `admin`，可按需修改。
-3. **运维控制台密码**：至少 12 个字符、不超过 72 字节。
-4. **关联门户账号密码**：至少 12 个字符，且**必须与运维控制台密码不同**。
+填写 **启动引导令牌** 和 **初始运维用户名**（默认 `admin`），设置 **运维控制台密码**。密码至少 12 个字符，按 UTF-8 编码最多 72 字节。
 
-点击 **完成初始化** 后，用刚创建的运维账号登录后台。首次登录会提示修改临时运维密码；关联门户账号的密码保持不变。
+点击 **完成初始化** 后会自动登录。若中途断开，先尝试用刚设置的运维密码登录，避免重复初始化。用环境变量或双密码脚本部署时，请按提示更换临时运维密码。
 
-### 第 3 步：填写上游供应商 API Key
+通过该表单初始化时，关联门户账号暂时没有本地密码。需要使用时，点顶栏 **去门户**，验证当前运维密码，再设置独立的门户密码。
 
-登录运营后台后，进入左侧 **模型与渠道 → 供应商**：
+<a id="quick-upstream"></a>
+### 第 3 步　接入供应商，按需试用模型
 
-- 接入内置供应商（如 `deepseek-official`、`bailian-beijing`、`volcengine-ark-beijing`、`openrouter` 等），直接点击该行右侧的 **编辑**。
-- 接入 OpenAI、Anthropic、Gemini 或自建 vLLM / 中转站，点击 **新增供应商** 并填写 **默认 Base URL**。
+![初始化引导中的供应商卡片，DeepSeek 已配置密钥](../assets/setup-provider-key-zh.png)
 
-在 **编辑供应商** 弹窗中找到 **供应商默认凭据**：
+[查看供应商选择页大图](../assets/setup-provider-key-zh.png)
 
-![编辑供应商与托管加密 API Key](../assets/setup-provider-key-zh.png)
+1. **选择供应商**。卡片标有 **已配置** 只表示已检测到密钥，点击即可选模型。其他供应商需填写密钥。选 **自定义供应商** 时，填写名称、兼容 OpenAI 对话的 API 地址和密钥，保留地址中所需的版本路径。
+2. **获取模型清单**。**保存并获取模型清单** 和 **保存并下一步** 都会保存密钥并拉取清单，不发送对话。继承该密钥的其他线路也会使用它。选一个对话型号，或手动输入。
+3. **发送测试消息** 会向所选线路发一次真实请求，可能同时保存新型号和接入点。站点承担采购成本，无需对客报价、充值或授信。每位管理员每分钟最多试用 3 次，每次最多输出 128 Token。试用不会发布、授权、自动重试或换站。结果不明时先核对调用记录。直接点 **下一步** 可跳过调用并保留选择。
+4. 在 **选择使用方式** 中选[公司内部员工](#operator-internal)、[个人付费用户](#operator-b2c)或[签约客户](#operator-b2b)，再点 **进入工作台**。这会设置全站默认首页和菜单。想稍后决定，可点 **跳过，进入工作台**。
 
-1. 将 **凭据操作** 选为 **设置托管加密 API Key**（已配置过时显示为 **轮换托管加密 API Key**）。
-2. 在 **新托管 API Key** 粘贴上游平台签发的明文 API Key——该字段为写专用，保存后服务端立即用 `ZOOWAY_CREDENTIAL_KEY` 加密落库并清空明文。
-3. 点击 **保存变更**。
+分开部署时，Protocol 读取供应商环境变量。**已配置** 只代表响应的实例，实际执行时会再次核对。后台托管密钥由 `ZOOWAY_CREDENTIAL_KEY` 加密。轮换前请在 **供应商** 中核对目标地址和受影响的线路。接入 Azure OpenAI 或 Microsoft Foundry 时，先升级所有执行节点，再用 **快速接入** 核对部署名，按需配置[资源密钥或身份](configuration.zh-CN.md#microservices-and-routing)。
 
-随后确认三个发布前置条件：
-- 在 **接入点** 确认目标线路已启用并通过校验；
-- 在 **公开模型发布** 将同一型号的接入点绑定到公开模型名（**按协议指定路由**留空使用默认顺序；一旦显式配置，仅开放列出的协议）；
-- 在 **价目与定价** 核对采购价与对客价。
+> [!IMPORTANT]
+> **新站**仅本次短对话可以使用未上架线路。**从 v0.0.2 升级的站点**须先上架调用名、单独授权诊断团队，并满足发布受众限制。向全部客户团队开放也不能跳过此检查。
 
-> [!NOTE]
-> 升级已有站点会保留原有模型分类。如果 `qwen-audio-3.1-realtime-flash` 或 `qwen-audio-3.1-realtime-plus` 仍在「音频处理」中，可在 **模型与渠道 → 模型库** 将分类改为 **realtime（实时语音）**，以便门户按「实时语音」筛选。
+<a id="publish-and-deliver"></a>
+### 第 4 步　发布与交付
 
-### 第 4 步：创建团队、授权模型并配置资金
+在工作台按当前进度点 **继续接入**、**继续准备发布** 或 **继续交付**。也可从 **模型发布 → 快速接入** 选择供应商和型号。
 
-运营后台权限**不附带**模型调用权限，所有 API 调用均按团队计费与隔离。进入左侧 **租户与团队**，点击 **新建团队** 创建普通团队，再打开管理弹窗：
+1. **确认线路**。复用或创建接入点，等待协议校验完成。点 **重新检查** 只核对配置，不调用模型。
+2. **确认调用名**。沿用已有调用名，或填写新名称，点 **预览发布**，核对协议后 **确认发布**。新发布默认对游客隐藏模型与价格，对客报价与授权需另行设置。给已有调用名 **确认追加候选** 后，已授权团队可能改走新线路，请事先核对受影响的协议和成本。
+3. **核对成本与规格**。确认币种和每百万 Token 单价。缺采购价时实际成本未知。预付或有限授信的后付对话需在 **模型接入管理 → 模型型号** 设置上下文窗口和最大输出，按所有线路都支持的规格填写正整数。编辑框中 1 K Token 等于 1,024 Token。列表中 1,000 和 1,024 的整倍数均可简写为 K，填写精确上限时请切换到 Token。
+4. **选择开放范围**。按[经营场景](#operator-guide)完成交付。有范围选择时默认 **仅指定团队可用**。选择 **全部团队可用 → 确认开放** 须同时有 `catalog` 和 `accounts` 权限，覆盖符合条件的现有与后续普通团队。客户组和合同标签限制仍然生效。切回指定团队时保留原有单独授权。
 
-![团队成员管理与模型授权](../assets/setup-team-grant-zh.png)
+   ![示例团队的成员角色、单独授权与当前生效的模型](../assets/setup-team-grant-zh.png)
 
-1. **配置资金**：在 **钱包与结算方式** 中为预付团队充入余额，或切为后付并设置授信上限。
-2. **添加成员**：在 **团队成员与权限** 中按登录名、姓名或 ID 查找门户用户（点 **＋** 可就地新建账号并回填），按需勾选 **设为团队管理员**，点 **添加成员** 生效。
-3. **授权模型**：在 **单独授权的模型** 中搜索、按厂商筛选，或用 **批量粘贴 → 加入已选** 录入准确公开模型名（先处理未匹配项再保存；无模型浏览权限时请向发布人员核对名称）。点击 **保存授权** 后核对 **当前生效的模型**（客户组和合同标签可能进一步收窄范围）。
+   [查看团队授权大图](../assets/setup-team-grant-zh.png)
 
-### 第 5 步：在租户门户签发 API Key
+5. **交接给成员**。部门或客户团队授权生效后，在 **成员接入说明** 点 **复制说明**，核对门户地址、团队、调用名和协议再分享。说明不含密钥。
 
-打开 `http://127.0.0.1:8080/portal/`，用第 2 步设置的**关联门户账号密码**登录。点击右上角 **控制台**，确认顶栏选中刚创建的团队，进入 **API Keys → 新建 API Key**：
+#### 可选的管理员诊断
 
-![门户新建 API Key 与安全护栏](../assets/setup-portal-key-zh.png)
+有 `catalog` 权限的管理员各用自己的诊断 Key，共用 **系统诊断团队**。门户不列出这个团队，普通 API Key 不能使用它。诊断授权不改变客户权限。
 
-填写 **Key 名称**，按需设置有效期、预算上限、RPM / TPM 限速、来源 IP 白名单与模型白名单，点击 **签发 API Key**。生成的 `sk-...` 密钥**仅展示一次**，立刻复制保存即可填入 SDK，或直接在左侧 **在线体验** 发送测试对话。完整多协议示例见[首次调用与对账指南](quickstart-api.zh-CN.md)。
+- **新站的诊断团队**默认后付且不设授信上限。已上架且有可用接入点的调用名默认可供诊断。要排除个别调用名，请在 **团队与组织**（内部场景为 **部门与团队**）打开 **内置团队 → 诊断模型权限**。升级站在同一入口编辑单独授权，保留原结算方式。
+- **完整体检和自由试调** 由诊断团队结算。先核对其适用报价和可用余额或授信。优先使用常规定价规则，仅在未命中规则时，具备 `pricing` 权限的管理员才能为已获授权的调用名单独补诊断价。若命中但不可用，请修正原规则。补价不授予权限，也不影响客户。
+- 展开 **完整体检（可选）**，按需选择协议，点 **完整体检 · 查看费用**。核对调用次数、预计采购费、付款团队及报价。图像检查的预留额只覆盖该项，还需为前面的调用留出费用。**确认发起** 后才会调用模型。**去试调** 只打开试调页。
+
+### 第 5 步　从门户验证交付
+
+请成员登录 `http://127.0.0.1:8080/portal/`。如用第 2 步的关联账号，请先将它加入目标团队。进入 **控制台 → 工作台总览**，核对当前团队，选择已授权的模型和协议。
+
+- **先在线体验**。选择原生协议，无需个人 Key，核对费用后手动发送一次。
+- **接入我的软件**，或从 **API Keys → 新建 API Key** [签发个人 Key](quickstart-api.zh-CN.md#personal-key)。
+
+![新建个人 API Key，选择 1 天有效期并限制为 studio-chat](../assets/setup-portal-key-zh.png)
+
+[查看新建 Key 表单大图](../assets/setup-portal-key-zh.png)
+
+试用可在 **高级设置** 选择 **1 小时** 或 **1 天**，按需核对模型、预算、来源 IP 和速率限制。门户新建 Key 默认开启[有序故障重试和渠道亲和](quickstart-api.zh-CN.md#routing)。内部部门的 Key 不设金额预算。**签发 API Key** 后仅展示一次完整密钥。请自行保管，先[免费检查授权](quickstart-api.zh-CN.md#check-access)，再[发起请求](quickstart-api.zh-CN.md#first-request)。
 
 <a id="operator-guide"></a>
-### 按业务场景落地与核对首笔账
+### 按经营场景交付
 
-登录后可在运营首页或 **系统设置与审计 → 导航管理** 选择站点预设，为所有管理员调整常用菜单顺序、首页指标和首次引导（不改变权限、路由或价格）。也可以选「稍后设置」保留当前布局、选「完整模式」展示全部授权页面，或在「全部功能」中置顶页面、按本机浏览器恢复默认侧栏。
-
-> [!TIP]
-> 验收调用和扣款时，**请务必使用普通租户团队的 API Key**。运营调试台的调用记在管理员诊断团队下，无法验证普通租户的授权与计费结果。若看不到某个功能入口，请由具备对应账号、模型、定价、审计或财务权限的同事协助。
+有 `operations` 权限的管理员可在侧栏底部或 **导航与功能** 更改全站默认场景，已有授权和计费规则保持不变。**扩展能力** 控制高级入口的显示。按 Ctrl+K 或 ⌘K 打开 **全部功能**，可搜索当前账号有权限的页面。
 
 <a id="operator-internal"></a>
-#### 企业内部自建
+#### 公司内部员工
 
-接入一个上游供应商，发布模型并授权给目标部门团队。在首页选中该部门团队，由成员用团队 Key 发起一次已获准调用后[核对用量](#operator-bill)。如列表缺少模型，对照团队生效授权与 Key 模型白名单。无需开启公开注册或支付。
+选择已有部门，或点 **创建内部部门 → 创建并选中**。只有内部自建站点能新建部门。部门统计用量与采购成本，无需对客价、钱包或授信，创建后不能改为收费团队。需要授权时，点 **给团队授权 → 保存授权**。选择已有门户用户或 **新建员工账号**，再明确点 **添加成员**。请员工发起请求，按所选模型与协议[核对本人用量](#operator-bill)。
 
 <a id="operator-b2b"></a>
-#### 企业供货（B2B）
+#### 签约客户
 
-按合同为客户团队试算采购价与对客价，确认预付余额或授信条件，安全交付团队 Key 并确认对方签收。打开[客户账单](#operator-bill)，对比同一笔对客收费与每次上游尝试的采购成本；遇到用量待核或缺价时，先查明原因再对账。
+选择客户团队，或点 **新建团队 → 创建并选中**。预付团队初始余额为零，新建后付团队还需 `finance` 权限。新增授权时点 **核对报价与授权**，确认预计合同价再 **保存授权**。条款有变化时重新预览。添加成员，点 **管理团队资金** 核对余额或授信上限，再对比[客户收费](#operator-bill)与每次上游尝试的采购成本。
 
 <a id="operator-b2c"></a>
-#### 个人零售（B2C）
+#### 个人付费用户
 
-实测一次新用户注册，确认默认可见模型与定价。用原支付订单核对充值入账，再用[请求号](#operator-bill)核对钱包实扣；未见入账先查原订单。首页只检查有限的近期记录，「待核对」不代表支付失败，引导也不会自动下单或调用模型。
+试算个人钱包报价，设置 **注册默认模型** 后按新用户复核。该清单用于以后新建的个人团队。验证充值和注册后再开放服务。具备 `finance` 权限时，可核对同一用户为自己的个人团队正式充值到账后，是否成功调用所选调用名并产生同币种正金额实扣。此项检查覆盖全部可查账务历史，不发邮件、不付款、不调用模型。
 
 <a id="operator-bill"></a>
 ### 核对一笔租户请求
 
-1. 请用户按[首次调用指南](quickstart-api.zh-CN.md#first-request)免费校验权限并发起一笔已确认费用的请求，仅接收[脱敏报障信息](quickstart-api.zh-CN.md#support)（即使客户端中途断开，也要保留 `X-Request-Id`）。
-2. 在 **账务与任务运维 → 全部账单** 按请求号查询，核对团队、模型、时间与币种。租户用量以最终交付的那次尝试为准；如果发生跨站重试，各次上游采购成本分别记录，但对客只按原请求计费一次。
-3. 预付团队核对实扣、冻结释放与钱包流水；后付团队分开核对应收与回款。遇到缺单或待核，先查明原因再决定重试或人工调账。
-4. 具备审计权限时，打开 **全链路诊断** 查看失败阶段：被拒请求优先核对余额/授信、Key 预算、限速与并发（429 也可能来自上游）。仅选中路由不能证明上游已收到请求，证据不全时保留待查并向上游核实。
+1. 请成员按[首次调用指南](quickstart-api.zh-CN.md#first-request)发送一次已确认费用的请求并保留 `X-Request-Id`。排查时只需[脱敏报障信息](quickstart-api.zh-CN.md#support)。
+2. 在首页 **成员请求核账** 查看请求号，或到 **成本中心 → 全部账单** 精确查询。部门和客户交付指引仅检查近 7 天内至多 50 笔匹配账单，未显示时请按原请求号查账。
+3. 核对团队、调用名、协议、时间和币种。例如 A 失败后换到 B，按 B 的交付用量核对一笔客户费用，再分开核对 A、B 的采购记录。B 成功不能证明 A 已可用。缺采购价时实际成本未知，不能按免费估算毛利。
+4. 预付看实扣和冻结释放，后付分开看应收和回款。有调整时查看原账单的调整流水。缺单、超时或交付待确认时，先在 **全链路诊断** 查原请求，再决定是否重试。选中线路不代表上游已收到请求。
 
 <a id="branding-and-config"></a>
 ## 3. 站点白标、正文留存与常用配置
 
 ### 站点白标与正文留存策略
 
-站点白标**无需重新部署**：随时在后台 **系统设置与审计 → 站点白标** 修改站名、Logo 和网站图标即可即时生效；也可以在 `.env` 中通过环境变量配置初始值。
+在 **系统设置 → 站点白标** 修改站名、Logo 和网站图标，保存后即时生效，无需重启。
 
-默认配置在 `CONTROL_INFERENCE_CAPTURE=answer` 下保留请求正文与拼合回答 **30 天**。如需通过环境变量设置初始站名或关闭新增正文与媒体归档，在 `~/.zooway/.env` 追加后执行 `docker compose up -d --wait`：
+默认保留请求正文与拼合回答 **30 天**（`CONTROL_INFERENCE_CAPTURE=answer`、`CONTROL_INFERENCE_RETENTION=30d`）。接入敏感流量前先确定正文与媒体留存策略。若要设置初始站名并关闭新增正文采集，编辑部署目录的 `.env`，先摘流排空，再沿用原 Compose 项目与编排文件执行 `docker compose up -d --wait`。所有服务和外部采集器保持相同策略。
 
 ```dotenv
 ZOOWAY_SITE_NAME='你的品牌名'
@@ -215,30 +234,32 @@ CONTROL_INFERENCE_CAPTURE=none
 ```
 
 - 在后台 **站点白标** 手工保存过品牌后，重启时以页面保存的站名为准。
-- 关闭正文采集不会删除此前已写入的历史记录（它们按原保留期自动过期）；请求汇总、账务流水与审计日志拥有独立生命周期。
+- 关闭正文采集不会删除此前已写入的历史记录（它们按原保留期自动过期）。请求汇总、账务流水与审计日志拥有独立生命周期。
 
 ### 租户手册与支持渠道
 
-- **租户手册**（**系统设置与审计 → 站点白标 → 租户手册**）：可保留跟随语言切换的官方手册、替换为你自己的公开手册地址，或隐藏外部手册入口（链接中不要携带凭据）。无论如何设置，门户均保留离线可用的首次调用、查账与报障引导；管理员的部署手册入口不受影响。
-- **支持渠道**（**站点白标 → 支持渠道**）：最多配置 8 个联系方式并调整顺序，填写名称与可选说明、图片或跳转链接。默认 **对游客可见**，内部群或内部工单请关闭该开关。门户仅在当前访客有可见渠道时显示顶栏「支持」，悬停或点击后再加载详情，支持箭头切换或横向滑动。
-  - **上传图片（推荐）**：支持 PNG / JPEG / WebP（单张 ≤ 10 MiB）。可保留整张名片，或点「裁剪」框选二维码（四周留出白边），保存前可恢复整图。浏览器仅上传自动压缩后的图片（单张 ≤ 128 KiB，总计 ≤ 512 KiB）；保存后如需找回裁掉的区域，重新选择原图即可。
-  - **填写图片地址**：也支持外部图片 URL 或 `/` 开头的站内路径（单张 ≤ 512 KiB）。外部图床须允许后台和门户匿名跨域读取；内部二维码建议直接上传，避免图床链接公开泄露。
-  - **跳转链接**：留空时仅供展示；网页链接在新标签页打开，邮件与受支持的即时通讯协议链接直接唤起本地应用。
+在 **系统设置 → 站点白标** 的 **租户手册** 中，可保留双语官方手册、改用自己的公开手册地址或隐藏外部手册入口。链接中不要携带凭据。门户内置的首次调用、查账和报障指引以及管理员的部署手册仍然可用。
+
+在 **支持渠道** 添加最多 8 个联系方式并调整顺序。默认开启 **对游客可见**，内部群或内部工单请关闭该开关。仅当访客有可见渠道时，门户才显示 **支持** 入口。
+
+- 可上传不超过 10 MiB 的 PNG、JPEG 或 WebP。点 **裁剪** 可框选二维码，四周留白。浏览器压缩后单张不超过 128 KiB，总计不超过 512 KiB。若要修改已保存的裁剪范围，请重新选择原图。
+- 可使用外部图片 URL 或 `/` 开头的站内路径，单张不超过 512 KiB。外部图床须允许后台和门户匿名跨域读取。内部二维码建议直接上传。
+- 跳转链接留空时仅展示联系方式。网页链接在新标签页打开，邮件和受支持的即时通讯链接会唤起对应应用。
 
 ### 单机常用配置速查
 
-完整 255 项生产配置见[环境变量参考](configuration.zh-CN.md)，单机最常改动的几项如下：
+完整配置见[环境变量参考](configuration.zh-CN.md)。对外收费前请核对[计费与逐笔预扣](configuration.zh-CN.md#billing-and-media)。
 
 | 配置项 | 用途 |
 | --- | --- |
-| `ZOOWAY_HTTP_PORT`、`ZOOWAY_BIND` | 修改宿主机端口与绑定地址；公网部署保持 `127.0.0.1` 并挂外层 HTTPS 反代，同时收紧 `/control/` 与 `/admin/` 访问范围（Docker 25–27 请配合宿主机防火墙限制同网段直连）。 |
-| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | 反代场景下正确提取客户端真实 IP 的可信 CIDR 列表；内置 Nginx 经回环连接 Gateway，须包含 `127.0.0.1/32` 与外层反代网段（如 `127.0.0.1/32,10.0.0.0/8`）。 |
-| `ZOOWAY_PG_DATA` | 指定 PostgreSQL 15 宿主机数据目录（如 `/data/zooway-pg`）；留空使用持久化卷 `pg-data`。 |
+| `ZOOWAY_HTTP_PORT`、`ZOOWAY_BIND` | 修改宿主机端口与绑定地址。公网部署保持 `127.0.0.1` 并挂外层 HTTPS 反代，同时收紧 `/control/` 与 `/admin/` 访问范围（Docker 25–27 请配合宿主机防火墙限制同网段直连）。 |
+| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | 反代场景下正确提取客户端真实 IP 的可信 CIDR 列表。内置 Nginx 经回环连接 Gateway，须包含 `127.0.0.1/32`，其他地址只加入实际代理链上的可信节点。 |
+| `ZOOWAY_PG_DATA` | 指定 PostgreSQL 15 宿主机数据目录（如 `/data/zooway-pg`）。留空使用持久化卷 `pg-data`。 |
 | `TZ` | 统一应用与 PostgreSQL 的业务时区（如 `Asia/Shanghai`）。 |
 | `ZOOWAY_CREDENTIAL_KEY` | 托管上游凭据主密钥，升级与迁移时必须沿用原值。 |
-| `CONTROL_INFERENCE_CAPTURE`、`CONTROL_INFERENCE_RETENTION` | 正文归档模式与保留时长，设为 `none` 停写新增正文与媒体原件。 |
-| `ZOOWAY_DEFAULT_HEAP`、`ZOOWAY_JVM_OPTS` | 调整固定堆大小或追加 JVM 参数。镜像默认启用 G1GC、`CompactObjectHeaders`、`G1HeapRegionSize=4m`、AOT 与等值固定堆；微服务模式可用 `ZOOWAY_{GATEWAY,PROTOCOL,CONTROL}_JVM_OPTS` 按角色覆盖，传 `-XX:AOTMode=off` 可显式关闭 AOT。 |
-| `SPRING_REACTOR_CONTEXT_PROPAGATION` | 默认 `auto`；追求极限纯转发吞吐时设为 `limited`。 |
+| `CONTROL_INFERENCE_CAPTURE`、`CONTROL_INFERENCE_RETENTION` | 正文归档模式与保留时长，设 `CONTROL_INFERENCE_CAPTURE=none` 停写新增正文与媒体原件。 |
+| `ZOOWAY_DEFAULT_HEAP`、`ZOOWAY_JVM_OPTS` | 调整固定堆大小或追加 JVM 参数。镜像默认启用 G1GC、`CompactObjectHeaders`、`G1HeapRegionSize=4m`、AOT 与等值固定堆。微服务模式可用 `ZOOWAY_{GATEWAY,PROTOCOL,CONTROL}_JVM_OPTS` 按角色覆盖，传 `-XX:AOTMode=off` 可显式关闭 AOT。 |
+| `SPRING_REACTOR_CONTEXT_PROPAGATION` | 默认 `auto`。追求极限纯转发吞吐时设为 `limited`。 |
 | `CONTROL_SIGNUP_SMTP_HOST`、`CONTROL_SIGNUP_SMTP_FROM` | 开启门户邮箱自助注册与密码找回，按需补齐端口、账号、密码与 TLS 配置。 |
 
 > [!WARNING]
@@ -247,21 +268,23 @@ CONTROL_INFERENCE_CAPTURE=none
 <a id="scale-out"></a>
 ## 4. 三种部署形态与默认堆配置
 
-四份官方 `linux/amd64` 镜像基于 `azul-zulu:25-jre-headless`（glibc），出厂预置原生 JDK 25 Leyden AOT 缓存（`-XX:AOTMode=auto`）与 `-XX:G1HeapRegionSize=4m`（避免 1 MiB 账务上报批次触发 G1 Humongous 分配，并锁定 AOT 缓存 Region 一致性）。当你显式指定其他 GC、旧 CDS 参数或自定义 AOT 参数时，启动器自动让位给你的配置。
+[生产镜像构建文件](../deploy/standalone/Dockerfile)使用 JDK 21 构建后端。四份 `linux/amd64` 镜像基于 `azul-zulu:25-jre-headless`，预置 JDK 25 AOT 缓存与 `-XX:G1HeapRegionSize=4m`。指定其他垃圾回收器、自定义 AOT 或旧版 CDS 参数时，启动器不再注入默认 AOT 配置。
 
 | 形态 | 适用机器 | 使用镜像 | 默认堆 (`-Xms = -Xmx`) | 说明 |
 | --- | --- | --- | --- | --- |
-| **B · 单机合设（默认）** | 单台 2C4G | `ghcr.io/zooway-dev/zooway` + 本地 PG 15 | **`1536m`** | 默认 `install.sh` 一键拉起，为同机 PG 与系统页缓存留足余量（2C2G 小机可设 `ZOOWAY_JVM_OPTS="-Xms1024m -Xmx1024m"`） |
+| **B · 单机合设（默认）** | 单台 2C4G | `ghcr.io/zooway-dev/zooway` + 本地 PG 15 | **`1536m`** | 为 PostgreSQL、JVM 堆外开销及系统预留内存。小规格主机可调整 `ZOOWAY_DEFAULT_HEAP` 并在实际负载下验证。 |
 | **A · 单机外置库** | 应用独占 2C4G + 独立 PG / 云 RDS | `ghcr.io/zooway-dev/zooway`（同一镜像） | **`2560m`** | `install.sh --external-pg` 或 `compose.external-pg.yaml` 激活，不启本地 PG |
-| **C · 多机 / K8s 微服务** | Gateway / Protocol / Control 各独占 2C4G + 独立 PG / RDS | `zooway-gateway`、`zooway-protocol`、`zooway-control` | **各 `2560m`** | 独立扩缩；多副本可进一步接入共享 NFS 槽位或 Kafka（单机试跑 `cluster/compose.yaml` 建议 12G+ 内存或调小堆） |
+| **C · 多机 / K8s 微服务** | Gateway / Protocol / Control 各独占 2C4G + 独立 PG / RDS | `zooway-gateway`、`zooway-protocol`、`zooway-control` | **各 `2560m`** | 各服务独立扩缩。[三服务编排示例](../deploy/cluster/compose.yaml)自带本地 PostgreSQL 15，单机试跑建议 12 GiB 以上内存或调小堆。[NFS 或 Kafka](configuration.zh-CN.md#scale-out-storage) 需另行配置。 |
 
 <a id="kubernetes-settings"></a>
 ## 5. Kubernetes 可选配置
 
+以下滚动替换步骤只适用于同版配置变更。升级数据库结构时，请先[摘流停旧版，再以单实例迁移](upgrade.zh-CN.md)。
+
 [单机清单](../deploy/standalone/kubernetes.yaml)中的应用可从同命名空间的 `zooway-settings` ConfigMap 读取两项非敏感设置（也可以跳过此步沿用默认值）。部署前先准备 `zooway-credentials` Secret 并将清单里的本地镜像改为集群可拉取版本。
 
 > [!TIP]
-> 数据库密码、主密钥与服务令牌请始终留在 Secret 中；上游供应商凭据优先用后台托管密钥，或放进 `zooway-providers` Secret。模型发布、路由和定价继续通过运营后台操作以保留完整审计。
+> 数据库密码、主密钥与服务令牌请始终留在 Secret 中。上游供应商凭据优先用后台托管密钥，或放进 `zooway-providers` Secret。模型发布、路由和定价继续通过运营后台操作以保留完整审计。
 
 | 变量 | 单机嵌入 | 三服务拆分 | [示例 ConfigMap](../deploy/standalone/configmap.example.yaml) 效果 |
 | --- | --- | --- | --- |
@@ -270,7 +293,7 @@ CONTROL_INFERENCE_CAPTURE=none
 
 ### 应用配置并滚动替换
 
-修改 ConfigMap 前先备份上一版文件；已运行的 Pod 必须[重建替换](https://kubernetes.io/docs/concepts/configuration/configmap/)才能读取新环境变量（单副本替换期间会短暂不可用）：
+修改 ConfigMap 前先备份上一版文件。已运行的 Pod 必须[重建替换](https://kubernetes.io/docs/concepts/configuration/configmap/)才能读取新环境变量（单副本替换期间会短暂不可用）。
 
 ```sh
 kubectl -n zooway apply -f deploy/standalone/configmap.example.yaml
@@ -280,16 +303,16 @@ kubectl -n zooway rollout status statefulset/zooway
 
 ### 三服务拆分部署
 
-如需拆分运行三个独立工作负载，按上表把 `configMapKeyRef` 复制到对应 Pod 模板，并为单副本预留维护窗口（依赖重启期间 Gateway `/readyz` 可能短暂返回 HTTP 503）：
+如需拆分运行三个独立工作负载，按上表把 `configMapKeyRef` 复制到对应 Pod 模板，并为单副本预留维护窗口（依赖重启期间 Gateway `/readyz` 可能短暂返回 HTTP 503）。
 
-1. 切换正文采集策略前先暂停新流量，等待在途请求排空；
-2. 应用 ConfigMap 后，按 **Control → Protocol → Gateway** 顺序依次滚动替换，每步确认就绪再继续（保持 PostgreSQL 运行）；
+1. 切换正文采集策略前先暂停新流量，等待在途请求排空。
+2. 应用 ConfigMap 后，按 **Control → Protocol → Gateway** 顺序依次滚动替换，每步确认就绪再继续（保持 PostgreSQL 运行）。
 3. 确认全部副本策略一致且 `/readyz` 返回 HTTP 200 后恢复流量。
 
 ### 回退、核对与变量优先级
 
-- **回退**：重新应用上一版 ConfigMap（若此前未创建过且无其他工作负载共用，执行 `kubectl -n zooway delete configmap zooway-settings`），随后再次滚动替换 Pod 并验就绪。仅回滚工作负载不会还原 ConfigMap。
-- **核对**：切为 `none` 后，推理详情接口会返回 `INFERENCE_CAPTURE_DISABLED`（不删除已存数据）；恢复 `answer` 后，保留期内的历史正文重新可读。停采期间照常计费，正文不会补录，可按请求号[核对账单](#operator-bill)。
-- **优先级**：[同名环境变量](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)按 显式 `env` → 后列 `envFrom` → 先列 `envFrom` → 镜像默认值 生效，避免将这两个键重复写入 Secret。
+- 回退时重新应用上一版 ConfigMap，再次替换 Pod 并检查就绪状态。此前没有该 ConfigMap 且无其他工作负载共用时，先移除它再替换 Pod。仅回滚工作负载不会还原 ConfigMap。
+- 设为 `none` 后，推理详情接口返回 `INFERENCE_CAPTURE_DISABLED`。恢复 `answer` 后，保留期内的历史正文重新可读。停采期间[照常计费](#operator-bill)，正文不会补录。
+- [同名环境变量](https://kubernetes.io/docs/reference/kubernetes-api/core/pod-v1/)按显式 `env`、后列 `envFrom`、先列 `envFrom`、镜像默认值的顺序生效。避免在 Secret 中重复设置这两个键。
 
 [使用手册](README.zh-CN.md) · [环境变量参考](configuration.zh-CN.md) · [首次调用与对账](quickstart-api.zh-CN.md) · [安全策略](../SECURITY.md)

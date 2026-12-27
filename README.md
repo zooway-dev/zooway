@@ -5,7 +5,8 @@
       <img src="assets/zooway-wordmark.svg" width="233" height="48" alt="Zooway">
     </picture>
   </p>
-  <p><strong>High-performance, audited AI gateway:</strong> 13,250 TPS SSE &amp; 3,300 TPS live PostgreSQL billing on 2-core JVMs.</p>
+  <p><strong>Self-hosted AI gateway for internal teams and paid APIs</strong></p>
+  <p><a href="docs/benchmarks.md">Chat SSE benchmark</a> · 13,250 TPS forwarding · 3,300 TPS with prepaid leases and PostgreSQL billing</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-1E4B7A.svg" alt="Apache-2.0"></a>
     <img src="https://img.shields.io/badge/JVM-Kotlin_%2F_JDK_21+-3474AD.svg" alt="Kotlin / JDK 21+">
@@ -25,7 +26,8 @@
   <p>
     <a href="docs/README.md">Guides</a> ·
     <a href="docs/deployment.md">Deploy</a> ·
-    <a href="docs/configuration.md">Env Vars</a> ·
+    <a href="docs/upgrade.md">Upgrade</a> ·
+    <a href="docs/configuration.md">Configuration</a> ·
     <a href="docs/quickstart-api.md">API Quickstart</a> ·
     <a href="docs/benchmarks.md">Benchmarks</a> ·
     <a href="docs/roadmap.md">Roadmap</a> ·
@@ -35,102 +37,115 @@
 
 ## Why Zooway?
 
-We refuse to benchmark an empty proxy with no billing and pretend it reflects production throughput. Zooway publishes real benchmark numbers with live, penny-accurate accounting under the same production bar: run all-in-one on a single node or scale out as distributed microservices, settle cleanly even on client disconnects, and keep every upstream failover cost traceable.
+Give clients a stable model name while you manage providers, access and prices in one place. With chat failover enabled, a request can move to another eligible upstream before the response starts. Operators can compare each attempt's purchase cost with the single customer charge for the delivered reply. Missing usage stays open for review.
 
-**Beyond plain text proxies, Zooway natively supports image, async video and bidirectional realtime voice WebSocket metering with full financial reconciliation, ready out of the box for AI short-drama and voice apps.** Multi-tenant portal, white-labeling, profit analytics, operator console and cluster scale-out, capabilities other gateways typically gate behind paid enterprise plans, are all open-sourced together.
+| Who uses the gateway? | What to verify |
+| --- | --- |
+| [Employees](docs/deployment.md#operator-internal) | Grant a department access and check an employee's usage and the site's upstream costs. Employees need no wallet top-up. |
+| [Paying individuals](docs/deployment.md#operator-b2c) | Check signup, default models and pricing. Match a paid order to wallet credit and the first request debit. |
+| [Contract customers](docs/deployment.md#operator-b2b) | Preview the customer's rates, confirm prepaid funds or credit and reconcile a member's first request. |
+
+The [portal demo](https://zooway-dev.github.io/zooway/demo/portal/) and [admin demo](https://zooway-dev.github.io/zooway/demo/control/) run with sample data in your browser. Use your own deployment for real requests. Keep credentials out of demos.
 
 ## Quick start
 
-### Quick launch with Docker
+> [!IMPORTANT]
+> This guide covers **v0.0.3**. The installer defaults to the latest published image. Check [Releases](https://github.com/zooway-dev/zooway/releases) for the tag that matches your deployment or [build from source](#build-from-source) to try this checkout in isolation.
+>
+> **Already running Zooway?** Start with [Upgrade & rollback](docs/upgrade.md). Drain traffic and back up PostgreSQL, `.env` and persistent data before changing versions. Keep the original credentials.
 
-> **Image architecture** — Official Zooway images currently target `linux/amd64` (x86-64) only. On Apple Silicon Macs and other ARM64 hosts, check that Docker can emulate `linux/amd64` containers or use an x86-64 host.
+### Install a new site with Docker
 
-Run this command on Linux or macOS with Docker Engine 25.0+ and Compose v2.20.2+. The installer checks both versions and starts Zooway with PostgreSQL 15.
+On Linux or macOS, use Docker Engine 25.0+ and Compose v2.20.2+. Official images target `linux/amd64`. On ARM64, including Apple Silicon, confirm Docker can emulate that architecture.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash
 ```
 
-PostgreSQL 15 data is stored in a persistent Docker volume by default and survives container upgrades or rebuilds. To mount a dedicated host disk path instead, set `ZOOWAY_PG_DATA=/data/zooway-pg` before running. Microservices cluster, Windows, white-labeling and manual install are covered in the [Deployment Guide](docs/deployment.md#quick-install).
+The default installation uses `~/.zooway`, a separate PostgreSQL 15 container and a persistent Docker volume. Use the [deployment guide](docs/deployment.md#quick-install) for Windows, manual installation, host storage, external PostgreSQL or three services.
 
-- **Operator Console**: `http://127.0.0.1:8080/control/`, follow the [First-Time Setup & Provider Keys Guide](docs/deployment.md#first-time-setup) for admin setup, upstream keys and team grants
-- **Tenant Portal**: `http://127.0.0.1:8080/portal/`, model catalog, API keys and Playground
-- **API Endpoint**: `http://127.0.0.1:8080/gateway/v1`, drop-in for standard SDKs, see [API Quickstart](docs/quickstart-api.md) for Anthropic, Responses and Gemini
+The addresses below work on the Docker host. Before inviting remote users, configure [HTTPS access](docs/deployment.md#branding-and-config) and share the site's public portal address.
+
+### Get a reply and give a member access
+
+1. **Admin console** — Open `http://127.0.0.1:8080/control/` and choose [Initial setup](docs/deployment.md#first-time-setup). Read the setup token in a private terminal using the installer's instructions. Set your admin password and choose **Complete setup** to sign in.
+2. **Provider test** — In the [setup wizard](docs/deployment.md#quick-upstream), choose a provider and chat model. Fetching the model list sends no chat. **Send test message** makes a single optional call at the site's expense. On a new site this works before publication. A site upgraded from v0.0.2 needs a published model and an explicit grant to the diagnostic team first.
+3. **Publication** — Choose your audience and select **Go to workspace**. Resume from the dashboard or open **Model publishing → Quick connect**. [Preview and confirm publication](docs/deployment.md#publish-and-deliver) for the public name and protocols you want to offer. New listings are hidden from guests by default.
+4. **Member access** — Check prices and grant the team access separately. For departments and customer teams, choose **Member instructions → Copy instructions**. Verify the portal URL, team, public name and protocol before sharing. Keep the provider key private.
+5. **Tenant portal** — Sign in at `http://127.0.0.1:8080/portal/` as a member of that team. For the first admin's linked account, use **Go to portal** in the admin header to set a separate portal password when prompted. Add that account to the team if needed.
+
+In **Dashboard → Overview → Quick start**, confirm your team, model and protocol. Check the price for a paid team. Select **Try in Playground** to send a message without a personal key. For an app or SDK, choose [Set up my client](docs/quickstart-api.md#personal-key) and use your personal key for this team.
 
 ### Make your first API call
 
+The example uses the OpenAI Python SDK (`python3 -m pip install -U openai`) with a local Chat endpoint. Enter the exact authorized public name and paste your personal key at the hidden prompt. For a remote site, verify the HTTPS base URL in the portal first. **A live request can incur charges.**
+
 ```python
+from getpass import getpass
 from openai import OpenAI
 
+model = input("Public Chat model name: ")
 client = OpenAI(
     base_url="http://127.0.0.1:8080/gateway/v1",
-    api_key="sk-your-team-key",
+    api_key=getpass("Personal API key: "),
+    max_retries=0,
 )
-
-resp = client.chat.completions.create(
-    model="deepseek-flash",  # replace with any model enabled on your key
+response = client.chat.completions.with_raw_response.create(
+    model=model,
     messages=[{"role": "user", "content": "Reply OK"}],
+    max_tokens=128,
 )
-print(resp.choices[0].message.content)
+print(response.headers.get("X-Request-Id"))
+print(response.parse().choices[0].message.content)
 ```
 
-<details>
-<summary><strong>Or verify directly with <code>curl</code></strong></summary>
-
-```bash
-curl http://127.0.0.1:8080/gateway/v1/chat/completions \
-  -H "Authorization: Bearer sk-your-team-key" \
-  -H "Content-Type: application/json" \
-  -d '{"model":"deepseek-flash","messages":[{"role":"user","content":"Reply OK"}]}'
-```
-
-</details>
+On success, the script prints the request ID (`X-Request-Id`) followed by the model's reply. Paste the first line into **Your request ID** in the portal to [verify usage or charges](docs/quickstart-api.md#first-bill). If a request times out, look it up before retrying. The [API guide](docs/quickstart-api.md#check-access) also covers the free model list check, curl, Responses, Messages and Gemini.
 
 ---
 
 <p align="center">
   <a href="assets/portal-models-en.png">
-    <img src="assets/portal-models-en.png" alt="Zooway tenant portal model plaza with vendor filters, protocol badges and sample prices" width="100%">
+    <img src="assets/portal-models-en.png" alt="Zooway tenant portal model catalog with vendor filters, context windows and sample prices" width="100%">
   </a>
 </p>
 
 ## Protocols & providers
 
-| Layer | Coverage |
+Availability depends on the published model, its routes, the team's grants and the key's restrictions.
+
+| Area | Coverage |
 | --- | --- |
-| **Client APIs** | OpenAI Chat / Responses · Anthropic Messages · Google Gemini · Embeddings / Rerank · Image & Video · Realtime Voice WebSocket · Offline Batch |
-| **Global** | OpenAI · Anthropic Claude · Google Gemini · Amazon Bedrock SigV4/Converse · Google Vertex AI ADC · OpenRouter |
-| **China & custom** | Alibaba Bailian · Volcengine Ark · DeepSeek · Moonshot Kimi · Zhipu Z.AI · any compatible upstream such as vLLM or SGLang |
-| **Routing** | Native pass-through by default, opt-in cross-protocol conversion, multi-upstream failover and `bedrock/claude-opus-5.5` aliases; 52 built-in model & multimodal billing templates |
+| Chat | OpenAI Chat Completions and Responses, Anthropic Messages, Google Gemini. JSON and streaming responses on supported routes. |
+| Other APIs | Embeddings, reranking, speech synthesis and transcription, image and video generation, realtime voice over WebSocket and offline Batch. Supported providers and billing units vary by task. |
+| Providers | OpenAI, Anthropic, Google Gemini, Amazon Bedrock, Google Vertex AI, Azure OpenAI, Microsoft Foundry and OpenRouter. |
+| Additional routes | Alibaba Bailian, Volcengine Ark, DeepSeek, Moonshot Kimi, Zhipu Z.AI and compatible endpoints such as vLLM or SGLang. |
+| Routing | Multiple upstreams per public name, optional business pools and [per-key routing controls](docs/quickstart-api.md#routing). Conversion requires a published route and approval by both team and key. Cross-model failover requires explicit approval and supports eligible stateless native text calls. |
 
 ## Capacity benchmarks
 
-All runs below are real native-Linux tests: **2 vCPUs max per service**, **120 s** sustained end-to-end Chat SSE per tier, reporting both the highest passing tier and the adjacent failing tier.
+A Linux benchmark on 2026-12-17 used a local simulated provider returning a 501-byte Chat SSE body. Each JVM and PostgreSQL had separate limits of **2 physical cores and 4 GiB**. All-in-one used one JVM and microservices used three. Each **120-second** window measured a target request rate. Forwarding disabled billing and diagnostics. Live billing used **`leased` prepaid reservations** and full diagnostics. Measure the default `strict` mode separately.
 
-| Topology | Mode | Context\* | Pass TPS | Fail TPS | P95/P99 ms | Highlights |
+| Topology | Mode | Context\* | Pass target TPS | Fail target TPS | SSE P95/P99 ms | Highlights |
 | --- | --- | --- | ---: | ---: | ---: | --- |
 | All-in-one | Forwarding | `limited` | 11,250 | 11,500 | 82.2 / 125.4 | Single 2-core JVM |
 | **Microservices** | **Forwarding** | `limited` | **13,250** | 13,500 | **140.6 / 439.9** | **Peak forwarding** |
 | All-in-one | Forwarding | `auto` | 9,000 | 9,250 | 174.5 / 256.3 | Auto log context |
 | Microservices | Forwarding | `auto` | 10,750 | 11,000 | 149.5 / 286.1 | Auto context · 0 Full GC |
-| All-in-one | Live billing | `auto` | 2,700 | 2,800 | 80.8 / 205.5 | Live PG wallet |
-| **Microservices** | **Live billing** | `auto` | **3,300** | 3,400 | **10.8 / 35.8** | **Peak billing · 0 loss** |
+| All-in-one | Live billing | `auto` | 2,700 | 2,800 | 80.8 / 205.5 | 324,000 reconciled |
+| **Microservices** | **Live billing** | `auto` | **3,300** | 3,400 | **10.8 / 35.8** | **396,000 reconciled** |
 
-Across the two live billing tiers, **720,000 requests** were reconciled individually in PostgreSQL with **0 lost records, 0 deadlocks and 0 Full GCs**. Full hardware specs, settlement TPS, JFR allocation comparisons and runnable scripts are in [Capacity benchmarks](docs/benchmarks.md).
+The two highest passing live billing windows reconciled **720,000 requests** individually in PostgreSQL. At a 3,300 TPS target the three-service deployment settled about 3,199 requests per second over the final 80 seconds. At 3,400 TPS every stream completed, but settlement fell behind. These historical results exclude model inference, public network latency and TLS. See [Capacity benchmarks](docs/benchmarks.md) for the test conditions, pass criteria and reproduction steps.
 
 <details>
-<summary><strong>* Benchmark methodology &amp; context note</strong></summary>
+<summary><strong>* Context propagation</strong></summary>
 
-`Context` maps to `SPRING_REACTOR_CONTEXT_PROPAGATION`:
-
-- **`auto` (default)**: propagates MDC and tracing context automatically across reactive operators, recommended for full tracing and live billing.
-- **`limited`**: skips global operator wrapping for higher pure-forwarding throughput without affecting explicit business request IDs or billing records.
+`SPRING_REACTOR_CONTEXT_PROPAGATION=auto` is the default. It carries logging and tracing context across reactive operators. With `limited`, some logs lose automatic context fields. Explicit request and billing identifiers are preserved.
 
 </details>
 
 ## Interface preview
 
-Both consoles follow your browser language. Use the language switch in the upper right, even before signing in. The screenshots show the v0.0.2 development build with sample teams, prices and usage.
+The portal and admin console support English and Simplified Chinese, including before sign-in. The screenshots show v0.0.3 with sample teams, prices and usage. Select an image to enlarge it.
 
 <table>
   <tr>
@@ -138,15 +153,15 @@ Both consoles follow your browser language. Use the language switch in the upper
     <th width="50%">Cost &amp; margin analytics</th>
   </tr>
   <tr>
-    <td><a href="assets/portal-model-detail-en.png"><img src="assets/portal-model-detail-en.png" width="400" alt="Model detail with channel aliases and pricing"></a></td>
+    <td><a href="assets/portal-model-detail-en.png"><img src="assets/portal-model-detail-en.png" width="400" alt="Kimi K3 with a channel alias, native protocols and sample prices"></a></td>
     <td><a href="assets/control-cost-analytics-en.png"><img src="assets/control-cost-analytics-en.png" width="400" alt="Revenue, purchase cost and gross profit analytics"></a></td>
   </tr>
   <tr>
-    <th width="50%">Billing ledger &amp; top-up operations</th>
+    <th width="50%">All bills · Request details</th>
     <th width="50%">Storage &amp; partition maintenance</th>
   </tr>
   <tr>
-    <td><a href="assets/control-billing-requests-en.png"><img src="assets/control-billing-requests-en.png" width="400" alt="Per-request billing, async tasks and recharge"></a></td>
+    <td><a href="assets/control-billing-requests-en.png"><img src="assets/control-billing-requests-en.png" width="400" alt="Request IDs, public model names, billing status and amounts due"></a></td>
     <td><a href="assets/control-cluster-storage-en.png"><img src="assets/control-cluster-storage-en.png" width="400" alt="PostgreSQL daily partitions and retention cleanup"></a></td>
   </tr>
 </table>
@@ -160,39 +175,51 @@ Both consoles follow your browser language. Use the language switch in the upper
   </picture>
 </p>
 
-- **All-in-one to microservices & observability**: Core startup requires only **PostgreSQL 15** in a single container; scale out into independent Gateway, Protocol and Control microservices as load grows. Billing defaults to local-disk spool with direct HTTP push, supports optional shared NFS slots for stateless Kubernetes Pod crash recovery, and plugs into optional **Kafka** for async event decoupling, **Elasticsearch** for full-text search and media archives, and **Prometheus** for metrics.
-- **Engineering guardrails**: All four backend modules `common`, `gateway`, `protocol` and `control` enforce **0 circular dependencies**, compile with **0 Kotlin compiler warnings**, and are backed by **821** automated tests against real PostgreSQL and Elasticsearch.
-- **JFR allocation tuning**: Optimizing hot-path log context propagation removed **46.41 GB** from the legacy MDC path (**46.32 GB** net allocation reduction per 120 s run at 10,250 TPS) and cut cumulative GC pauses by **69%**, down from `6,990 ms` to `2,147 ms`. See [Capacity benchmarks](docs/benchmarks.md).
+Gateway authenticates clients and selects a route. Protocol calls the upstream and measures usage. Control manages access, pricing and the PostgreSQL ledger. Run the three together in one JVM or [deploy them separately](docs/deployment.md#scale-out).
 
-<details>
-<summary><strong>Build and test from source · JDK 21 · Node.js 20.19+ / 22.12+ · Python 3</strong></summary>
+With full billing, nodes write billing records to local disk by default and send them directly to Control. Optional integrations include NFS for shared billing storage, Kafka for event delivery, Elasticsearch for search and archives, and Prometheus for metrics. Review [capture and retention](docs/deployment.md#branding-and-config) before handling sensitive data. The default policy keeps request bodies and assembled replies for 30 days.
+
+<a id="build-from-source"></a>
+### Build a local preview from source
+
+To preview this checkout in an isolated test environment, use a clean deployment directory, a new Compose project name and fresh volumes. Make sure port 8080 is available. With Docker and Compose installed, run from the repository root.
 
 ```bash
-# Full backend build and unit tests without local build cache
+cd deploy/standalone
+bash init-env.sh
+docker compose -p zooway-preview -f compose.yaml -f compose.build.yaml up -d --build --wait
+```
+
+For initial setup, stay in that directory and run `docker compose -p zooway-preview -f compose.yaml exec -T app printenv CONTROL_ACCOUNTS_ADMIN_TOKEN` in a private terminal. Keep using the same Compose project name.
+
+<details>
+<summary><strong>Build and test individual applications · JDK 21 · Node.js 20.19+ / 22.12+ · Python 3</strong></summary>
+
+```bash
+# From the repository root, build and test all backend modules
 ./mvnw -Dmaven.build.cache.enabled=false clean package
 
-# Single module + dependencies; on Windows use .\mvnw.cmd
+# Single module and dependencies (use .\mvnw.cmd on Windows)
 ./mvnw -pl gateway -am clean package
 ./mvnw -pl control -am clean package
 ./mvnw -pl protocol -am clean package
 ./mvnw -pl common -am clean package
 
-# Both Vue 3 frontends: unit tests + production builds
-(cd portal-fe && npm ci && node --test test/*.test.mjs && npm run build)
-(cd control-fe && npm ci && node --test test/*.test.mjs && npm run build)
-
-# Build and start the standalone Docker stack from local source
-(cd deploy/standalone && bash init-env.sh && docker compose -f compose.yaml -f compose.build.yaml up -d --build --wait)
+# Test and build both Vue 3 frontends
+(cd portal-fe && npm ci && node --test test/*.test.mjs ../tests/ui_i18n_test.mjs && npm run build)
+(cd control-fe && npm ci && node --test test/*.test.mjs ../tests/ui_i18n_test.mjs && npm run build)
 ```
 
-For real PostgreSQL / Elasticsearch integration tests in `control`, point `CONTROL_TEST_JDBC_URL`, `CONTROL_TEST_DB_USER`, `CONTROL_TEST_DB_PASSWORD`, `CONTROL_TEST_ELASTICSEARCH_URL` and `CONTROL_TEST_REPACK_BIN` to a **dedicated test environment**, then run `./mvnw -pl control -am test`. When Gateway runs on port 8080, run `npm --prefix portal-fe run dev` on port 5173 or `npm --prefix control-fe run dev` on port 5174 for frontend development.
+For Control integration tests, configure a **dedicated test environment** with `CONTROL_TEST_JDBC_URL`, `CONTROL_TEST_DB_USER`, `CONTROL_TEST_DB_PASSWORD`, `CONTROL_TEST_ELASTICSEARCH_URL` and `CONTROL_TEST_REPACK_BIN` as applicable. Tests can be skipped when these dependencies are unavailable. See [Test commands](tests/README.md#quick-commands).
+
+With Gateway on port 8080, use `npm --prefix portal-fe run dev` for the portal on 5173 and `npm --prefix control-fe run dev` for the admin console on 5174.
 
 </details>
 
 ## Support & contact
 
-- Issues & feature requests: [GitHub Issues](https://github.com/zooway-dev/zooway/issues) · Design discussions: [GitHub Discussions](https://github.com/zooway-dev/zooway/discussions)
-- Security vulnerabilities: [Private reporting guide](SECURITY.md)
-- Private deployment, custom channels & architecture consulting: [roamingchou@gmail.com](mailto:roamingchou@gmail.com)
+- [GitHub Issues](https://github.com/zooway-dev/zooway/issues) for bugs and feature requests · [GitHub Discussions](https://github.com/zooway-dev/zooway/discussions) for design questions
+- [Report vulnerabilities privately](SECURITY.md)
+- [Contact the maintainers](mailto:roamingchou@gmail.com) about private deployments, custom providers and architecture consulting
 
 Licensed under [Apache-2.0](LICENSE).

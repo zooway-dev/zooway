@@ -3,9 +3,10 @@ import assert from 'node:assert/strict'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
-import { authorizedModels, clientConfig, clientOptions } from '../src/utils/clientSetup.js'
+import { authorizedModels, clientConfig, clientOptions, ClientSetupError } from '../src/utils/clientSetup.js'
 
 const team = { id: 'team-a', name: '测试团队', models: ['chat/a', 'code', 'messages'] }
 const models = [
@@ -77,6 +78,44 @@ test('六种接入配置使用各自的接口地址与占位符，JSON、Shell �
   assert.ok(clientOptions.some(c => c.id === 'gemini'))
 })
 
+test('agy 使用网关根地址、单个调用名和占位符，兼容 1.5.21 和 1.6.1', () => {
+  assert.equal(clientOptions.find(c => c.id === 'agy').name, 'Antigravity CLI (agy)')
+  const model = { name: 'suite/workshop', protocols: ['google-gemini', 'openai-chat'] }
+  const [config] = clientConfig('agy', model, '/my/gateway/', origin)
+  assert.deepEqual(config.text.split('\n'), [
+    "export AGY_LLM_GATEWAY_URL='https://portal.example.test/my/gateway'",
+    "export AGY_LLM_GATEWAY_API_KEY='<YOUR_API_KEY>'",
+    "export AGY_LLM_GATEWAY_WIRE_PROTOCOL='openai'",
+    "export AGY_LLM_GATEWAY_MODELS='suite/workshop'",
+    "agy --model 'suite/workshop'",
+  ])
+  const special = clientConfig('agy', { ...model, name: "suite/$name's" }, '/gateway', origin)[0].text
+  assert.ok(special.endsWith("AGY_LLM_GATEWAY_MODELS='suite/$name'\\''s'\nagy --model 'suite/$name'\\''s'"))
+  const native = { name: 'workshop-v2.0', protocols: ['google-gemini'] }
+  const text = clientConfig('agy', native, '/gateway', origin)[0].text
+  assert.ok(text.includes("AGY_LLM_GATEWAY_WIRE_PROTOCOL='genai'"))
+  assert.ok(text.endsWith("agy --model 'workshop-v2.0'"))
+  assert.deepEqual(clientConfig('agy', { ...model, protocols: ['openai-responses', 'anthropic-messages'] }, '/gateway', origin), [])
+})
+
+test('agy 只接受 HTTPS 或 HTTP 回环地址，拒绝有歧义的列表和 GenAI 路径', () => {
+  const config = (name, protocol, base = '/gateway') => clientConfig('agy', { name, protocols: [protocol] }, base, origin)
+  for (const host of ['localhost', '127.42.3.4', '[::1]']) {
+    const base = 'http://' + host + ':12808/gateway'
+    assert.ok(config('m', 'openai-chat', base)[0].text.includes("'" + base + "'"))
+  }
+  const guidance = keyword => error => error instanceof ClientSetupError && error.message.includes(keyword)
+  for (const host of ['example.test', '127.one.example.test', 'localhost.example.test', '192.168.0.1', '[::]']) {
+    assert.throws(() => config('m', 'openai-chat', 'http://' + host + '/gateway'), guidance('HTTPS'))
+  }
+  for (const name of ['a,b', 'x\ny', 'x\u007fy', 'model ']) {
+    assert.throws(() => config(name, 'openai-chat'), guidance('逗号'))
+  }
+  for (const name of ['suite/workshop', 'a%2Fb', 'model:call', 'x#y', 'model?x']) {
+    assert.throws(() => config(name, 'google-gemini'), guidance('GenAI'))
+  }
+})
+
 test('WorkBuddy 只使用已授权 Chat 模型、团队 v1 地址和示例密钥', () => {
   const model = { name: 'team/model-1', protocols: ['openai-chat'] }
   assert.equal(clientOptions.find(c => c.id === 'workbuddy').name, 'WorkBuddy')
@@ -95,7 +134,7 @@ test('总览和 Key 页可直达同一抽屉，切换协议后仅复制当前配
   globalThis.localStorage = { getItem: () => null }
   globalThis.sessionStorage = { getItem: () => null }
   const vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
   try {
@@ -106,7 +145,7 @@ test('总览和 Key 页可直达同一抽屉，切换协议后仅复制当前配
       const html = await renderToString(createSSRApp(component,{team}))
       assert.ok(html.includes('接入我的软件') && html.includes('client-drawer'))
     }
-    const drawer = (await vite.ssrLoadModule('/src/components/ClientSetupDrawer.vue')).default
+    const drawer = (await vite.ssrLoadModule('/src/components/ClientSetupPanel.vue')).default
     let page
     await renderToString(createSSRApp({ ...drawer, setup(props, context) {
       const bindings = drawer.setup(props,context)

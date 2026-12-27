@@ -54,6 +54,12 @@ interface DiagnosticDelegation {
 }
 
 interface ProbeDelegation {
+    /** Fixed factory providers only. No caller-supplied credential reference or upstream request. */
+    fun presetCredentials(): ObjectNode
+    /** Deployment-defined aliases only. No credentials, token exchange or cloud lookup. */
+    fun azureIdentities(host: String): ObjectNode
+    /** Catch up this instance's catalog without issuing a provider request. */
+    fun syncForTrial(revision: Long): Mono<Void>
     fun plan(target: ProbeTarget, language: UiLanguage = UiLanguage.ZH_CN): ObjectNode
     fun discover(target: ProviderDiscoveryTarget, language: UiLanguage = UiLanguage.ZH_CN): Mono<ObjectNode>
 }

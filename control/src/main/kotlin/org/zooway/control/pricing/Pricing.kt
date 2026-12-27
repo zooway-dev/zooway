@@ -79,7 +79,9 @@ internal data class PolicyVersion(val rules: List<QuoteRule>, val guestMode: Str
                                  val undeliveredPolicy: String = "WAIVE")
 internal data class GroupVersion(val discount: BigDecimal = BigDecimal.ONE, val effectiveAt: Instant? = null)
 internal data class TeamVersion(val groupId: String? = null, val tags: Set<String> = emptySet(), val effectiveAt: Instant? = null)
-internal data class TeamTerms(val groupId: String? = null, val tags: Set<String> = emptySet(), val versionId: UUID? = null)
+internal data class DiagnosticVersion(val teamId: UUID, val cardId: String, val expectedTermsVersionId: UUID? = null)
+internal data class TeamTerms(val groupId: String? = null, val tags: Set<String> = emptySet(), val versionId: UUID? = null,
+                              val internalUse: Boolean = false, val diagnosticTeamId: UUID? = null)
 internal data class VersionStamp(val versionId: UUID, val effectiveAt: Instant)
 internal fun cutoff(at: Instant): Timestamp = Timestamp.from(at.truncatedTo(ChronoUnit.MICROS))
 internal data class Charge(val status: String, val currency: String? = null, val amount: BigDecimal? = null,

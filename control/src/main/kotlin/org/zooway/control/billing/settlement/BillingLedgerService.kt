@@ -3,6 +3,7 @@ package org.zooway.control.billing.settlement
 import org.zooway.common.billing.ChatRejection
 import org.zooway.control.accounts.store.AccountRepo
 import org.zooway.control.accounts.store.ConfirmedAffinity
+import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.billing.Adjustment
 import org.zooway.control.billing.lease.acceptPrepaidLeases
 import org.zooway.control.billing.ledger.AttemptFacts
@@ -52,11 +53,12 @@ internal class BillingLedgerService(
     private val mapper: ObjectMapper,
     private val pricing: PricingQuery,
     private val journal: BillingEvidenceJournal,
+    private val audit: OperatorAuditRepo,
 ) {
     private val log = LoggerFactory.getLogger(javaClass)
     private val facts = ChatBillingFacts(mapper)
     private val native = NativeLedgerManager(ledger, wallets, tokens, mapper,
-        pricing::purchaseNative, pricing::receivableNative, pricing::undeliveredPolicy)
+        pricing::purchaseNative, pricing::receivableNative, pricing::deliveryPolicy)
     private val recheckNative = native::recheck
     private val repriceChat = this::recheckChat
 
@@ -234,14 +236,19 @@ internal class BillingLedgerService(
         val hold = row.hold
         // A media creation HTTP response only acknowledges submission. Its native task or image receipt owns the sale.
         if (hold?.mediaLimits != null && outcome.get("dispatched")?.takeIf { it.isBoolean }?.booleanValue() != false) return
+        val trial = outcome.get("siteTrial")
+        val key = hold?.keyId ?: uuidOrNull(outcome.string("keyId"))
         val sale = when {
             accepted == null || model == null -> Charge("missing_request_data")
+            trial != null && (hold != null || team == null || key == null || outcome.has("prepaidLeaseId") ||
+                outcome.path("attemptCount").asInt(-1) != 1 || !audit.approvedTrial(trial, team, key, model)) -> Charge("conflicting_records")
+            trial != null && outcome.string("delivery") == "undelivered" && delivered == null -> siteTrialCharge()
             outcome.string("delivery") == "undelivered" && delivered == null ->
-                if (prices.undeliveredPolicy(model, accepted) == "REVIEW") Charge("review_undelivered") else Charge("not_billable")
+                if (prices.deliveryPolicy(model, accepted, team) == "REVIEW") Charge("review_undelivered") else Charge("not_billable")
             outcome.string("delivery") != "delivered" || delivered == null || delivered != outcome.id("attemptId") ->
                 Charge("unknown_delivery")
             team == null -> Charge("missing_team")
-            else -> chargeDelivery(snapshot.attempt(request,delivered), model, team, accepted, hold,prices)
+            else -> chargeDelivery(snapshot.attempt(request,delivered), model, team, accepted, hold, prices, trial)
         }
         val closeWithSale = hold != null && hold.state in setOf("held","review") && !hold.salePosted
         val charge = if (hold == null) sale else {
@@ -260,7 +267,6 @@ internal class BillingLedgerService(
             else if (updatedUsage) writes.postedUsage.add(request)
             return
         }
-        val key = hold?.keyId ?: uuidOrNull(outcome.string("keyId"))
         val closeHold = closeWithSale && charge.status == "priced"
         val deliveredRow = delivered?.let { snapshot.attempt(request,it) }
         val clearFacts = charge.status=="priced" && deliveredRow?.canCompact==true && deliveredRow.purchase=="priced" &&
@@ -286,18 +292,24 @@ internal class BillingLedgerService(
             team,outcome.time("timestamp") ?: return))
     }
 
-    private fun chargeDelivery(row: AttemptFacts?, model: String, team: UUID, accepted: Instant, hold: WalletHold?, prices: PricingQuery): Charge {
+    private fun siteTrialCharge() = Charge("not_billable", detail = mapOf("reason" to "site_trial"))
+
+    private fun chargeDelivery(row: AttemptFacts?, model: String, team: UUID, accepted: Instant, hold: WalletHold?,
+                               prices: PricingQuery, trial: JsonNode?): Charge {
         if (row==null) return Charge("awaiting_usage")
         val status = row.usage
         val purchase = row.purchase
         if (purchase == "provider_mismatch" || purchase == "missing_provider") return Charge(purchase)
         if (status == "conflicting_records" || status == "awaiting_usage") return Charge(status)
-        if (status != "consistent") return Charge("missing_usage")
+        // A verified site trial has no receivable. Keep incomplete metering on the purchase attempt
+        // while still matching the finished model and endpoint against the audited authorization.
+        if (trial == null && status != "consistent") return Charge("missing_usage")
         val finish = row.finish ?: return Charge("awaiting_usage")
         if (finish.has("_conflict")) return Charge("conflicting_records")
         if (finish.string("publicModel") != model) return Charge("conflicting_records")
         val endpoint = finish.string("endpointId") ?: return Charge("missing_endpoint_or_time")
         val started = finish.time("startedAt") ?: return Charge("missing_endpoint_or_time")
+        if (trial != null) return if (trial.string("endpointId") == endpoint) siteTrialCharge() else Charge("conflicting_records")
         val counts = finish.get("reconciliation")
         // Prepaid freezes all candidate sale tariffs at admission. Procurement still uses each supplier's actual attempt time.
         val saleAt = hold?.leaseQuoteAt ?: hold?.acceptedAt

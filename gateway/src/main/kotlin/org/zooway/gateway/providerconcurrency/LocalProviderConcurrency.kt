@@ -1,6 +1,7 @@
 package org.zooway.gateway.providerconcurrency
 
 import org.zooway.common.concurrency.ProviderConcurrency
+import org.zooway.common.concurrency.SharedControlCall
 import java.util.concurrent.atomic.AtomicReference
 
 /** A resource can cover several endpoints. Every running attempt counts, even after its loan expires. */

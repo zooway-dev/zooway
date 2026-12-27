@@ -42,7 +42,8 @@ internal class WalletAdmissionService(
         pricing.mediaBounds(input.publicModel(), input.api(), input.endpointIds().single()).first
 
     override fun chat(input: WalletReservation.Request, accepted: Instant, output: Long?, bytes: Long?, search: Boolean) =
-        pricing.prepaidChatQuote(input.teamId(), input.publicModel(), input.api(), input.endpointIds(), accepted, output, bytes, search)
+        pricing.prepaidChatQuote(input.teamId(), input.publicModel(), input.api(), input.endpointIds(), accepted, output, bytes, search,
+            input.catalogRevision())
 
     override fun media(input: WalletReservation.Request, accepted: Instant) =
         pricing.prepaidMediaQuote(input.teamId(), input.publicModel(), input.api(), input.endpointIds(), accepted, input.inference())

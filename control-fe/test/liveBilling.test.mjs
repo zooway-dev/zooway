@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, client, supplierTabs, taskTabs
@@ -15,7 +16,7 @@ before(async () => {
   globalThis.sessionStorage = { getItem: () => 'fixture-session' }
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
-    configFile: false, envDir: false, plugins: [vue()],
+    configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
@@ -54,32 +55,141 @@ test('金额默认保留全部有效位，原生用量、采购和应收不会�
   assert.ok(html.includes('复制完整精确值 0.00000180'))
 })
 
-function afterTitle(html, title) {
-  const rest = html.split('title="' + title + '"')[1]
-  assert.ok(rest, '未找到完整金额标题 ' + title)
+function afterAmountHint(html, attribute, amount) {
+  const rest = html.split(attribute + '="' + amount + '"')[1]
+  assert.ok(rest, '未找到完整金额提示 ' + amount)
   return rest.slice(rest.indexOf('>') + 1).trimStart()
 }
 
-test('运营后付汇总舍入到分，负一调账和不足一分的欠款保留精确标题', async () => {
+test('运营后付汇总舍入到分，负一调账和不足一分的欠款保留精确提示', async () => {
   const view = (await vite.ssrLoadModule('/src/components/PostpaidSummary.vue')).default
   const rows = [{ currency: 'CNY', receivable: '123.0050', adjustment: '-1', received: '122.001', outstanding: '0.0040' }]
   const html = await renderToString(createSSRApp(view, { rows }))
-  assert.equal(afterTitle(html, '¥123.0050').split('<')[0].trim(), '¥123.01')
-  assert.equal(afterTitle(html, '-¥1').split('<')[0].trim(), '-¥1.00')
-  assert.equal(afterTitle(html, '¥122.001').split('<')[0].trim(), '¥122.00')
-  assert.ok(afterTitle(html, '¥0.0040').split('</strong>')[0].endsWith('>&lt; ¥0.01'))
+  assert.equal(afterAmountHint(html, 'title', '¥123.0050').split('<')[0].trim(), '¥123.01')
+  assert.equal(afterAmountHint(html, 'data-el-tooltip', '-¥1').split('<')[0].trim(), '-¥1.00')
+  assert.equal(afterAmountHint(html, 'data-el-tooltip', '¥122.001').split('<')[0].trim(), '¥122.00')
+  assert.equal(afterAmountHint(html, 'data-el-tooltip', '¥0.0040').split('</strong>')[0], '&lt; ¥0.01')
 })
 
 test('运营原生用量列表分开显示微额，标题和复制按钮仍带原始小数', async () => {
   const nativeRows = ['0.0000762000', '0.00006350', '-1'].map(saleAmount => ({ saleCurrency: 'CNY', saleAmount }))
   const { html } = await render(supplierTabs, 'nativeUsage', { nativeRows })
   for (const [raw, shown] of [['0.0000762000', '0.000076'], ['0.00006350', '0.000064']]) {
-    const cell = afterTitle(html, '¥' + raw).split('</td>')[0]
+    const cell = afterAmountHint(html, 'title', '¥' + raw).split('</td>')[0]
     assert.equal(cell.split('<')[0].trim(), '¥' + shown)
-    assert.ok(cell.includes('title="复制完整精确值 ' + raw + '"'))
+    assert.ok(cell.includes('aria-label="复制完整精确值 ' + raw + '"'))
+    assert.ok(!cell.includes('title="复制完整精确值 ' + raw + '"'))
   }
   assert.ok(!html.includes('复制完整精确值 -1'))
   assert.ok(!html.includes('-¥1.00'))
+})
+
+test('实机钱包流水和冻结明细协商列名，保留原请求号和精确金额', async t => {
+  const paths = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    paths.push(url.split('?')[0])
+    assert.equal(init.method, 'GET')
+    const row = init.headers.Accept === 'application/vnd.llmgateway.control.v1+json'
+      ? { requestId: 'request-a', createTime: '2026-11-30T00:00:00Z' } : { request_id: 'request-a' }
+    return response([{ ...row, amount: '0.200000000000000001' }])
+  })
+  const range = { from: '2026-11-29T00:00:00Z', to: '2026-12-01T00:00:00Z' }
+  for (const read of [client.controlApi.listAdminWalletEntries, client.controlApi.listAdminWalletReservations]) {
+    const [row] = await read('team-a', range)
+    assert.equal(row.requestId, 'request-a')
+    assert.equal(row.createTime, '2026-11-30T00:00:00Z')
+    assert.equal(row.amount, '0.200000000000000001')
+  }
+  assert.deepEqual(paths, [billing + '/wallets/team-a/entries', billing + '/wallets/team-a/reservations'])
+})
+
+test('按页查账和原单精确匹配不会退回最近 100 条，保留十进制末位和所有权路径', async t => {
+  const paths = []
+  const amount = '0.200000000000000001'
+  const reference = '70010001-0000-4000-8000-000000000001'
+  const reply = t.mock.method(globalThis, 'fetch', async (path, options) => {
+    assert.equal(options.method, 'GET')
+    paths.push(path)
+    const q = new URLSearchParams(path.split('?')[1])
+    return response({ items: [{ amount }], total: 150, page: Number(q.get('page')), size: Number(q.get('size')) })
+  })
+  const { listAdminWalletEntries, listAdminWalletReservations } = client.controlApi
+  const page = await listAdminWalletEntries('team-a', { from: 'a', to: 'b', page: 7, size: 20 })
+  assert.equal(page.items[0].amount, amount)
+  assert.equal(page.total, 150)
+  await listAdminWalletEntries('team-a', { reference, page: 1, size: 2 })
+  await listAdminWalletReservations('team-a', { requestId: 'r-a', state: 'held', page: 1, size: 1 })
+  await assert.rejects(listAdminWalletEntries('team-a', { page: 1, limit: 100 }))
+  assert.deepEqual(paths, [
+    billing + '/wallets/team-a/entries?page=7&size=20&from=a&to=b',
+    billing + '/wallets/team-a/entries?page=1&size=2&reference=' + reference,
+    billing + '/wallets/team-a/reservations?page=1&size=1&state=held&requestId=r-a',
+  ])
+  reply.mock.mockImplementationOnce(async () => response([]))
+  await assert.rejects(listAdminWalletEntries('team-a', { reference }))
+})
+
+test('Key 归属与速率历史不会把粘贴的密钥写进 URL', async t => {
+  const calls = t.mock.method(globalThis, 'fetch', async () => response({}))
+  const pasted = 'sk-' + '<placeholder>'.repeat(4)
+  await assert.rejects(client.controlApi.getKeyOwner(pasted))
+  await assert.rejects(client.controlApi.getCustomerRateHistory(pasted, {}))
+  assert.equal(calls.mock.callCount(), 0)
+})
+
+test('释放任务占位拒绝空原因，实机沿用原始请求号，演示回查仅改变所选任务', async t => {
+  const calls = []
+  t.mock.method(globalThis, 'fetch', async (url, init) => {
+    calls.push([init.method, url, JSON.parse(init.body)])
+    return response(null)
+  })
+  const api = client.controlApi
+  const id = '01234567-89ab-7def-8123-456789abcdef'
+  await assert.rejects(api.releaseTaskConcurrency(id, '  '))
+  await api.releaseTaskConcurrency(id, '  trace reviewed  ')
+  assert.deepEqual(calls, [['POST', billing + '/tasks/' + id + '/release-concurrency', { reason: 'trace reviewed' }]])
+  const { createBillingApi } = await vite.ssrLoadModule('/src/api/billing.js')
+  const tasks = [id, 'other'].map(submission_request_id => ({ submission_request_id, concurrency_held: true }))
+  const demoApi = createBillingApi({ adminSession: { mode: 'demo', demo: { tasks } } })
+  await demoApi.releaseTaskConcurrency(id, 'trace reviewed')
+  const { items } = await demoApi.getBillingOpsPage('tasks', 1, 10)
+  assert.equal(items[0].concurrencyHeld, false)
+  assert.equal(items[0].concurrencyReleased, true)
+  assert.equal(items[1].concurrencyHeld, true)
+  assert.equal(calls.length, 1)
+})
+
+test('实机 Batch 摘要区分计量与任务状态，切换语言不改原始回执', async t => {
+  const { locale, setLocale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  const initial = locale.value
+  t.after(() => setLocale(initial))
+  const batchDetail = { id: 'batch_live', endpoint_id: 'meter-lab', meter_status: 'review', imported_items: 0 }
+  for (const [lang, label] of [['zh-CN', '计量待核'], ['en', 'Needs review']]) {
+    setLocale(lang)
+    const { html } = await render(taskTabs, 'batches', { batchDetail })
+    const [summary, raw] = html.split('<pre')
+    assert.ok(summary.includes(label) && summary.includes('meter-lab'))
+    assert.ok(raw.includes(JSON.stringify(batchDetail, null, 2).replaceAll('"', '&quot;')))
+  }
+  setLocale('zh-CN')
+  const { html } = await render(taskTabs, 'batches', { batchDetail: { endpointId: 'other-route', status: 'retry_pending' } })
+  assert.ok(html.split('<pre')[0].includes('other-route') && html.includes('等待重试'))
+})
+
+test('供应商对账的四种比对结论均显示当前语言', async t => {
+  const { locale, setLocale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  const initial = locale.value
+  t.after(() => setLocale(initial))
+  for (const [status, zh, en] of [
+    ['pending', '待核对', 'Needs review'], ['no_records', '未找到对账记录', 'No matching records'],
+    ['matched', '完全一致', 'Exact match'], ['mismatch', '存在差异', 'Mismatch'],
+  ]) {
+    for (const [lang, label] of [['zh-CN', zh], ['en', en]]) {
+      setLocale(lang)
+      const { html } = await render(supplierTabs, 'reconcile', { reconResult: { status } })
+      assert.ok(html.includes(label), status + ' ' + lang)
+    }
+  }
 })
 
 test('实机 Batch 查询和补查均无示例值，空白或非法路径不能提交，提交号与公开批次号均可查', async t => {

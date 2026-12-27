@@ -47,7 +47,10 @@ internal class OperatorQuery(private val db: JdbcTemplate) {
 
     fun owner(keyId: UUID): Map<String, Any?> =
         db.queryForList("""SELECT k.id AS "keyId",k.user_id AS "userId",u.login,k.team_id AS "teamId",t.name AS "teamName",
-            k.deleted AS revoked,k.diagnostic FROM account_api_key k JOIN account_user u ON u.id=k.user_id
+            k.deleted AS revoked,k.diagnostic,k.allow_protocol_conversion AS "allowProtocolConversion",
+            t.allow_protocol_conversion AS "teamAllowsProtocolConversion",
+            (t.allow_protocol_conversion AND k.allow_protocol_conversion AND NOT k.deleted) AS "protocolConversionEffective"
+            FROM account_api_key k JOIN account_user u ON u.id=k.user_id
             JOIN account_team t ON t.id=k.team_id WHERE k.id=? AND NOT k.playground""", keyId).singleOrNull() ?: missing()
 
     fun diagnosticSlot(id: UUID): DiagnosticSlot {

@@ -8,12 +8,39 @@ import tools.jackson.core.JsonParser
 import tools.jackson.core.JsonToken
 import tools.jackson.databind.ObjectMapper
 
+// Only cross supplier boundaries for self-contained text. Unknown fields, provider-side state and tool history
+// stay with the primary model. This extra structural scan runs only on a published mixed route.
+private val plainTextFields = setOf("model", "messages", "input", "contents", "instructions", "system", "systemInstruction",
+    "role", "type", "text", "content", "parts", "stream", "stream_options", "include_usage", "temperature", "top_p", "top_k",
+    "max_tokens", "max_completion_tokens", "max_output_tokens", "generationConfig", "maxOutputTokens", "topP", "topK",
+    "stop", "stop_sequences", "stopSequences", "seed", "frequency_penalty", "presence_penalty", "store")
+private val plainTextTypes = setOf("text", "input_text", "output_text", "message")
+private val plainTextRoles = setOf("system", "developer", "user", "assistant", "model")
+
 internal class ChatRequestBody(
     @Volatile var bytes: ByteArray, val model: String, val nonStreaming: Boolean,
     val geminiAction: GeminiAction? = null, val requestedMaxOutputTokens: Long? = null,
     val requiredCapabilities: Set<String> = emptySet(), val usesExternalInput: Boolean = false, val webSearch: Boolean = false,
 ) {
     fun inputBytes(prefixBytes: Int): Long? = if (usesExternalInput) null else bytes.size.toLong() + prefixBytes
+
+    fun allowsMixedText(mapper: ObjectMapper): Boolean {
+        if (geminiAction == GeminiAction.COUNT || usesExternalInput || webSearch || requiredCapabilities.any { it != "systemInstruction" })
+            return false
+        mapper.createParser(bytes).use { parser ->
+            while (parser.nextToken() != null) {
+                if (parser.currentToken() != JsonToken.PROPERTY_NAME) continue
+                val name = parser.currentName()
+                if (name !in plainTextFields) return false
+                when (name) {
+                    "type" -> if (parser.nextToken() != JsonToken.VALUE_STRING || parser.getString() !in plainTextTypes) return false
+                    "role" -> if (parser.nextToken() != JsonToken.VALUE_STRING || parser.getString() !in plainTextRoles) return false
+                    "store" -> if (parser.nextToken() != JsonToken.VALUE_FALSE) return false
+                }
+            }
+        }
+        return true
+    }
 
     companion object {
         fun scan(bytes: ByteArray, mapper: ObjectMapper, api: ChatApi, pathModel: String? = null,

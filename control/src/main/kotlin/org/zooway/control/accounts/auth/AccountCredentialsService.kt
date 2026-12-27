@@ -3,6 +3,7 @@ package org.zooway.control.accounts.auth
 import org.zooway.common.access.ModelApiProbe
 import org.zooway.common.access.WebAudience
 import org.zooway.common.access.WebSession
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.bearer
 import org.zooway.control.accounts.credentialDigest
@@ -47,10 +48,12 @@ internal class AccountCredentialsService(
     fun admin(request: HttpServletRequest) {
         request.operator()
     }
+    fun operatorDigest(request: HttpServletRequest) =
+        forwarded(request, WebAudience.ADMIN)?.digest ?: credentialDigest(request.bearer())
+
     fun verifyOperatorRead(request: HttpServletRequest, route: String) {
         val actor = request.operator()
-        val digest = forwarded(request, WebAudience.ADMIN)?.digest ?: credentialDigest(request.bearer())
-        val current = lookup(WebAudience.ADMIN,digest)
+        val current = lookup(WebAudience.ADMIN,operatorDigest(request))
         if (current.userId != actor.userId || !org.zooway.common.access.operatorAllows(current.permissions,route,"GET"))
             org.zooway.control.http.forbidden()
     }
@@ -91,7 +94,28 @@ internal class AccountCredentialsService(
             "OPERATOR_PASSWORD_UNCHANGED", "newPassword", "Choose a new operator password.")
         val portalHash = queries.portalHash(operator.id)
         if (passwords.matchesPassword(replacement, portalHash)) throw operatorPasswordConflict("newPassword")
-        sessions.changeOperatorPassword(operator, passwords.hashPassword(replacement), requestId, route)
+        sessions.changeOperatorPassword(operator, passwords.hashPassword(replacement), portalHash, requestId, route)
+    }
+
+    fun portalPasswordStatus(user: UUID, digest: String) = queries.portalPasswordStatus(user, digest)
+
+    fun changePortalPassword(digest: String, current: String, replacement: String) {
+        val user = lookup(WebAudience.PORTAL, digest).userId
+        val previous = queries.portalHash(user)
+        if (!passwords.matchesPassword(current, previous) || previous.isNullOrEmpty())
+            throw ControlProblem(HttpStatus.BAD_REQUEST, "CURRENT_PASSWORD_INVALID", "", uiText("auth.wrongPortalPassword"))
+        val operatorHash = sessions.localOperatorHash(user)
+        if (current == replacement || passwords.matchesPassword(replacement, operatorHash))
+            throw ControlProblem(HttpStatus.BAD_REQUEST, "PORTAL_PASSWORD_CONFLICT", "", uiText("auth.resetPasswordConflict"))
+        sessions.changePortalPassword(user, digest, previous, passwords.hashPassword(replacement), operatorHash)
+    }
+
+    fun setPortalPassword(actor: OperatorIdentity, digest: String, current: String, replacement: String) {
+        val operator = queries.operatorPassword(actor.login)
+        if (!passwords.matchesPassword(current, operator?.hash) || operator == null || operator.id != actor.userId)
+            throw ControlProblem(HttpStatus.BAD_REQUEST, "CURRENT_PASSWORD_INVALID", "", uiText("auth.wrongOperatorPassword"))
+        if (current == replacement) throw operatorPasswordConflict("newPassword")
+        sessions.setPortalPassword(operator, digest, passwords.hashPassword(replacement))
     }
 
     fun operatorSession(token: String, loginResponse: Boolean = false): OperatorIdentity {
@@ -115,8 +139,7 @@ internal class AccountCredentialsService(
 
     fun logoutOperator(request: HttpServletRequest) {
         val actor = request.operator()
-        val digest = forwarded(request, WebAudience.ADMIN)?.digest ?: credentialDigest(request.bearer())
-        sessions.logoutOperator(actor, digest)
+        sessions.logoutOperator(actor, operatorDigest(request))
     }
 
     fun user(request: HttpServletRequest): UUID = lookup(WebAudience.PORTAL, portalDigest(request)).userId

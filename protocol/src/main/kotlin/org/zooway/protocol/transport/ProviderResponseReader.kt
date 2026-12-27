@@ -24,7 +24,7 @@ internal open class ProviderResponseReader<T : HttpReply>(mapper: ObjectMapper, 
         if (error) errorReply(response, bytes, json, HttpStatus.BAD_GATEWAY, credential) else response.reply(json, null)
     }
 
-    internal fun speechReply(response: ClientResponse, credential: String): Mono<T> = body(response).map { bytes ->
+    internal fun speechReply(response: ClientResponse, credential: String?): Mono<T> = body(response).map { bytes ->
         if (response.statusCode().is2xxSuccessful) audioReply(response, bytes)
         else errorReply(response, bytes, providerErrorObject(mapper, bytes), response.statusCode(), credential)
     }

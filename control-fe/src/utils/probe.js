@@ -1,4 +1,5 @@
 import { tr } from '../i18n/index.js'
+import { compareDecimalStrings } from './format.js'
 // Older reports marked local rejections as failures. They contain no supplier verdict.
 export function localProbe(row) {
   return row.status === 'blocked' || Boolean(row.localProfile)
@@ -106,24 +107,6 @@ export const supportedProbeProtocols = new Set([
   'ark-images', 'openai-images', 'dashscope-image-sync', 'dashscope-image-async', 'dashscope-video', 'ark-video',
 ])
 
-export function demoProbeEstimate(demo, id, protocol, publicModel) {
-  const endpoint = demo.endpoints.find(e => e.id === id)
-  const publicModels = demo.publications.filter(p => p.active && p.endpoints.some(e => e.endpointId === id)).map(p => p.publicModel)
-  if (!publicModels.length) publicModels.push(endpoint.modelId)
-  const video = protocol === 'dashscope-video' || protocol === 'ark-video'
-  const media = video || protocol.includes('image')
-  const providerId = endpoint.providerId
-  const region = providerId === 'bailian-beijing' || providerId === 'volcengine-ark-beijing' ? 'cn-beijing' : null
-  const estimate = {
-    endpointId: id, protocol, publicModel: publicModel || publicModels[0], providerId, region, media,
-    providerModel: endpoint.upstreamModel || endpoint.modelId, currency: 'CNY',
-    spec: video ? tr('文生视频 1 条 · 480P · 2 秒') : media ? tr('文生图 1 张 · 1024x1024') : tr('每项输出 16 至 64 Token'),
-    calls: media ? 1 : demo.endpointProbes?.[id]?.cases?.length || 8,
-    priceSource: 'CARD', amount: video ? '0.60' : media ? '0.10' : '0.0036',
-  }
-  return { estimate, publicModels }
-}
-
 export function mediaStatus(state) {
   return { processing: tr('处理中'), pass: tr('已完成'), fail: tr('未通过'), unknown: tr('结果待确认') }[state] || tr('结果待确认')
 }
@@ -149,6 +132,6 @@ export function mediaUsage(usage = {}) {
 }
 
 export function probePrice(cost) {
-  if (!cost?.currency || cost.amount == null || cost.priceSource === 'DEFAULT_ZERO') return tr('费用未知，可能产生费用')
-  return `${cost.currency} ${cost.amount}`
+  if (cost?.currency && cost.priceSource !== 'DEFAULT_ZERO' && compareDecimalStrings(cost.amount, '0') >= 0) return `${cost.currency} ${cost.amount}`
+  return tr('费用未知，可能产生费用')
 }

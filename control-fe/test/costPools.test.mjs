@@ -3,7 +3,8 @@ import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs, ref } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, client, costs, routing
@@ -15,7 +16,7 @@ before(async () => {
   globalThis.sessionStorage = { getItem: () => 'fixture-session', removeItem() {} }
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
-    configFile: false, envDir: false, plugins: [vue()],
+    configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
@@ -29,9 +30,9 @@ beforeEach(() => {
 })
 after(async () => vite?.close())
 
-async function render(view, init = () => {}, props = {}) {
+async function render(view, init = () => {}, props = {}, packages) {
   let page
-  const html = await renderToString(createSSRApp({
+  const app = createSSRApp({
     ...view,
     setup(props, ctx) {
       const bindings = view.setup(props, ctx)
@@ -39,9 +40,49 @@ async function render(view, init = () => {}, props = {}) {
       init(page)
       return bindings
     },
-  }, props))
+  }, props)
+  if (packages) {
+    const { workspaceKey } = await vite.ssrLoadModule('/src/utils/workspace.js')
+    app.provide(workspaceKey, ref(packages))
+  }
+  const html = await renderToString(app)
   return { page, html }
 }
+
+test('internal costs distinguish missing and zero prices and hide sales, contract and route fields in both languages', async t => {
+  const { locale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  const initialPreset = client.adminSession.sitePreset
+  const initialLocale = locale.value
+  t.after(() => {
+    client.adminSession.sitePreset = initialPreset
+    locale.value = initialLocale
+  })
+  client.adminSession.sitePreset = 'internal'
+  const unpriced = { defaultZeroAttempts: 1, requests: 1, cost: null, profit: null, marginPct: null }
+  const team = { ...unpriced, diagnosticTeam: true, teamId: 'system-test', pricingTag: 'private-tag', tier: 'KA' }
+  const report = {
+    currency: 'CNY', summary: unpriced, dailyTrend: [{ ...unpriced, day: '2026-01-01' }],
+    byTeam: [team], byKey: [{ ...team, keyId: 'private-key', keyName: 'private-alias' }],
+    byUser: [{ ...team, keyCount: 1, tokens: 112, topModel: 'private-model', topTrialModel: 'sample-chat' }],
+    byModelCost: [{ ...unpriced, publicModel: 'private-model', trialModel: 'sample-chat' }],
+    byProviderCost: [{ ...unpriced, providerId: 'private-provider', providerName: 'Sample supplier', endpoints: 'private-route', sharePct: null }],
+  }
+  for (const [language, pending] of [['zh-CN', '成本待补'], ['en', 'Awaiting price']]) {
+    locale.value = language
+    for (const tab of ['key', 'user', 'model', 'provider']) {
+      const { html, page } = await render(costs, p => { p.cost = report; p.subTab = tab }, {}, { contracts: false, routing: false })
+      assert.ok(html.split(pending).length >= 4, tab)
+      for (const text of ['private-', '¥0.00', 'null%', 'undefined%', '毛利', 'Gross profit', '客户分级', 'Customer tier', '营业收入', 'Revenue']) {
+        assert.ok(!html.includes(text), text)
+      }
+      assert.deepEqual(page.trendSeries.map(s => s.key), ['cost'])
+      assert.deepEqual(page.trendSeries[0].values, [null])
+      assert.equal(page.purchaseLabel({ cost: '0.000000', defaultZeroAttempts: 0, requests: 1 }), '¥0.00')
+      if (tab === 'provider') assert.ok(html.includes('Sample supplier'))
+      if (tab === 'model' || tab === 'user') assert.ok(html.includes('sample-chat'))
+    }
+  }
+})
 
 test('cost allocation restores the linked range and exports the exact matching rows across pages', async t => {
   const from = '2026-11-24T12:01:17.032Z'
@@ -256,6 +297,14 @@ test('handover is read-only, includes administrators beyond the visible page and
   for (const hidden of ['11.0001', '<private>', '9999', 'not-entitled', 'staff']) assert.ok(!page.text.includes(hidden), hidden)
   assert.ok(calls.every(c => c.method === 'GET'))
   assert.equal(calls.length, 8)
+  const saved = page.text
+  const refresh = page.generate()
+  assert.equal(page.loading, true)
+  assert.equal(page.text, saved)
+  await page.copy()
+  assert.equal(page.notice, '')
+  await refresh
+  assert.equal(page.loading, false)
   client.adminSession.permissions = ['accounts']
   await page.generate()
   assert.ok(page.text.includes('待确认'))

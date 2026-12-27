@@ -1,5 +1,6 @@
 package org.zooway.control.billing.wallet
 
+import org.zooway.control.accounts.store.DIAGNOSTIC_TEAM_IDS
 import org.zooway.control.config.BillingAlertSettings
 import org.zooway.control.http.badInput
 import java.sql.Timestamp
@@ -42,6 +43,7 @@ internal class BillingAlertQuery(
                 AND NOT h.hold_deleted AND NOT h.deleted AND h.hold_created_at<=?
         )
         SELECT t.id AS "teamId",t.name AS "teamName",w.currency,w.reserved AS "totalFrozen",o.overdue_amount AS "overdueAmount",
+            t.id IN $DIAGNOSTIC_TEAM_IDS AS "diagnosticTeam",
             o.requests AS "requestCount",o.create_time AS "oldestFrozenAt",o.request_id AS "oldestRequestId",
             o.hold_amount AS "oldestHoldAmount",o.gateway_instance AS "oldestGatewayInstance",b.sale_status AS "oldestSaleStatus",
             floor(extract(epoch FROM (?::timestamptz-o.create_time)))::bigint AS "oldestAgeSeconds",count(*) OVER () AS "affectedTeams"

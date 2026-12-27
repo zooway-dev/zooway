@@ -7,10 +7,50 @@ import org.zooway.control.asTestOperator
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 import org.springframework.mock.web.MockHttpServletRequest
+import org.springframework.web.server.ResponseStatusException
 
 internal class ChannelImportTest {
+    @Test fun `a stale channel preview or publication cannot replace a more recent decision`() {
+        PostgresFixture.dml().use { pg ->
+            val catalog = CatalogFixture(pg.db, pg.tx)
+            val importer = ChannelImportController(catalog.importer(pg.mapper))
+            val request = MockHttpServletRequest().asTestOperator()
+            val provider = "kimi-official"
+            val model = catalog.listings.detail("endpoints", "kimi-k31-pro")["modelId"] as String
+            val row = pg.mapper.readTree("""{"kind":"endpoint","id":"added",
+                "config":{"modelId":"$model","providerId":"$provider","protocols":["openai-chat"]}}""")
+            fun revision() = catalog.listings.detail("providers", provider)["catalogRevision"] as Long
+            val preview = ChannelImportRequest(listOf(row), expectedRevision = revision())
+            assertTrue(importer.importChannels(request, preview).items.single().valid)
+            catalog.items.provider(provider, CatalogParty(baseUrl = "https://new.example"))
+            val stale = assertThrows(ResponseStatusException::class.java) {
+                importer.importChannels(request, preview.copy(dryRun = false))
+            }
+            assertEquals(409, stale.statusCode.value())
+            assertTrue(importer.importChannels(request, preview.copy(dryRun = false, expectedRevision = revision())).applied)
+
+            val publication = "example/chat"
+            val first = PublishedEndpoint("kimi-k31-pro", true)
+            val second = PublishedEndpoint("added", false)
+            catalog.publications.save(publication, CatalogPublication(model, listOf(first), guestVisible = false, guestPriceMode = "NONE"),
+                createOnly = true, expectedRevision = catalog.listings.detail("endpoints", "added")["catalogRevision"] as Long)
+            fun detail() = catalog.listings.detail("publications", publication)
+            val version = detail()["catalogRevision"] as Long
+            val appended = CatalogPublication(endpoints = listOf(first, second))
+            catalog.publications.save(publication, appended, expectedRevision = version)
+            val conflict = assertThrows(ResponseStatusException::class.java) {
+                catalog.publications.save(publication, CatalogPublication(endpoints = listOf(second)), expectedRevision = version)
+            }
+            assertEquals(409, conflict.statusCode.value())
+            val saved = detail()
+            assertEquals(listOf(first.copy(modelId = model), second.copy(modelId = model)), saved["endpoints"])
+            assertEquals(false, saved["guestVisible"])
+            assertEquals("NONE", saved["guestPriceMode"])
+        }
+    }
+
     @Test fun `out of order rows use real write checks and publish one complete revision`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val catalog = CatalogFixture(pg.db,pg.tx)
             val importer = ChannelImportController(catalog.importer(pg.mapper))
             val request = MockHttpServletRequest().asTestOperator()

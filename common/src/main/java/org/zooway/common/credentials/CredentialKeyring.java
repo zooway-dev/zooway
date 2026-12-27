@@ -36,7 +36,10 @@ public final class CredentialKeyring {
     }
 
     public static boolean isReservedReference(String name) {
-        return name != null && ENV.equalsIgnoreCase(name.replace('.', '_').replace('-', '_'));
+        if (name == null) return false;
+        String reference = name.replace('.', '_').replace('-', '_').toUpperCase(java.util.Locale.ROOT);
+        // Deployment-only secrets may never be selected as an ordinary provider key, proxy or outbound header.
+        return ENV.equals(reference) || reference.startsWith("ZOOWAY_AZURE_SECRET_") || reference.startsWith("PROTOCOL_AZURE_");
     }
 
     public static CredentialKeyring parse(String input) {

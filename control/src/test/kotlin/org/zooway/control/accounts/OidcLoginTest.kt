@@ -35,7 +35,7 @@ class OidcLoginTest {
     @TempDir lateinit var temp: Path
 
     @Test fun `QR attempts bind to the original browser audience and provider version before any exchange`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val config = pg.mapper.writeValueAsString(mapOf("appId" to "app", "portalRedirectUris" to listOf(PORTAL),
                 "adminRedirectUris" to listOf(ADMIN)))
             pg.db.update("""INSERT INTO external_identity_provider(id,name,kind,preset,secret_env,config,enabled,portal_enabled,admin_enabled)
@@ -63,7 +63,7 @@ class OidcLoginTest {
     }
 
     @Test fun `two replicas accept one code exchange and keep other browser intents independent`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             OidcTestIssuer(temp).use { idp ->
                 val provider = idp.register(pg)
                 val one = authorization(pg, idp.network)
@@ -117,7 +117,7 @@ class OidcLoginTest {
     }
 
     @Test fun `malformed discovery documents and advertised endpoints fail before storing state`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             OidcTestIssuer(temp).use { idp ->
                 val provider = idp.register(pg)
                 val service = authorization(pg, idp.network)
@@ -143,7 +143,7 @@ class OidcLoginTest {
     }
 
     @Test fun `only an explicit invalid_grant from the token endpoint denotes rejected credentials`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             OidcTestIssuer(temp).use { idp ->
                 val provider = idp.register(pg)
                 val service = authorization(pg, idp.network)

@@ -36,7 +36,7 @@ internal class NativeLedgerManager(
     private val mapper: ObjectMapper,
     private val purchaseNative: (String, Instant, JsonNode) -> Charge,
     private val receivableNative: (UUID, String, Instant, String, Instant, JsonNode, Instant) -> Charge,
-    private val undeliveredPolicy: (String, Instant) -> String,
+    private val undeliveredPolicy: (String, Instant, UUID?) -> String,
 ) {
     private val reader = mapper.readerFor(ObjectNode::class.java).with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
 
@@ -166,7 +166,7 @@ internal class NativeLedgerManager(
         val model = facts.model ?: return Charge("missing_request_data")
         val accepted = fundedAt ?: facts.accepted ?: return Charge("missing_submission")
         if (delivery == "undelivered")
-            return Charge(if (undeliveredPolicy(model, accepted) == "REVIEW") "review_undelivered" else "not_billable")
+            return Charge(if (undeliveredPolicy(model, accepted, facts.team) == "REVIEW") "review_undelivered" else "not_billable")
         if (obstacle != null) return Charge(obstacle)
         val team = facts.team ?: return Charge("missing_team")
         val started = facts.started ?: fundedAt ?: return Charge("missing_submission")

@@ -1,5 +1,6 @@
 package org.zooway.gateway.routing
 
+import org.zooway.common.concurrency.SharedControlCall
 import org.zooway.common.config.HttpClientPools
 import org.zooway.common.id.UuidV7
 import org.zooway.common.routing.ChannelRouting
@@ -7,7 +8,6 @@ import org.zooway.common.routing.ChannelRouting.*
 import org.zooway.gateway.config.GatewayAccountSettings
 import org.zooway.gateway.control.controlRequestTrace
 import org.zooway.gateway.http.GatewayAdmissionFailure
-import org.zooway.gateway.providerconcurrency.SharedControlCall
 import java.time.Duration
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
@@ -36,7 +36,9 @@ internal class RouteControl(pools: HttpClientPools, accountsConfig: GatewayAccou
 @Component
 internal class ChannelAdmission(private val control: RouteControl) {
     private val log = LoggerFactory.getLogger(javaClass)
-    private data class Snapshot(val view: View, val expires: Long)
+    private data class Snapshot(val view: View, val issued: Long) {
+        val expires = issued + Duration.ofMillis(view.graceMs()).toNanos()
+    }
     private data class Key(val scope: String, val epoch: Long, val cause: Cause, val probe: UUID?)
     @Volatile private var snapshot: Snapshot? = null
     private val refresh = SharedControlCall()
@@ -59,7 +61,7 @@ internal class ChannelAdmission(private val control: RouteControl) {
         send.then(Mono.defer {
             val issued = System.nanoTime()
             control.http.get().uri("/view").retrieve().bodyToMono(View::class.java).doOnNext { view ->
-                snapshot = Snapshot(view, issued + Duration.ofMillis(view.graceMs()).toNanos())
+                snapshot = Snapshot(view, issued)
                 retryFaultsAt = issued
                 val now = System.currentTimeMillis()
                 waiting.entries.removeIf { it.value <= now }
@@ -69,6 +71,20 @@ internal class ChannelAdmission(private val control: RouteControl) {
             retryFaultsAt = System.nanoTime() + Duration.ofSeconds(5).toNanos()
             log.warn("route_control_sync_failed cause={}", it.javaClass.simpleName)
         }
+    }
+
+    // A valid view can predate the newly approved connection or its credential rotation.
+    // Only refresh metadata here. The model request must still obtain its own normal channel permit.
+    internal fun synchronizeTrialTarget(endpoint: String, expected: ChannelRouting.Target): Mono<Boolean> = Mono.defer {
+        fun matches() = snapshot?.takeIf { it.expires > System.nanoTime() }?.view?.targets()?.get(endpoint) == expected
+        if (matches()) return@defer Mono.just(true)
+        val start = System.nanoTime()
+        synchronize().then(Mono.defer {
+            // An in-flight scheduled read may have started before the authorization snapshot.
+            if (snapshot?.let { it.issued < start } == true && !matches())
+                synchronize().then(Mono.fromSupplier { matches() })
+            else Mono.just(matches())
+        })
     }
 
     internal fun metrics(now: Long): Map<String,Long> {

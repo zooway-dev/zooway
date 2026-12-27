@@ -2,7 +2,9 @@ package org.zooway.control.accounts.auth
 
 import org.zooway.common.access.WebAudience
 import org.zooway.common.access.WebSession
+import org.zooway.control.accounts.store.ACTIVE_OPERATOR_SESSION
 import org.zooway.control.accounts.store.PORTAL_MEMBER_ROWS
+import org.zooway.control.accounts.store.PORTAL_PASSWORD_SETUP
 import org.zooway.control.accounts.store.PORTAL_SESSION_VALID
 import org.zooway.control.http.unauthorized
 import java.util.UUID
@@ -40,15 +42,17 @@ internal class SessionQuery(private val db: JdbcTemplate) {
         db.queryForList("SELECT password_hash FROM account_user WHERE id=? AND local_password_enabled",
             String::class.java, user).singleOrNull()
 
+    fun portalPasswordStatus(user: UUID, digest: String): Map<String, Boolean> =
+        db.query("""SELECT u.local_password_enabled AND u.password_hash<>'', $PORTAL_PASSWORD_SETUP
+            $ACTIVE_OPERATOR_SESSION AND o.user_id=?""", { row, _ ->
+            mapOf("portalPasswordConfigured" to row.getBoolean(1), "canSetPortalPassword" to row.getBoolean(2))
+        }, digest, user).singleOrNull() ?: unauthorized()
+
     fun lookup(audience: WebAudience, digest: String, reason: String? = null): WebSession {
         if (audience == WebAudience.PORTAL) return db.query("SELECT s.user_id,s.expires_at " + ACTIVE_PORTAL_SESSION,
             { r, _ -> WebSession(audience, digest, r.getObject(1, UUID::class.java), r.getTimestamp(2).toInstant()) },
             digest).singleOrNull() ?: unauthorized()
-        return db.query("""SELECT o.user_id,o.login,o.permissions,s.expires_at,o.session_epoch
-            FROM operator_session s JOIN operator_account o ON o.user_id=s.user_id AND o.session_epoch=s.session_epoch
-            JOIN account_user u ON u.id=o.user_id AND u.status='active' AND NOT u.deleted
-            WHERE s.digest=? AND s.expires_at>now() AND NOT s.deleted AND NOT o.deleted
-              AND o.enabled AND NOT o.must_change_password AND cardinality(o.permissions)>0""",
+        return db.query("SELECT o.user_id,o.login,o.permissions,s.expires_at,o.session_epoch " + ACTIVE_OPERATOR_SESSION,
             { r, _ -> WebSession(audience, digest, r.getObject(1, UUID::class.java), r.getTimestamp(4).toInstant(),
                 r.getString(2), r.getLong(5), (r.getArray(3).array as Array<*>).filterIsInstance<String>().toSet()) },
             digest).singleOrNull() ?: unauthorized(reason)

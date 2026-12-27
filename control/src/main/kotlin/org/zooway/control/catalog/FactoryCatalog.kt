@@ -39,11 +39,21 @@ internal class FactoryCatalog private constructor(private val seed: JsonNode) {
             else -> "chat"
         }
         fun labels(field: String) = model.path(field).values().map(::text).toTypedArray()
+        // All aliases use the model's limits. A missing limit on even one route keeps that field unknown.
+        fun commonLimit(field: String) = candidates.minOfOrNull { endpoint ->
+            val value = endpoint.get(field)
+            if (value == null || value.isNull) return@minOfOrNull -1L
+            require(value.isIntegralNumber && value.canConvertToLong() && value.longValue() > 0) {
+                "Expected a positive $field for factory endpoint ${text(endpoint["id"])}"
+            }
+            value.longValue()
+        } ?: -1L
         val release = model.get("release")?.let(::text)
         models.add(arrayOf(id, text(model["vendor"]), id, model.get("displayName")?.let(::text) ?: id, category,
             release?.takeIf { it.length == 10 }?.let(LocalDate::parse) ?: LocalDate.EPOCH, release?.takeIf { it.length == 7 }.orEmpty(),
             labels("tags"), labels("inputModalities"), labels("outputModalities"), labels("capabilities"),
-            model.get("description")?.let(::text).orEmpty(), model.get("documentationUrl")?.let(::text).orEmpty()))
+            model.get("description")?.let(::text).orEmpty(), model.get("documentationUrl")?.let(::text).orEmpty(),
+            commonLimit("contextWindow"), commonLimit("maxOutputTokens")))
 
         for (endpoint in candidates) {
             val key = text(endpoint["id"])

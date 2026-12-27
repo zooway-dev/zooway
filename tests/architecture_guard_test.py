@@ -1,4 +1,5 @@
 """Executable examples for the compile-time architecture contract."""
+import hashlib
 import json
 import shutil
 import subprocess
@@ -11,6 +12,7 @@ TOOLS = Path(__file__).resolve().parents[1] / "tools"
 sys.path.insert(0, str(TOOLS))
 from architecture_rules import source_rules
 from check_architecture import baseline_growth, schema_errors
+from postgres_migrations import DIRECTORY, RELEASED, migration_sql
 
 OWNERS = {"alpha":"directory/AlphaRepo","beta":"billing/BetaRepo","gamma":"directory/GammaRepo"}
 NAMES = {s for s in ("ExampleController","EntryJob","CoordinatorFacade","EntryService","BrokerClient",
@@ -106,13 +108,15 @@ class DirectoryWidthTest(unittest.TestCase):
         self.repo = Path(temp.name)
         tools = self.repo / "tools"
         tools.mkdir()
-        for name in ("check_architecture.py", "architecture_rules.py", "check_service_boundaries.py"):
+        for name in ("check_architecture.py", "architecture_rules.py", "check_service_boundaries.py", "postgres_migrations.py"):
             shutil.copyfile(TOOLS / name, tools / name)
         for name in ("control_table_owners.json", "control_legacy.json"):
             (tools / name).write_text("{}", encoding="utf-8")
-        ddl = self.repo / "control/src/main/resources/db/postgresql/V1__init.sql"
+        ddl = self.repo / DIRECTORY / "V1__init.sql"
         ddl.parent.mkdir(parents=True)
-        ddl.touch()
+        ddl.write_bytes(b"SELECT 1;\n")
+        ddl.with_name("V2__next.sql").write_bytes(b"SELECT 2;\n")
+        (self.repo / RELEASED).write_text(json.dumps({ddl.name: hashlib.sha256(ddl.read_bytes()).hexdigest()}), encoding="utf-8")
         (self.repo / ".gitignore").write_text("target/\n", encoding="utf-8")
         self.git("init", "--quiet")
 
@@ -150,6 +154,46 @@ class DirectoryWidthTest(unittest.TestCase):
         self.assertEqual(0 if error is None else 1, result.returncode, result.stderr)
         if error is not None:
             self.assertIn(error, result.stderr)
+
+    def test_frozen_migration_cannot_be_rewritten_even_with_an_updated_digest(self):
+        ref = self.snapshot()
+        self.check("--base", ref)
+        original = self.repo / DIRECTORY / "V1__init.sql"
+        original.write_bytes(b"SELECT 42;\n")
+        self.check("--base", ref, error="Released migration was modified")
+        digest = hashlib.sha256(original.read_bytes()).hexdigest()
+        (self.repo / RELEASED).write_text(json.dumps({original.name: digest}), encoding="utf-8")
+        self.check("--base", ref, error="checksum may not be removed or changed")
+
+    def test_migrations_are_consecutive_unique_and_numeric(self):
+        folder = self.repo / DIRECTORY
+        for number in range(3, 11):
+            (folder / f"V{number}__next.sql").write_text(f"SELECT {number};", encoding="utf-8")
+        ddl = migration_sql(self.repo)
+        self.assertLess(ddl.index("SELECT 9;"), ddl.index("SELECT 10;"))
+        (folder / "V3__next.sql").rename(folder / "V2__other.sql")
+        with self.assertRaises(ValueError) as duplicate:
+            migration_sql(self.repo)
+        self.assertIn("Duplicate migration", str(duplicate.exception))
+        (folder / "V2__other.sql").unlink()
+        with self.assertRaises(ValueError) as gap:
+            migration_sql(self.repo)
+        self.assertIn("consecutive", str(gap.exception))
+
+    def test_incremental_columns_keep_nullability_constraints(self):
+        ddl = "ALTER TABLE invoice ADD amount numeric(19,8) NOT NULL, ADD COLUMN state text NOT NULL;"
+        self.assertEqual([], list(schema_errors(ddl, {})))
+        self.assertIn("invoice.state: missing NOT NULL",
+                      list(schema_errors(ddl.replace("text NOT NULL", "text CHECK (state IS NOT NULL)"), {})))
+        self.assertIn("invoice: DROP NOT NULL is forbidden",
+                      list(schema_errors("ALTER TABLE ONLY invoice ALTER COLUMN state DROP NOT NULL;", {})))
+        for target in ("IF EXISTS invoice", "public.invoice", 'IF EXISTS ONLY "public"."invoice"', "invoice *"):
+            with self.subTest(target=target):
+                alter = "ALTER TABLE " + target
+                self.assertIn("invoice.memo: missing NOT NULL",
+                              list(schema_errors(alter + " ADD COLUMN IF NOT EXISTS memo text;", {})))
+                self.assertIn("invoice: DROP NOT NULL is forbidden",
+                              list(schema_errors(alter + " ALTER COLUMN metadata DROP NOT NULL;", {})))
 
     def test_cached_git_baseline_never_grandfathers_large_packages(self):
         self.sources(self.billing, 15)

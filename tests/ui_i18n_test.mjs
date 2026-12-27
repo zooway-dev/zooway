@@ -6,6 +6,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import test from 'node:test'
+import { pathToFileURL } from 'node:url'
 
 const require = createRequire(resolve('package.json'))
 const { parse, walk, babelParse } = require('vue/compiler-sfc')
@@ -17,12 +18,12 @@ const notices = new Set(['alert', 'confirm', 'prompt', 'Error', 'TypeError', 'Ra
 // Product and protocol names, measured units, wire fields and JVM metrics deliberately
 // keep the same spelling in both locales. Never exempt general UI verbs or entire views.
 const terms = new Set([
-  'API Key|API Keys|ID|Request ID|RequestID|Attempt ID|Batch ID|Key ID|Team UUID|User ID|Client ID|Endpoint ID|Vendor ID|Batch Endpoint ID|Endpoint|Webhook URL|AuthKey',
+  'API Key|API Keys|ID|Request ID|RequestID|Attempt ID|Batch ID|Key ID|Team UUID|User ID|Client ID|Batch Endpoint ID|Endpoint|Webhook URL|AuthKey',
   'Chat|Messages|Responses|Batch|OpenAI Chat|OpenAI SDK|Bedrock Converse|Gemini|Gemini Native|Images|Video|Realtime|Realtime WS|Realtime WebSocket|Embeddings|Rerank',
   'openai-chat · Chat|openai-responses · Responses|anthropic-messages · Messages|google-gemini · Gemini Native|google-gemini · Gemini|models_dev · models.dev /api.json|openrouter · OpenRouter /api/v1/models',
-  'Zooway|Control|Creem|Stripe Checkout|Elasticsearch|Grafana|Kibana|PostgreSQL|CSV|JSON|HTTP|HTTP 404|ETag:|X-Request-Id|finish:|epoch|eventId|· eventId|owned_by|testMode|providerConcurrencyKey',
+  'Zooway|Control|Creem|Stripe Checkout|Elasticsearch|Grafana|Kibana|PostgreSQL|CSV|JSON|HTTP|HTTP 404|X-Request-Id|finish:|epoch|eventId|· eventId|owned_by|testMode|providerConcurrencyKey',
   'G1 Eden|G1 Survivor|G1 Old Gen|Heap Used (MiB)|Direct Buffer (MiB)|Arenas|Committed Heap|Direct / Mapped|Direct ByteBuffer|Mapped ByteBuffer|EventLoop|EventLoop Pending Tasks|Netty Heap Pool / Arenas|Heap Arenas|PooledByteBufAllocator ·',
-  'BLOCKED|WAITING|TIMED_WAITING|RUNNABLE|ENDPOINT_LIST|FIXED_LIST|CONTRACT_NET|CPU|CPU %|FD|vCPU · Load|RPM|TPM|TTFT|Tokens|· Tokens|· Chunk|Top|· P99|KA|MiB|MiB (|Mbps|B|M|L|h|ms|v|· v|/ 1M|CNY|CNY (¥)|USD|USD ($)',
+  'BLOCKED|WAITING|TIMED_WAITING|RUNNABLE|ENDPOINT_LIST|FIXED_LIST|CONTRACT_NET|CPU|CPU %|FD|vCPU · Load|RPM|TPM|TTFT|Token|K Token|K Token (× 1024)|Tokens|· Tokens|· Chunk|Top|· P99|KA|MiB|MiB (|Mbps|B|M|L|h|ms|v|· v|/ 1M|CNY|CNY (¥)|USD|USD ($)',
   'admin|SSE|UTC|EN|v1|latest-30m|/actuator/prometheus|GitHub OAuth App Client ID|Linux.do Connect Client ID|DONE|sys|binary|X-Gateway-Endpoint-Id|OK|application/octet-stream|POST /v1/batches',
   '2xx|4xx|4xx / 5xx|5xx|> 1,000 ms|> 2,000 ms|> 5,000 ms|> 10,000 ms',
   'Creem API Key (apiKey)|Stripe Secret Key (secretKey)|Webhook Signing Secret (webhookSecret)|response_format (json_schema)|role: developer|tools / tool_choice|reasoning_effort|max_completion_tokens|stream_options.include_usage',
@@ -163,13 +164,68 @@ test('reject standalone English copy and preserve protocol examples and translat
 
 test('customer-facing English literals go through the bilingual dictionary', () => {
   const issues = []
-  for (const path of readdirSync('src', { recursive: true })) {
-    const file = path.replaceAll('\\', '/')
-    if (file.startsWith('i18n/') && !file.endsWith('.vue')) continue
-    if (!(file.endsWith('.js') || file.endsWith('.vue'))) continue
-    issues.push(...checkSource(readFileSync('src/' + file, 'utf8'), file))
+  for (const rootDir of ['src', '../common-fe/src']) {
+    for (const path of readdirSync(rootDir, { recursive: true })) {
+      const file = path.replaceAll('\\', '/')
+      if (rootDir === 'src' && file.startsWith('i18n/') && !file.endsWith('.vue')) continue
+      if (rootDir !== 'src' && file === 'i18n.js') continue
+      if (!(file.endsWith('.js') || file.endsWith('.vue'))) continue
+      const label = rootDir === 'src' ? file : 'common-fe/' + file
+      issues.push(...checkSource(readFileSync(join(rootDir, file), 'utf8'), label))
+    }
   }
   assert.equal(issues.length, 0, issues.join('\n'))
+})
+
+test('common-fe dictionary matches every tr() key used in common-fe/src', async () => {
+  const { commonEnglish } = await import(pathToFileURL(resolve('../common-fe/src/i18n.js')).href)
+  const hasHan = text => [...text].some(c => c >= '一' && c <= '鿿')
+  const slots = text => {
+    const found = []
+    for (const part of text.split('{').slice(1)) {
+      const end = part.indexOf('}')
+      if (end > 0) found.push(part.slice(0, end))
+    }
+    return found.sort()
+  }
+  const keys = new Set()
+  const { compileTemplate } = require('vue/compiler-sfc')
+  for (const path of readdirSync('../common-fe/src', { recursive: true })) {
+    const file = path.replaceAll('\\', '/')
+    if (file === 'i18n.js' || !(file.endsWith('.js') || file.endsWith('.vue'))) continue
+    const source = readFileSync(join('../common-fe/src', file), 'utf8')
+    let parts
+    if (file.endsWith('.js')) parts = [source]
+    else {
+      const { descriptor: { script, scriptSetup, template } } = parse(source, { filename: file })
+      const code = template && compileTemplate({ source: template.content, id: 'common', filename: file }).code
+      parts = [script?.content, scriptSetup?.content, code].filter(Boolean)
+    }
+    for (const code of parts) {
+      walk(babelParse(code, { sourceType: 'module' }), {
+        enter(node, parent) {
+          if (node.type === 'CallExpression' && (node.callee.name ?? node.callee.property?.name) === 'tr') {
+            const [key, ...args] = node.arguments
+            assert.equal(key.type, 'StringLiteral', file)
+            const numbers = slots(key.value).filter(v => Number.isInteger(Number(v)))
+            assert.deepEqual([...new Set(numbers)], args.map((_, i) => String(i)).sort(), key.value)
+            keys.add(key.value)
+            return
+          }
+          const val = node.type === 'TemplateElement' ? node.value.raw : node.type === 'StringLiteral' && node.value
+          if (!val || !hasHan(val) || parent.callee?.name === '_createCommentVNode') return
+          assert.equal(parent?.arguments?.[0], node, 'common-fe/' + file + ' untranslated ' + val)
+          assert.equal(parent.callee?.name ?? parent.callee?.property?.name, 'tr', 'common-fe/' + file + ' untranslated ' + val)
+        },
+      })
+    }
+  }
+  assert.deepEqual(new Set(Object.keys(commonEnglish)), keys)
+  for (const [source, translated] of Object.entries(commonEnglish)) {
+    assert.ok(source.trim() && translated.trim(), source)
+    assert.ok(!hasHan(translated), source)
+    assert.deepEqual(slots(translated), slots(source), source)
+  }
 })
 
 test('live bundles reject demo keys and translations, including lazy chunks', t => {

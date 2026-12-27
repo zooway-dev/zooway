@@ -41,6 +41,11 @@ internal class RequestPageFilters(
         val initialPredicates = where.size
         if (owner == null) adminFilters(filters.filterValues(String::isNotBlank))
         if (owner != null) {
+            // Only the public name on the member's finished request is visible. Never probe route or attempt metadata.
+            filters["publicModel"]?.takeIf(String::isNotBlank)?.let {
+                where += "r.public_model=:publicModel"
+                args["publicModel"] = it
+            }
             args["owner"] = owner.toString()
             args["cutoff"] = Timestamp.from(oldest)
             args["retainedStorageFrom"] = Timestamp.from(inferenceStorageMinute(oldest))
@@ -48,6 +53,12 @@ internal class RequestPageFilters(
             bodyPresent = """EXISTS (SELECT FROM report_inference_frame p WHERE p.request_id=r.request_id
                 AND p.piece=0 AND NOT p.deleted AND p.storage_at>=:retainedStorageFrom AND p.occurred_at>=:cutoff)"""
         }
+        if (owner != null && filters["outcome"] == "unknown") where += "r.http_status=-1"
+        else filters["outcome"]?.takeIf(String::isNotBlank)?.let { where += when (it) {
+            "ok" -> "r.http_status BETWEEN 100 AND 399"
+            "error" -> "r.http_status>=400"
+            else -> badInput("Invalid outcome")
+        } }
         scoped = where.size > initialPredicates || args.containsKey("teamId") || args.containsKey("keyId")
     }
 
@@ -81,11 +92,6 @@ internal class RequestPageFilters(
             add("stream", """(r.attempt_stats->r.attempt_id->>'streaming'=:stream OR EXISTS (SELECT FROM report_trace_event e
                 WHERE $TRACE_REQUEST AND e.attempt_id=r.attempt_id AND e.service='protocol' AND e.payload::json->>'streaming'=:stream))""")
         }
-        filters["outcome"]?.let { where += when (it) {
-            "ok" -> "r.http_status BETWEEN 100 AND 399"
-            "error" -> "r.http_status>=400"
-            else -> badInput("Invalid outcome")
-        } }
         for ((field, op) in mapOf("durationMin" to ">=", "durationMax" to "<=")) {
             filters[field]?.let { value ->
                 args[field] = value.toLongOrNull()?.takeIf { it >= 0 } ?: badInput("Invalid duration")

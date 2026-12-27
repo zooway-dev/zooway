@@ -48,8 +48,10 @@ internal class BusinessPoolPreviewQuery(private val db: JdbcTemplate) {
 
     fun published(model: String, api: String) = db.queryForList("""SELECT endpoint_id FROM $AVAILABLE_ENDPOINTS available
         JOIN catalog_publication_endpoint link USING(public_model,endpoint_id)
+        JOIN catalog_publication p USING(public_model)
         WHERE public_model=? AND ?=ANY(protocols) AND NOT link.deleted
-        ORDER BY link.route_order,endpoint_id""", String::class.java, model, api).filterNotNull().toSet()
+        ORDER BY array_position(ARRAY(SELECT jsonb_array_elements_text(p.api_endpoints::jsonb -> ?::text)),endpoint_id::text),
+            link.route_order,endpoint_id""", String::class.java, model, api, api).filterNotNull().toSet()
 
     @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     fun preview(mayUsePurchasePrice: Boolean, id: UUID, pool: BusinessPoolConfig): Map<String, Any?> {

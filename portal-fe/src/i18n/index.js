@@ -1,4 +1,5 @@
 import { computed, ref, shallowRef, toValue } from 'vue'
+import { bindCommonLocale, interpolate } from '../../../common-fe/src/i18n.js'
 import { english, demoEnglish } from './messages.js'
 
 const storageKey = 'zooway.locale'
@@ -22,6 +23,7 @@ function initialLocale() {
 }
 
 export const locale = ref(initialLocale())
+bindCommonLocale(() => locale.value)
 
 export function setLocale(language) {
   if (language !== 'en' && language !== 'zh-CN') return
@@ -40,16 +42,5 @@ export function useMessage() {
 // content in a user name, model ID or error message is never interpreted twice.
 export function tr(source, values) {
   const text = locale.value === 'en' ? english[source] ?? demoEnglish[source] ?? source : source
-  if (!values) return text
-  let result = ''
-  let start = 0
-  for (let i = 0; i < text.length - 2; i++) {
-    if (text[i] !== '{' || text[i + 2] !== '}') continue
-    const index = text.charCodeAt(i + 1) - 48
-    if (index < 0 || index >= values.length) continue
-    result += text.slice(start, i) + (values[index] ?? '')
-    i += 2
-    start = i + 1
-  }
-  return result + text.slice(start)
+  return interpolate(text, values)
 }

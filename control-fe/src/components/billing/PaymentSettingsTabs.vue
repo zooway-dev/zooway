@@ -1,15 +1,22 @@
 <script setup>
 import { tr } from '../../i18n/index.js'
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { CreditCard, Gift, Pencil, Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-vue-next'
 import { controlApi } from '../../api/client.js'
 import {
-  SUPPORTED_PAYMENT_CURRENCIES, buildPaymentChannelPayload, buildRechargeOfferPayload,
+  buildPaymentChannelPayload, buildRechargeOfferPayload,
   formatExactDecimal, formatRechargeChannel, formatSummaryMoney, isExactZero,
 } from '../../utils/format.js'
+import EditorDialog from '../../../../common-fe/src/components/EditorDialog.vue'
+import { CURRENCY_CODES, CURRENCY_OPTIONS, ElAlert, ElButton, ElCheckbox, ElInput, ElSegmented, ElSwitch, ElTable, ElTableColumn, ElTag } from '../../utils/ui.js'
 
 const props = defineProps({ tab: String, canManageFinance: Boolean })
 const emit = defineEmits(['toast'])
+const switchId = useId()
+const offerModeOptions = computed(() => [
+  { value: 'fixed', label: tr('固定档') },
+  { value: 'custom', label: tr('自定义区间') },
+])
 
 // B2C Commerce: Payment Channels (finance)
 const payChannels = ref([])
@@ -136,16 +143,16 @@ function toggleClearChannelCred(field) {
 }
 
 function channelSecretFields(channel) {
-  if (channel === 'epay') return [{ key: 'merchantKey', label: tr('商户密钥 (merchantKey)') }]
+  if (channel === 'epay') return [{ key: 'merchantKey', label: tr('商户密钥') }]
   if (channel === 'creem') {
     return [
-      { key: 'apiKey', label: 'Creem API Key (apiKey)' },
-      { key: 'webhookSecret', label: tr('Webhook 签名密钥 (webhookSecret)') },
+      { key: 'apiKey', label: tr('Creem API 密钥') },
+      { key: 'webhookSecret', label: tr('Webhook 签名密钥') },
     ]
   }
   return [
-    { key: 'secretKey', label: 'Stripe Secret Key (secretKey)' },
-    { key: 'webhookSecret', label: 'Webhook Signing Secret (webhookSecret)' },
+    { key: 'secretKey', label: tr('Stripe 密钥') },
+    { key: 'webhookSecret', label: tr('Webhook 签名密钥') },
   ]
 }
 
@@ -302,9 +309,9 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
             {{ tr('管理易支付（EPay）、Stripe Checkout 与 Creem 收银台配置；所有商户密钥均为写专用加密托管，修改时留空即保留原值。') }}
           </div>
         </div>
-        <button class="btn btn-sm" type="button" :disabled="payChannelsLoading" @click="loadPaymentChannels">
+        <ElButton class="btn btn-sm" :disabled="payChannelsLoading" @click="loadPaymentChannels">
           <RefreshCw :size="13" :class="{ spin: payChannelsLoading }" /><span>{{ tr('刷新') }}</span>
-        </button>
+        </ElButton>
       </div>
       <div class="card-body">
         <div class="pay-channel-grid">
@@ -315,8 +322,8 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
                 <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ ch.channel }} · v{{ ch.version ?? 0 }}</div>
               </div>
               <div style="display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end">
-                <span class="badge" :class="ch.enabled ? 'badge-ok' : ''">{{ ch.enabled ? tr('已启用') : tr('未启用') }}</span>
-                <span v-if="ch.channel === 'creem' && ch.testMode" class="badge badge-warn">testMode</span>
+                <ElTag :type="ch.enabled ? 'success' : 'info'" effect="light" size="small">{{ ch.enabled ? tr('已启用') : tr('未启用') }}</ElTag>
+                <ElTag v-if="ch.channel === 'creem' && ch.testMode" type="warning" effect="light" size="small">testMode</ElTag>
               </div>
             </div>
             <div class="pay-ch-meta">
@@ -327,7 +334,7 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
               <div class="pay-ch-row">
                 <span class="pay-ch-k">{{ tr('支持币种') }}</span>
                 <span class="pay-ch-v">
-                  <span v-for="cur in ch.currencies || []" :key="cur" class="badge badge-brand" style="margin-right: 4px">{{ cur }}</span>
+                  <ElTag v-for="cur in ch.currencies || []" :key="cur" type="primary" effect="light" size="small" style="margin-right: 4px">{{ cur }}</ElTag>
                   <span v-if="!(ch.currencies || []).length" style="color: var(--text-muted)">{{ tr('未配置') }}</span>
                 </span>
               </div>
@@ -348,17 +355,17 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
               <div class="pay-ch-creds">
                 <div v-for="sf in channelSecretFields(ch.channel)" :key="sf.key" class="pay-ch-cred-row">
                   <span class="mono" style="font-size: 11.5px">{{ sf.key }}</span>
-                  <span v-if="ch.credentials?.[sf.key]?.configured" class="badge badge-ok mono">
+                  <ElTag v-if="ch.credentials?.[sf.key]?.configured" type="success" effect="light" size="small" class="mono">
                     {{ ch.credentials[sf.key].mask || '****' }} ({{ ch.credentials[sf.key].version || 'v1' }})
-                  </span>
-                  <span v-else class="badge">{{ tr('未配置') }}</span>
+                  </ElTag>
+                  <ElTag v-else type="info" effect="light" size="small">{{ tr('未配置') }}</ElTag>
                 </div>
               </div>
             </div>
             <div class="pay-ch-foot">
-              <button class="btn btn-sm btn-soft" style="width: 100%; justify-content: center" type="button" :disabled="channelSaving" @click="openChannelEditor(ch)">
+              <ElButton class="btn btn-sm btn-soft" style="width: 100%; justify-content: center" :disabled="channelSaving" @click="openChannelEditor(ch)">
                 <SlidersHorizontal :size="13" /><span>{{ tr('配置参数与密钥') }}</span>
-              </button>
+              </ElButton>
             </div>
           </div>
         </div>
@@ -375,105 +382,127 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
         <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('所有金额使用精确十进制字符串保存；Creem 仅支持绑定') }} <code class="mono">creemProductId</code> {{ tr('的固定档位。') }}</div>
       </div>
       <div style="display: flex; gap: 8px">
-        <button class="btn btn-sm" type="button" :disabled="offersLoading" @click="loadRechargeOffers"><RefreshCw :size="13" /><span>{{ tr('刷新') }}</span></button>
-        <button class="btn btn-sm btn-primary" type="button" :disabled="offerSaving" @click="openCreateOffer"><Plus :size="13" /><span>{{ tr('新增充值档位') }}</span></button>
+        <ElButton class="btn btn-sm" :disabled="offersLoading" :aria-busy="offersLoading" @click="loadRechargeOffers"><RefreshCw :size="13" /><span>{{ tr('刷新') }}</span></ElButton>
+        <ElButton class="btn btn-sm btn-primary" :disabled="offerSaving" @click="openCreateOffer"><Plus :size="13" /><span>{{ tr('新增充值档位') }}</span></ElButton>
       </div>
     </div>
     <div class="table-wrap">
-      <table class="data-table commerce-table">
-        <thead>
-          <tr>
-            <th>{{ tr('排序') }}</th>
-            <th>{{ tr('档位名称') }}</th>
-            <th>{{ tr('币种 / 模式') }}</th>
-            <th>{{ tr('充值本金 / 区间') }}</th>
-            <th>{{ tr('满赠规则') }}</th>
-            <th>{{ tr('Creem 商品映射') }}</th>
-            <th>{{ tr('状态') }}</th>
-            <th style="text-align: right">{{ tr('操作') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="o in offers" :key="o.id">
-            <td class="num">{{ o.sortOrder ?? 0 }}</td>
-            <td>
-              <div style="font-weight: 600">{{ o.name }}</div>
-              <div class="mono id-ellipsis team-id-ell id-sub" :title="o.id">{{ o.id }}</div>
-            </td>
-            <td style="white-space: nowrap">
-              <span class="badge badge-brand">{{ o.currency }}</span>
-              <span class="badge" style="margin-left: 4px">{{ o.mode === 'custom' ? tr('自定义') : tr('固定档') }}</span>
-            </td>
-            <td class="num" style="white-space: nowrap">
+      <ElTable class="zw-table commerce-table" table-layout="auto" :data="offers" row-key="id"
+        :empty-text="offersLoading ? tr('加载中…') : tr('暂无充值档位，点击右上角「新增充值档位」创建。')">
+        <ElTableColumn :label="tr('排序')">
+          <template #default="{ row: o }">
+            <span class="num">{{ o.sortOrder ?? 0 }}</span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('档位名称')">
+          <template #default="{ row: o }">
+            <div style="font-weight: 600">{{ o.name }}</div>
+            <div class="mono id-ellipsis team-id-ell id-sub" :title="o.id">{{ o.id }}</div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('币种 / 模式')">
+          <template #default="{ row: o }">
+            <div style="white-space: nowrap">
+              <ElTag type="primary" effect="light" size="small">{{ o.currency }}</ElTag>
+              <ElTag type="info" effect="light" size="small" style="margin-left: 4px">{{ o.mode === 'custom' ? tr('自定义') : tr('固定档') }}</ElTag>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('充值本金 / 区间')">
+          <template #default="{ row: o }">
+            <div class="num" style="white-space: nowrap">
               <span :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</span>
               <template v-if="o.mode !== 'fixed'"> ～ <span :title="formatExactDecimal(o.maxAmount, o.currency)">{{ formatSummaryMoney(o.maxAmount, o.currency) }}</span></template>
-            </td>
-            <td class="num" style="white-space: nowrap">
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('满赠规则')">
+          <template #default="{ row: o }">
+            <div class="num" style="white-space: nowrap">
               <template v-if="o.bonusAmount && !isExactZero(o.bonusAmount)">
                 <span v-if="o.mode !== 'fixed'" :title="formatExactDecimal(o.bonusThreshold, o.currency)">{{ tr('满 {0}', formatSummaryMoney(o.bonusThreshold, o.currency)) }} </span>
                 <strong style="color: var(--ok)" :title="formatExactDecimal(o.bonusAmount, o.currency)">{{ tr('赠 {0}', formatSummaryMoney(o.bonusAmount, o.currency)) }}</strong>
               </template>
               <span v-else style="color: var(--text-muted)">{{ tr('无赠金') }}</span>
-            </td>
-            <td class="mono" style="font-size: 12px">
-              <span v-if="o.creemProductId" class="badge badge-info mono id-ellipsis endpoint-ell" :title="o.creemProductId">{{ o.creemProductId }}</span>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('Creem 商品映射')">
+          <template #default="{ row: o }">
+            <div class="mono" style="font-size: 12px">
+              <ElTag v-if="o.creemProductId" type="primary" effect="light" size="small" class="mono">
+                <span class="id-ellipsis endpoint-ell" :title="o.creemProductId">{{ o.creemProductId }}</span>
+              </ElTag>
               <span v-else style="color: var(--text-muted)">—</span>
-            </td>
-            <td style="white-space: nowrap">
-              <span class="badge" :class="o.enabled ? 'badge-ok' : ''">{{ o.enabled ? tr('已上架') : tr('已下架') }}</span>
-            </td>
-            <td style="text-align: right; white-space: nowrap">
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('状态')">
+          <template #default="{ row: o }">
+            <div style="white-space: nowrap">
+              <ElTag :type="o.enabled ? 'success' : 'info'" effect="light" size="small">{{ o.enabled ? tr('已上架') : tr('已下架') }}</ElTag>
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('操作')">
+          <template #default="{ row: o }">
+            <div style="white-space: nowrap">
               <div class="row-actions">
-                <button class="btn btn-sm" type="button" :disabled="offerSaving" @click="toggleOfferEnabled(o)">{{ o.enabled ? tr('下架') : tr('上架') }}</button>
-                <button class="btn btn-sm btn-soft" type="button" :disabled="offerSaving" @click="openEditOffer(o)"><Pencil :size="12" /><span>{{ tr('编辑') }}</span></button>
+                <ElButton class="btn btn-sm" :disabled="offerSaving" @click="toggleOfferEnabled(o)">{{ o.enabled ? tr('下架') : tr('上架') }}</ElButton>
+                <ElButton class="btn btn-sm btn-soft" :disabled="offerSaving" @click="openEditOffer(o)"><Pencil :size="12" /><span>{{ tr('编辑') }}</span></ElButton>
               </div>
-            </td>
-          </tr>
-          <tr v-if="!offers.length && !offersLoading">
-            <td colspan="8" class="empty-state">{{ tr('暂无充值档位，点击右上角「新增充值档位」创建。') }}</td>
-          </tr>
-        </tbody>
-      </table>
+            </div>
+          </template>
+        </ElTableColumn>
+      </ElTable>
     </div>
   </div>
 
   <!-- Payment Channel Config Modal -->
-  <dialog ref="channelDialog" class="modal modal-lg" @click.self="closeChannelModal" @cancel.prevent="closeChannelModal">
+  <EditorDialog ref="channelDialog" class="modal modal-lg" @cancel="closeChannelModal">
     <form v-if="channelEditing" class="modal-inner" @submit.prevent="submitChannelEdit">
       <div class="modal-header">
         <div>
           <h3>{{ tr('配置支付渠道 · {0}', formatRechargeChannel(channelForm.channel)) }}</h3>
           <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('当前配置版本 v{0}', channelEditing.version ?? 0) }}</div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="closeChannelModal"><X :size="16" /></button>
+        <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="closeChannelModal"><X :size="16" /></ElButton>
       </div>
       <div class="modal-body">
-        <label class="switch-row-inline">
-          <span><strong>{{ tr('启用此支付渠道') }}</strong>{{ tr('（启用前需填齐回调基址、支持币种与渠道全部必填密钥）') }}</span>
-          <input v-model="channelForm.enabled" type="checkbox" class="switch" />
-        </label>
-
-        <label v-if="channelForm.channel === 'creem'" class="switch-row-inline">
-          <span><strong>{{ tr('Creem 测试模式 (testMode)') }}</strong> {{ tr('— 测试款仅在显式配置测试结算变量的独立测试库入账') }}</span>
-          <input v-model="channelForm.testMode" type="checkbox" class="switch" />
-        </label>
-
-        <div class="form-grid">
-          <div class="field" style="grid-column: 1 / -1">
-            <label>{{ tr('公开回调基址 (publicBaseUrl，完整 HTTPS 来源，不含路径/查询)') }}</label>
-            <input v-model="channelForm.publicBaseUrl" class="input mono" placeholder="https://api.example.com" />
+        <div class="switch-row-inline">
+          <div style="flex: 1">
+            <label :for="`${switchId}-ch-enabled`" style="cursor: pointer"><strong>{{ tr('启用此支付渠道') }}</strong></label>
+            <div class="sub">{{ tr('启用前需填齐回调基址、支持币种与渠道全部必填密钥') }}</div>
           </div>
-          <div class="field" style="grid-column: 1 / -1">
-            <label>{{ tr('可信跳转来源白名单 (allowedRedirectOrigins，每行一个 HTTPS 来源，最多 32 个)') }}</label>
-            <textarea v-model="channelForm.allowedRedirectOriginsText" class="textarea mono" rows="2" placeholder="https://portal.example.com" />
+          <ElSwitch :id="`${switchId}-ch-enabled`" v-model="channelForm.enabled" :aria-label="tr('启用此支付渠道')" />
+        </div>
+
+        <div v-if="channelForm.channel === 'creem'" class="switch-row-inline">
+          <div style="flex: 1">
+            <label :for="`${switchId}-ch-test`" style="cursor: pointer"><strong>{{ tr('Creem 测试模式') }}</strong></label>
+            <div class="sub">{{ tr('测试款仅在显式配置测试结算变量的独立测试库入账') }}</div>
+          </div>
+          <ElSwitch :id="`${switchId}-ch-test`" v-model="channelForm.testMode" :aria-label="tr('Creem 测试模式')" />
+        </div>
+
+        <div class="form-stack">
+          <div class="field">
+            <label>{{ tr('公开回调基址') }}</label>
+            <ElInput v-model="channelForm.publicBaseUrl" class="mono" :placeholder="tr('如：{0}', 'https://api.example.com')" />
+            <span class="field-focus-tip">{{ tr('填写完整 HTTPS 来源，不含路径或查询参数') }}</span>
+          </div>
+          <div class="field">
+            <label>{{ tr('可信跳转来源白名单') }}</label>
+            <ElInput v-model="channelForm.allowedRedirectOriginsText" class="mono" type="textarea" :rows="2" :placeholder="tr('如：{0}', 'https://portal.example.com')" />
+            <span class="field-focus-tip">{{ tr('每行一个 HTTPS 来源，最多 32 个') }}</span>
           </div>
         </div>
 
         <div class="field">
-          <label>{{ tr('支持币种 (currencies){0}', channelForm.channel === 'epay' ? tr('（易支付 v1 固定为 CNY）') : '') }}</label>
+          <label>{{ tr('支持币种') }}</label>
           <div class="chip-grid">
             <button
-              v-for="cur in (channelForm.channel === 'epay' ? ['CNY'] : SUPPORTED_PAYMENT_CURRENCIES)"
+              v-for="cur in (channelForm.channel === 'epay' ? ['CNY'] : CURRENCY_CODES)"
               :key="`ch-cur-${cur}`"
               type="button"
               class="chip-toggle mono"
@@ -483,21 +512,25 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
               {{ cur }}
             </button>
           </div>
+          <span v-if="channelForm.channel === 'epay'" class="field-focus-tip">{{ tr('易支付 v1 固定为 CNY') }}</span>
         </div>
 
         <template v-if="channelForm.channel === 'epay'">
-          <div class="form-grid">
-            <div class="field" style="grid-column: 1 / -1">
-              <label>{{ tr('易支付网关地址 (gatewayUrl，HTTPS，自动补全 /submit.php)') }}</label>
-              <input v-model="channelForm.gatewayUrl" class="input mono" placeholder="https://pay.example.com/submit.php" />
+          <div class="form-stack">
+            <div class="field">
+              <label>{{ tr('易支付网关地址') }}</label>
+              <ElInput v-model="channelForm.gatewayUrl" class="mono" :placeholder="tr('如：{0}', 'https://pay.example.com/submit.php')" />
+              <span class="field-focus-tip">{{ tr('需为 HTTPS 地址，自动补全 /submit.php') }}</span>
             </div>
             <div class="field">
-              <label>{{ tr('商户号 (pid，纯数字)') }}</label>
-              <input v-model="channelForm.pid" class="input mono" placeholder="10086" />
+              <label>{{ tr('商户号') }}</label>
+              <ElInput v-model="channelForm.pid" class="mono" :placeholder="tr('如：{0}', '10086')" />
+              <span class="field-focus-tip">{{ tr('填写纯数字商户 PID') }}</span>
             </div>
             <div class="field">
-              <label>{{ tr('支付方式标识 (payTypes，逗号分隔小写标识)') }}</label>
-              <input v-model="channelForm.payTypesText" class="input mono" placeholder="alipay, wxpay" />
+              <label>{{ tr('支付方式标识') }}</label>
+              <ElInput v-model="channelForm.payTypesText" class="mono" :placeholder="tr('如：{0}', 'alipay, wxpay')" />
+              <span class="field-focus-tip">{{ tr('逗号分隔的小写支付方式标识，如 alipay, wxpay') }}</span>
             </div>
           </div>
         </template>
@@ -509,106 +542,109 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
             <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
               <label :for="`ch-secret-${sf.key}`">{{ sf.label }}</label>
               <div style="display: inline-flex; align-items: center; gap: 8px">
-                <span v-if="channelEditing.credentials?.[sf.key]?.configured" class="badge badge-ok mono">
+                <ElTag v-if="channelEditing.credentials?.[sf.key]?.configured" type="success" effect="light" size="small" class="mono">
                   {{ tr('已配置 {0} ({1})', channelEditing.credentials[sf.key].mask || '****', channelEditing.credentials[sf.key].version || 'v1') }}
-                </span>
-                <span v-else class="badge">{{ tr('未配置') }}</span>
-                <label v-if="channelEditing.credentials?.[sf.key]?.configured" style="display: inline-flex; align-items: center; gap: 4px; font-size: 12px; cursor: pointer">
-                  <input
-                    type="checkbox"
-                    :checked="channelForm.clearCredentials.includes(sf.key)"
-                    @change="toggleClearChannelCred(sf.key)"
-                  /> {{ tr('清除该密钥') }}
-                </label>
+                </ElTag>
+                <ElTag v-else type="info" effect="light" size="small">{{ tr('未配置') }}</ElTag>
+                <ElCheckbox
+                  v-if="channelEditing.credentials?.[sf.key]?.configured"
+                  :model-value="channelForm.clearCredentials.includes(sf.key)"
+                  @change="toggleClearChannelCred(sf.key)"
+                >{{ tr('清除该密钥') }}</ElCheckbox>
               </div>
             </div>
-            <input
+            <ElInput
               :id="`ch-secret-${sf.key}`"
               v-model="channelForm[sf.key]"
-              class="input mono"
+              class="mono"
               type="password"
+              show-password
               autocomplete="new-password"
               :disabled="channelForm.clearCredentials.includes(sf.key)"
-              :placeholder="channelForm.clearCredentials.includes(sf.key) ? tr('已勾选清除，保存后将移除该密钥') : tr('留空保留原值，填入新值将加密覆盖')"
+              :placeholder="channelForm.clearCredentials.includes(sf.key) ? tr('保存后移除该密钥') : tr('留空保留原值，输入新值覆盖')"
             />
           </div>
         </div>
 
-        <p v-if="channelError" class="alert alert-danger" role="alert" style="margin: 0">{{ channelError }}</p>
+        <ElAlert v-if="channelError" type="error" :closable="false" show-icon role="alert">{{ channelError }}</ElAlert>
       </div>
       <div class="modal-footer">
-        <button class="btn" type="button" @click="closeChannelModal">{{ tr('取消') }}</button>
-        <button class="btn btn-primary" type="submit" :disabled="channelSaving">{{ channelSaving ? tr('保存中…') : tr('保存渠道配置') }}</button>
+        <ElButton class="btn" @click="closeChannelModal">{{ tr('取消') }}</ElButton>
+        <ElButton class="btn btn-primary" native-type="submit" :disabled="channelSaving">{{ channelSaving ? tr('保存中…') : tr('保存渠道配置') }}</ElButton>
       </div>
     </form>
-  </dialog>
+  </EditorDialog>
 
   <!-- Recharge Offer Create / Edit Modal -->
-  <dialog ref="offerDialog" class="modal" @click.self="offerDialog?.close()">
+  <EditorDialog ref="offerDialog" class="modal">
     <form class="modal-inner" @submit.prevent="submitOfferForm">
       <div class="modal-header">
         <h3>{{ offerEditId ? tr('编辑充值档位') : tr('新增充值档位') }}</h3>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="offerDialog?.close()"><X :size="16" /></button>
+        <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="offerDialog?.close()"><X :size="16" /></ElButton>
       </div>
       <div class="modal-body">
         <div class="form-grid">
           <div class="field" style="grid-column: 1 / -1">
             <label>{{ tr('档位名称') }}</label>
-            <input v-model="offerForm.name" class="input" :placeholder="tr('如：标准入门档 ¥100')" required />
+            <ElInput v-model="offerForm.name" :placeholder="tr('如：标准入门档 ¥100')" required />
           </div>
           <div class="field">
             <label>{{ tr('币种') }}</label>
-            <select v-model="offerForm.currency" class="select mono">
-              <option v-for="cur in SUPPORTED_PAYMENT_CURRENCIES" :key="`off-cur-${cur}`" :value="cur">{{ cur }}</option>
-            </select>
+            <ElSegmented v-model="offerForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('币种')" />
           </div>
           <div class="field">
             <label>{{ tr('档位模式') }}</label>
-            <select v-model="offerForm.mode" class="select">
-              <option value="fixed">{{ tr('固定档 (fixed)') }}</option>
-              <option value="custom">{{ tr('自定义区间 (custom)') }}</option>
-            </select>
+            <ElSegmented v-model="offerForm.mode" :options="offerModeOptions" :aria-label="tr('档位模式')" />
           </div>
           <div class="field">
-            <label>{{ offerForm.mode === 'fixed' ? tr('充值本金（精确十进制）') : tr('最低充值金额（精确十进制）') }}</label>
-            <input v-model="offerForm.amount" class="input mono num" inputmode="decimal" placeholder="100.00" required />
+            <label>{{ offerForm.mode === 'fixed' ? tr('充值本金') : tr('最低充值金额') }}</label>
+            <ElInput v-model="offerForm.amount" class="mono num" inputmode="decimal" :placeholder="tr('如：{0}', '100.00')" required />
+            <span class="field-focus-tip">{{ tr('精确十进制金额') }}</span>
           </div>
           <div v-if="offerForm.mode === 'custom'" class="field">
-            <label>{{ tr('最高充值金额（精确十进制）') }}</label>
-            <input v-model="offerForm.maxAmount" class="input mono num" inputmode="decimal" placeholder="5000.00" required />
+            <label>{{ tr('最高充值金额') }}</label>
+            <ElInput v-model="offerForm.maxAmount" class="mono num" inputmode="decimal" :placeholder="tr('如：{0}', '5000.00')" required />
+            <span class="field-focus-tip">{{ tr('精确十进制金额') }}</span>
           </div>
           <div v-if="offerForm.mode === 'custom'" class="field">
-            <label>{{ tr('满赠门槛 (bonusThreshold)') }}</label>
-            <input v-model="offerForm.bonusThreshold" class="input mono num" inputmode="decimal" :placeholder="tr('留空默认等于最低金额')" />
+            <label>{{ tr('满赠门槛') }}</label>
+            <ElInput v-model="offerForm.bonusThreshold" class="mono num" inputmode="decimal" :placeholder="tr('可选')" />
+            <span class="field-focus-tip">{{ tr('留空默认等于最低金额') }}</span>
           </div>
           <div class="field">
-            <label>{{ tr('满赠金额 (bonusAmount，无赠金填 0)') }}</label>
-            <input v-model="offerForm.bonusAmount" class="input mono num" inputmode="decimal" placeholder="0" required />
+            <label>{{ tr('满赠金额') }}</label>
+            <ElInput v-model="offerForm.bonusAmount" class="mono num" inputmode="decimal" :placeholder="tr('如：{0}', '0')" required />
+            <span class="field-focus-tip">{{ tr('无赠金填 0') }}</span>
           </div>
-          <div class="field">
-            <label>{{ tr('展示排序 (sortOrder，越小越靠前)') }}</label>
-            <input v-model.number="offerForm.sortOrder" class="input num" type="number" />
+          <div class="field" style="grid-column: 1 / -1">
+            <label>{{ tr('展示排序') }}</label>
+            <ElInput v-model.number="offerForm.sortOrder" class="num" type="number" />
+            <span class="field-focus-tip">{{ tr('数字越小越靠前') }}</span>
           </div>
           <div v-if="offerForm.mode === 'fixed'" class="field" style="grid-column: 1 / -1">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
-              <label>{{ tr('Creem 一次性商品 ID (creemProductId，可选，prod_ 开头)') }}</label>
-              <button v-if="offerForm.creemProductId" class="btn btn-sm btn-ghost" type="button" @click="offerForm.creemProductId = ''">{{ tr('清空映射') }}</button>
+            <label>{{ tr('Creem 商品 ID') }}</label>
+            <div style="display: flex; align-items: center; gap: 8px">
+              <ElInput v-model="offerForm.creemProductId" class="mono" style="flex: 1" :placeholder="tr('如 prod_...')" />
+              <ElButton v-if="offerForm.creemProductId" class="btn btn-sm btn-ghost" @click="offerForm.creemProductId = ''">{{ tr('清空映射') }}</ElButton>
             </div>
-            <input v-model="offerForm.creemProductId" class="input mono" :placeholder="tr('prod_...（留空则不开放给 Creem，编辑时清空提交空串解除映射）')" />
+            <span class="field-focus-tip">{{ tr('可选，以 prod_ 开头；留空不开放给 Creem，编辑时清空可解除映射') }}</span>
           </div>
         </div>
-        <label class="switch-row-inline">
-          <span><strong>{{ tr('上架展示 (enabled)') }}</strong>{{ tr('（新建默认关闭，核对无误后再上架）') }}</span>
-          <input v-model="offerForm.enabled" type="checkbox" class="switch" />
-        </label>
-        <p v-if="offerError" class="alert alert-danger" role="alert" style="margin: 0">{{ offerError }}</p>
+        <div class="switch-row-inline">
+          <div style="flex: 1">
+            <label :for="`${switchId}-offer-enabled`" style="cursor: pointer"><strong>{{ tr('上架展示') }}</strong></label>
+            <div class="sub">{{ tr('新建默认关闭，核对无误后再上架') }}</div>
+          </div>
+          <ElSwitch :id="`${switchId}-offer-enabled`" v-model="offerForm.enabled" :aria-label="tr('上架展示')" />
+        </div>
+        <ElAlert v-if="offerError" type="error" :closable="false" show-icon role="alert">{{ offerError }}</ElAlert>
       </div>
       <div class="modal-footer">
-        <button class="btn" type="button" @click="offerDialog?.close()">{{ tr('取消') }}</button>
-        <button class="btn btn-primary" type="submit" :disabled="offerSaving">{{ offerSaving ? tr('保存中…') : tr('保存档位') }}</button>
+        <ElButton class="btn" @click="offerDialog?.close()">{{ tr('取消') }}</ElButton>
+        <ElButton class="btn btn-primary" native-type="submit" :disabled="offerSaving">{{ offerSaving ? tr('保存中…') : tr('保存档位') }}</ElButton>
       </div>
     </form>
-  </dialog>
+  </EditorDialog>
 </template>
 
 <style scoped>
@@ -680,7 +716,10 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
   gap: 6px;
 }
 .chip-toggle {
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
@@ -688,11 +727,15 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
   font-size: 12px;
   cursor: pointer;
 }
+.chip-toggle:hover {
+  border-color: rgba(0, 113, 227, 0.45);
+  color: var(--text);
+}
 .chip-toggle.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 500;
+  background: var(--accent-soft);
+  border-color: rgba(0, 113, 227, 0.42);
+  color: var(--accent-soft-text);
+  font-weight: 600;
 }
 @media (max-width: 1020px) {
   .pay-channel-grid { grid-template-columns: 1fr; }

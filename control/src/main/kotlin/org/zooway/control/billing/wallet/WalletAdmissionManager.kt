@@ -122,8 +122,11 @@ internal class WalletAdmissionManager(
         val previous = if (opened.created) null else ledger.walletHold(id)
         if (previous != null) {
             if (previous.state != "held" || previous.team != team || previous.model != model || previous.api != api ||
+                previous.catalogRevision != input.catalogRevision() ||
                 previous.acceptedAt != accepted.toInstant() || previous.endpoints != endpoints || (previous.keyId!=null && previous.keyId!=key))
                 conflict("Request already has a different or closed reservation")
+            if (previous.catalogRevision != null && (input.requestedMaxOutputTokens() ?: Long.MAX_VALUE) > (previous.maxOutput ?: 0L))
+                conflict("Chat output exceeds the existing reservation")
             if (api in prepaidChatApis && !coversChatInput(input, previous.maxInput, wallets::modelWindow))
                 conflict("Chat input exceeds the existing reservation")
             if (webSearch) {

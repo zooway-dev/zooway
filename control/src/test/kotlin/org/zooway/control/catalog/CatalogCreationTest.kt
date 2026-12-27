@@ -17,8 +17,8 @@ import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilde
 import org.springframework.test.web.servlet.setup.MockMvcBuilders
 
 internal class CatalogCreationTest {
-    private class Admin(private val pg: PostgresFixture, login: String) {
-        private val operator = OperatorIdentity(UUID.randomUUID(), login, setOf("catalog"))
+    private class Admin(private val pg: PostgresFixture, login: String, scopes: Set<String> = setOf("catalog")) {
+        private val operator = OperatorIdentity(UUID.randomUUID(), login, scopes)
         private val mvc = MockMvcBuilders.standaloneSetup(CatalogFixture(pg.db, pg.tx).admin(CatalogTokens(null, null)))
             .pageApi(pg.mapper).build()
 
@@ -28,8 +28,30 @@ internal class CatalogCreationTest {
     }
 
     @Test
+    fun `catalog HTTP bodies preserve omitted references and overrides and reject unauthorized prices`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val editor = Admin(pg, "catalog")
+            val manager = Admin(pg, "manager", setOf("catalog", "pricing"))
+            val model = "/admin/catalog/models/sample"
+            val publication = "/admin/catalog/publications/sample"
+            val price = """{"currency":"USD","cacheMiss":"0.200000000000000001","cacheHit":"0","output":"1"}"""
+            manager.send(post(model), """{"vendorId":"moonshot","displayName":"Sample","category":"chat","purchaseReference":$price}""")
+            editor.send(put(model), """{"purchaseReference":null,"version":"v2"}""")
+            editor.send(put(model), """{"purchaseReference":{"cacheMiss":""}}""", 403)
+            val invalid = manager.send(put(model).header(ACCEPT_LANGUAGE, "en"), """{"purchaseReference":{"currency":"XYZ"}}""", 400)
+            assertTrue(invalid.contains("CNY or USD"))
+            assertTrue(pg.db.queryForObject("""SELECT metadata->'purchaseReference'=?::jsonb AND version='v2'
+                FROM catalog_model WHERE id='sample'""", Boolean::class.java, price)!!)
+            editor.send(post(publication), """{"modelId":"sample","active":false,"badges":[],"lifecycle":"preview"}""")
+            editor.send(put(publication), """{"badges":null,"lifecycle":null}""")
+            assertTrue(pg.db.queryForObject("""SELECT metadata='{"badges":[],"lifecycle":"preview"}'::jsonb AND NOT active
+                FROM catalog_publication WHERE public_model='sample'""", Boolean::class.java)!!)
+        }
+    }
+
+    @Test
     fun `concurrent creates keep the first provider and advance the revision exactly once`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val first = Admin(pg, "first")
             val second = Admin(pg, "second")
             val path = "/admin/catalog/providers/shared"
@@ -61,7 +83,7 @@ internal class CatalogCreationTest {
 
     @Test
     fun `every editor reserves its own IDs including retired records and paths with slashes`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val admin = Admin(pg, "catalog")
             val rows = linkedMapOf(
                 "vendors" to """{"name":"Vendor"}""",

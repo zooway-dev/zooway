@@ -10,9 +10,7 @@ internal class CatalogTokens(private val adminToken: String?, private val servic
             "Configure distinct catalog admin and service tokens of 32 to 512 characters"
         }
     }
-    fun admin(request: HttpServletRequest) {
-        request.operator()
-    }
+    fun admin(request: HttpServletRequest) = request.operator()
     fun service(request: HttpServletRequest) = check(request, serviceToken)
     private fun check(request: HttpServletRequest, token: String?) {
         if (token == null || !MessageDigest.isEqual(token.toByteArray(Charsets.UTF_8), request.bearer().toByteArray(Charsets.UTF_8))) unauthorized()

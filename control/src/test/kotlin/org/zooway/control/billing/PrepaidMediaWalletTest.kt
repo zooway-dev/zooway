@@ -29,7 +29,7 @@ import tools.jackson.databind.JsonNode
 internal class PrepaidMediaWalletTest {
     private val history get() = org.zooway.control.http.HistoryWindow.require(Instant.now().minusSeconds(3600),Instant.now().plusSeconds(3600))
     @Test fun wan27PrepaidUsesNumericResolutionAndOriginalPriceVersion() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val model = "wan2.7-t2v-2026-06-12"
             val api = "dashscope-video"
             val a = NativeSettlementTest.Account(pg, api, mapOf("videoSecond.720p" to "0.40"))
@@ -74,7 +74,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `concurrent media limits for two APIs survive separate saves and clears on one endpoint`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val account = NativeSettlementTest.Account(pg, "openai-images", mapOf("imageOutput.1024x1024" to "1"))
             pg.db.update("UPDATE catalog_endpoint SET protocols=ARRAY['openai-images','ark-video'] WHERE id='ep'")
             val limits = mapOf("openai-images" to MediaPrepaidLimits(2,0,null,null,null,"1024x1024",null),
@@ -100,7 +100,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `postpaid Ark TPM grants enforce the estimated duration and resolution without a wallet charge`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val api="ark-video"
             val account=NativeSettlementTest.Account(pg,api,mapOf("videoSecond" to "0.1"))
             val pricing=PricingQuery(pg.db)
@@ -171,7 +171,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `usage before the create receipt settles the original request once across rollback and replay`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg, "dashscope-video")
             val (tasks, http) = f.prepareTask()
             assertTrue(tasks.dispatch(http, f.request, f.attempt, f.attempt))
@@ -212,7 +212,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `late original creation receipt with final seconds settles a timed out media job once`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg,"dashscope-video")
             val (tasks,http) = f.prepareTask()
             assertTrue(tasks.dispatch(http,f.request,f.attempt,f.attempt))
@@ -237,7 +237,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `three image authorization settles the two delivered images once and native bill adjustments reach the same wallet`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg,"openai-images")
             f.balance("10",".72")
             f.a.prices.setMediaLimits("ep",f.api,MediaPrepaidLimits(1,0,null,null,null,"1024x1024",null))
@@ -265,7 +265,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `an asynchronous video keeps its hold through the acknowledgement and missing seconds and uses the original request after a mode change`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg,"dashscope-video")
             f.balance("10",".8")
             val origin = pg.mapper.createObjectNode().put("requestId",f.request.toString()).put("attemptId",f.attempt.toString())
@@ -291,7 +291,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `429 compensations keep the same money until the final definitive rejection`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg,"dashscope-video")
             val (tasks, http) = f.prepareTask()
             f.wallets.admission.releaseUndispatched(f.a.team,f.request.toString())
@@ -309,7 +309,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `a late task receipt after a 503 replaces the pending entry on the team statement`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg, "dashscope-video")
             val (tasks, http) = f.prepareTask()
             assertTrue(tasks.dispatch(http, f.request, f.attempt, f.attempt))
@@ -339,7 +339,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `an image provider exceeding the admitted item count stays under review without moving cash`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg,"openai-images")
             f.a.events.accept(f.imageDelivery())
             f.a.events.accept(f.imageResult(4))
@@ -352,7 +352,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `a missing supplier target may arrive later and an unexpected target cannot spend the hold`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg, "openai-images")
             f.a.events.accept(f.imageDelivery())
             val actual = f.imageResult(1)
@@ -376,7 +376,7 @@ internal class PrepaidMediaWalletTest {
     }
 
     @Test fun `a 402 before dispatch closes both billing sides until a contradictory supplier receipt arrives`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg, "openai-images")
             f.wallets.funding.fund(f.a.team, UUID.randomUUID(), WalletFunding("CNY", BigDecimal("-9.28"), "withdraw available funds"), pg.financeActor)
             val request = UUID.randomUUID().toString()

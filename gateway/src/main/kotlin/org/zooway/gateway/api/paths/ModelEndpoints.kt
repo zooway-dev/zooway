@@ -29,7 +29,7 @@ internal object TraceEndpoints {
         "${ModelEndpoints.MEDIA_BATCHES}/{id}", "${ModelEndpoints.MEDIA_BATCHES}/{id}/items/{item}",
         "${MediaEndpoints.TASKS}/{id}", "${MediaEndpoints.VIDEO_TASKS}/{id}",
         "${ChatEndpoints.RESPONSES}/{id}", "${ChatEndpoints.RESPONSES}/{id}/input_items",
-        "${ChatEndpoints.RESPONSES}/{id}/cancel", DiagnosticEndpoints.PROBE,
+        "${ChatEndpoints.RESPONSES}/{id}/cancel", DiagnosticEndpoints.PROBE, DiagnosticEndpoints.TRIAL,
     ).associate { PathPatternParser.defaultInstance.parse(it) to it.removePrefix(MODEL_API_PREFIX).removePrefix(ADMIN_API_PREFIX) }
 
     fun path(requestPath: PathContainer): String? {

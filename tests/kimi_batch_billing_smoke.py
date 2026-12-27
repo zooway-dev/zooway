@@ -9,14 +9,16 @@ import time
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, closing
+from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlencode
 
-from accounts_smoke import call as control_call, history_url, history_bounds, postgres, wait_for_catalog_revision
-from chat_chain_smoke import HOST, jsonl_rows, service
+from accounts_smoke import call as control_call, history_url, history_bounds, wait_for_catalog_revision
+from smoke_postgres import case_database
+from chat_chain_smoke import HOST, jsonl_rows, parallel_gateways, service, start_node
 from http_report_smoke import transfer
-from kimi_batch_smoke import CHAT_PATH, batch_row, call, fake_kimi_batch, upload
+from kimi_batch_smoke import CHAT_PATH, batch_row, call, fake_kimi_batch, reset_kimi, upload
+from smoke_cluster import ClusterCase, SharedLast, share_cluster
 from runtime_catalog_fixture import control_connection
 from local_mode_smoke import wait_for
 from operations_checks import scrape
@@ -26,11 +28,10 @@ MODEL = "kimi-k3"
 ENDPOINT = "kimi-k3-batch"
 
 
-class ManagedKimiBatch(unittest.TestCase):
+class ManagedKimiBatch(ClusterCase, unittest.TestCase):
+    @share_cluster
     def test_original_batch_upload_download_and_archives_follow_the_issuing_key(self):
         from archive_checks import manifest, original, wire
-        self.publish([MODEL, ENDPOINT])
-        self.wait_for_published_catalog()
         raw = ("  " + json.dumps(batch_row(MODEL, "archive", "数据" * 42000), ensure_ascii=False) + "\r\n").encode()
         uploaded = upload(self.a, raw, self.key, filename="archive.jsonl")
         route = f"/portal/v1/api/account/teams/{self.team}/archives"
@@ -68,64 +69,79 @@ class ManagedKimiBatch(unittest.TestCase):
         self.assertEqual([], control_call(self.b, "GET", owned, foreign_session)["items"])
         wire(self.b, "GET", content, foreign_session, expect=404)
 
-    def run(self, result=None):
-        result = result or self.defaultTestResult()
-        self.stack = ExitStack()
-        before = len(result.errors) + len(result.failures)
-        try:
-            super().run(result)
-        finally:
-            failures = (result.errors + result.failures)
-            if len(failures) > before:
-                (self.root / "failure.txt").write_text(failures[-1][1], encoding="utf-8")
-                if hasattr(self,"vendor"):
-                    (self.root/"supplier.json").write_text(json.dumps({
-                        "calls":[(method,path) for method,path,_ in self.vendor.calls], "jobs":self.vendor.jobs,
-                        "files":{name:meta for name,(meta,_) in self.vendor.files.items()}
-                    },ensure_ascii=False),encoding="utf-8")
-                    for name,(_,content) in self.vendor.files.items():
-                        (self.root/(name+".jsonl")).write_bytes(content)
-                error = AssertionError("Kimi Batch regression failed")
-                self.stack.__exit__(type(error), error, None)
-                result.stop()
-            else:
-                self.stack.close()
-        return result
+    def keep_failure(self, result, trace):
+        result.stop()
+        (self.root / "failure.txt").write_text(trace, encoding="utf-8")
+        if hasattr(self, "vendor"):
+            (self.root / "supplier.json").write_text(json.dumps({
+                "calls": [(method, path) for method, path, _ in self.vendor.calls], "jobs": self.vendor.jobs,
+                "files": {name: meta for name, (meta, _) in self.vendor.files.items()}
+            }, ensure_ascii=False), encoding="utf-8")
+            for name, (_, content) in self.vendor.files.items():
+                (self.root / (name + ".jsonl")).write_bytes(content)
+
+    def can_reuse(self, previous):
+        # A caller can explicitly reverse the two tests. No reuse after a submission
+        # because a Gateway may still be collecting that job's receipt.
+        return not previous.vendor.jobs
+
+    def new_accounts(self):
+        self.team, self.session, self.key = self.team_access("team A")
+        self.other_team, _, self.other = self.team_access("team B")
 
     def setUp(self):
-        stack = self.stack
+        stack = self.cluster.stack
+        if self.reusing:
+            self.root, self.vendor = self.cluster.root, self.cluster.vendor
+            self.container, self.docker = self.cluster.database
+            self.admin, self.system, self.metrics_token = self.cluster.tokens
+            self.control, self.a, self.b = self.cluster.ports
+            reset_kimi(self.vendor)
+            self.new_accounts()
+            self.wait_for_published_catalog()
+            return
         self.root = root = Path(__file__).resolve().parents[1] / "logs" / "kimi-wallet" / uuid.uuid4().hex[:12]
         root.mkdir(parents=True)
 
-        def start(module, label, env, controlled=False):
-            directory = root / label
-            directory.mkdir()
-            return stack.enter_context(service(module, env, directory, controlled_shutdown=controlled))
         self.vendor = stack.enter_context(fake_kimi_batch())
-        db, self.container, self.docker = stack.enter_context(postgres(retain_on_failure=root))
+        db, self.container, self.docker = stack.enter_context(case_database(self, root))
         self.admin, service_token = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         self.system = service_token
-        self.control = start("control", "control", {**db, "CONTROL_ACCOUNTS_ENABLED":"true", "CONTROL_ACCOUNTS_ADMIN_TOKEN":self.admin,
-                                                   "CONTROL_ACCOUNTS_SERVICE_TOKEN":service_token, "CONTROL_BATCH_TIMEOUT_SCAN_INTERVAL":"500ms",
-                                                   "LOGGING_LEVEL_ORG_ZOOWAY_CONTROL_OBSERVABILITY":"DEBUG"})
+        (root / "control").mkdir()
+        control_env = {**db, "CONTROL_ACCOUNTS_ENABLED":"true", "CONTROL_ACCOUNTS_ADMIN_TOKEN":self.admin,
+                       "CONTROL_ACCOUNTS_SERVICE_TOKEN":service_token, "CONTROL_BATCH_TIMEOUT_SCAN_INTERVAL":"500ms",
+                       "LOGGING_LEVEL_ORG_ZOOWAY_CONTROL_OBSERVABILITY":"DEBUG"}
+        self.control = stack.enter_context(service("control", control_env, root / "control"))
         self.publish([MODEL])
-        self.team, self.session, self.key = self.team_access("team A")
-        self.other_team, _, self.other = self.team_access("team B")
+        self.new_accounts()
         self.admin_call("POST","/admin/pricing/cards?id=batch-buy",{"currency":"CNY","rates":{"cacheHit":"1","cacheMiss":"2","output":"4"}})
         self.admin_call("POST","/admin/pricing/endpoints?id=" + ENDPOINT + "&purpose=PURCHASE",{"cardId":"batch-buy"})
         self.admin_call("POST","/admin/pricing/endpoints?id=" + ENDPOINT + "&purpose=SALE",{"mode":"COST_PLUS","currency":"CNY","multiplier":"2"})
         self.admin_call("POST","/admin/pricing/models?id=" + MODEL,{"rules":[{"id":"standard","mode":"ENDPOINT_LIST"}]})
         catalog = control_connection(self.control, service_token)
-        protocol = start("protocol", "protocol", {**catalog, **self.vendor.env})
         self.metrics_token = secrets.token_urlsafe(32)
         accounts = {**catalog, "ZOOWAY_METRICS_TOKEN": self.metrics_token,
                     "GATEWAY_ACCOUNTS_ENABLED":"true", "GATEWAY_ACCOUNTS_CONTROL_URL":f"http://{HOST}:{self.control}",
                     "CONTROL_ACCOUNTS_SERVICE_TOKEN": service_token, "GATEWAY_ACCOUNTS_REFRESH_INTERVAL":"150ms", "GATEWAY_ACCOUNTS_SNAPSHOT_TTL":"10s",
                     "GATEWAY_ACCOUNTS_TIMEOUT": "10s",
                     "GATEWAY_BATCH_POLL_INTERVAL":"300ms", "GATEWAY_TASKS_RECOVERY_INTERVAL":"300ms"}
-        self.a, self.process = start("gateway", "a", {**accounts, **self.vendor.env}, controlled=True)
-        self.b = start("gateway", "b", {**accounts, "GATEWAY_PROTOCOL_MODE":"remote","GATEWAY_PROTOCOL_BASE_URL":f"http://{HOST}:{protocol}"})
-        self.restart_a = lambda: start("gateway","a-restarted",{**accounts,**self.vendor.env})
+        def start(resources, module, label, env, controlled=False):
+            return start_node(resources, root, module, label, env, controlled_shutdown=controlled, wait_ready=False)
+
+        embedded = {**accounts, **self.vendor.env}
+        (self.a, self.process), self.b, _ = stack.enter_context(parallel_gateways(
+            lambda group: start(group, "gateway", "a", embedded, controlled=True),
+            lambda group: start(group, "protocol", "protocol", {**catalog, **self.vendor.env}),
+            lambda group, protocol: start(group, "gateway", "b", {
+                **accounts, "GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}"})))
+        self.restart_a = lambda: start(stack, "gateway", "a-restarted", embedded)
+        if self.shared:
+            self.publish([MODEL, ENDPOINT])
+            self.wait_for_published_catalog()
+            self.cluster.root, self.cluster.vendor = root, self.vendor
+            self.cluster.database = self.container, self.docker
+            self.cluster.tokens = self.admin, self.system, self.metrics_token
+            self.cluster.ports = self.control, self.a, self.b
 
     def admin_call(self, method, path, body=None, expect=None):
         return control_call(self.control, method, path, self.admin, body,
@@ -162,7 +178,9 @@ class ManagedKimiBatch(unittest.TestCase):
     def team_access(self, label):
         login, password = secrets.token_hex(8), secrets.token_urlsafe(20)
         user = self.admin_call("POST","/admin/accounts/users",{"login":login,"password":password})["id"]
-        team = self.admin_call("POST","/admin/accounts/teams",{"name":label, "billingMode":"POSTPAID"})["id"]
+        # Sibling team names are unique. Each case owns new teams even on a warm cluster.
+        name = f"{label}-{login}" if self.shared else label
+        team = self.admin_call("POST","/admin/accounts/teams",{"name":name, "billingMode":"POSTPAID"})["id"]
         self.admin_call("PUT", f"/admin/accounts/teams/{team}/members/{user}")
         self.admin_call("PUT", f"/admin/accounts/teams/{team}/models", {"models":[MODEL]})
         session = control_call(self.control,"POST","/portal/v1/api/account/login",body={"login":login,"password":password})["sessionToken"]
@@ -182,6 +200,7 @@ class ManagedKimiBatch(unittest.TestCase):
         self.fail("Auto collection did not reach collected: " + str(row))
 
     def test_prepaid_publication_checks_each_team_and_batch_endpoint(self):
+        self.admin_call("PUT", "/admin/catalog/models/" + MODEL, {"contextWindow": -1, "maxOutputTokens": -1})
         first = "kimi-batch-candidate-a"
         self.admin_call("PUT", "/admin/catalog/endpoints/" + first,
                         {"providerId":"kimi-official", "modelId":MODEL, "upstreamModel":MODEL, "protocols":["openai-batch"]})
@@ -416,6 +435,8 @@ class ManagedKimiBatch(unittest.TestCase):
             history = self.admin_call("GET","/admin/alerts/overview")["history"]
             events = [event for event in history if event["ruleId"] == "rule-batch-timeout" and job_id in event["summary"]]
             self.assertEqual(["recorded"],[event["delivery"] for event in events])
+        self.assertTrue(self.admin_call("GET", "/admin/catalog/endpoints/" + ENDPOINT)["batchTimeoutReleaseConcurrency"])
+        self.admin_call("PUT", "/admin/catalog/endpoints/" + ENDPOINT, {"batchTimeoutReleaseConcurrency":False})
         expire_and_check(job,False)
         self.process.kill()
         self.process.wait(timeout=10)
@@ -647,9 +668,8 @@ class ManagedKimiBatch(unittest.TestCase):
             log = (self.root / label / (module + ".log")).read_text(encoding="utf-8",errors="replace")
             self.assertTrue(any(request_id in line and message in line for line in log.splitlines()), (label, message))
 
+    @share_cluster
     def test_only_one_pod_sends_a_durably_unsent_batch(self):
-        self.publish([MODEL, ENDPOINT])
-        self.wait_for_published_catalog()
         file = upload(self.a, [batch_row(MODEL)], self.key)
         body = {"input_file_id":file["id"], "endpoint":CHAT_PATH, "completion_window":"24h"}
         rid, attempt = str(uuid.uuid4()), str(uuid.uuid4())
@@ -674,4 +694,4 @@ class ManagedKimiBatch(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(testLoader=SharedLast())

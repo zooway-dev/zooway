@@ -3,6 +3,7 @@ package org.zooway.control.catalog.policy
 import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.common.credentials.CredentialKeyring
 import org.zooway.control.http.badInput
+import org.zooway.control.http.validationMessage
 
 internal val rewrites = setOf("max_completion_tokens -> max_tokens", "role: developer -> system", "response_format")
 
@@ -23,6 +24,7 @@ private fun envName(name: String) = !CredentialKeyring.isReservedReference(name)
     name.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' }
 
 internal fun verifyTransport(body: RuntimeCatalog.Transport): RuntimeCatalog.Transport {
+    if (body.providerAuth() != null) badInput(validationMessage("400.catalog.providerAuth"))
     val fixed = body.upstreamHeaders().orEmpty()
     val clocks = body.upstreamHeaderGenerators().orEmpty()
     val names = fixed.keys.toList() + clocks.keys

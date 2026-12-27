@@ -23,6 +23,21 @@ internal class PriceRepo(private val db: JdbcTemplate) {
     // Share the existing publication lock with manual pricing and lease quotation. No network calls run here.
     fun lockPublication() = db.lockPricePublication()
 
+    // Include scheduled prices. Reusing a retired card ID could reactivate a previous binding.
+    fun hasPrice(change: PriceChange, id: String): Boolean {
+        val existing = when (change) {
+            PriceChange.CARD -> "SELECT FROM pricing_card WHERE id=?"
+            PriceChange.PURCHASE_ENDPOINT -> "SELECT FROM pricing_endpoint_version WHERE endpoint_id=? AND purpose='PURCHASE' AND NOT deleted"
+            PriceChange.SALE_ENDPOINT -> "SELECT FROM pricing_endpoint_version WHERE endpoint_id=? AND purpose='SALE' AND NOT deleted"
+            PriceChange.MODEL -> "SELECT FROM pricing_policy_version WHERE public_model=? AND NOT deleted"
+            PriceChange.DIAGNOSTIC -> """SELECT FROM pricing_diagnostic_version v
+                JOIN operator_system_state s ON s.singleton AND NOT s.deleted AND s.diagnostic_team_id=v.team_id
+                WHERE v.public_model=? AND NOT v.deleted"""
+            else -> error("Unsupported price publication")
+        }
+        return db.queryForObject("SELECT EXISTS ($existing)", Boolean::class.java, id) == true
+    }
+
     fun auditSync(versions: Map<String,VersionStamp>) = db.auditChange("pricing.cards_synced","price_card","batch",
         summary = mapOf("count" to versions.size, "versions" to versions.mapValues { it.value.versionId }))
 
@@ -53,5 +68,10 @@ internal class PriceRepo(private val db: JdbcTemplate) {
             (version_id,public_model,effective_at,guest_mode,guest_card_id,undelivered_policy,rules)
             VALUES (?,?,?,?,?,?,?::jsonb)""", version, model, start, v.guestMode, v.guestCardId.orEmpty(),
             v.undeliveredPolicy, v.rules.storedRules())
+    }
+
+    fun insertDiagnostic(version: UUID, start: Timestamp, model: String, v: DiagnosticVersion) {
+        db.update("""INSERT INTO pricing_diagnostic_version(version_id,team_id,public_model,card_id,effective_at)
+            VALUES (?,?,?,?,?)""", version, v.teamId, model, v.cardId, start)
     }
 }

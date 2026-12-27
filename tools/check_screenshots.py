@@ -11,7 +11,7 @@ SCENES = {
     "README.md": ("portal-models", "portal-model-detail", "control-cost-analytics",
                   "control-billing-requests", "control-cluster-storage"),
     "deployment.md": ("setup-bootstrap", "setup-provider-key", "setup-team-grant", "setup-portal-key"),
-    "quickstart-api.md": ("portal-model-detail",),
+    "quickstart-api.md": ("portal-model-detail", "setup-first-receipt"),
 }
 
 

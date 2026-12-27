@@ -1,4 +1,14 @@
 import { tr } from '../i18n/index.js'
+
+export const repackStatusLabels = {
+  get queued() { return tr('排队中') },
+  get running() { return tr('执行中') },
+  get completed() { return tr('已完成') },
+  get skipped_lock_timeout() { return tr('锁等待超时，已跳过') },
+  get failed() { return tr('失败') },
+  get interrupted() { return tr('执行中断') },
+}
+
 // The inventory also drives destructive actions. Never treat a partial reply as an empty inventory.
 function requireValue(valid, field) {
   if (!valid) throw new Error(tr('存储接口缺少字段或格式错误：') + field + tr('。请刷新盘点并核对服务版本。'))
@@ -6,6 +16,17 @@ function requireValue(valid, field) {
 
 function fields(value, path, names) {
   for (const name of names) requireValue(value?.[name] != null, path + '.' + name)
+}
+
+export function validateRepackHistory(data) {
+  requireValue(Number.isInteger(data?.page) && data.page >= 1 && Number.isInteger(data.size) && data.size >= 1 && data.size <= 200
+    && Array.isArray(data.items) && data.items.length <= data.size && Number.isInteger(data.total) && data.total >= data.items.length,
+  'repack.jobs')
+  for (const row of data.items) {
+    fields(row, 'repack.jobs', ['id', 'week', 'status', 'createdAt'])
+    requireValue(typeof row.id === 'string' && row.id && Object.hasOwn(repackStatusLabels, row.status), 'repack.jobs.id / status')
+  }
+  return data
 }
 
 export function validateWeekCheck(check) {

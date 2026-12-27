@@ -1,16 +1,18 @@
 <script setup>
 import { tr } from '../i18n/index.js'
+import { ArrowUpRight } from 'lucide-vue-next'
 import { mediaStatus, mediaUsage, probePrice } from '../utils/probe.js'
 import { hasPerm } from '../api/client.js'
+import { ElButton, ElTag } from '../utils/ui.js'
 
-defineProps({ report: { type: Object, required: true }, busy: Boolean })
+defineProps({ report: { type: Object, required: true }, busy: Boolean, canInspect: Boolean })
 const emit = defineEmits(['refresh', 'inspect'])
 </script>
 
 <template>
   <section class="sub-box media-result" :aria-label="tr('媒体检测回执')">
     <div role="status" class="line">
-      <span class="badge" :class="report.state === 'pass' ? 'badge-ok' : 'badge-warn'">{{ mediaStatus(report.state) }}</span>
+      <ElTag :type="report.state === 'pass' ? 'success' : 'warning'" effect="light" size="small">{{ mediaStatus(report.state) }}</ElTag>
       <span>{{ report.detail }}</span>
     </div>
     <div class="line">
@@ -24,14 +26,16 @@ const emit = defineEmits(['refresh', 'inspect'])
     </div>
     <div v-if="report.requestId" class="line">
       {{ tr('请求 ID') }}
-      <button v-if="hasPerm('audit')" type="button" class="link-btn mono" @click="emit('inspect')">{{ report.requestId }}</button>
-      <code v-else>{{ report.requestId }}</code>
+      <code>{{ report.requestId }}</code>
+      <button v-if="canInspect && hasPerm('audit')" type="button" class="link-btn" @click="emit('inspect')">
+        {{ tr('查看完整诊断') }}<ArrowUpRight :size="14" />
+      </button>
     </div>
     <div v-else class="line">{{ tr('诊断 ID') }} <code>{{ report.parentRequestId }}</code></div>
     <div v-if="report.taskId" class="line">{{ tr('任务 ID') }} <code>{{ report.taskId }}</code></div>
-    <button v-if="report.requestId" type="button" class="btn btn-sm" :disabled="busy" @click="emit('refresh')">
+    <ElButton v-if="report.requestId" class="btn btn-sm" :disabled="busy" @click="emit('refresh')">
       {{ busy ? tr('回查中…') : tr('查询原回执') }}
-    </button>
+    </ElButton>
   </section>
 </template>
 

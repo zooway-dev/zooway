@@ -1,6 +1,7 @@
 package org.zooway.gateway.access
 
 import org.zooway.common.delegation.DiagnosticCall
+import org.zooway.common.access.TrialAuthorization
 import org.zooway.common.access.AccessSnapshot
 import org.zooway.common.access.ModelKeyIdentity
 import org.zooway.common.media.MediaApi
@@ -21,9 +22,23 @@ internal open class ModelDispatch(val identity: ModelKeyIdentity, val path: Stri
 internal val diagnosticMediaApis = MediaApi.entries.map { it.id }.toSet()
 
 internal class DiagnosticDispatch(identity: ModelKeyIdentity, path: String, val call: DiagnosticCall,
-                                  val parentRequestId: String, deadline: Long) : ModelDispatch(identity, path, deadline) {
+                                  val parentRequestId: String, deadline: Long,
+                                  val trial: TrialAuthorization? = null) : ModelDispatch(identity, path, deadline) {
     // Set by the child request after the single-use ticket is consumed. Its response can time out.
     @Volatile var childRequestId: String? = null
+    // Only the loopback child can prove a pre-dispatch denial. Never infer this from a provider 503.
+    @Volatile var trialChannelFailure: String? = null
+
+    // Never install this one-request grant in the shared model or account snapshot.
+    fun privateTrial(view: AccessSnapshot): AccessSnapshot {
+        val target = checkNotNull(trial).target
+        check(!target.published && target.endpointId == call.endpointId && target.protocol == call.protocol &&
+            target.publicModel == call.publicModel && target.catalogRevision == call.trial?.revision)
+        return AccessSnapshot(view.keys(), mapOf(identity.teamId to setOf(target.publicModel)),
+            mapOf(target.publicModel to mapOf(target.protocol to setOf(target.endpointId))),
+            view.customerConcurrencyLimits(), view.businessPools(), view.poolPreferences(),
+            view.modelApiProbeKey(), view.additionalKeyHeaders())
+    }
 
     fun mediaPublication(view: AccessSnapshot): AccessSnapshot {
         val published = view.publicationEndpoints()[call.publicModel]?.get(call.protocol).orEmpty()

@@ -1,5 +1,6 @@
 package org.zooway.control.billing.wallet
 
+import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.billing.ledger.BillingLedgerRepo
@@ -24,6 +25,7 @@ internal fun TransactionTemplate.configureWallet(
     if (currency != null && (currency.length != 3 || currency.any { it !in 'A'..'Z' })) badInput("Expected a three-letter uppercase currency")
     executeWithoutResult {
         val previous = teams.lockBillingTerms(team) ?: missing()
+        if (previous["internal_use"] == true) conflict(uiText("team.internalTerms"))
         val billingMode = mode ?: previous["billing_mode"] as String
         val previousCurrency = previous["credit_currency"] as String?
         val creditCurrency = if (cap != null) currency ?: previousCurrency else null
@@ -61,6 +63,7 @@ internal class WalletManager(
     fun creditReceipt(team: UUID, reference: UUID, input: WalletFunding, actor: UUID, reason: String) {
         tx.executeWithoutResult {
             val terms = teams.lockReceiptCurrency(team) ?: missing()
+            if (terms["internal_use"] == true) conflict(uiText("team.internalTerms"))
             if (input.currency.length != 3 || input.currency.any { it !in 'A'..'Z' }) badInput("Invalid receipt currency")
             if (terms["credit_currency"] != null && input.currency != terms["credit_currency"])
                 badInput("Receipt must match the credit currency")

@@ -66,6 +66,7 @@
   "portal_notice": "publishing/PortalNoticeRepo",
   "pricing_card": "pricing/PriceRepo",
   "pricing_card_version": "pricing/PriceRepo",
+  "pricing_diagnostic_version": "pricing/PriceRepo",
   "pricing_endpoint_version": "pricing/PriceRepo",
   "pricing_group": "pricing/PriceRepo",
   "pricing_group_version": "pricing/PriceRepo",

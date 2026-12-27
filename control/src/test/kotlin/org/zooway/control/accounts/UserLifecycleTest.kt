@@ -97,7 +97,7 @@ internal class UserLifecycleTest {
     }
 
     @Test fun `operator password and sessions survive a rejected audit write`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val ctx = Users(pg)
             val token = checkNotNull(ctx.credentials.loginOperator("root", ctx.operatorPassword))
             val actor = ctx.credentials.operatorSession(token)
@@ -124,7 +124,7 @@ internal class UserLifecycleTest {
     }
 
     @Test fun `operator provisioning performs BCrypt outside the transaction and checks the locked portal credential before linking`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val ctx = Users(pg)
             val ids = listOf("hash", "flag", "status").associateWith { ctx.makeUser("employee-$it") }
             val replacement = ctx.fixture.passwords.hashPassword(ctx.operatorPassword)
@@ -176,7 +176,7 @@ internal class UserLifecycleTest {
         }
 
     @Test fun `linked users require both privileges through suspension and restoration never revives old credentials`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val ctx = Users(pg)
             val limited = ctx.operator("accounts-only", setOf("accounts"))
             val linked = ctx.operator("linked", setOf("catalog"))
@@ -241,7 +241,7 @@ internal class UserLifecycleTest {
     }
 
     @Test fun `concurrent security removal preserves a local administrator and initialized bootstrap cannot be reopened`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val ctx = Users(pg)
             val second = ctx.operator("second-security", setOf("security", "accounts"))
             val remote = ctx.operator("external-security", setOf("security", "accounts"))

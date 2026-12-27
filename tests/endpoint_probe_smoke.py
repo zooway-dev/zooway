@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 import unittest
 import uuid
 
-from accounts_smoke import authorize_fixture_diagnostics, call, confirmed_probe
+from accounts_smoke import prepare_fixture_diagnostics, call, confirmed_probe
 from bailian_media_smoke import DashScope, IMAGE_MODEL, VIDEO_MODEL, NATIVE_VIDEO, SIGNED
 from local_mode_smoke import wait_for
 import ops_finance_smoke
@@ -14,6 +14,15 @@ from media_prepaid_smoke import MediaPrepaidFixture
 
 
 class EndpointProbeSmoke(MediaPrepaidFixture):
+    # The first snapshot can precede Protocol validation. Let the ordinary Key become visible
+    # inside the fixture's 32 s limit, then grant and probe immediately after a real 403.
+    gateway_overrides = {"GATEWAY_ACCOUNTS_REFRESH_INTERVAL": "15s"}
+
+    def configure_models(self):
+        super().configure_models()
+        # Configure the denial before either Gateway takes its first access snapshot.
+        prepare_fixture_diagnostics(self.control, self.admin, denied=[IMAGE_MODEL])
+
     def sql(self, statement):
         return self.docker("exec", self.container, "psql", "-XqAt", "-v", "ON_ERROR_STOP=1",
                            "-U", "postgres", "-d", "llm_gateway", "-c", statement).strip()
@@ -31,7 +40,6 @@ class EndpointProbeSmoke(MediaPrepaidFixture):
         return self.page(f"/catalog/endpoints/bl-{model}/probe/receipt?" + urlencode(query), gateway=self.b).get("receipt")
 
     def test_operator_previews_single_image_video_and_no_background_resubmission(self):
-        authorize_fixture_diagnostics(self.control, self.admin, [IMAGE_MODEL, VIDEO_MODEL])
         admin = self.page("/accounts/operators")
         team = next(row["diagnosticTeamId"] for row in admin if row["login"] == "fixture-operator")
         wallet = "/billing/wallets/" + team
@@ -77,6 +85,15 @@ class EndpointProbeSmoke(MediaPrepaidFixture):
         self.assertEqual(Decimal(self.page(wallet)["reserved"]), 0)
         self.assertEqual(self.vendor.calls, [])
 
+        denied = confirmed_probe(self.a, self.admin, "bl-" + IMAGE_MODEL, "openai-images")
+        self.assertEqual((denied["httpStatus"], denied["state"]), (403, "fail"), denied)
+        self.assertEqual(self.vendor.calls, [])
+        untouched = self.page(wallet)
+        self.assertEqual((Decimal(untouched["balance"]), Decimal(untouched["reserved"])), (100, 0))
+
+        # Leave the old, denied snapshot installed. The next probe must succeed without waiting or retrying.
+        self.page(f"/accounts/teams/{team}/models", "PUT",
+                  {"deniedModels": [], "expectedDeniedModels": [IMAGE_MODEL]}, expect=204)
         picture = confirmed_probe(self.a, self.admin, "bl-" + IMAGE_MODEL, "openai-images")
         self.assertEqual("pass", picture["state"], picture)
         self.assertNotIn(SIGNED, str(picture))
@@ -86,6 +103,13 @@ class EndpointProbeSmoke(MediaPrepaidFixture):
                           "synchronous image purchase receipt", timeout=20, interval=.2)
         self.assertEqual(Decimal(billed["amount"]), 2)
         self.assertEqual(billed["usage"]["output_image_count"], 1)
+        # Gateway delivery can follow the purchase receipt from Protocol.
+        debit = f"""SELECT amount FROM billing_wallet_entry WHERE team_id='{uuid.UUID(team)}'
+            AND kind='sale' AND request_id='{uuid.UUID(picture["requestId"])}'"""
+        sales = wait_for(lambda: self.sql(debit), bool, "diagnostic image debit", timeout=20, interval=.2)
+        self.assertEqual([Decimal(value) for value in sales.splitlines()], [Decimal("-2")])
+        settled = self.page(wallet)
+        self.assertEqual((Decimal(settled["balance"]), Decimal(settled["reserved"])), (98, 0))
 
         # The file route must keep the same scope and bypass the normal JSON success envelope.
         report = self.page("/analytics/cost?teamId=" + team)

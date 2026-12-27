@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "policy": "No native Tier-3 exceptions in control-fe/src, portal-fe/src or common-fe/src. Use ElDialog, ElTable and ElButton.",
+  "summary": {
+    "dialog": 0,
+    "table": 0,
+    "button": 0,
+    "files": 0
+  },
+  "files": {}
+}

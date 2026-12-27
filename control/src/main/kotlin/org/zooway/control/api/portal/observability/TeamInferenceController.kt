@@ -20,8 +20,11 @@ internal class TeamInferenceController(
     @GetMapping("/account/teams/{team}/inference-logs")
     fun ownRequests(request: HttpServletRequest, @PathVariable team: UUID, @RequestParam(defaultValue = "1") page: Int,
                     @RequestParam(defaultValue = "25") size: Int, @RequestParam(required = false) from: Instant?,
-                    @RequestParam(required = false) to: Instant?): ResponseEntity<*> {
-        val result = inference.ownRequests(credentials.user(request), team, page, size, from, to) { credentials.user(request) }
+                    @RequestParam(required = false) to: Instant?, @RequestParam(required = false) publicModel: String?,
+                    @RequestParam(required = false) keyId: UUID?, @RequestParam(required = false) outcome: String?): ResponseEntity<*> {
+        val result = inference.ownRequests(credentials.user(request), team, page, size, from, to, publicModel, keyId, outcome) {
+            credentials.user(request)
+        }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result)
     }
 

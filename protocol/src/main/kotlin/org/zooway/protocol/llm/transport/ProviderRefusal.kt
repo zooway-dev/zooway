@@ -9,6 +9,8 @@ import tools.jackson.databind.node.ObjectNode
 internal fun classifyProviderRefusal(status: Int, body: ObjectNode?, forbiddenRules: List<ForbiddenRule> = emptyList()): Cause {
     val error = body?.path("error")
     val identifiers = errorCodes(body)
+    // A structured policy rejection is terminal even behind an otherwise retryable relay status.
+    if (identifiers.any { it in contentCodes }) return Cause.CONTENT
     val message = (error?.text("message") ?: body?.text("message")).orEmpty().take(512).lowercase()
     if (status == 403) {
         val match = forbiddenRules.firstOrNull { rule ->
@@ -16,8 +18,7 @@ internal fun classifyProviderRefusal(status: Int, body: ObjectNode?, forbiddenRu
         }
         if (match != null) return match.cause()
     }
-    if (status in listOf(400, 403, 422) && (identifiers.any { it in contentCodes } ||
-            contentMessages.any(message::startsWith))) return Cause.CONTENT
+    if (status in listOf(400, 403, 422) && contentMessages.any(message::startsWith)) return Cause.CONTENT
     return when (status) {
         401 -> Cause.CREDENTIAL
         402 -> Cause.BILLING
@@ -32,8 +33,17 @@ internal fun classifyProviderRefusal(status: Int, body: ObjectNode?, forbiddenRu
 private fun errorCodes(body: ObjectNode?): List<String> {
     val error = body?.path("error")
     return listOfNotNull(error?.text("code"), error?.text("type"), error?.text("status"),
-        error?.path("innererror")?.text("code"), body?.text("code"), body?.text("__type"))
+        error?.path("innererror")?.text("code"), error?.path("innerError")?.text("code"),
+        body?.text("code"), body?.text("__type"))
         .map { it.take(160).substringAfterLast('#').lowercase() }
+}
+
+/** An annotation alone is not an interruption. Chat may still deliver its usage in the next frame. */
+internal fun filteredOutput(body: ObjectNode): Boolean {
+    val result = body.get("response") as? ObjectNode ?: body
+    if (result.path("choices").any { it.text("finish_reason") == "content_filter" }) return true
+    if (result.text("status") == "incomplete" && result.path("incomplete_details").text("reason") == "content_filter") return true
+    return (result.hasNonNull("error") || body.text("type") == "error") && errorCodes(result).any { it in contentCodes }
 }
 
 // A routing CLIENT/UNKNOWN_FORBIDDEN decision alone does not establish that inference never started.

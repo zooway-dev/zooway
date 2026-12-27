@@ -42,9 +42,11 @@ internal class BillingEvidenceJournal(
 
     data class Page(val records: List<JsonNode>, val expired: Boolean)
 
+    fun oldestDay(): LocalDate = retention.oldestDay(clock.instant().atZone(UTC).toLocalDate())
+
     fun activeDay(request: String, firstSeen: Instant): LocalDate? {
         val day = (GatewayRequestId.createdAt(request) ?: firstSeen).atZone(UTC).toLocalDate()
-        return if (day < retention.oldestDay(clock.instant().atZone(UTC).toLocalDate())) null else day
+        return if (day < oldestDay()) null else day
     }
 
     fun decode(payload: String): JsonNode = reader.readTree(payload)

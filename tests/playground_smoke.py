@@ -5,7 +5,7 @@ import unittest
 import uuid
 from decimal import Decimal
 
-from accounts_smoke import AccountsFixture, WalletRecord, call
+from accounts_smoke import AccountsFixture, WalletRecord, call, history_url
 from chat_chain_smoke import post, read_sse_frame
 
 
@@ -59,6 +59,9 @@ class PlaygroundSmoke(AccountsFixture):
                 self.seen("A")
                 initial = self.receipt(self.remote, rid)
                 self.assertTrue(initial["ready"])
+                self.assertFalse(initial["delivered"])
+                self.assertEqual("playground", initial["credentialKind"])
+                self.assertNotIn("keyId", initial)
                 self.assertEqual("held", initial["holdState"])
                 self.assertEqual("CNY", initial["holdCurrency"])
                 self.assertEqual(Decimal("0.00064"), Decimal(initial["holdAmount"]))
@@ -77,10 +80,23 @@ class PlaygroundSmoke(AccountsFixture):
         receipt = self.receipt(self.embedded, rid)
         self.assertTrue(receipt["ready"])
         self.assertEqual(rid, receipt["requestId"])
+        self.assertEqual((self.team, "chat", "openai-chat", "playground", True),
+                         tuple(receipt[k] for k in ("teamId", "publicModel", "protocol", "credentialKind", "delivered")))
         self.assertEqual(("settled", "priced", "CNY"), (receipt["holdState"], receipt["saleStatus"], receipt["saleCurrency"]))
         self.assertTrue(receipt["holdWalletBacked"])
         self.assertEqual(cost, Decimal(receipt["saleAmount"]))
         self.assertFalse({"digest", "apiKey", "keyId", "purchaseAmount"} & receipt.keys())
+
+    def check_target(self, rid):
+        path = history_url(f"/admin/billing/requests?teamId={self.team}&publicModel=chat&protocol=openai-chat&size=1")
+        result = call(self.remote, "GET", path + "&credentialKind=playground&endpointId=A", self.admin)
+        self.assertEqual(1, result["total"])
+        row, = result["items"]
+        self.assertEqual(rid, row["requestId"])
+        self.assertTrue(row["delivered"])
+        self.assertEqual("A", row["deliveredEndpointId"])
+        for unrelated in ("credentialKind=personal", "endpointId=B"):
+            self.assertEqual(0, call(self.remote, "GET", path + "&" + unrelated, self.admin)["total"])
 
     def check_peer(self, rid):
         name, password = secrets.token_hex(8), secrets.token_urlsafe(24)
@@ -98,6 +114,7 @@ class PlaygroundSmoke(AccountsFixture):
         self.assertEqual([], self.active_keys())
         first = self.first_message()
         self.assert_paid(first)
+        self.check_target(first)
         hidden, = self.active_keys()
         self.assertEqual([], call(self.remote, "GET", self.keys, self.session))
         self.check_peer(first)

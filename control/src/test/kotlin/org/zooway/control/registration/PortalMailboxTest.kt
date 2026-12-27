@@ -20,7 +20,7 @@ internal class PortalMailboxTest {
         runCatching { manager.reset(code, "opaque-new-hash") }.isSuccess
 
     @Test fun `recovery uses the current active local mailbox and claims its epoch once across concurrent resets`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val fixture = AccountFixture(pg.db, pg.tx)
             val account = fixture.accounts
             val recovery = AccountRecoveryQuery(pg.db)
@@ -61,7 +61,7 @@ internal class PortalMailboxTest {
     }
 
     @Test fun `changed contact or SSO conversion after issuance cannot complete an old recovery`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val fixture = AccountFixture(pg.db, pg.tx)
             val account = fixture.accounts
             val recovery = AccountRecoveryQuery(pg.db)

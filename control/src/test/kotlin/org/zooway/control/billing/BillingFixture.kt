@@ -52,8 +52,9 @@ internal fun billingLedger(db: JdbcTemplate, tx: TransactionTemplate, mapper: Ob
                            journal: BillingEvidenceJournal = BillingEvidenceJournal(mapper)): BillingLedgerService {
     val ledger = BillingLedgerRepo(db)
     val wallets = WalletRepo(db)
-    val changes = BillingLedgerManager(tx, TeamRepo(db), ledger, wallets, BillingAdjustmentRepo(db), OperatorAuditRepo(db))
-    return BillingLedgerService(ledger, changes, wallets, TokenWindowRepo(db), AccountRepo(db), mapper, pricing, journal)
+    val audit = OperatorAuditRepo(db)
+    val changes = BillingLedgerManager(tx, TeamRepo(db), ledger, wallets, BillingAdjustmentRepo(db), audit)
+    return BillingLedgerService(ledger, changes, wallets, TokenWindowRepo(db), AccountRepo(db), mapper, pricing, journal, audit)
 }
 
 internal fun prepaidLeases(db: JdbcTemplate, tx: TransactionTemplate, pricing: PricingQuery, settings: PrepaidLeaseSettings) =

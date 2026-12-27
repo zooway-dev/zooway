@@ -21,6 +21,10 @@ private val identityFields = mapOf(
     "request_outcome" to listOf("startedAt", "teamId", "keyId", "publicModel", "api", "delivery",
         "deliveredAttemptId", "attemptId", "httpStatus", "dispatched", "affinity") + leaseFields,
 )
+// Exactly one attempt is required for the site expense exemption. Ordinary receipts keep their original identity.
+private val trialOutcomeFields = identityFields.getValue("request_outcome") + listOf("siteTrial", "attemptCount")
+private fun ReportedEvent.signatureFields() = if (kind == "request_outcome" && data.has("siteTrial"))
+    trialOutcomeFields else identityFields.getValue(kind)
 internal val chatEvidenceKinds = identityFields.keys
 
 internal data class ChatBillingEvidence(val event: ReportedEvent, val fingerprint: String, val row: OpenChatRow)
@@ -36,15 +40,16 @@ private val settlementFields = mapOf(
     "attempt_started" to identityFields.getValue("attempt_started"),
     "attempt_finished" to listOf("startedAt","endpointId","providerId","publicModel","model","api","reason",
         "usageFinal","reconciliation","streaming","channelCompleted","providerResponseId","providerRequestId"),
-    "request_outcome" to identityFields.getValue("request_outcome") + listOf("timestamp","attemptCount","streamBodyWritten","signal"),
+    "request_outcome" to trialOutcomeFields + listOf("timestamp","streamBodyWritten","signal"),
 )
 private val meterFields = listOf("status","inputTokens","outputTokens","totalTokens","cacheHitTokens","cacheMissTokens",
     "cacheWriteTokens","cacheWrite1hTokens","searchCalls","providerId","serviceTier","requestedServiceTier","rejection")
-private val nestedFields = mapOf("reconciliation" to meterFields, "affinity" to listOf("api","keyRevision","businessId"))
+private val nestedFields = mapOf("reconciliation" to meterFields, "affinity" to listOf("api","keyRevision","businessId"),
+    "siteTrial" to listOf("requestId","authorizedAt","endpointId"))
 
 internal fun billingFingerprint(event: ReportedEvent, mapper: ObjectMapper, canonical: ObjectWriter): String {
     val signature = mapper.createObjectNode()
-    for (field in identityFields.getValue(event.kind)) {
+    for (field in event.signatureFields()) {
         if (field in leaseFields && !event.data.has("prepaidLeaseId")) continue
         signature.set(field,event.data.get(field))
     }
@@ -93,7 +98,8 @@ internal class ChatBillingFacts(private val mapper: ObjectMapper) {
             if (a.isValueNode && !a.isMissingNode) pair.set("first", a)
             if (b.isValueNode && !b.isMissingNode) pair.set("conflicting", b)
         }
-        for (field in identityFields.getValue(event.kind)) {
+        val fields = if (event.kind == "request_outcome" && first.has("siteTrial")) trialOutcomeFields else event.signatureFields()
+        for (field in fields) {
             if (field !in settlementFields.getValue(event.kind)) continue
             val nested = nestedFields[field]
             if (nested == null) {

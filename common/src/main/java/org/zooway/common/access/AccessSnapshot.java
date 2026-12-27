@@ -1,5 +1,6 @@
 package org.zooway.common.access;
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import org.zooway.common.concurrency.CustomerConcurrencyLimit;
 
 import java.time.Instant;
@@ -35,23 +36,17 @@ public record AccessSnapshot(Map<String, Client> keys, Map<UUID, Set<String>> te
     }
 
     /** Customer rate masks use bit 1 for the Key, 2 for its member, and 4 for its team. */
+    @JsonIgnoreProperties("unlimitedPostpaidChat") // Old snapshots never prove that a team is internal.
     public record Client(UUID keyId, UUID userId, UUID teamId, boolean retryEnabled, boolean affinityEnabled, long revision,
                          String groupId, Instant expiresAt, Set<String> allowedModels, Integer rpmLimit,
                          Boolean allowProtocolConversion, Set<String> allowedIps, int customerRpmScopes, int customerTpmScopes,
-                         Boolean unlimitedPostpaidChat, Boolean prepaidLeaseChat) {
+                         Boolean internalChatWithoutHold, Boolean prepaidLeaseChat) {
         public Client {
             if (allowedModels == null) allowedModels = Set.of();
             if (allowedIps == null) allowedIps = Set.of();
             allowProtocolConversion = Boolean.TRUE.equals(allowProtocolConversion);
-            unlimitedPostpaidChat = Boolean.TRUE.equals(unlimitedPostpaidChat);
+            internalChatWithoutHold = Boolean.TRUE.equals(internalChatWithoutHold);
             prepaidLeaseChat = Boolean.TRUE.equals(prepaidLeaseChat);
-        }
-        public Client(UUID keyId, UUID userId, UUID teamId, boolean retryEnabled, boolean affinityEnabled, long revision,
-                      String groupId, Instant expiresAt, Set<String> allowedModels, Integer rpmLimit,
-                      Boolean allowProtocolConversion, Set<String> allowedIps, int customerRpmScopes, int customerTpmScopes,
-                      Boolean unlimitedPostpaidChat) {
-            this(keyId,userId,teamId,retryEnabled,affinityEnabled,revision,groupId,expiresAt,allowedModels,rpmLimit,
-                allowProtocolConversion,allowedIps,customerRpmScopes,customerTpmScopes,unlimitedPostpaidChat,false);
         }
         public Client(UUID keyId, UUID userId, UUID teamId, boolean retryEnabled, boolean affinityEnabled, long revision, String groupId) {
             this(keyId, userId, teamId, retryEnabled, affinityEnabled, revision, groupId, null, Set.of(), null, false, Set.of(), 0, 0);
@@ -60,7 +55,7 @@ public record AccessSnapshot(Map<String, Client> keys, Map<UUID, Set<String>> te
                       String groupId, Instant expiresAt, Set<String> allowedModels, Integer rpmLimit, Boolean allowProtocolConversion,
                       Set<String> allowedIps, int customerRpmScopes, int customerTpmScopes) {
             this(keyId,userId,teamId,retryEnabled,affinityEnabled,revision,groupId,expiresAt,allowedModels,rpmLimit,
-                allowProtocolConversion,allowedIps,customerRpmScopes,customerTpmScopes,false);
+                allowProtocolConversion,allowedIps,customerRpmScopes,customerTpmScopes,false,false);
         }
         public Client(UUID keyId, UUID userId, UUID teamId, boolean retryEnabled, boolean affinityEnabled, long revision,
                       String groupId, Instant expiresAt, Set<String> allowedModels, Integer rpmLimit, Boolean allowProtocolConversion) {

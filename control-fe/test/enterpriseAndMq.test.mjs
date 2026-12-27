@@ -149,7 +149,7 @@ test('managed credential helpers mask, validate visible ASCII, and emit non-conf
   assert.equal(m.badgeLabel, '托管 Key')
   assert.equal(m.detail, 'sk-a****9999 (v1)')
   const inh = formatCredentialSummary({ credentialMode: 'inherit' }, true)
-  assert.equal(inh.badgeLabel, '继承 Provider')
+  assert.equal(inh.badgeLabel, '沿用供应商')
 })
 
 test('controlApi hydrates mqStatus on session load/refresh and supports live enterprise login & forceConfirm', async t => {
@@ -447,7 +447,7 @@ test('control views enforce safe playground default and surface operator context
   assert.equal(playgroundSrc.includes('本地 profile 校验会直接返回 400'), true)
 
   const accountsSrc = readFileSync(new URL('../src/views/AccountsView.vue', import.meta.url), 'utf8')
-  assert.equal(accountsSrc.includes("import ContextTip from '../components/ContextTip.vue'"), true)
+  assert.equal(accountsSrc.includes("import ContextTip from '../../../common-fe/src/components/ContextTip.vue'"), true)
   assert.equal(accountsSrc.includes('"-1"'), true)
   assert.equal(accountsSrc.includes('预付同级的严格参数校验与预算冻结'), true)
   assert.equal(accountsSrc.includes('Claude Code / Codex CLI / OpenCode / WorkBuddy'), true)

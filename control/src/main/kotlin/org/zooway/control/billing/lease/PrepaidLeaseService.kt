@@ -39,7 +39,8 @@ internal class PrepaidLeaseService(private val manager: PrepaidLeaseManager, pri
         val endpoints = input.endpointIds().orEmpty().sorted()
         if (endpoints.isEmpty() || endpoints.any(String::isBlank) || endpoints.distinct().size != endpoints.size)
             badInput("Expected distinct permitted endpoints")
-        if (!PrepaidLease.enabled() || BillingMode.current != BillingMode.FULL || input.api() !in prepaidChatApis || input.webSearch() == true)
+        if (!PrepaidLease.enabled() || BillingMode.current != BillingMode.FULL || input.api() !in prepaidChatApis ||
+            input.webSearch() == true || input.catalogRevision() != null)
             return manager.ineligible()
         // A recall marker must commit even though its HTTP response is a retryable 503.
         val epoch = command.holderEpoch() ?: 0L

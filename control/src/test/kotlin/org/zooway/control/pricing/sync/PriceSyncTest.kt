@@ -60,7 +60,7 @@ internal class PriceSyncTest {
     }
 
     @Test fun `confirmed versions preserve native and missing dimensions, rollback covers earlier items`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val admin = pricingAdmin(pg.db,pg.tx)
             val repo = PriceRepo(pg.db)
             val manager = PriceSyncManager(repo)

@@ -138,6 +138,29 @@ internal class SystemConfigTest {
         }
     }
 
+    @Test fun `a legacy solo site keeps its preset but new sites and stale editors cannot select it`() {
+        PostgresFixture.dml().use { pg ->
+            val config = SystemConfigRepo(pg.db)
+            val site = SiteService(SiteManager(config, OperatorAuditRepo(pg.db)), PersonalModelsQuery(pg.db))
+            val solo = SitePresetUpdate("solo")
+            fun rejectSolo() {
+                val failure = assertThrows(org.springframework.web.server.ResponseStatusException::class.java) { site.savePreset(solo) }
+                assertEquals(400, failure.statusCode.value())
+            }
+            rejectSolo()
+            assertEquals("", site.sitePreset())
+            config.patchSite(mapOf("sitePreset" to "solo"))
+            startSite(config)
+            site.save(SiteUpdate(siteSubtitle = "Existing installation"))
+            assertEquals("solo", site.sitePreset())
+            assertEquals("solo", site.savePreset(solo))
+            site.savePreset(SitePresetUpdate("b2b"))
+            rejectSolo()
+            assertEquals("b2b", site.sitePreset())
+            assertEquals("Existing installation", site.site()["siteSubtitle"])
+        }
+    }
+
     @Test fun `a preset edit preserves branding and concurrent site updates across restarts`() {
         PostgresFixture.dml().use { pg ->
             val config = SystemConfigRepo(pg.db)

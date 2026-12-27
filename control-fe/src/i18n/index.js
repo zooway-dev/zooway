@@ -1,4 +1,5 @@
 import { computed, ref } from 'vue'
+import { bindCommonLocale, interpolate } from '../../../common-fe/src/i18n.js'
 import { english } from './en.js'
 
 const preference = 'zooway.locale'
@@ -18,31 +19,12 @@ export function initialLocale(browser) {
 }
 
 export const locale = ref(initialLocale(globalThis.window))
+bindCommonLocale(() => locale.value)
 
 export function setLocale(next) {
   if (next !== 'zh-CN' && next !== 'en') return
   locale.value = next
   try { globalThis.window?.localStorage?.setItem(preference, next) } catch { /* Keep the in-memory choice. */ }
-}
-
-// Only numbered slots in the source string are interpreted. Values such as
-// model IDs, decimal strings, user input and upstream diagnostics stay literal.
-function interpolate(pattern, values) {
-  if (!values.length) return pattern
-  let out = ''
-  let start = 0
-  for (let cursor = 0; cursor < pattern.length; cursor++) {
-    if (pattern[cursor] !== '{') continue
-    let end = cursor + 1
-    while (pattern[end] >= '0' && pattern[end] <= '9') end++
-    if (end === cursor + 1 || pattern[end] !== '}') continue
-    const index = Number(pattern.slice(cursor + 1, end))
-    if (index >= values.length) continue
-    out += pattern.slice(start, cursor) + String(values[index] ?? '')
-    start = end + 1
-    cursor = end
-  }
-  return out + pattern.slice(start)
 }
 
 export function translator(extra) {

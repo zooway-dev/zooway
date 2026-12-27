@@ -13,8 +13,17 @@ import tools.jackson.databind.json.JsonMapper
 internal class FinancialResponseTest {
     private val json = JsonMapper.builder().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).build()
 
+    @Test fun `reviewed customer rates remain exact text across the response boundary`() {
+        val preview = financialDecimals(json.readTree("""{"endpoints":[{"priority":1,"saleUnitRates":{
+            "cacheMiss":1.440000000000000001,"cacheHit":0,"cacheWrite":-1,
+            "native":{"imageInput":0.000000000000000002}}}]}"""))
+        assertEquals(json.readTree("""{"endpoints":[{"priority":1,"saleUnitRates":{
+            "cacheMiss":"1.440000000000000001","cacheHit":"0","cacheWrite":"-1",
+            "native":{"imageInput":"0.000000000000000002"}}}]}"""), preview)
+    }
+
     @Test fun `purchase totals retain their last decimal even when the application mapper reads floats as doubles`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val request = "purchase-precision"
             val expected = mapOf("CNY" to "1.5260000000000000002", "USD" to "1.5260000000000000004")
             pg.db.update("INSERT INTO billing_request(request_id,first_seen_at) VALUES (?,now())", request)

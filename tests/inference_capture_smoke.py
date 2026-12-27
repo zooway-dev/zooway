@@ -61,8 +61,10 @@ class CaptureOff(unittest.TestCase):
                     env = dict(cfg, ZOOWAY_LOG_DIR=str(volume), ZOOWAY_INSTANCE_ID=mode,
                                CONTROL_ELASTICSEARCH_INDEX_PREFIX=prefix, CONTROL_ELASTICSEARCH_COLLECTOR_POLL_INTERVAL="1s")
                     def launch(module, controlled=False, **options):
+                        # A listening Gateway can serve /models before application readiness
+                        # and its account/provider snapshots. Never retry the paid chat itself.
                         return services.enter_context(service(module, dict(env, **options), folder, real_catalog=True,
-                                                              controlled_shutdown=controlled))
+                                                              controlled_shutdown=controlled, wait_ready=True))
                     if mode == "embedded-control":
                         control = unused_port()
                         gateway, gp = launch("gateway", True, GATEWAY_CONTROL_EMBEDDED_PORT=str(control))

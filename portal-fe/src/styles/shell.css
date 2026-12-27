@@ -43,7 +43,7 @@
   gap: 18px;
   min-width: 0;
 }
-.brand-btn {
+.el-button.brand-btn {
   display: inline-flex;
   min-width: 0;
   align-items: center;
@@ -67,7 +67,7 @@
   align-items: center;
   gap: 4px;
 }
-.top-link {
+.el-button.top-link {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -118,7 +118,7 @@
   flex: none;
 }
 .portal-nav-right > .btn-primary { flex: none; white-space: nowrap; }
-.portal-nav-right > .badge { max-width: 172px; overflow: hidden; text-overflow: ellipsis; }
+.portal-nav-right > .el-tag { max-width: 172px; overflow: hidden; text-overflow: ellipsis; }
 .portal-nav-right :deep(.top-team-select) {
   width: auto;
   min-width: 168px;
@@ -136,7 +136,7 @@
 @media (min-width: 861px) and (max-width: 960px) {
   .portal-nav-left .brand-name { display: none; }
   .portal-nav-right :deep(.top-team-select) { width: 120px; }
-  .portal-nav-right > .badge { max-width: 120px; }
+  .portal-nav-right > .el-tag { max-width: 120px; }
   .portal-nav-right > .btn-primary { padding-inline: 8px; }
 }
 .top-user {
@@ -306,11 +306,16 @@
 .brand-sub { font-size: 11px; color: var(--text-muted); }
 
 .team-picker { display: flex; flex-direction: column; gap: 5px; padding: 0 4px; }
+.current-team { font-size: 13px; padding: 0 6px; overflow-wrap: anywhere; }
+.history-open { transform: rotate(180deg); }
+.console-shell:not(.sidebar-collapsed) .history-item { padding-left: 24px; }
 .team-picker label { font-size: 11px; font-weight: 600; color: var(--text-muted); padding-left: 2px; }
 
 .nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
-.nav-item {
+.el-button.nav-item {
   display: flex;
+  justify-content: flex-start;
+  line-height: 1.5;
   align-items: center;
   gap: 9px;
   text-align: left;
@@ -329,7 +334,7 @@
 .nav-item:hover { background: rgba(0, 0, 0, 0.045); color: var(--text); }
 .nav-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 .nav-divider { height: 1px; background: var(--border-subtle); margin: 10px 6px; }
-.nav-back { color: var(--text-muted); font-size: 13px; }
+.el-button.nav-back { color: var(--text-muted); font-size: 13px; }
 .nav-back:hover { color: var(--accent); background: var(--accent-soft); }
 .nav-unread {
   min-width: 18px;
@@ -369,7 +374,7 @@
   border-radius: 8px;
   padding: 2.5px;
 }
-.mode-switch button {
+.mode-switch .el-button {
   border: 0;
   background: transparent;
   padding: 5px 6px;
@@ -380,7 +385,7 @@
   color: var(--text-secondary);
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast) var(--ease-apple);
 }
-.mode-switch button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-segment); }
+.mode-switch .el-button.active { background: var(--surface); color: var(--text); font-weight: 600; box-shadow: var(--shadow-segment); }
 
 .user-card { display: flex; align-items: center; gap: 9px; padding: 4px 2px; }
 .avatar {
@@ -432,12 +437,11 @@
   color: var(--text);
 }
 .guide-help .filter-bar { margin: 12px 0; }
-.guide-steps summary { padding: 10px 0; cursor: pointer; font-weight: 600; }
 .guide-steps ol { margin: 0 0 8px; padding-inline-start: 20px; color: var(--text-secondary); }
 .guide-steps li { line-height: 1.55; margin-block: 6px; }
 .guide-help a { display: block; padding: 8px 0; color: var(--accent-soft-text); }
 @media (max-width: 680px) {
-  #portal-help, .guide-help .btn { min-width: 44px; min-height: 44px; }
+  .topbar :deep(.btn) { min-width: 44px; min-height: 44px; }
   .guide-help a { padding: 12px 0; }
 }
 
@@ -523,10 +527,14 @@
 }
 @media (max-width: 480px) {
   .portal-nav-inner, .topbar { gap: 6px; padding-inline: 10px; }
+  .topbar-status { gap: 2px; }
+  .topbar-status .status-dot { display: none; }
+  .topbar-status .status-label { font-size: 11.5px; }
+  .topbar-right .bell-btn { padding-inline: 4px; }
   .portal-nav-right, .topbar-right { gap: 4px; }
   .portal-nav-right > .btn-primary { padding-inline: 9px; }
   .portal-nav-left .brand-btn { gap: 5px; }
 }
 @media (max-width: 369px) {
-  .portal-nav-left .brand-name, .topbar-right > .badge { display: none; }
+  .portal-nav-left .brand-name, .topbar-right > .el-tag { display: none; }
 }

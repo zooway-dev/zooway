@@ -500,6 +500,14 @@ class ObservationDestinations(unittest.TestCase):
             self.assertEqual(("gateway-audit", "no_errors", 1, 1),
                              (diagnosis["source"], diagnosis["scope"], diagnosis["platform"]["count2xx"], diagnosis["selected"]["count2xx"]))
             (work / "diagnosis.json").write_text(json.dumps(diagnosis, ensure_ascii=False, indent=2), encoding="utf-8")
+            if mode == "elk":
+                summary = call(gateway, "GET", stats, admin)
+                self.assertEqual(("elasticsearch", 1), (summary["source"], summary["summary"]["count2xx"]))
+            elif mode == "control":
+                self.assertEqual(1, call(gateway, "GET", stats, admin)["summary"]["count2xx"])
+            # The 401s below push both trace and inference. They can legitimately occupy
+            # both ES slots. ReportIsolation tests that backpressure independently.
+            self.check_archived_file(mode, prefix, control, gateway, token, admin, database, pg)
             if mode == "elk-prometheus":
                 self.targets.write_text(json.dumps([{"targets": [f"host.docker.internal:{gateway}"]}]), encoding="utf-8")
                 call(gateway, "POST", "/gateway/v1/chat/completions", body={}, expect=401)
@@ -512,12 +520,6 @@ class ObservationDestinations(unittest.TestCase):
                 observed = wait_for(lambda: call(gateway, "GET", stats, admin), lambda row: row["summary"]["count4xx"] >= 1,
                                     "Control reading the Prometheus counter", timeout=25)
                 self.assertEqual("prometheus", observed["source"])
-            elif mode == "elk":
-                summary = call(gateway, "GET", stats, admin)
-                self.assertEqual(("elasticsearch", 1), (summary["source"], summary["summary"]["count2xx"]))
-            else:
-                self.assertEqual(1, call(gateway, "GET", stats, admin)["summary"]["count2xx"])
-            self.check_archived_file(mode, prefix, control, gateway, token, admin, database, pg)
 
     def check_archived_file(self, mode, prefix, control, gateway, token, admin, database, pg):
         identity = {key: str(uuid.uuid4()) for key in ("archiveId", "keyId", "userId", "teamId", "attemptId", "requestId")}

@@ -14,6 +14,7 @@ import org.zooway.control.catalog.ModelCatalogRepo
 import org.zooway.control.http.badInput
 import org.zooway.control.http.importMessage
 import org.zooway.control.http.importReason
+import org.zooway.control.http.validationMessage
 import org.zooway.control.pricing.EndpointVersion
 import org.zooway.control.pricing.PricingQuery
 import org.zooway.control.pricing.Rates
@@ -43,6 +44,7 @@ internal class ChannelImportService(
     fun execute(body: ChannelImportRequest, rows: List<ImportResult>): ImportReport {
         val duplicates = rows.groupingBy { it.kind to it.id }.eachCount().filterValues { it > 1 }.keys
         val credentials = mutableListOf<Map<String, String>>()
+        val deployments = mutableMapOf<String, String>()
         fun audit() {
             val summary = buildMap<String, Any> {
                 put("itemCount", rows.size)
@@ -50,14 +52,14 @@ internal class ChannelImportService(
             }
             repo.audit("catalog.channels_imported", "channel_import", "", summary = summary)
         }
-        return revisions.importChannels(body.dryRun, rows, ::audit) { row ->
-            evaluate(row, body.items[row.index], (row.kind to row.id) in duplicates) { change ->
+        return revisions.importChannels(body.dryRun, rows, body.expectedRevision, ::audit) { row ->
+            evaluate(row, body.items[row.index], (row.kind to row.id) in duplicates, deployments) { change ->
                 credentials += change.summary() + mapOf("kind" to row.kind.orEmpty(), "id" to row.id.orEmpty())
             }
         }
     }
 
-    private fun evaluate(row: ImportResult, item: JsonNode, duplicate: Boolean,
+    private fun evaluate(row: ImportResult, item: JsonNode, duplicate: Boolean, deployments: MutableMap<String, String>,
                          onCredential: (ManagedKeyChange) -> Unit): ImportResult {
         val error = try {
             if (duplicate) badInput("Duplicate kind and ID within import")
@@ -71,9 +73,9 @@ internal class ChannelImportService(
                     if (query.providerExists(id)) badInput("ID already exists")
                     val party = decode(config, CatalogParty::class.java)
                     if (party.logoUrl != null) badInput("logoUrl belongs to a model vendor")
-                    channels.provider(id, party)?.let(onCredential)
+                    channels.provider(id, party) { deployments[id] = it }?.let(onCredential)
                 }
-                "endpoint" -> endpoint(id, config, item, onCredential)
+                "endpoint" -> endpoint(id, config, item, deployments, onCredential)
                 else -> badInput("Expected kind provider or endpoint")
             }
             null
@@ -87,9 +89,13 @@ internal class ChannelImportService(
         return row.copy(valid = error == null, error = error)
     }
 
-    private fun endpoint(id: String, config: JsonNode, item: JsonNode, onCredential: (ManagedKeyChange) -> Unit) {
+    private fun endpoint(id: String, config: JsonNode, item: JsonNode, deployments: Map<String, String>, onCredential: (ManagedKeyChange) -> Unit) {
         if (query.endpointExists(id)) badInput("ID already exists")
-        val value = decode(config, CatalogEndpoint::class.java)
+        val input = decode(config, CatalogEndpoint::class.java)
+        val deployment = deployments[input.providerId]
+        if (deployment != null && input.upstreamModel != null && deployment != input.upstreamModel)
+            badInput(validationMessage("400.catalog.azureDeployment"))
+        val value = if (deployment == null) input else input.copy(upstreamModel = deployment)
         if (!query.activeProvider(value.providerId ?: badInput("Missing providerId"))) badInput("Unknown or retired providerId")
         if (!query.activeModel(value.modelId ?: badInput("Missing modelId"))) badInput("Unknown or retired modelId")
         val nativeProtocols = value.protocols.orEmpty()

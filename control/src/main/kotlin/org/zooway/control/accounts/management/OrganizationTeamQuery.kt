@@ -11,6 +11,7 @@ import org.zooway.control.http.importMessage
 import org.zooway.control.http.conflict
 import org.zooway.control.http.forbidden
 import org.zooway.control.http.label
+import org.zooway.control.http.validationMessage
 import java.util.UUID
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate
@@ -60,7 +61,7 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
     fun pending(rows: List<AccountImportRow>): MutableMap<UUID, Change> {
         val changes = rows.map { row ->
             row.only("type", "teamId", "externalSourceId", "externalDeptId", "name", "costCenter", "parentTeamId",
-                "parentExternalDeptId", "billingMode")
+                "parentExternalDeptId", "billingMode", "internalUse")
             val key = department(row)
             Change(row, teamId(row, key) ?: UuidV7.create(), key, row.uuid("parentTeamId"))
         }
@@ -78,15 +79,24 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
     }
 
     private fun team(id: UUID) = db.query("""SELECT parent_team_id,org_path,org_depth,name,cost_center,external_source_id,
-        external_dept_id,billing_mode FROM account_team WHERE id=? AND NOT deleted""", { r, _ ->
+        external_dept_id,billing_mode,internal_use FROM account_team WHERE id=? AND NOT deleted""", { r, _ ->
         TeamNode(r.getObject(1, UUID::class.java), r.getString(2), r.getInt(3), r.getString(4), r.getString(5),
-            r.getString(6), r.getString(7), r.getString(8))
+            r.getString(6), r.getString(7), r.getString(8), r.getBoolean(9))
     }, id).singleOrNull()
 
-    fun plan(change: Change, finance: Boolean, diagnostic: UUID): TeamUpdate {
+    fun plan(change: Change, finance: Boolean, diagnostic: UUID, internalSite: Boolean): TeamUpdate {
         val (row, id, key, target) = change
         if (id == diagnostic || target == diagnostic) forbidden(protectedDiagnosticTeam)
-        return planTeam(row.index, id, key, target, row.text("name"), row.text("costCenter"), row.text("billingMode"), finance)
+        val internal = row.flag("internalUse")
+        val billing = row.text("billingMode")
+        if (billing != null && billing !in setOf("PREPAID", "POSTPAID")) badInput(importMessage("billingMode", row.index))
+        if (internal == true && billing == "PREPAID") badInput(uiText("team.internalTerms"))
+        if (billing == "POSTPAID" && internal != true && !finance) forbidden()
+        val old = team(id)
+        if (old == null && internal == true && !internalSite) forbidden(uiText("team.internalPreset"))
+        if (old != null && (internal != null && internal != old.internalUse || billing != null && billing != old.billingMode))
+            conflict(validationMessage("409.organization.billing"))
+        return planTeam(row.index, id, key, target, row.text("name"), row.text("costCenter"), old, billing, internal == true)
     }
 
     fun directoryGroup(provider: String, department: String, name: String, parent: UUID,
@@ -115,7 +125,8 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
         val collision = db.queryForObject("""SELECT EXISTS(SELECT FROM account_team WHERE parent_team_id=? AND name=?
             AND id<>? AND NOT deleted)""", Boolean::class.java, acceptedParent, acceptedName, id)
         if (collision == true) conflict("Another team already uses this name under that parent")
-        return planTeam(0, id, key, acceptedParent, acceptedName, null, null, false, current)
+        // Directory membership alone cannot exempt a new team from payment.
+        return planTeam(0, id, key, acceptedParent, acceptedName, null, current)
     }
 
     // An unchanged observation cannot undo another writer. A source may change a field from its
@@ -127,10 +138,7 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
     }
 
     private fun planTeam(index: Int, id: UUID, key: Department?, target: UUID?, nameInput: String?, costInput: String?,
-                         billing: String?, finance: Boolean, old: TeamNode? = team(id)): TeamUpdate {
-        if (billing != null && billing !in setOf("PREPAID", "POSTPAID")) badInput(importMessage("billingMode", index))
-        if (billing == "POSTPAID" && !finance) forbidden()
-        if (old != null && billing != null && old.billingMode != billing) conflict("Organization import cannot change existing billing terms")
+                         old: TeamNode?, billing: String? = null, internalUse: Boolean = false): TeamUpdate {
         if (key != null && old != null && old.source.isNotEmpty() && (old.source != key.source || old.department != key.id))
             conflict(importMessage("binding", index))
         val parent = target ?: old?.parent ?: rootTeam
@@ -140,7 +148,7 @@ internal class OrganizationTeamQuery(private val db: JdbcTemplate) {
         val name = nameInput?.let { label(it, 120) } ?: old?.name ?: badInput(importMessage("teamName", index))
         val cost = costInput?.let { if (it.isEmpty()) "" else label(it, 120) } ?: old?.cost.orEmpty()
         val next = TeamNode(parent, path, depth, name, cost, key?.source ?: old?.source.orEmpty(), key?.id ?: old?.department.orEmpty(),
-            old?.billingMode ?: billing ?: "PREPAID")
+            old?.billingMode ?: billing ?: if (internalUse) "POSTPAID" else "PREPAID", old?.internalUse ?: internalUse)
         if (old != next) {
             if (depth > 16) conflict(importMessage("depth", index))
             if (old != null) checkSubtree(id, old, next)

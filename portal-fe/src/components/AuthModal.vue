@@ -1,8 +1,10 @@
 <script setup>
+import { ElAlert, ElButton, ElDisclosure, ElInput, ElOption, ElSelect, ElTooltip } from '../../../common-fe/src/utils/ui.js'
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
 import LanguageSwitch from './LanguageSwitch.vue'
 import { tr, useMessage } from '../i18n/index.js'
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { Github, Globe, KeyRound, QrCode, X } from 'lucide-vue-next'
+import { ArrowUpRight, Github, Globe, KeyRound, QrCode, X } from 'lucide-vue-next'
 import { DEMO_MODE_ENABLED, portalApi, session, setMode } from '../api/client.js'
 import TurnstileWidget from './TurnstileWidget.vue'
 import {
@@ -15,8 +17,9 @@ import {
 
 const demoEnabled = DEMO_MODE_ENABLED === true
 
-defineProps({ siteName: String })
-const emit = defineEmits(['toast', 'navigate'])
+const props = defineProps({ siteName: String, modelIntent: Object })
+const emit = defineEmits(['toast', 'navigate', 'close', 'resume-model'])
+const dialog = ref(null)
 
 const STORAGE_PORTAL_SSO_PENDING = 'llm_portal_sso_pending'
 const STORAGE_PORTAL_INVITE_CODE = 'llm_portal_invite_code'
@@ -30,7 +33,6 @@ function loadCapturedInviteCode() {
   try { return sessionStorage.getItem(STORAGE_PORTAL_INVITE_CODE) || '' } catch { return '' }
 }
 
-const loginDialog = ref(null)
 const authTab = ref('login') // 'login' | 'register' | 'reset'
 const loginBusy = ref(false)
 const loginError = useMessage()
@@ -106,11 +108,12 @@ function clearSecrets() {
   regNotice.value = resetNotice.value = ''
 }
 
-function closeLogin() {
+function closeLogin(authenticated = false) {
   visible.value = false
+  if (!props.modelIntent) dialog.value?.close()
   ++providersRevision
   clearSecrets()
-  loginDialog.value?.close()
+  emit('close', authenticated)
 }
 
 watch(authTab, clearSecrets, { flush: 'sync' })
@@ -147,14 +150,24 @@ function openLogin(tab = 'login', { preserveError = false } = {}) {
   visible.value = true
   loadPortalIdentityProviders()
   portalApi.getPublicSettings().catch(() => {})
-  loginDialog.value?.showModal()
+  if (!props.modelIntent) dialog.value?.showModal()
 }
 
-function socialProviderLabel(p) {
-  const name = String(p?.name || '').trim()
-  if (p?.preset === 'github') return name.toLowerCase().includes('github') ? name : (name ? `GitHub · ${name}` : tr('GitHub 登录'))
-  if (p?.preset === 'linuxdo') return name.toLowerCase().includes('linux') ? name : (name ? `Linux.do · ${name}` : tr('Linux.do 登录'))
-  return name || formatIdentityPreset(p?.kind, p?.preset)
+function externalLoginLabel(provider) {
+  const name = String(provider.name || '').trim()
+  const brand = provider.preset === 'github' ? 'GitHub' : provider.preset === 'linuxdo' ? 'Linux.do' : ''
+  if (brand && (!name || name.toLowerCase() === brand.toLowerCase())) return tr('前往 {0} 登录', [brand])
+  // Operator-defined labels can already describe a complete sign-in action.
+  if (brand && !name.toLowerCase().includes(brand.toLowerCase())) return tr('前往 {0}', [`${brand} · ${name}`])
+  return tr('前往 {0}', [name || formatIdentityPreset(provider.kind, provider.preset)])
+}
+
+// Only a public catalog name and a known action survive the provider round-trip.
+function catalogIntent(intent) {
+  const { publicModel, action } = intent || {}
+  if (!['issue', 'playground'].includes(action) || typeof publicModel !== 'string' || !publicModel ||
+      publicModel.length > 256 || ['sk-', 'lgs_', 'lgk_', 'lgo_'].some(prefix => publicModel.startsWith(prefix))) return
+  return { publicModel, action }
 }
 
 async function startPortalExternalLogin(provider) {
@@ -165,7 +178,7 @@ async function startPortalExternalLogin(provider) {
   const inviteCode = isSocial ? socialInviteCode.value.trim() : ''
   if (DEMO_MODE_ENABLED && session.mode === 'demo') {
     setMode('demo')
-    closeLogin()
+    closeLogin(true)
     const suffix = inviteCode ? tr('（携带邀请码 {0}）', [inviteCode]) : ''
     emit('toast', tr('演示模式：已模拟通过 {0} 登录{1}', [provider.name, suffix]), 'ok')
     return
@@ -180,6 +193,7 @@ async function startPortalExternalLogin(provider) {
       providerId: provider.id,
       kind: provider.kind,
       name: provider.name,
+      modelIntent: catalogIntent(props.modelIntent),
     }))
     window.location.assign(res.authorizationUrl)
   } catch (e) {
@@ -204,7 +218,7 @@ async function submitPortalLdapLogin() {
     if (!user || revision !== formRevision) return
     ldapForm.password = ''
     showLdapForm.value = false
-    closeLogin()
+    closeLogin(true)
     emit('toast', tr('LDAP 登录成功，欢迎 {0}', [session.user?.login || ldapForm.username]))
   } catch (e) {
     if (revision !== formRevision) return
@@ -242,7 +256,9 @@ async function handlePortalExternalCallbackIfPresent() {
     const user = await portalApi.completeExternalLogin(pending.kind || 'oidc', pending.providerId, cb.state, cb.code)
     if (!user || revision !== formRevision) return true
     try { sessionStorage.removeItem(STORAGE_PORTAL_INVITE_CODE) } catch {}
-    emit('navigate', 'overview')
+    const intent = catalogIntent(pending.modelIntent)
+    if (intent) emit('resume-model', intent)
+    else emit('navigate', 'overview')
     emit('toast', tr('已通过 {0} 完成登录', [pending.name || pending.providerId]))
   } catch (e) {
     if (revision !== formRevision) return true
@@ -257,7 +273,7 @@ async function handlePortalExternalCallbackIfPresent() {
 function loginWithDemoAccount() {
   if (!DEMO_MODE_ENABLED) return
   setMode('demo')
-  closeLogin()
+  closeLogin(true)
   emit('toast', tr('已使用演示账号 alex.chen 登录'), 'ok')
 }
 
@@ -271,7 +287,7 @@ async function submitLogin() {
   try {
     const user = await portalApi.login(loginForm.login.trim(), password)
     if (!user || revision !== formRevision) return
-    closeLogin()
+    closeLogin(true)
     emit('toast', tr('欢迎回来，可点击右上角进入控制台'))
   } catch (e) {
     if (revision !== formRevision) return
@@ -408,7 +424,7 @@ async function submitRegister() {
     regForm.inviteCode = ''
     socialInviteCode.value = ''
     try { sessionStorage.removeItem(STORAGE_PORTAL_INVITE_CODE) } catch {}
-    closeLogin()
+    closeLogin(true)
     emit('toast', tr('注册成功并已自动登录'), 'ok')
   } catch (e) {
     if (revision !== formRevision) return
@@ -431,141 +447,139 @@ onBeforeUnmount(() => {
   clearSecrets()
 })
 
-defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalExternalCallbackIfPresent })
+defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalExternalCallbackIfPresent })
 </script>
 
 <template>
-  <dialog ref="loginDialog" class="modal" @cancel.prevent="closeLogin" @click.self="closeLogin">
-    <div class="modal-inner">
+  <!-- Keep the callback handler mounted before opening. A model action already has its own editor. -->
+  <component :is="modelIntent ? 'div' : EditorDialog" ref="dialog" :class="modelIntent ? 'embedded-login' : 'modal'"
+    @cancel="closeLogin()">
+    <div v-if="visible" class="modal-inner">
       <div class="modal-header">
         <h3>{{ authTab === 'login' ? tr('登录 {0}', [siteName]) : authTab === 'register' ? tr('邮箱自助注册') : tr('找回门户密码') }}</h3>
         <LanguageSwitch />
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="closeLogin()">
+        <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="closeLogin()">
           <X :size="16" :stroke-width="1.8" />
-        </button>
+        </ElButton>
       </div>
       <div style="padding: 12px 20px 0">
         <div class="tabs" style="width: 100%; display: flex" role="tablist">
-          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'login'" :class="{ active: authTab === 'login' }" @click="authTab = 'login'"> {{ tr('账号登录') }} </button>
-          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'register'" :class="{ active: authTab === 'register' }" @click="authTab = 'register'"> {{ tr('邮箱注册') }} </button>
-          <button type="button" class="tab-btn" role="tab" style="flex: 1; justify-content: center" :aria-selected="authTab === 'reset'" :class="{ active: authTab === 'reset' }" @click="authTab = 'reset'"> {{ tr('忘记密码') }} </button>
+          <ElButton link class="tab-btn" role="tab" style="flex: 1; justify-content: center"
+            :aria-selected="authTab === 'login'" :class="{ active: authTab === 'login' }" @click="authTab = 'login'"> {{ tr('账号登录') }} </ElButton>
+          <ElButton link class="tab-btn" role="tab" style="flex: 1; justify-content: center"
+            :aria-selected="authTab === 'register'" :class="{ active: authTab === 'register' }"
+            @click="authTab = 'register'"> {{ tr('邮箱注册') }} </ElButton>
+          <ElButton link class="tab-btn" role="tab" style="flex: 1; justify-content: center"
+            :aria-selected="authTab === 'reset'" :class="{ active: authTab === 'reset' }" @click="authTab = 'reset'"> {{ tr('忘记密码') }} </ElButton>
         </div>
       </div>
 
       <form v-if="authTab === 'login'" class="modal-form" @submit.prevent="submitLogin">
         <div class="modal-body">
-          <div class="alert alert-info" style="margin: 0"> {{ tr('登录后可查看团队签约折扣与合同净价，并进入「控制台」管理 API Keys、预付钱包与异步任务。') }} </div>
+          <template v-if="enterpriseSsoProviders.length || ldapProviders.length">
+            <div class="sso-divider"><span>{{ tr('企业统一登录') }}</span></div>
+            <div v-if="enterpriseSsoProviders.length" class="sso-grid" :class="{ 'sso-grid-single': enterpriseSsoProviders.length === 1 }">
+              <ElTooltip v-for="p in enterpriseSsoProviders" :key="p.id" :content="`${p.name} (${formatIdentityPreset(p.kind, p.preset)})`">
+                <ElButton class="btn sso-btn" :disabled="loginBusy"
+                  @click="startPortalExternalLogin(p)">
+                  <QrCode v-if="p.kind === 'oauth2'" :size="14" style="flex-shrink: 0" />
+                  <KeyRound v-else :size="14" style="flex-shrink: 0" />
+                  <span class="sso-btn-label">{{ externalLoginLabel(p) }}</span>
+                  <ArrowUpRight :size="15" aria-hidden="true" />
+                </ElButton>
+              </ElTooltip>
+            </div>
+            <div v-if="ldapProviders.length" class="ldap-box">
+              <ElButton
+                class="btn btn-ghost btn-sm" style="width: 100%; justify-content: center" :aria-expanded="showLdapForm"
+                aria-controls="ldap-fields" @click="showLdapForm = !showLdapForm">
+                {{ showLdapForm ? tr('收起 LDAP 域账号登录') : tr('使用公司 LDAP / AD 域账号登录') }}
+              </ElButton>
+              <div v-if="showLdapForm" id="ldap-fields" class="ldap-fields" @keydown.enter.stop.prevent="submitPortalLdapLogin">
+                <div v-if="ldapProviders.length > 1" class="field">
+                  <label for="ldap-directory">{{ tr('LDAP 目录') }}</label>
+                  <ElSelect id="ldap-directory" v-model="ldapForm.providerId">
+                    <ElOption v-for="lp in ldapProviders" :key="lp.id" :value="lp.id" :label="lp.name" />
+                  </ElSelect>
+                </div>
+                <div class="field">
+                  <label for="ldap-account">{{ tr('域账号用户名') }}</label>
+                  <ElInput id="ldap-account" v-model="ldapForm.username" autocomplete="username"
+                    placeholder="uid / sAMAccountName / UPN" />
+                </div>
+                <div class="field">
+                  <label for="ldap-password">{{ tr('域账号密码') }}</label>
+                  <ElInput id="ldap-password" v-model="ldapForm.password" type="password"
+                    autocomplete="current-password" />
+                </div>
+                <ElButton class="btn btn-soft" :disabled="loginBusy" @click="submitPortalLdapLogin">
+                  {{ loginBusy ? tr('校验中…') : tr('LDAP 域账号登录') }}
+                </ElButton>
+              </div>
+            </div>
+          </template>
           <div class="field">
             <label for="login-name">{{ tr('账号 / 邮箱') }}</label>
-            <input id="login-name" v-model="loginForm.login" class="input" autocomplete="username" :placeholder="tr('输入用户名或注册邮箱')" required />
+            <ElInput id="login-name" v-model="loginForm.login" autocomplete="username" :placeholder="tr('输入用户名或注册邮箱')"
+              required />
           </div>
           <div class="field">
             <div style="display: flex; align-items: center; justify-content: space-between">
               <label for="login-pwd">{{ tr('密码') }}</label>
-              <button type="button" class="link-btn" style="font-size: 12px" @click="authTab = 'reset'; resetForm.email = loginForm.login.includes('@') ? loginForm.login.trim() : resetForm.email"> {{ tr('忘记密码？') }} </button>
+              <ElButton link class="link-btn" style="font-size: 12px"
+                @click="authTab = 'reset'; resetForm.email = loginForm.login.includes('@') ? loginForm.login.trim() : resetForm.email"> {{ tr('忘记密码？') }} </ElButton>
             </div>
-            <input id="login-pwd" v-model="loginForm.password" class="input" type="password" autocomplete="current-password" required />
+            <ElInput id="login-pwd" v-model="loginForm.password" type="password" autocomplete="current-password"
+              required />
           </div>
-          <p v-if="loginError" class="alert alert-danger" role="alert" style="margin: 0">{{ loginError }}</p>
+          <ElAlert :closable="false" show-icon type="error" v-if="loginError" role="alert" style="margin: 0">{{ loginError }}</ElAlert>
 
           <template v-if="socialProviders.length">
             <div class="sso-divider"><span>{{ tr('社交账号一键登录 / 注册') }}</span></div>
             <div class="sso-grid" :class="{ 'sso-grid-single': socialProviders.length === 1 }">
-              <button
-                v-for="p in socialProviders"
-                :key="p.id"
-                type="button"
-                class="btn sso-btn social-btn"
-                :class="`social-btn-${p.preset}`"
-                :title="`${p.name} (${formatIdentityPreset(p.kind, p.preset)})`"
-                :disabled="loginBusy"
-                @click="startPortalExternalLogin(p)"
-              >
-                <Github v-if="p.preset === 'github'" :size="15" style="flex-shrink: 0" />
-                <Globe v-else :size="15" style="flex-shrink: 0" />
-                <span class="sso-btn-label">{{ socialProviderLabel(p) }}</span>
-              </button>
+              <ElTooltip v-for="p in socialProviders" :key="p.id" :content="`${p.name} (${formatIdentityPreset(p.kind, p.preset)})`">
+                <ElButton class="btn sso-btn social-btn"
+                  :class="`social-btn-${p.preset}`"
+                :disabled="loginBusy" @click="startPortalExternalLogin(p)">
+                  <Github v-if="p.preset === 'github'" :size="15" style="flex-shrink: 0" />
+                  <Globe v-else :size="15" style="flex-shrink: 0" />
+                  <span class="sso-btn-label">{{ externalLoginLabel(p) }}</span>
+                  <ArrowUpRight :size="15" aria-hidden="true" />
+                </ElButton>
+              </ElTooltip>
             </div>
-            <div class="field" style="margin-top: 2px">
-              <label for="social-invite-code" style="font-size: 11.5px; color: var(--text-muted)">{{ tr('邀请码（可选，仅首次社交注册绑定，支持修改或清空）') }}</label>
-              <input
-                id="social-invite-code"
-                v-model="socialInviteCode"
-                class="input mono"
-                style="height: 32px; font-size: 12.5px"
-                maxlength="64"
-                :placeholder="tr('来自邀请链接 ?ref= 或手动填写，留空跳过')"
-              />
-            </div>
+            <ElDisclosure class="field optional-invite">
+              <template #title>{{ socialInviteCode ? tr('邀请码 {0}', [socialInviteCode]) : tr('添加邀请码') }}</template>
+              <label for="social-invite-code">{{ tr('邀请码') }}</label>
+              <ElInput
+                id="social-invite-code" v-model="socialInviteCode" class="mono" maxlength="64"
+                aria-describedby="social-invite-tip" />
+              <small id="social-invite-tip" class="hint">{{ tr('仅首次社交注册时绑定，可修改或清空。') }}</small>
+            </ElDisclosure>
           </template>
 
-          <template v-if="enterpriseSsoProviders.length || ldapProviders.length">
-            <div class="sso-divider"><span>{{ tr('或使用企业统一身份登录') }}</span></div>
-            <div v-if="enterpriseSsoProviders.length" class="sso-grid" :class="{ 'sso-grid-single': enterpriseSsoProviders.length === 1 }">
-              <button
-                v-for="p in enterpriseSsoProviders"
-                :key="p.id"
-                type="button"
-                class="btn sso-btn"
-                :title="`${p.name} (${formatIdentityPreset(p.kind, p.preset)})`"
-                :disabled="loginBusy"
-                @click="startPortalExternalLogin(p)"
-              >
-                <QrCode v-if="p.kind === 'oauth2'" :size="14" style="flex-shrink: 0" />
-                <KeyRound v-else :size="14" style="flex-shrink: 0" />
-                <span class="sso-btn-label">{{ p.name }}</span>
-              </button>
-            </div>
-            <div v-if="ldapProviders.length" class="ldap-box">
-              <button
-                type="button"
-                class="btn btn-ghost btn-sm"
-                style="width: 100%; justify-content: center"
-                @click="showLdapForm = !showLdapForm"
-              >
-                {{ showLdapForm ? tr('收起 LDAP 域账号登录') : tr('使用公司 LDAP / AD 域账号登录') }}
-              </button>
-              <div v-if="showLdapForm" class="ldap-fields">
-                <div v-if="ldapProviders.length > 1" class="field">
-                  <label>{{ tr('LDAP 目录') }}</label>
-                  <select v-model="ldapForm.providerId" class="select">
-                    <option v-for="lp in ldapProviders" :key="lp.id" :value="lp.id">{{ lp.name }}</option>
-                  </select>
-                </div>
-                <div class="field">
-                  <label>{{ tr('域账号用户名') }}</label>
-                  <input v-model="ldapForm.username" class="input" autocomplete="username" placeholder="uid / sAMAccountName / UPN" />
-                </div>
-                <div class="field">
-                  <label>{{ tr('域账号密码') }}</label>
-                  <input v-model="ldapForm.password" class="input" type="password" autocomplete="current-password" />
-                </div>
-                <button class="btn btn-soft" type="button" :disabled="loginBusy" @click="submitPortalLdapLogin">
-                  {{ loginBusy ? tr('校验中…') : tr('LDAP 域账号登录') }}
-                </button>
-              </div>
-            </div>
-          </template>
         </div>
         <div class="modal-footer" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
-          <button v-if="demoEnabled" class="btn btn-ghost" type="button" @click="loginWithDemoAccount">{{ tr('使用演示账号登录') }}</button>
+          <ElButton v-if="demoEnabled" class="btn btn-ghost" @click="loginWithDemoAccount">{{ tr('使用演示账号登录') }}</ElButton>
           <div style="display: flex; gap: 8px">
-            <button class="btn" type="button" @click="closeLogin()">{{ tr('取消') }}</button>
-            <button class="btn btn-primary" type="submit" :disabled="loginBusy">{{ loginBusy ? tr('登录中…') : tr('登录') }}</button>
+            <ElButton class="btn" @click="closeLogin()">{{ tr('取消') }}</ElButton>
+            <ElButton class="btn btn-primary" native-type="submit" :disabled="loginBusy">{{ loginBusy ? tr('登录中…') : tr('登录') }}</ElButton>
           </div>
         </div>
       </form>
 
       <form v-else-if="authTab === 'register'" class="modal-form" @submit.prevent="submitRegister">
         <div class="modal-body">
-          <div class="alert alert-info" style="margin: 0"> {{ tr('输入邮箱获取 10 分钟有效验证码；完成确认后将自动创建个人默认团队并直接登录。密码需满足 12 个字符至 72 UTF-8 字节。') }} </div>
+          <ElAlert :closable="false" show-icon type="info" style="margin: 0"> {{ tr('邮箱验证码 10 分钟内有效。注册成功后自动创建个人团队并登录。') }} </ElAlert>
           <div class="field">
             <label for="reg-email">{{ tr('邮箱地址') }}</label>
             <div style="display: flex; gap: 8px">
-              <input id="reg-email" v-model="regForm.email" class="input" type="email" autocomplete="email" placeholder="you@company.com" required />
-              <button class="btn" type="button" style="white-space: nowrap" :disabled="regSending || regCooldown > 0" @click="sendRegCode">
+              <ElInput id="reg-email" v-model="regForm.email" type="email" autocomplete="email"
+                :placeholder="tr('如：{0}', ['you@company.com'])" required />
+              <ElButton class="btn" style="white-space: nowrap" :disabled="regSending || regCooldown > 0"
+                @click="sendRegCode">
                 {{ regSending ? tr('发送中…') : regCooldown > 0 ? tr('{0}s 后重发', [regCooldown]) : tr('发送验证码') }}
-              </button>
+              </ElButton>
             </div>
           </div>
           <TurnstileWidget
@@ -578,42 +592,51 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
           />
           <div class="field">
             <label for="reg-code">{{ tr('邮箱验证码') }}</label>
-            <input id="reg-code" v-model="regForm.code" class="input mono" autocomplete="one-time-code" :placeholder="tr('输入收到的验证码')" required />
+            <ElInput id="reg-code" v-model="regForm.code" class="mono" autocomplete="one-time-code"
+              :placeholder="tr('输入收到的验证码')" required />
           </div>
           <div class="field">
-            <label for="reg-pwd">{{ tr('设置密码（12 字符～72 字节）') }}</label>
-            <input id="reg-pwd" v-model="regForm.password" class="input" type="password" autocomplete="new-password" minlength="12" required />
+            <label for="reg-pwd">{{ tr('设置密码') }}</label>
+            <ElInput id="reg-pwd" v-model="regForm.password" type="password" autocomplete="new-password" minlength="12"
+              aria-describedby="reg-password-help" required />
+            <small id="reg-password-help" class="hint">{{ tr('至少 12 个字符，最多 72 个 UTF-8 字节。') }}</small>
           </div>
           <div class="field">
             <label for="reg-pwd2">{{ tr('确认密码') }}</label>
-            <input id="reg-pwd2" v-model="regForm.confirmPassword" class="input" type="password" autocomplete="new-password" minlength="12" required />
+            <ElInput id="reg-pwd2" v-model="regForm.confirmPassword" type="password" autocomplete="new-password"
+              minlength="12" required />
           </div>
-          <div class="field">
-            <label for="reg-invite">{{ tr('邀请码（可选，仅开户时绑定）') }}</label>
-            <input id="reg-invite" v-model="regForm.inviteCode" class="input mono" maxlength="64" :placeholder="tr('如有好友邀请码可填写，留空跳过')" />
-          </div>
-          <p v-if="regNotice" class="alert alert-info" style="margin: 0">{{ regNotice }}</p>
-          <p v-if="regError" class="alert alert-danger" role="alert" style="margin: 0">{{ regError }}</p>
+          <ElDisclosure class="field optional-invite">
+            <template #title>{{ regForm.inviteCode ? tr('邀请码 {0}', [regForm.inviteCode]) : tr('添加邀请码') }}</template>
+            <label for="reg-invite">{{ tr('邀请码') }}</label>
+            <ElInput id="reg-invite" v-model="regForm.inviteCode" class="mono" maxlength="64"
+              aria-describedby="reg-invite-tip" />
+            <small id="reg-invite-tip" class="hint">{{ tr('仅开户时绑定，可修改或清空。') }}</small>
+          </ElDisclosure>
+          <ElAlert :closable="false" show-icon type="info" v-if="regNotice" style="margin: 0">{{ regNotice }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="regError" role="alert" style="margin: 0">{{ regError }}</ElAlert>
         </div>
         <div class="modal-footer" style="justify-content: space-between">
-          <button class="btn btn-ghost" type="button" @click="authTab = 'login'">{{ tr('已有账号？去登录') }}</button>
+          <ElButton class="btn btn-ghost" @click="authTab = 'login'">{{ tr('已有账号？去登录') }}</ElButton>
           <div style="display: flex; gap: 8px">
-            <button class="btn" type="button" @click="closeLogin()">{{ tr('取消') }}</button>
-            <button class="btn btn-primary" type="submit" :disabled="regBusy">{{ regBusy ? tr('注册中…') : tr('确认注册并登录') }}</button>
+            <ElButton class="btn" @click="closeLogin()">{{ tr('取消') }}</ElButton>
+            <ElButton class="btn btn-primary" native-type="submit" :disabled="regBusy">{{ regBusy ? tr('注册中…') : tr('确认注册并登录') }}</ElButton>
           </div>
         </div>
       </form>
 
       <form v-else class="modal-form" @submit.prevent="submitPasswordReset">
         <div class="modal-body">
-          <div class="alert alert-info" style="margin: 0"> {{ tr('仅支持已启用本地密码的活跃门户账号通过登记邮箱找回；重置成功后所有旧门户会话将立即失效（关联运营密码独立）。') }} </div>
+          <ElAlert :closable="false" show-icon type="info" style="margin: 0"> {{ tr('仅支持已启用本地密码的活跃门户账号通过登记邮箱找回；重置成功后所有旧门户会话将立即失效（关联运营密码独立）。') }} </ElAlert>
           <div class="field">
             <label for="reset-email">{{ tr('已登记邮箱地址') }}</label>
             <div style="display: flex; gap: 8px">
-              <input id="reset-email" v-model="resetForm.email" class="input" type="email" autocomplete="email" placeholder="you@company.com" required />
-              <button class="btn" type="button" style="white-space: nowrap" :disabled="resetSending || resetCooldown > 0" @click="sendResetCode">
+              <ElInput id="reset-email" v-model="resetForm.email" type="email" autocomplete="email"
+                :placeholder="tr('如：{0}', ['you@company.com'])" required />
+              <ElButton class="btn" style="white-space: nowrap" :disabled="resetSending || resetCooldown > 0"
+                @click="sendResetCode">
                 {{ resetSending ? tr('发送中…') : resetCooldown > 0 ? tr('{0}s 后重发', [resetCooldown]) : tr('发送验证码') }}
-              </button>
+              </ElButton>
             </div>
           </div>
           <TurnstileWidget
@@ -626,32 +649,38 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
           />
           <div class="field">
             <label for="reset-code">{{ tr('邮件验证码') }}</label>
-            <input id="reset-code" v-model="resetForm.code" class="input mono" autocomplete="one-time-code" :placeholder="tr('输入收件箱中的重置验证码')" required />
+            <ElInput id="reset-code" v-model="resetForm.code" class="mono" autocomplete="one-time-code"
+              :placeholder="tr('输入收件箱中的重置验证码')" required />
           </div>
           <div class="field">
-            <label for="reset-pwd">{{ tr('新密码（12 字符～72 字节）') }}</label>
-            <input id="reset-pwd" v-model="resetForm.newPassword" class="input" type="password" autocomplete="new-password" minlength="12" required />
+            <label for="reset-pwd">{{ tr('新密码') }}</label>
+            <ElInput id="reset-pwd" v-model="resetForm.newPassword" type="password" autocomplete="new-password"
+              minlength="12" aria-describedby="reset-password-help" required />
+            <small id="reset-password-help" class="hint">{{ tr('至少 12 个字符，最多 72 个 UTF-8 字节。') }}</small>
           </div>
           <div class="field">
             <label for="reset-pwd2">{{ tr('确认新密码') }}</label>
-            <input id="reset-pwd2" v-model="resetForm.confirmPassword" class="input" type="password" autocomplete="new-password" minlength="12" required />
+            <ElInput id="reset-pwd2" v-model="resetForm.confirmPassword" type="password" autocomplete="new-password"
+              minlength="12" required />
           </div>
-          <p v-if="resetNotice" class="alert alert-info" style="margin: 0">{{ resetNotice }}</p>
-          <p v-if="resetError" class="alert alert-danger" role="alert" style="margin: 0">{{ resetError }}</p>
+          <ElAlert :closable="false" show-icon type="info" v-if="resetNotice" style="margin: 0">{{ resetNotice }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="resetError" role="alert" style="margin: 0">{{ resetError }}</ElAlert>
         </div>
         <div class="modal-footer" style="justify-content: space-between">
-          <button class="btn btn-ghost" type="button" @click="authTab = 'login'">{{ tr('返回账号登录') }}</button>
+          <ElButton class="btn btn-ghost" @click="authTab = 'login'">{{ tr('返回账号登录') }}</ElButton>
           <div style="display: flex; gap: 8px">
-            <button class="btn" type="button" @click="closeLogin()">{{ tr('取消') }}</button>
-            <button class="btn btn-primary" type="submit" :disabled="resetBusy">{{ resetBusy ? tr('重置中…') : tr('确认重置密码') }}</button>
+            <ElButton class="btn" @click="closeLogin()">{{ tr('取消') }}</ElButton>
+            <ElButton class="btn btn-primary" native-type="submit" :disabled="resetBusy">{{ resetBusy ? tr('重置中…') : tr('确认重置密码') }}</ElButton>
           </div>
         </div>
       </form>
     </div>
-  </dialog>
+  </component>
 </template>
 
 <style scoped>
+.embedded-login { display: contents; }
+.optional-invite :deep(.el-collapse-item__content) { display: grid; gap: 6px; }
 .sso-divider {
   display: flex;
   align-items: center;
@@ -688,11 +717,9 @@ defineExpose({ openLogin, loginWithDemoAccount, syncInviteFromUrl, handlePortalE
   min-width: 0;
   padding: 0 10px;
 }
-.sso-btn-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
+.sso-btn { height: auto; min-height: 36px; padding-block: 7px; white-space: normal; }
+.sso-btn svg { flex-shrink: 0; }
+.sso-btn-label { overflow-wrap: anywhere; }
 .social-btn-github {
   border-color: rgba(29, 29, 31, 0.24);
   font-weight: 550;

@@ -3,7 +3,8 @@ import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, session, api, language, createDemo
@@ -16,7 +17,7 @@ before(async () => {
   globalThis.localStorage = { getItem: () => 'live', setItem() {} }
   globalThis.sessionStorage = { getItem: () => 'fixture-session', removeItem() {} }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
   const client = await vite.ssrLoadModule('/src/api/client.js')
@@ -29,7 +30,7 @@ beforeEach(() => {
   session.mode = 'live'
   session.permissions = ['operations', 'accounts', 'pricing', 'security', 'catalog']
   language.setLocale('zh-CN')
-  globalThis.window = { confirm: () => false }
+  globalThis.window = { navigator: { userAgent: '' }, confirm: () => false, addEventListener() {}, removeEventListener() {} }
 })
 after(async () => vite?.close())
 
@@ -48,6 +49,105 @@ async function render(name, init = () => {}) {
   }))
   return { page, html }
 }
+
+function editorStub() {
+  return {
+    open: false, shows: 0, closes: 0,
+    showModal() { assert.equal(this.open, false); this.open = true; this.shows++ },
+    close() { this.open = false; this.closes++ },
+    querySelector() { return null },
+  }
+}
+
+test('identity, source and run responses cannot reopen an editor or replace a later create draft', async t => {
+  const { page } = await render('IdentityDirectory')
+  page.editor = editorStub()
+  for (const [apiMethod, open, replace, expected] of [
+    ['getIdentityProvider', () => page.openConfigureProvider({ id: 'old' }), page.openCreateProvider, 'metadata'],
+    ['getDirectorySource', () => page.openEditSource({ id: 'old' }), page.openCreateSource, 'source'],
+    ['triggerDirectoryRun', () => page.triggerSync({ id: 'old' }, true), page.openCreateSource, 'source'],
+    ['getDirectoryRunDetail', () => page.openRunDetail('old', 'r'), page.closeEditor, ''],
+  ]) {
+    const waiting = Promise.withResolvers()
+    t.mock.method(api, apiMethod, () => waiting.promise)
+    const old = open()
+    replace()
+    page.srcForm.name = 'my draft'
+    waiting.resolve({ id: 'old', sourceId: 'old', runId: 'r', name: 'late' })
+    await old
+    assert.equal(page.panel, expected)
+    assert.equal(page.runDetail, null)
+    assert.equal(page.cfgProvider, null)
+    assert.equal(page.srcEdit, false)
+    assert.equal(page.srcForm.name, 'my draft')
+  }
+  assert.equal(page.editor.shows, 1)
+  assert.equal(page.editor.closes, 1)
+})
+
+test('registering a provider on a source keeps one dialog and requires an explicit ID choice and save', async t => {
+  const { page } = await render('IdentityDirectory')
+  page.editor = editorStub()
+  page.openCreateSource()
+  Object.assign(page.srcForm, { name: 'draft', kind: 'ldap' })
+  page.enterProvider()
+  assert.equal(page.metaForm.kind, 'ldap')
+  Object.assign(page.metaForm, { id: 'provider-one', name: 'New' })
+  const check = t.mock.method(api, 'getIdentityProvider', async id => ({ id }))
+  const save = t.mock.method(api, 'saveIdentityProvider', async () => {})
+  t.mock.method(api, 'listIdentityProviders', async () => ({ items: [], total: 0 }))
+  await page.submitProviderMeta()
+  assert.equal(save.mock.callCount(), 0)
+  assert.equal(page.panel, 'metadata')
+  check.mock.mockImplementation(async () => { throw Object.assign(new Error('missing'), { status: 404 }) })
+  await page.submitProviderMeta()
+  assert.equal(save.mock.callCount(), 1)
+  assert.equal(save.mock.calls[0].arguments[1].enabled, false)
+  assert.equal(page.panel, 'registered')
+  page.leaveStep()
+  assert.equal(page.panel, 'source')
+  assert.equal(page.srcForm.identityProviderId, 'provider-one')
+  assert.equal(page.srcForm.enabled, false)
+  assert.equal(page.srcForm.name, 'draft')
+  assert.equal(page.editor.shows, 1)
+  assert.equal(page.editor.closes, 0)
+})
+
+test('operator import and dashboards protect drafts from presets, obsolete file reads and stale previews', async t => {
+  const { page } = await render('PlatformSettings')
+  page.opImportText = '[{}]'
+  const waiting = Promise.withResolvers()
+  const run = t.mock.method(api, 'importOperators', () => waiting.promise)
+  const preview = page.runOperatorImport(true)
+  page.loadOpSample('csv')
+  assert.equal(page.opImportText, '[{}]')
+  assert.equal(page.opImportFormat, 'json')
+  page.closeImport()
+  assert.equal(page.proposedImport, null)
+  const read = Promise.withResolvers()
+  const file = page.onOpFileSelected({ target: { files: [{ name: 'old.csv', text: () => read.promise }] } })
+  page.loadOpSample('json')
+  page.replaceImport(page.proposedImport)
+  read.resolve('old')
+  waiting.resolve({ dryRun: true, rowCount: 1 })
+  await Promise.all([preview, file])
+  assert.equal(page.proposedImport, null)
+  assert.ok(page.opImportText.includes('ops.sso.finance'))
+  assert.equal(page.opImportResult, null)
+  await page.runOperatorImport(false)
+  assert.equal(run.mock.callCount(), 1)
+  const { page: dashboard } = await render('Analytics')
+  dashboard.applyPreset('traffic')
+  const draft = { ...dashboard.extForm }
+  dashboard.applyPreset('kibana')
+  assert.deepEqual(dashboard.extForm, draft)
+  dashboard.closeExternal()
+  assert.equal(dashboard.pendingPreset, null)
+  dashboard.applyPreset('kibana')
+  dashboard.replaceDraft()
+  assert.equal(dashboard.extForm.kind, 'kibana')
+  assert.equal(dashboard.extForm.embed, false)
+})
 
 const rule = { id: 'rule-netty', channelIds: ['old'], enabled: false, severity: 'warn', limit: '10.25' }
 function draftChannel(view) {
@@ -177,12 +277,19 @@ test('inbox searches only its selected audience and never treats an empty or sta
   assert.equal(deliveries.length, 0)
   page.changeAudience('team')
   page.inboxModal.target = result.items[0]
-  const check = t.mock.method(window, 'confirm', () => false)
   await page.sendInbox()
-  assert.ok(check.mock.calls[0].arguments[0].includes('Last team (team:last)'))
+  assert.ok(page.reviewing && page.audience.includes('Last team (team:last)'))
+  page.cancelInbox()
+  assert.equal(page.reviewing, false)
+  await page.sendInbox(true)
   assert.equal(deliveries.length, 0)
-  check.mock.mockImplementation(() => true)
-  await Promise.all([page.sendInbox(), page.sendInbox()])
+  await page.sendInbox()
+  page.inboxModal.title = 'Updated'
+  await page.sendInbox(true)
+  assert.equal(deliveries.length, 0)
+  page.inboxModal.title = 'Hello'
+  await page.sendInbox()
+  await Promise.all([page.sendInbox(true), page.sendInbox(true)])
   assert.deepEqual(deliveries, [[base + '/inbox/send', { category: 'release', targetScope: 'team:last', title: 'Hello', content: 'Welcome' }]])
   assert.equal(page.recipient, null)
   page.changeAudience('all')
@@ -242,6 +349,7 @@ test('pricing searches distinct IDs and limited pages without publishing, fetchi
     if (route === '/pricing/cards') return response([{ id: 'card' }, { id: 'card' }])
     if (route === '/pricing/groups') return response([{ id: 'account' }])
     if (route === '/accounts/teams') return response({ items: [{ id: 'one', name: 'One' }], total: 1001 })
+    if (route === '/accounts/choices/teams') return response({ items: [{ id: 'two', name: 'Two' }], total: 1001 })
     if (route === '/catalog/publications') return response({ items: [{ publicModel: 'alias/model', modelId: 'm' }], total: 1001 })
     return response({ items: [{ id: 'endpoint' }], total: 1001 })
   })
@@ -268,7 +376,9 @@ test('pricing searches distinct IDs and limited pages without publishing, fetchi
     ['GET', '/catalog/publications', '21'], ['GET', '/catalog/endpoints', '21'], ['GET', '/accounts/teams', '21'],
   ])
   session.permissions = ['pricing']
-  assert.equal(page.filterChoices.loadPage, undefined)
+  assert.deepEqual((await page.filterChoices.loadPage(filters)).items, [{ id: 'two', name: 'Two' }])
+  assert.deepEqual(calls.at(-1), ['GET', '/accounts/choices/teams', '21'])
+  assert.equal(page.modelForm.effectiveAt, at)
   page.tab = 'models'
   assert.equal(page.filterChoices.loadPage, undefined)
   assert.ok(calls.every(([verb]) => verb === 'GET'))

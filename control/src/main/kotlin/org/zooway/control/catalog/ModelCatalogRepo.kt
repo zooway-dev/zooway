@@ -1,6 +1,7 @@
 package org.zooway.control.catalog
 
 import org.zooway.control.http.validationMessage
+import org.zooway.common.catalog.AzureBinding
 import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.common.id.UuidV7
 import org.zooway.control.audit.auditChange
@@ -15,7 +16,7 @@ import org.springframework.stereotype.Repository
 import org.springframework.transaction.annotation.Transactional
 import tools.jackson.databind.node.ObjectNode
 
-/** All candidates in a publication share the same catalog model. */
+/** Resolve the model bound to this endpoint, independently of its public name. */
 internal fun JdbcTemplate.endpointContextWindow(endpointId: String): Long? =
     query("""SELECT m.context_window FROM catalog_endpoint e JOIN catalog_model m ON m.id=e.model_id
         WHERE e.id=? AND NOT e.deleted AND NOT m.deleted""", { row, _ -> row.getLong(1) }, endpointId).singleOrNull()
@@ -96,6 +97,18 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
         save(key, fields, restore, createDefaults, required, "SELECT count(*) FROM catalog_model WHERE id=?",
             "UPDATE catalog_model SET last_update_time=clock_timestamp()", "INSERT INTO catalog_model")
 
+    // The catalog revision transaction also covers creates and partial edits to the same model.
+    fun mergePurchaseReference(key: String, patch: Map<String, String>) {
+        val updated = db.update("""WITH changed AS (
+                SELECT id,jsonb_build_object('currency','CNY') || coalesce(metadata->'purchaseReference','{}'::jsonb)
+                    || ?::jsonb AS price FROM catalog_model WHERE id=? AND NOT deleted
+            ) UPDATE catalog_model m SET last_update_time=clock_timestamp(), metadata=CASE
+                WHEN coalesce(price->>'cacheMiss','')='' AND coalesce(price->>'cacheHit','')='' AND coalesce(price->>'output','')=''
+                THEN m.metadata-'purchaseReference' ELSE jsonb_set(m.metadata,'{purchaseReference}',price) END
+            FROM changed WHERE m.id=changed.id""", catalogJson.writeValueAsString(patch), key)
+        if (updated != 1) missing()
+    }
+
     fun saveEndpoint(key: String, fields: Map<String, Any?>, restore: Boolean = true,
                    createDefaults: Map<String, Any?> = emptyMap(), required: Map<String, String> = emptyMap()) =
         save(key, fields, restore, createDefaults, required, "SELECT count(*) FROM catalog_endpoint WHERE id=?",
@@ -126,8 +139,20 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
         SavedEndpoint(config, r.getBoolean(11), catalogProtocols(r.getArray(12)), catalogProtocols(r.getArray(13)))
     }, id).singleOrNull()
 
-    fun recheckProviderEndpoints(key: String, origin: String?, credential: String?, changedKey: Boolean) {
-        db.update("""UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), $RECHECK_TRANSPORT WHERE provider_id=? AND NOT deleted AND EXISTS
+    fun providerAddress(key: String): Pair<String, AzureBinding?>? = db.query(
+        """SELECT base_url,outbound->'providerAuth'->'azure' FROM catalog_provider WHERE id=?""",
+        { r, _ -> r.getString(1) to r.getString(2)?.let { catalogJson.readValue(it, AzureBinding::class.java) } }, key).singleOrNull()
+
+    fun hasEndpointCredential(provider: String) = db.queryForObject("""SELECT EXISTS (
+        SELECT FROM catalog_endpoint WHERE provider_id=? AND (credential_version<>'' OR api_key_env<>''))""",
+        Boolean::class.java, provider) == true
+
+    // A changed resource, API shape or principal cannot borrow a previous deployment's approval.
+    private fun recheck(azure: Boolean) = if (!azure) RECHECK_TRANSPORT else
+        "approved_protocols='{}',validation_status='pending',validation_error='',probe_capabilities='{}',latest_probe='{}'"
+
+    fun recheckProviderEndpoints(key: String, origin: String?, credential: String?, changedKey: Boolean, azure: Boolean) {
+        db.update("""UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), ${recheck(azure)} WHERE provider_id=? AND NOT deleted AND EXISTS
             (SELECT 1 FROM catalog_provider WHERE id=? AND (base_url<>coalesce(?,base_url) OR api_key_env<>coalesce(?,api_key_env)
                 OR (? AND catalog_endpoint.api_key_env='' AND catalog_endpoint.credential_version='')))""",
             key, key, origin, credential, changedKey)
@@ -152,13 +177,15 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
             WHERE validation_status<>'passed' AND NOT deleted""") { r, _ ->
             r.getString(1) to inboundProtocols(catalogProtocols(r.getArray(2)), catalogProfiles(r.getString(3))).toTypedArray()
         }.toMap()
+        // Different Protocol instances may reject the same configuration for different reasons.
+        // Keep its first failure until a successful validation or an edit resets the status.
         val results = db.batchUpdate("""UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), approved_protocols=CASE
             WHEN ? THEN ? WHEN validation_status='rechecking' THEN ? ELSE approved_protocols END,validation_status=?,validation_error=?
-            WHERE id=? AND NOT deleted AND validation_status<>'passed' AND (validation_status<>? OR validation_error IS DISTINCT FROM ?)""",
+            WHERE id=? AND NOT deleted AND validation_status<>'passed' AND validation_status<>?""",
             checks.map { check ->
                 val error = check.error()?.take(512)
                 val status = if (error == null) "passed" else "failed"
-                arrayOf<Any?>(error == null, desired[check.endpointId()] ?: emptyArray<String>(), emptyArray<String>(), status, error.orEmpty(), check.endpointId(), status, error.orEmpty())
+                arrayOf<Any?>(error == null, desired[check.endpointId()] ?: emptyArray<String>(), emptyArray<String>(), status, error.orEmpty(), check.endpointId(), status)
             })
         return results.any { it > 0 || it == Statement.SUCCESS_NO_INFO }
     }
@@ -166,12 +193,57 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
     fun writeIsolation(policy: RuntimeCatalog.Isolation) {
         db.update("UPDATE catalog_global_policy SET last_update_time=clock_timestamp(), outbound_security=?::jsonb WHERE id=1",
             catalogJson.writeValueAsString(policy))
+        checkProviderAuth()
+    }
+
+    fun writeProviderAuth(id: String, auth: RuntimeCatalog.ProviderAuth) {
+        val patch = if (auth.mode() == "default") "{}" else catalogJson.writeValueAsString(mapOf("providerAuth" to auth))
+        val changed = db.update("""UPDATE catalog_provider SET last_update_time=clock_timestamp(),
+            outbound=(outbound-'providerAuth') || ?::jsonb WHERE id=? AND NOT deleted
+            AND outbound IS DISTINCT FROM ((outbound-'providerAuth') || ?::jsonb)""", patch, id, patch)
+        if (changed != 0) db.update("""UPDATE catalog_endpoint SET last_update_time=clock_timestamp(),
+            ${recheck(auth.azure() != null)} WHERE provider_id=? AND NOT deleted""", id)
+    }
+
+    // Validate the resulting configuration in the catalog write transaction, in either edit order.
+    fun checkProviderAuth(provider: String? = null, endpoint: String? = null) {
+        val scope = when {
+            provider != null -> "AND p.id=?"
+            endpoint != null -> "AND e.id=?"
+            else -> ""
+        }
+        val conflict = db.queryForObject("""SELECT EXISTS (
+            SELECT FROM catalog_provider p LEFT JOIN catalog_endpoint e ON e.provider_id=p.id AND NOT e.deleted
+            CROSS JOIN catalog_global_policy g
+            CROSS JOIN LATERAL (SELECT p.outbound->'providerAuth'->>'mode' AS mode,
+                CASE WHEN p.outbound->'providerAuth'->>'mode'='azure' THEN 'api-key'
+                    ELSE lower(p.outbound->'providerAuth'->>'header') END AS header,
+                p.outbound->'providerAuth'->'azure' AS azure) auth
+            WHERE g.id=1 AND NOT p.deleted AND jsonb_exists(p.outbound,'providerAuth') $scope AND (
+                p.base_url='' OR EXISTS (SELECT FROM unnest(e.protocols) api WHERE NOT starts_with(api,'openai-'))
+                OR ((auth.mode='none' OR auth.azure->>'identity'<>'') AND
+                    (p.credential_version<>'' OR p.api_key_env<>'' OR e.credential_version<>'' OR e.api_key_env<>''))
+                OR (auth.mode='azure' AND auth.azure->>'version'<>'v1' AND 'openai-responses'=ANY(e.protocols))
+                OR (auth.mode='header' AND p.credential_version='' AND p.api_key_env='')
+                OR (auth.mode IN ('header','azure') AND EXISTS (
+                    SELECT FROM (SELECT jsonb_object_keys(p.outbound->'upstreamHeaders') AS name
+                        UNION ALL SELECT jsonb_object_keys(p.outbound->'upstreamHeaderGenerators')
+                        UNION ALL SELECT jsonb_object_keys(e.outbound->'upstreamHeaders')
+                        UNION ALL SELECT jsonb_object_keys(e.outbound->'upstreamHeaderGenerators')
+                        UNION ALL SELECT jsonb_array_elements_text(g.outbound_security->'extraBlockedUpstreamHeaders')
+                    ) headers WHERE lower(name)=auth.header))
+            ))""", Boolean::class.java, *listOfNotNull(provider, endpoint).toTypedArray())
+        if (conflict == true) badInput(validationMessage("400.catalog.providerAuthConflict"))
     }
 
     fun writeTransport(provider: Boolean, id: String, transport: RuntimeCatalog.Transport) {
-        val sql = if (provider) "UPDATE catalog_provider SET last_update_time=clock_timestamp(), outbound=?::jsonb WHERE id=? AND NOT deleted"
+        // The credentials editor owns providerAuth. Replacing ordinary headers cannot set or clear it.
+        val sql = if (provider) """UPDATE catalog_provider SET last_update_time=clock_timestamp(),
+            outbound=(?::jsonb-'providerAuth') || CASE WHEN jsonb_exists(outbound,'providerAuth')
+                THEN jsonb_build_object('providerAuth',outbound->'providerAuth') ELSE '{}'::jsonb END WHERE id=? AND NOT deleted"""
             else "UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), outbound=?::jsonb WHERE id=? AND NOT deleted"
         if (db.update(sql, catalogJson.writeValueAsString(transport), id) == 0) missing()
+        if (provider) checkProviderAuth(provider = id) else checkProviderAuth(endpoint = id)
         val binding = if (provider) "provider_id" else "id"
         db.update("UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), $RECHECK_TRANSPORT WHERE $binding=? AND NOT deleted", id)
     }
@@ -237,6 +309,17 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
         return revision
     }
 
+    @Transactional
+    fun authorizeTrialSync(id: String): Long {
+        // Validation can complete between the browser read and this request. Only the later
+        // model authorization requires an exact match against the reviewed, approved revision.
+        val revision = db.query("""SELECT revision FROM catalog_global_policy WHERE id=1 AND NOT deleted
+            AND EXISTS (SELECT FROM catalog_endpoint WHERE id=? AND enabled AND NOT deleted)""",
+            { row, _ -> row.getLong(1) }, id).singleOrNull() ?: missing()
+        audit("diagnostics.trial_sync_authorized", "endpoint", id)
+        return revision
+    }
+
     fun probeCapabilities(id: String, api: String): Pair<ObjectNode, Boolean>? =
         db.query("SELECT probe_capabilities::text,?=ANY(protocols) FROM catalog_endpoint WHERE id=? AND NOT deleted",
             { row, _ -> (catalogJson.readTree(row.getString(1)) as ObjectNode) to row.getBoolean(2) }, api, id).singleOrNull()
@@ -256,8 +339,8 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
         db.batchUpdate("INSERT INTO catalog_provider(id,name) VALUES (?,?)", seed.providers)
         db.batchUpdate("INSERT INTO catalog_vendor(id,name) VALUES (?,?)", seed.vendors)
         db.batchUpdate("""INSERT INTO catalog_model(id,vendor_id,model_code,display_name,category,release_date,release_month,
-            tags,input_modalities,output_modalities,capabilities,description,documentation_url)
-            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)""", seed.models)
+            tags,input_modalities,output_modalities,capabilities,description,documentation_url,context_window,max_output_tokens)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", seed.models)
         db.batchUpdate("""INSERT INTO catalog_endpoint(id,provider_id,model_id,upstream_model,protocols,enabled,
             profile,request_profiles,request_stream_usage,compat_transform) VALUES (?,?,?,?,?,true,?,?,?,?::jsonb)""", seed.endpoints)
     }

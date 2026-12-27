@@ -13,7 +13,7 @@ import org.springframework.web.server.ResponseStatusException
 
 internal class LowBalanceAlertTest {
     @Test fun onlyPrepaidPortalAdminsOwnRulesAndReservationsReduceAvailable() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val team = UUID.randomUUID()
             val user = pg.financeActor
             pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'wallet-alert-team')",team)

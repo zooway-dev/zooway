@@ -73,7 +73,7 @@ internal class CustomerConcurrencyTest {
     }
 
     @Test fun `operator rules identify exact team scopes and reach the runtime access snapshot`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val c = Control(pg)
             val teamConfig = CustomerConcurrencyLimitConfig("team", c.team, limit=9)
             val teamRule = c.save(teamConfig)
@@ -99,7 +99,7 @@ internal class CustomerConcurrencyTest {
     }
 
     @Test fun `hot batches and cold on-demand rights share the same limit without stranding a full group`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val c = Control(pg)
             val team = c.save(CustomerConcurrencyLimitConfig("team", c.team, limit=5, preallocatePercent=40, batchSize=10))
             val key = c.save(CustomerConcurrencyLimitConfig("api_key", c.team, c.key.toString(), 1))
@@ -140,7 +140,7 @@ internal class CustomerConcurrencyTest {
     }
 
     @Test fun `portal counts actual hot use plus one-use and job leases and preserves unknown observations`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val c = Control(pg)
             val rule = c.save(CustomerConcurrencyLimitConfig("team", c.team, limit=8, preallocatePercent=50, batchSize=2))
             fun row() = pg.db.teamConcurrency(c.team).single()
@@ -184,7 +184,7 @@ internal class CustomerConcurrencyTest {
     }
 
     @Test fun `other teams keep independent capacity and long request deadlines are fully covered`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val c = Control(pg)
             val secondTeam = UUID.randomUUID()
             pg.db.update("INSERT INTO account_team(id,name) VALUES (?,?)", secondTeam, "second")
@@ -203,7 +203,7 @@ internal class CustomerConcurrencyTest {
     }
 
     @Test fun `replicas acquire overlapping limits in either order and cannot grant the last place twice`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val c = Control(pg)
             val team = c.save(CustomerConcurrencyLimitConfig("team", c.team, limit=2))
             val model = c.save(CustomerConcurrencyLimitConfig("public_model", c.team, "studio-chat", 2))

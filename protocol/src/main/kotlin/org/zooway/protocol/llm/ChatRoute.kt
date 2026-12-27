@@ -21,6 +21,7 @@ import tools.jackson.databind.node.ObjectNode
 
 internal interface ChatRouteLookup {
     operator fun get(id: String?, api: ChatApi): ChatRoute?
+    fun mixedRoute(id: String, api: ChatApi, name: String, revision: Long, limit: Long?): ChatRoute?
     fun systemPrompt(versions: String?): String?
 }
 

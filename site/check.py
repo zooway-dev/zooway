@@ -83,12 +83,19 @@ def verify_demo(page, app, routes):
         page.locator(".page-head h1").first.wait_for()
         if route == "models":
             page.locator(".model-card").first.wait_for()
-        if app == "control" and route == "billing":
-            page.locator(".billing-ops-tabs").wait_for()
         button = page.locator(".language-switch:visible").first
         for language in ["zh-CN", "en"]:
             button.click()
             page.wait_for_function("lang => document.documentElement.lang === lang", arg=language)
+            if app == "control" and route == "billing":
+                scope = page.get_by_role("radiogroup", name="账单范围" if language == "zh-CN" else "Bill scope")
+                scope.wait_for()
+                assert scope.get_by_role("radio").count() == 2
+                headers = page.locator(".requests-table .el-table__header th")
+                headers.nth(6).wait_for()
+                names = headers.all_inner_texts()
+                assert len(names) == 7 and all(names), names
+                assert not page.locator(".billing-ops-tabs, .billing-sub-tabs").count()
             assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), (app, route, language)
             assert page.url.endswith("#/" + route), page.url
             assert not page.locator(".mode-switch,.mode-pill,.side-mode-mini").count()

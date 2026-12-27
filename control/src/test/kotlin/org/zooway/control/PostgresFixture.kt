@@ -14,6 +14,9 @@ import org.zooway.control.maintenance.PartitionMaintenance
 import org.zooway.control.observability.fixture.RequestHistoryFixture
 import org.zooway.control.observability.fixture.billingEvents
 import org.zooway.control.pricing.PricingQuery
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardOpenOption
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -38,9 +41,17 @@ internal class PostgresFixture private constructor(
     val reporting = ReportingDatabase(db, requireNotNull(tx.transactionManager))
     val mapper: JsonMapper = JsonMapper.builder().addModule(KotlinModule.Builder().build()).build()
 
-    fun partitions(history: InferenceRetention = InferenceRetention(Duration.ofDays(30))) = PartitionMaintenance(db, tx, history)
+    private fun requireIndependentSchema() {
+        check(reusable == null) { "Use PostgresFixture.open() for migrations, reconnects and partition maintenance" }
+    }
+
+    fun partitions(history: InferenceRetention = InferenceRetention(Duration.ofDays(30))): PartitionMaintenance {
+        requireIndependentSchema()
+        return PartitionMaintenance(db, tx, history)
+    }
 
     fun prepareLedgerAt(at: Instant): LocalDate {
+        requireIndependentSchema()
         val week = at.atZone(ZoneOffset.UTC).toLocalDate().with(java.time.DayOfWeek.MONDAY)
         org.zooway.control.maintenance.prepareLedgerWeek(db, tx, week)
         return week
@@ -72,20 +83,22 @@ internal class PostgresFixture private constructor(
     }
 
     fun migrate() {
-        migrateControlDatabase(pool)
-        partitions().accounts(Instant.now(), dropExpired = false)
+        requireIndependentSchema()
+        pgPhase("flyway") { migrateControlDatabase(pool) }
+        pgPhase("accounts") { partitions().accounts(Instant.now(), dropExpired = false) }
         val today = LocalDate.now(ZoneOffset.UTC)
-        org.zooway.control.maintenance.prepareLedgerPartitions(db, tx, today)
-        partitions().customerRates(LocalDate.now(org.zooway.control.config.DeploymentTime.zone))
-        partitions().evidence(today)
+        pgPhase("ledger") { org.zooway.control.maintenance.prepareLedgerPartitions(db, tx, today) }
+        pgPhase("rates") { partitions().customerRates(LocalDate.now(org.zooway.control.config.DeploymentTime.zone)) }
+        pgPhase("evidence") { partitions().evidence(today) }
     }
 
     fun requestHistory(retention: Duration = Duration.ofDays(30), keywordSearch: Boolean = false) =
         RequestHistoryFixture(db, InferenceRetention(retention,keywordSearch = keywordSearch), tx).also {
-            partitions(InferenceRetention(retention)).requests(LocalDate.now(ZoneOffset.UTC))
+            pgPhase("requests") { partitions(InferenceRetention(retention)).requests(LocalDate.now(ZoneOffset.UTC)) }
         }
 
     fun reconnect() {
+        requireIndependentSchema()
         pool.hikariPoolMXBean.softEvictConnections()
         migrate()
     }
@@ -108,7 +121,7 @@ internal class PostgresFixture private constructor(
         if (closed) return
         closed = true
         reusable?.let { return it.release() }
-        dropTestSchema(pool, schema)
+        pgPhase("drop") { dropTestSchema(pool, schema) }
     }
 
     companion object {
@@ -119,7 +132,7 @@ internal class PostgresFixture private constructor(
             val fresh = open()
             try {
                 fresh.pool.hikariConfigMXBean.minimumIdle = 0
-                fresh.reusable = DmlSchema(fresh.pool, fresh.schema)
+                fresh.reusable = pgPhase("snapshot") { DmlSchema(fresh.pool, fresh.schema) }
                 return fresh
             } catch (failure: Throwable) {
                 fresh.close()
@@ -131,17 +144,18 @@ internal class PostgresFixture private constructor(
             val url = System.getenv("CONTROL_TEST_JDBC_URL")
             assumeTrue(!url.isNullOrBlank(), "Set CONTROL_TEST_JDBC_URL to run the PostgreSQL integration tests")
             val schema = "control_test_" + UUID.randomUUID().toString().replace("-", "")
-            val pool = HikariDataSource(HikariConfig().apply {
+            val config = HikariConfig().apply {
                 jdbcUrl = url
                 addDataSourceProperty("reWriteBatchedInserts", "true")
                 username = System.getenv("CONTROL_TEST_DB_USER") ?: "postgres"
                 password = System.getenv("CONTROL_TEST_DB_PASSWORD")
                 maximumPoolSize = 4
                 addDataSourceProperty("currentSchema", schema)
-            })
+            }
+            val pool = pgPhase("pool") { HikariDataSource(config) }
             val fixture = PostgresFixture(pool, schema)
             try {
-                fixture.db.execute("CREATE SCHEMA $schema")
+                pgPhase("create") { fixture.db.execute("CREATE SCHEMA $schema") }
             } catch (failure: Exception) {
                 pool.close()
                 throw failure
@@ -149,7 +163,9 @@ internal class PostgresFixture private constructor(
             try {
                 initialize(fixture)
                 // Control-only tests start with an already validated factory catalog.
-                fixture.db.update("UPDATE catalog_endpoint SET validation_status='passed',approved_protocols=protocols")
+                pgPhase("catalog") {
+                    fixture.db.update("UPDATE catalog_endpoint SET validation_status='passed',approved_protocols=protocols")
+                }
                 return fixture
             } catch (failure: Exception) {
                 pool.close()
@@ -158,6 +174,19 @@ internal class PostgresFixture private constructor(
             }
         }
     }
+}
+
+// Each Surefire fork writes only stage names and elapsed times, never SQL or connection details.
+private val timings = System.getenv("CONTROL_TEST_TIMINGS_DIR")?.takeIf(String::isNotBlank)?.let {
+    Path.of(it, "pg-${ProcessHandle.current().pid()}.tsv")
+}
+
+internal fun <T> pgPhase(stage: String, run: () -> T): T {
+    val file = timings ?: return run()
+    val start = System.nanoTime()
+    val result = run()
+    Files.writeString(file, "$stage\t${System.nanoTime() - start}\n", StandardOpenOption.CREATE, StandardOpenOption.APPEND)
+    return result
 }
 
 /** A single cascading drop keeps locks for all partitions and indexes until commit.

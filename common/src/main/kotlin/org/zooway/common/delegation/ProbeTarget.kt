@@ -3,6 +3,9 @@ package org.zooway.common.delegation
 import org.zooway.common.media.MediaPrepaidLimits
 import tools.jackson.databind.JsonNode
 
+// All four chat compatibility plans end with an image request at this output limit.
+const val PROBE_OUTPUT_TOKENS = 64
+
 data class ProbeTarget(val endpointId: String, val protocol: String, val mediaLimits: MediaPrepaidLimits? = null)
 
 /** Both projections travel only between services. A preview never contains the diagnostic Key. */

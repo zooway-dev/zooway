@@ -1,6 +1,6 @@
 import { locale, tr } from '../i18n/index.js'
 import { reactive } from 'vue'
-import { normalizePreset } from '../utils/navigation.js'
+import { navigationSnapshot, normalizePreset } from '../utils/navigation.js'
 import { browserTimeZone, parseNativeDownloadError, resolveEffectiveMode, sanitizeSiteSettings } from '../utils/format.js'
 
 const STORAGE_MODE = 'llm_control_mode'
@@ -13,6 +13,17 @@ export const ALL_ADMIN_SCOPES = ['catalog', 'accounts', 'security', 'pricing', '
 export const demoBuild = typeof __DEMO_BUILD__ === 'undefined' || __DEMO_BUILD__
 
 export const columnHeaders = { Accept: 'application/vnd.llmgateway.control.v1+json' }
+
+// Both lookups use URL paths. Reject pasted credentials before constructing a URL.
+export function checkedKeyId(id) {
+  const invalid = () => new Error(tr('请只填写 Key 的内部 UUID，勿粘贴密钥。'))
+  if (typeof id !== 'string' || id.length !== 36) throw invalid()
+  for (let i = 0; i < id.length; i++) {
+    const separator = i === 8 || i === 13 || i === 18 || i === 23
+    if (separator ? id[i] !== '-' : !'0123456789abcdefABCDEF'.includes(id[i])) throw invalid()
+  }
+  return id.toLowerCase()
+}
 
 // Demo rows mirror SQL column names. Nested evidence keeps the supplier's original keys.
 export function demoColumns(row) {
@@ -56,7 +67,12 @@ export function createHttp(demo) {
     userId: demoSignedIn ? 'op-demo-root' : '',
     login: demoSignedIn ? 'ops.root' : '',
     permissions: demoSignedIn ? [...ALL_ADMIN_SCOPES] : [],
+    portalPasswordConfigured: null,
+    canSetPortalPassword: false,
     sitePreset: '',
+    navigationDefaults: null,
+    navigationPreferences: null,
+    navigationSiteEditable: false,
     timeZone: browserTimeZone(),
     mqStatus: null,
     // Unconfirmed form details stay in memory. Only a pending reference can survive a reload in this tab.
@@ -77,6 +93,10 @@ export function createHttp(demo) {
     return scopes.some(s => hasPerm(s))
   }
 
+  function canEditSiteNavigation() {
+    return hasPerm('operations') && (adminSession.mode === 'demo' || adminSession.navigationSiteEditable)
+  }
+
   function derivePermissions(sessionObj) {
     if (!sessionObj || typeof sessionObj !== 'object') return []
     const set = new Set()
@@ -94,6 +114,29 @@ export function createHttp(demo) {
   let authRevision = 0
   let refreshRevision = 0
   let operatorSessions = []
+  let personalToken = ''
+
+  function resetPersonalSession() {
+    personalToken = ''
+    adminSession.portalPasswordConfigured = null
+    adminSession.canSetPortalPassword = false
+    adminSession.navigationDefaults = null
+    adminSession.navigationPreferences = null
+    adminSession.navigationSiteEditable = false
+  }
+
+  function syncPersonalSession(info, token) {
+    if (!info?.userId || info.userId !== adminSession.userId) return
+    personalToken = token
+    adminSession.portalPasswordConfigured = typeof info.portalPasswordConfigured === 'boolean' ? info.portalPasswordConfigured : null
+    adminSession.canSetPortalPassword = info.portalPasswordConfigured === false && info.canSetPortalPassword === true
+    // A second operator's catalog grants may authorize pages, never an edit on this identity's behalf.
+    adminSession.navigationSiteEditable = derivePermissions(info).includes('operations')
+    const site = navigationSnapshot(info.navigationDefaults, 'site')
+    const mine = navigationSnapshot(info.navigationPreferences, 'personal')
+    if (site) adminSession.navigationDefaults = site
+    if (mine) adminSession.navigationPreferences = mine
+  }
 
   async function setAdminMode(mode) {
     if (!demoEnabled && mode !== 'live') {
@@ -103,6 +146,7 @@ export function createHttp(demo) {
     }
     const nextMode = resolveEffectiveMode(mode, demoEnabled)
     ++authRevision
+    resetPersonalSession()
     if (nextMode !== adminSession.mode) adminSession.pendingWalletEntries = new Map()
     adminSession.mode = nextMode
     adminSession.sitePreset = nextMode === 'demo' ? normalizePreset(adminSession.demo?.sitePreset) : ''
@@ -136,35 +180,39 @@ export function createHttp(demo) {
     else sessionStorage.removeItem(STORAGE_ACCOUNTS_TOKEN)
   }
 
-  async function setAdminTokens(catalogToken, accountsToken) {
-    const revision = ++authRevision
-    const catalog = String(catalogToken || '').trim()
-    const accounts = String(accountsToken || '').trim()
+  async function readAdminSessions(catalog, accounts) {
     const personal = []
     const check = async token => {
       const result = await liveRequest('/auth/session', { token })
       if (result?.userId) personal.push(token)
       return result
     }
-    let mergedPerms = []
-    let info = null
+    if (catalog && accounts && catalog !== accounts) {
+      const [one, two] = await Promise.all([check(catalog), check(accounts)])
+      // Match tokenFor even after revocation. Never borrow a grant from a token this request cannot use.
+      const permissions = derivePermissions(two).filter(scope => scope !== 'catalog')
+      if (one?.catalog === true) permissions.push('catalog')
+      return { valid: one?.catalog === true && two?.accounts === true, personal, permissions,
+        info: two?.userId ? two : one, token: two?.userId ? accounts : catalog }
+    }
+    const token = catalog || accounts
+    const info = await check(token)
+    const permissions = derivePermissions(info)
+    return { valid: permissions.length > 0, info, permissions, personal, token }
+  }
+
+  async function setAdminTokens(catalogToken, accountsToken) {
+    const revision = ++authRevision
+    const catalog = String(catalogToken || '').trim()
+    const accounts = String(accountsToken || '').trim()
+    let result
     try {
-      let valid
-      if (catalog && accounts && catalog !== accounts) {
-        const [one, two] = await Promise.all([check(catalog), check(accounts)])
-        valid = one?.catalog === true && two?.accounts === true
-        mergedPerms = Array.from(new Set([...derivePermissions(one), ...derivePermissions(two)]))
-        info = two?.userId ? two : one
-      } else {
-        const scopes = await check(catalog || accounts)
-        mergedPerms = derivePermissions(scopes)
-        valid = scopes?.catalog === true || scopes?.accounts === true || mergedPerms.length > 0
-        info = scopes
-      }
-      if (!valid) throw Object.assign(new Error(tr('管理员令牌无效或无此模块权限。')), { status: 401 })
+      result = await readAdminSessions(catalog, accounts)
+      if (!result.valid) throw Object.assign(new Error(tr('管理员令牌无效或无此模块权限。')), { status: 401 })
     } catch (error) {
       if (revision === authRevision) {
         adminSession.signedIn = false
+        resetPersonalSession()
         adminSession.sitePreset = ''
         adminSession.permissions = []
         adminSession.userId = ''
@@ -177,11 +225,14 @@ export function createHttp(demo) {
       throw error
     }
     if (revision !== authRevision) return false
+    const { info, permissions, personal, token } = result
+    resetPersonalSession()
     rememberTokens(catalog, accounts)
     operatorSessions = personal
     adminSession.userId = info?.userId || ''
     adminSession.login = info?.login || ''
-    adminSession.permissions = mergedPerms
+    adminSession.permissions = permissions
+    syncPersonalSession(info, token)
     adminSession.sitePreset = normalizePreset(info?.sitePreset)
     if (info?.timeZone) adminSession.timeZone = info.timeZone
     adminSession.mqStatus = info?.mqStatus ?? null
@@ -194,14 +245,18 @@ export function createHttp(demo) {
       if (demoEnabled && adminSession.mode === 'demo' && adminSession.demo) adminSession.mqStatus = adminSession.demo.mqStatus || null
       return adminSession.mqStatus
     }
-    const token = tokenFor('accounts')
-    if (!token) return null
+    if (!tokenFor('accounts')) return null
     const revision = authRevision
     const refresh = ++refreshRevision
-    const info = await liveRequest('/auth/session', { token })
+    const { info, token, permissions } = await readAdminSessions(adminSession.catalogToken, adminSession.accountsToken)
     if (revision !== authRevision || refresh !== refreshRevision) return adminSession.mqStatus
     if (info) {
-      adminSession.permissions = derivePermissions(info)
+      if ((info.userId || '') !== adminSession.userId) {
+        clearAdminSession()
+        return null
+      }
+      adminSession.permissions = permissions
+      syncPersonalSession(info, token)
       adminSession.sitePreset = normalizePreset(info.sitePreset)
       if (info.timeZone) adminSession.timeZone = info.timeZone
       adminSession.mqStatus = info.mqStatus ?? null
@@ -209,15 +264,45 @@ export function createHttp(demo) {
     return adminSession.mqStatus
   }
 
+  async function setPortalPassword(currentPassword, newPassword) {
+    if (!adminSession.signedIn || !adminSession.userId || !personalToken || !adminSession.canSetPortalPassword)
+      throw new Error(tr('当前账号无法设置门户密码，请刷新后核对。'))
+    const revision = authRevision
+    await liveRequest('/me/portal-password', { token: personalToken, method: 'PUT', body: { currentPassword, newPassword } })
+    if (revision !== authRevision) return false
+    ++refreshRevision
+    adminSession.portalPasswordConfigured = true
+    adminSession.canSetPortalPassword = false
+    return true
+  }
+
+  async function requestNavigation(scope, body) {
+    const site = scope === 'site'
+    if (!adminSession.signedIn || !adminSession.userId || !personalToken || (!site && scope !== 'personal'))
+      throw new Error(tr('请使用本人管理员账号登录后再保存导航。'))
+    if (site && !canEditSiteNavigation())
+      throw new Error(tr('需要当前账号的运维权限才能修改全局导航。'))
+    const revision = authRevision
+    const path = site ? '/settings/site/navigation' : '/me/navigation-preferences'
+    const data = await liveRequest(path, { token: personalToken, method: body ? 'PUT' : 'GET', body })
+    if (revision !== authRevision) return null
+    const saved = navigationSnapshot(data, scope)
+    if (!saved) throw new Error(tr('未能确认导航设置，请重新读取。'))
+    ++refreshRevision
+    if (site) adminSession.navigationDefaults = saved
+    else adminSession.navigationPreferences = saved
+    return saved
+  }
+
   async function saveSitePreset(sitePreset) {
-    if (!adminSession.signedIn || !hasPerm('operations')) throw new Error(tr('需要运维权限才能更改站点场景。'))
-    if (sitePreset !== normalizePreset(sitePreset)) throw new Error(tr('请选择有效的站点场景。'))
+    if (!adminSession.signedIn || !canEditSiteNavigation()) throw new Error(tr('需要运维权限才能更改站点场景。'))
+    if (sitePreset === 'solo' || sitePreset !== normalizePreset(sitePreset)) throw new Error(tr('请选择有效的站点场景。'))
     if (demoEnabled && adminSession.mode === 'demo') {
       adminSession.demo.sitePreset = adminSession.sitePreset = sitePreset
       return true
     }
     const revision = authRevision
-    const saved = await liveRequest('/settings/site/preset', { scope: 'operations', method: 'PUT', body: { sitePreset } })
+    const saved = await liveRequest('/settings/site/preset', { token: personalToken, method: 'PUT', body: { sitePreset } })
     if (revision !== authRevision) return false
     if (saved?.sitePreset !== sitePreset) throw new Error(tr('未能确认站点场景，请刷新后核对。'))
     ++refreshRevision // Discard session reads started before this write completed.
@@ -227,6 +312,7 @@ export function createHttp(demo) {
 
   function clearAdminSession() {
     ++authRevision
+    resetPersonalSession()
     operatorSessions = []
     rememberTokens('', '')
     adminSession.signedIn = false
@@ -338,8 +424,10 @@ export function createHttp(demo) {
       }
     }
     const blob = await res.blob()
+    const archiveComplete = res.headers.get('X-Archive-Complete')
     return {
       blob,
+      ...(archiveComplete == null ? {} : { archiveComplete: archiveComplete === 'true' }),
       contentType: res.headers.get('Content-Type') || 'application/octet-stream',
       filename: parseDispositionFilename(res.headers.get('Content-Disposition')),
       requestId,
@@ -348,6 +436,6 @@ export function createHttp(demo) {
 
   return {
     adminSession, hasPerm, hasAnyPerm, setAdminMode, setAdminTokens, refreshAdminSession, clearAdminSession, logoutAdmin,
-    liveRequest, liveDownload, saveSitePreset,
+    liveRequest, liveDownload, canEditSiteNavigation, saveSitePreset, requestNavigation, setPortalPassword,
   }
 }

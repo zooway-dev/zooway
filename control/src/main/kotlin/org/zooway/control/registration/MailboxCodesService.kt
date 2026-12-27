@@ -14,6 +14,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import org.zooway.control.config.SignupMailSettings
 import org.zooway.control.http.ControlProblem
+import org.zooway.control.http.badInput
 import java.io.IOException
 import java.time.Instant
 import java.util.UUID
@@ -56,7 +57,9 @@ internal class MailboxCodesService(private val repo: SignupRepo, private val pas
 
     fun reset(input: String, token: String, password: String) {
         val code = candidate(signupMailbox(input), MailPurpose.RESET, token)
-        manager.reset(code, passwords.hashPassword(password))
+        val operatorHash = manager.operatorHash(code)
+        if (passwords.matchesPassword(password, operatorHash)) badInput(uiText("auth.resetPasswordConflict"))
+        manager.reset(code, passwords.hashPassword(password), operatorHash)
     }
 
     fun requestContact(user: UUID, input: String) =

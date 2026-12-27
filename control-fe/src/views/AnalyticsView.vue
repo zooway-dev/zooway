@@ -1,4 +1,5 @@
 <script setup>
+import TeamName from '../components/TeamName.vue'
 import { locale, tr } from '../i18n/index.js'
 import { demoHints } from '../i18n/demoHints.js'
 import { computed, onMounted, reactive, ref, watch } from 'vue'
@@ -28,20 +29,31 @@ import {
   X,
   Zap,
 } from 'lucide-vue-next'
-import DonutChart from '../components/DonutChart.vue'
-import MultiSeriesChart from '../components/MultiSeriesChart.vue'
-import PaginationBar from '../components/PaginationBar.vue'
-import HistoryFilter from '../components/catalog/HistoryFilter.vue'
-import { endpointChoices, keyChoices, keyItems, modelChoices, poolChoices, reportTeamItems, teamChoices, updateFilter, userChoices } from '../components/reports/reportChoices.js'
-import TimeRangePicker from '../components/TimeRangePicker.vue'
+import DonutChart from '../../../common-fe/src/components/DonutChart.vue'
+import MultiSeriesChart from '../../../common-fe/src/components/MultiSeriesChart.vue'
+import PaginationBar from '../../../common-fe/src/components/PaginationBar.vue'
+import EntityFilterGroup from '../components/reports/EntityFilterGroup.vue'
+import { keyItems, reportTeamItems } from '../components/reports/reportChoices.js'
+import TimeRangePicker from '../../../common-fe/src/components/TimeRangePicker.vue'
 import { DEMO_MODE_ENABLED, adminSession, controlApi, fmtTime, hasPerm } from '../api/client.js'
 import { formatChargeMoney, formatCount, formatExactDecimal, formatPctRatio, formatTokensCompact, isUnknownSentinel, resolveTimeRange } from '../utils/format.js'
 import { contextRange } from '../utils/routeContext.js'
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import { ElAlert, ElButton, ElCheckbox, ElInput, ElOption, ElSegmented, ElSelect, ElTable, ElTableColumn, ElTag, ElTooltip } from '../utils/ui.js'
 
 const props = defineProps({
   initialFilter: { type: Object, default: null },
 })
 const emit = defineEmits(['toast', 'inspect-trace', 'navigate'])
+const slowSortOptions = computed(() => [
+  { value: 'duration', label: tr('按总耗时') },
+  { value: 'ttft', label: tr('按首响 TTFT') },
+])
+const extKindOptions = computed(() => [
+  { value: 'grafana', label: 'Grafana' },
+  { value: 'kibana', label: 'Kibana' },
+  { value: 'other', label: tr('其他') },
+])
 
 const timeRange = ref(contextRange(props.initialFilter, '24h', adminSession.timeZone))
 const analyticsPresets = ['15m', '1h', '6h', '24h', '7d', 'today', 'yesterday']
@@ -52,22 +64,6 @@ const supported = ref(true)
 const analytics = ref(null)
 const readError = ref('')
 let revision = 0
-const liveFilterLabels = {
-  get teamId() { return tr('团队') },
-  get userId() { return tr('用户') },
-  keyId: 'API Key',
-  get publicModel() { return tr('公开模型') },
-  get endpointId() { return tr('接入点') },
-  get businessId() { return tr('业务池') },
-}
-const liveFilterPlaceholders = {
-  get teamId() { return tr('团队 ID') },
-  get userId() { return tr('用户 ID') },
-  keyId: 'Key ID',
-  get publicModel() { return tr('模型名') },
-  endpointId: 'Endpoint ID',
-  get businessId() { return tr('业务 ID') },
-}
 
 // Incident Triage Global Filters (Team / User / Key / Public Model / Endpoint / Business Pool)
 const filters = reactive({
@@ -120,31 +116,28 @@ const non200Series = computed(() => analytics.value?.non200ByModelSeries || [])
 const ttftSeries = computed(() => analytics.value?.modelTtftSeries || [])
 const tokenSeries = computed(() => analytics.value?.modelTokenSeries || [])
 
-const choices = computed(() => {
-  const { teamId, userId, publicModel } = filters
+const triageItems = computed(() => {
+  const { teamId, userId } = filters
   if (adminSession.mode === 'demo') {
     const keys = optionCatalog.keys.filter(k => !teamId || k.teamId === teamId)
     const users = teamId ? [...new Set(keys.map(k => k.ownerUser).filter(Boolean))] : optionCatalog.users
     return {
-      teamId: { items: optionCatalog.teams },
-      userId: { items: users.map(id => ({ id })) },
-      keyId: { items: keyItems(keys.filter(k => !userId || k.ownerUser === userId)) },
-      publicModel: { items: optionCatalog.models.map(id => ({ id })) },
-      endpointId: { items: optionCatalog.endpoints.map(id => ({ id })) },
-      businessId: { items: optionCatalog.businesses.filter(id => !teamId || keys.some(k => k.businessIds?.includes(id))).map(id => ({ id })) },
+      team: optionCatalog.teams,
+      user: users.map(id => ({ id })),
+      key: keyItems(keys.filter(k => !userId || k.ownerUser === userId)),
+      model: optionCatalog.models.map(id => ({ id })),
+      endpoint: optionCatalog.endpoints.map(id => ({ id })),
+      business: optionCatalog.businesses.filter(id => !teamId || keys.some(k => k.businessIds?.includes(id))).map(id => ({ id })),
     }
   }
-  // Key options from accounts are team-wide. Under a member filter, only suggest keys
-  // from this member's traffic. The server, not a mutable login, identifies the owner.
+  // Key options from accounts are team-wide. Under a member filter, EntityFilterGroup disables
+  // remote key search so only keys observed in this member's traffic are suggested.
   const rows = (analytics.value?.byKey || []).filter(k => !teamId || k.teamId === teamId)
   const businesses = new Set((analytics.value?.slowRequests || []).map(row => row.businessId).filter(Boolean))
   return {
-    teamId: { loadPage: teamChoices(), items: reportTeamItems(rows) },
-    userId: { loadPage: userChoices(teamId) },
-    keyId: { loadPage: userId ? undefined : keyChoices(teamId), items: keyItems(rows) },
-    publicModel: { loadPage: modelChoices() },
-    endpointId: { loadPage: endpointChoices() },
-    businessId: { loadPage: poolChoices(teamId, publicModel), items: Array.from(businesses, id => ({ id })) },
+    team: reportTeamItems(rows),
+    key: keyItems(rows),
+    business: Array.from(businesses, id => ({ id })),
   }
 })
 
@@ -235,23 +228,41 @@ function focusByDimension(patch) {
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 
+const pendingPreset = ref(null)
+watch(extForm, () => { pendingPreset.value = null }, { flush: 'sync' })
+function closeExternal() {
+  if (pendingPreset.value) pendingPreset.value = null
+  else extModal.value?.close()
+}
 function openAddExternal() {
+  pendingPreset.value = null
   Object.assign(extForm, { name: '', kind: 'grafana', url: '', embed: true })
   extModal.value?.showModal()
 }
 
-function applyPreset(preset) {
+function externalPreset(preset) {
   if (preset === 'traffic') {
-    Object.assign(extForm, { name: tr('Grafana · 模型流量与异常大盘'), kind: 'grafana', url: 'http://localhost:3000/d/zooway-traffic/traffic?kiosk=tv', embed: true })
+    return { name: tr('Grafana · 模型流量与异常大盘'), kind: 'grafana', url: 'http://localhost:3000/d/zooway-traffic/traffic?kiosk=tv', embed: true }
   } else if (preset === 'jvm') {
-    Object.assign(extForm, { name: tr('Grafana · JVM 与 Netty 深度监控'), kind: 'grafana', url: 'http://localhost:3000/d/zooway-jvm/jvm-netty?kiosk=tv', embed: true })
+    return { name: tr('Grafana · JVM 与 Netty 深度监控'), kind: 'grafana', url: 'http://localhost:3000/d/zooway-jvm/jvm-netty?kiosk=tv', embed: true }
   } else {
-    Object.assign(extForm, { name: tr('Kibana · 原始 Trace 日志检索'), kind: 'kibana', url: 'http://localhost:5601/app/discover?embed=true', embed: false })
+    return { name: tr('Kibana · 原始 Trace 日志检索'), kind: 'kibana', url: 'http://localhost:5601/app/discover?embed=true', embed: false }
   }
 }
 
+function applyPreset(preset) {
+  const next = externalPreset(preset)
+  if (extForm.name || extForm.url || extForm.kind !== 'grafana' || !extForm.embed) pendingPreset.value = next
+  else Object.assign(extForm, next)
+}
+
+function replaceDraft() {
+  Object.assign(extForm, pendingPreset.value)
+  pendingPreset.value = null
+}
+
 async function saveExternal() {
-  if (!extForm.name.trim() || !extForm.url.trim()) return
+  if (pendingPreset.value || !extForm.name.trim() || !extForm.url.trim()) return
   const next = [...externalDashboards.value, { id: `ext-${Date.now()}`, name: extForm.name.trim(), kind: extForm.kind, url: extForm.url.trim(), embed: !!extForm.embed }]
   const res = await controlApi.saveExternalDashboards(next)
   externalDashboards.value = next
@@ -374,15 +385,15 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
           :time-zone="adminSession.timeZone"
           :max-days="31"
         />
-        <button class="btn" :class="{ 'btn-primary': showExternal }" type="button" @click="showExternal = !showExternal">
+        <ElButton class="btn" :class="{ 'btn-primary': showExternal }" :aria-expanded="showExternal" aria-controls="analytics-external" @click="showExternal = !showExternal">
           <LayoutGrid :size="14" :stroke-width="1.8" />
           <span>{{ tr('外部大盘') }}</span>
           <span v-if="externalDashboards.length" class="ext-count">{{ externalDashboards.length }}</span>
-        </button>
-        <button class="btn" type="button" @click="load" :disabled="loading">
+        </ElButton>
+        <ElButton class="btn" @click="load" :disabled="loading">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
           <span>{{ tr('刷新') }}</span>
-        </button>
+        </ElButton>
       </div>
     </div>
 
@@ -391,18 +402,22 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
       <div class="triage-head">
         <span class="triage-title"><Filter :size="14" style="color: var(--accent)" /> {{ tr('报障下钻筛选') }}</span>
         <span style="font-size: 12px; color: var(--text-muted)">{{ tr('选中任意条件将联动重算下方全部趋势图、异常分布与慢请求，并自动比对全平台基线') }}</span>
-        <button v-if="activeFilterCount > 0" type="button" class="btn btn-sm btn-ghost" style="margin-left: auto" @click="resetFilters">
+        <ElButton v-if="activeFilterCount > 0" class="btn btn-sm btn-ghost" style="margin-left: auto" @click="resetFilters">
           <RotateCcw :size="13" /> {{ tr('重置筛选 ({0})', activeFilterCount) }}
-        </button>
+        </ElButton>
       </div>
-      <div class="triage-grid">
-        <div v-for="(label, name) in liveFilterLabels" :key="name" class="field">
-          <label :for="'traffic-' + name">{{ label }}</label>
-          <HistoryFilter :input-id="'traffic-' + name" :label="label" lazy :placeholder="liveFilterPlaceholders[name]"
-            v-bind="choices[name]" :model-value="filters[name]" @update:model-value="updateFilter(filters, name, $event)" />
-        </div>
-      </div>
-      <span class="sub">{{ tr('可直接填历史 ID。业务池按业务 ID 筛选。切换团队会清除成员、Key 和业务 ID，切换成员会清除 Key。') }}</span>
+      <EntityFilterGroup
+        class="triage-grid form-grid-3"
+        :model="filters"
+        id-prefix="traffic"
+        lazy
+        :auto-load="adminSession.mode !== 'demo'"
+        :items="triageItems"
+      />
+      <span class="sub">
+        <template v-if="!hasPerm('accounts')">{{ tr('先选团队，再按显示名搜索有调用记录的成员。') }} </template>
+        {{ tr('可直接填历史 ID。业务池按业务 ID 筛选。切换团队会清除成员、Key 和业务 ID，切换成员会清除 Key。') }}
+      </span>
     </section>
 
     <!-- Single-Point vs Global Blast-Radius Diagnosis Banner -->
@@ -411,32 +426,43 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
         <div class="blast-top">
           <ShieldAlert v-if="diagnosis.severity === 'warn'" :size="15" style="flex-shrink: 0" />
           <CheckCircle2 v-else :size="15" style="flex-shrink: 0" />
-          <span class="badge" :class="diagnosis.severity === 'warn' ? 'badge-warn' : diagnosis.severity === 'ok' ? 'badge-ok' : 'badge-info'">{{ diagnosis.scopeLabel }}</span>
+          <ElTag :type="diagnosis.severity === 'warn' ? 'warning' : diagnosis.severity === 'ok' ? 'success' : 'primary'" effect="light" size="small">{{ diagnosis.scopeLabel }}</ElTag>
           <strong>{{ diagnosis.headline }}</strong>
         </div>
         <div class="blast-detail">{{ diagnosis.detail }}</div>
       </div>
       <div v-if="diagnosis.actionRoute === 'cluster' || hasPerm('catalog')" class="blast-actions">
-        <button class="btn btn-sm" type="button" @click="emit('navigate', diagnosis.actionRoute, analysisContext())">
+        <ElButton class="btn btn-sm" @click="emit('navigate', diagnosis.actionRoute, analysisContext())">
           <span>{{ diagnosis.actionLabel }}</span>
           <ArrowRight :size="13" />
-        </button>
+        </ElButton>
       </div>
     </div>
 
     <!-- L2 Optional External Dashboards Drawer -->
-    <section v-if="showExternal" class="card section-gap">
+    <section v-if="showExternal" id="analytics-external" class="card section-gap">
       <div class="card-header">
         <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
           <h2><ExternalLink :size="15" style="color: var(--accent)" /> {{ tr('外部监控面板') }}</h2>
-          <select v-if="externalDashboards.length" v-model="activeExternalId" class="select" style="width: auto; min-width: 240px">
-            <option v-for="d in externalDashboards" :key="d.id" :value="d.id">{{ d.name }} ({{ d.kind.toUpperCase() }})</option>
-          </select>
+          <ElSelect
+            v-if="externalDashboards.length"
+            v-model="activeExternalId"
+            popper-class="zw-select-popper"
+            :aria-label="tr('外部监控面板')"
+            style="width: 280px; max-width: 100%"
+          >
+            <ElOption
+              v-for="d in externalDashboards"
+              :key="d.id"
+              :value="d.id"
+              :label="`${d.name} (${d.kind.toUpperCase()})`"
+            />
+          </ElSelect>
         </div>
         <div style="display: flex; gap: 8px; align-items: center">
-          <a v-if="activeExternal" :href="resolvedExternalUrl(activeExternal)" target="_blank" rel="noopener noreferrer" class="btn btn-sm"><ExternalLink :size="13" /> {{ tr('新窗口打开') }}</a>
-          <button v-if="activeExternal && hasPerm('operations')" class="btn btn-sm btn-ghost" type="button" @click="removeExternal(activeExternal.id)"><Trash2 :size="13" /></button>
-          <button v-if="hasPerm('operations')" class="btn btn-sm btn-primary" type="button" @click="openAddExternal"><Plus :size="13" /> {{ tr('绑定大盘') }}</button>
+          <a v-if="activeExternal" :href="resolvedExternalUrl(activeExternal)" target="_blank" rel="noopener noreferrer" class="btn btn-sm"><ExternalLink :size="13" /> {{ tr('打开大盘') }}</a>
+          <ElButton :aria-label="tr('移除')" v-if="activeExternal && hasPerm('operations')" class="btn btn-sm btn-ghost" @click="removeExternal(activeExternal.id)"><Trash2 :size="13" /></ElButton>
+          <ElButton v-if="hasPerm('operations')" class="btn btn-sm btn-primary" @click="openAddExternal"><Plus :size="13" /> {{ tr('绑定大盘') }}</ElButton>
         </div>
       </div>
       <div class="card-body">
@@ -445,7 +471,7 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
           <p style="margin: 0 0 12px; font-size: 12.5px; color: var(--text-secondary)">
             {{ tr('如需查看长期趋势，有运营权限的管理员可在此添加 Grafana 或 Kibana 面板地址。') }}
           </p>
-          <button v-if="hasPerm('operations')" class="btn btn-sm" type="button" @click="openAddExternal"><Plus :size="13" /> {{ tr('配置外部 Grafana / Kibana 地址') }}</button>
+          <ElButton v-if="hasPerm('operations')" class="btn btn-sm" @click="openAddExternal"><Plus :size="13" /> {{ tr('配置外部 Grafana / Kibana 地址') }}</ElButton>
         </div>
         <div v-else-if="activeExternal && activeExternal.embed" class="ext-frame-wrap">
           <div class="ext-frame-bar mono">
@@ -457,10 +483,10 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
       </div>
     </section>
 
-    <div v-if="readError" class="alert alert-warn section-gap" role="alert">{{ readError }}</div>
-    <div v-else-if="!supported" class="alert alert-warn section-gap">
+    <ElAlert v-if="readError" type="warning" :closable="false" show-icon role="alert" class="section-gap">{{ readError }}</ElAlert>
+    <ElAlert v-else-if="!supported" type="warning" :closable="false" show-icon class="section-gap">
       {{ tr('当前实时后端尚未开放聚合统计接口') }} <code class="mono">GET /admin/analytics/overview</code>{{ tr('（已登记在') }} <code class="mono">docs/frontend-api-gaps.md</code>{{ tr('）') }}<template v-if="DEMO_MODE_ENABLED">{{ demoHints.analytics }}</template>{{ tr('。') }}
-    </div>
+    </ElAlert>
 
     <template v-if="analytics">
       <!-- 4 KPI Cards -->
@@ -520,7 +546,7 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
               <div v-if="!statusRows.length" class="sub" style="padding: 16px 0; text-align: center">{{ tr('当前时间窗口内暂无 HTTP 请求状态记录') }}</div>
               <div v-for="s in statusRows" :key="s.code" class="status-row">
                 <div class="sr-left">
-                  <span class="badge mono" :class="s.group === '2xx' ? 'badge-ok' : s.group === '4xx' ? 'badge-warn' : s.group === '5xx' ? 'badge-danger' : ''">{{ s.group == null ? tr('未知') : s.code }}</span>
+                  <ElTag :type="s.group === '2xx' ? 'success' : s.group === '4xx' ? 'warning' : s.group === '5xx' ? 'danger' : 'info'" effect="light" size="small" class="mono">{{ s.group == null ? tr('未知') : s.code }}</ElTag>
                   <span class="sr-label">{{ s.label }}</span>
                 </div>
                 <div class="sr-right num">
@@ -608,42 +634,50 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
           <span style="font-size: 12px; color: var(--text-muted)">{{ tr('一眼区分单个客户高频报错还是全站扩散；点击右侧准星立即聚焦排查') }}</span>
         </div>
         <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>{{ tr('团队 / API Key') }}</th>
-                <th>{{ tr('Key 前缀') }}</th>
-                <th>{{ tr('异常状态码') }}</th>
-                <th style="text-align: right">{{ tr('异常次数') }}</th>
-                <th style="text-align: right">{{ tr('占该 Key 调用比') }}</th>
-                <th style="text-align: right">{{ tr('最近发生') }}</th>
-                <th style="text-align: right">{{ tr('聚焦排查') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(r, idx) in keyStatusMatrix" :key="idx">
-                <td>
-                  <span style="font-weight: 600">{{ r.keyName }}</span>
-                  <span style="font-size: 12px; color: var(--text-muted); margin-left: 8px">{{ r.team }}</span>
-                </td>
-                <td class="mono" style="font-size: 12px; color: var(--text-muted)">{{ r.prefix }}</td>
-                <td><span class="badge mono" :class="r.status.startsWith('5') ? 'badge-danger' : 'badge-warn'">{{ r.status }}</span></td>
-                <td class="num" style="text-align: right; font-weight: 650">{{ r.count }}</td>
-                <td class="num" style="text-align: right; color: var(--text-secondary)">{{ r.sharePct.toFixed(2) }}%</td>
-                <td class="num" style="text-align: right; color: var(--text-muted)">{{ fmtTime(r.lastSeen) }}</td>
-                <td style="text-align: right">
-                  <button
-                    class="btn btn-sm"
-                    type="button"
-                    :disabled="!r.keyId"
-                    @click="focusByDimension({ keyId: r.keyId })"
-                  >
-                    <Crosshair :size="13" /> {{ tr('聚焦') }}
-                  </button>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <ElTable class="zw-table" table-layout="auto" :data="keyStatusMatrix">
+            <ElTableColumn :label="tr('团队 / API Key')">
+              <template #default="{ row: r }">
+                <span style="font-weight: 600">{{ r.keyName }}</span>
+                <span style="font-size: 12px; color: var(--text-muted); margin-left: 8px"><TeamName :name="r.team" :diagnostic="r.diagnosticTeam" /></span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('Key 前缀')">
+              <template #default="{ row: r }">
+                <span class="mono" style="font-size: 12px; color: var(--text-muted)">{{ r.prefix }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('异常状态码')">
+              <template #default="{ row: r }">
+                <ElTag :type="r.status.startsWith('5') ? 'danger' : 'warning'" effect="light" size="small" class="mono">{{ r.status }}</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('异常次数')">
+              <template #default="{ row: r }">
+                <span class="num" style="font-weight: 650">{{ r.count }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('占该 Key 调用比')">
+              <template #default="{ row: r }">
+                <span class="num" style="color: var(--text-secondary)">{{ r.sharePct.toFixed(2) }}%</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('最近发生')">
+              <template #default="{ row: r }">
+                <span class="num" style="color: var(--text-muted)">{{ fmtTime(r.lastSeen) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('聚焦排查')">
+              <template #default="{ row: r }">
+                <ElButton
+                  class="btn btn-sm"
+                  :disabled="!r.keyId"
+                  @click="focusByDimension({ keyId: r.keyId })"
+                >
+                  <Crosshair :size="13" /> {{ tr('聚焦') }}
+                </ElButton>
+              </template>
+            </ElTableColumn>
+          </ElTable>
         </div>
       </section>
 
@@ -658,109 +692,95 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
               <button type="button" class="tab-btn" :class="{ active: dimTab === 'endpoint' }" @click="dimTab = 'endpoint'"><Server :size="13" /> {{ tr('按接入点') }}</button>
             </div>
           </div>
-          <div style="position: relative; width: 220px">
-            <Search :size="14" style="position: absolute; left: 10px; top: 9px; color: var(--text-muted); pointer-events: none" />
-            <input v-model="dimQuery" class="input" style="padding-left: 30px" :placeholder="tr('过滤名称 / ID…')" />
-          </div>
         </div>
-        <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr v-if="dimTab === 'model'">
-                <th>{{ tr('公开模型') }}</th>
-                <th>{{ tr('调用量占比') }}</th>
-                <th style="text-align: right">{{ tr('成功率') }}</th>
-                <th style="text-align: right">4xx / 5xx</th>
-                <th style="text-align: right">{{ tr('P95 / 首响') }}</th>
-                <th style="text-align: right">Tokens</th>
-                <th style="text-align: right">{{ tr('期间营收') }}</th>
-                <th style="text-align: right">{{ tr('下钻') }}</th>
-              </tr>
-              <tr v-else-if="dimTab === 'key'">
-                <th>{{ tr('API Key / 归属用户') }}</th>
-                <th>{{ tr('所属团队') }}</th>
-                <th>{{ tr('调用量占比') }}</th>
-                <th style="text-align: right">{{ tr('成功率') }}</th>
-                <th style="text-align: right">4xx / 5xx</th>
-                <th style="text-align: right">Tokens</th>
-                <th style="text-align: right">{{ tr('P95 / 首响') }}</th>
-                <th style="text-align: right">{{ tr('下钻') }}</th>
-              </tr>
-              <tr v-else>
-                <th>{{ tr('Endpoint ID / 供应商') }}</th>
-                <th>{{ tr('调用量占比') }}</th>
-                <th style="text-align: right">{{ tr('成功率') }}</th>
-                <th style="text-align: right">4xx / 5xx</th>
-                <th style="text-align: right">{{ tr('触发换站') }}</th>
-                <th style="text-align: right">{{ tr('P95 / 首响') }}</th>
-                <th style="text-align: right">{{ tr('下钻') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in pagedDimRows" :key="row.id">
-                <template v-if="dimTab === 'model'">
-                  <td class="mono" style="font-weight: 600; white-space: nowrap">{{ row.id }}</td>
-                  <td style="min-width: 160px">
-                    <div class="bar-cell num">
-                      <span class="bar-val">{{ fmtInt(row.requests) }}</span>
-                      <div class="bar-track"><div class="bar-fill" :style="{ width: ((row.requests / maxDimRequests) * 100).toFixed(1) + '%' }" /></div>
-                    </div>
-                  </td>
-                  <td class="num" style="text-align: right"><span class="badge badge-ok">{{ fmtPct(row.successRate) }}</span></td>
-                  <td class="num" style="text-align: right"><span style="color: var(--warn)">{{ row.s4xx }}</span> / <span style="color: var(--danger)">{{ row.s5xx }}</span></td>
-                  <td class="num" style="text-align: right">{{ fmtInt(row.p95Ms) }}ms <span style="color: var(--text-muted)">/ {{ fmtInt(row.ttftMs) }}ms</span></td>
-                  <td class="num" style="text-align: right">{{ fmtTokens(row.tokens) }}</td>
-                  <td class="num" style="text-align: right; font-weight: 600"
-                    :title="isUnknownSentinel(row.revenue) ? '—' : formatExactDecimal(row.revenue, row.currency || 'CNY')">{{ formatChargeMoney(row.revenue, row.currency || 'CNY') }}</td>
-                  <td style="text-align: right">
-                    <button class="btn btn-sm btn-ghost" type="button" :title="tr('聚焦此模型')" @click="focusByDimension({ publicModel: row.id })"><Crosshair :size="13" /></button>
-                  </td>
-                </template>
-
-                <template v-else-if="dimTab === 'key'">
-                  <td>
-                    <div style="font-weight: 600">{{ row.name }}</div>
-                    <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ row.prefix }} · {{ row.ownerUser }}</div>
-                  </td>
-                  <td><span>{{ row.team }}</span><span v-if="row.tier === 'KA'" class="badge badge-brand" style="margin-left: 6px">KA</span></td>
-                  <td style="min-width: 140px">
-                    <div class="bar-cell num">
-                      <span class="bar-val">{{ fmtInt(row.requests) }}</span>
-                      <div class="bar-track"><div class="bar-fill" :style="{ width: ((row.requests / maxDimRequests) * 100).toFixed(1) + '%' }" /></div>
-                    </div>
-                  </td>
-                  <td class="num" style="text-align: right"><span class="badge badge-ok">{{ fmtPct(row.successRate) }}</span></td>
-                  <td class="num" style="text-align: right"><span style="color: var(--warn)">{{ row.s4xx }}</span> / <span style="color: var(--danger)">{{ row.s5xx }}</span></td>
-                  <td class="num" style="text-align: right">{{ fmtTokens(row.tokens) }}</td>
-                  <td class="num" style="text-align: right">{{ fmtInt(row.p95Ms) }}ms <span style="color: var(--text-muted)">/ {{ fmtInt(row.ttftMs) }}ms</span></td>
-                  <td style="text-align: right">
-                    <button class="btn btn-sm btn-ghost" type="button" :title="tr('聚焦此 API Key')" @click="focusByDimension({ keyId: row.id })"><Crosshair :size="13" /></button>
-                  </td>
-                </template>
-
-                <template v-else>
-                  <td>
-                    <div class="mono" style="font-weight: 600">{{ row.id }}</div>
-                    <div style="font-size: 11.5px; color: var(--text-muted)">{{ row.provider }}</div>
-                  </td>
-                  <td style="min-width: 160px">
-                    <div class="bar-cell num">
-                      <span class="bar-val">{{ fmtInt(row.requests) }}</span>
-                      <div class="bar-track"><div class="bar-fill" :style="{ width: ((row.requests / maxDimRequests) * 100).toFixed(1) + '%' }" /></div>
-                    </div>
-                  </td>
-                  <td class="num" style="text-align: right"><span class="badge" :class="row.successRate >= 0.99 ? 'badge-ok' : 'badge-warn'">{{ fmtPct(row.successRate) }}</span></td>
-                  <td class="num" style="text-align: right"><span style="color: var(--warn)">{{ row.s4xx }}</span> / <span style="color: var(--danger)">{{ row.s5xx }}</span></td>
-                  <td class="num" style="text-align: right"><span v-if="row.failoverOut > 0" class="badge badge-warn">{{ tr('{0} 次', row.failoverOut) }}</span><span v-else style="color: var(--text-muted)">{{ fmtInt(row.failoverOut) }}</span></td>
-                  <td class="num" style="text-align: right">{{ fmtInt(row.p95Ms) }}ms <span style="color: var(--text-muted)">/ {{ fmtInt(row.ttftMs) }}ms</span></td>
-                  <td style="text-align: right">
-                    <button class="btn btn-sm btn-ghost" type="button" :title="tr('聚焦此接入点')" @click="focusByDimension({ endpointId: row.id })"><Crosshair :size="13" /></button>
-                  </td>
-                </template>
-              </tr>
-              <tr v-if="!pagedDimRows.length"><td colspan="8" style="text-align: center; color: var(--text-muted); padding: 28px">{{ tr('无匹配统计记录') }}</td></tr>
-            </tbody>
-          </table>
+        <div class="filter-bar table-filters">
+          <ElInput v-model="dimQuery" :placeholder="tr('过滤名称 / ID…')" clearable>
+            <template #prefix><Search :size="14" /></template>
+          </ElInput>
+        </div>
+        <div class="table-wrap filtered-table">
+          <ElTable :key="dimTab" class="zw-table" table-layout="auto" :data="pagedDimRows" row-key="id" :empty-text="tr('无匹配统计记录')">
+            <ElTableColumn v-if="dimTab === 'model'" :label="tr('公开模型')">
+              <template #default="{ row }">
+                <span class="mono" style="font-weight: 600; white-space: nowrap">{{ row.id }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-else-if="dimTab === 'key'" :label="tr('API Key / 归属用户')">
+              <template #default="{ row }">
+                <div style="font-weight: 600">{{ row.name }}</div>
+                <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ row.prefix }} · {{ row.ownerUser }}</div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-else :label="tr('接入点 ID / 供应商')">
+              <template #default="{ row }">
+                <div class="mono" style="font-weight: 600">{{ row.id }}</div>
+                <div style="font-size: 11.5px; color: var(--text-muted)">{{ row.provider }}</div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="dimTab === 'key'" :label="tr('所属团队')">
+              <template #default="{ row }">
+                <TeamName :name="row.team" :diagnostic="row.diagnosticTeam" /><ElTag v-if="row.tier === 'KA'" type="primary" effect="light" size="small" style="margin-left: 6px">KA</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :class-name="dimTab === 'key' ? 'key-requests' : 'requests'" :label="tr('调用量占比')">
+              <template #default="{ row }">
+                <div class="bar-cell num">
+                  <span class="bar-val">{{ fmtInt(row.requests) }}</span>
+                  <div class="bar-track"><div class="bar-fill" :style="{ width: ((row.requests / maxDimRequests) * 100).toFixed(1) + '%' }" /></div>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('成功率')">
+              <template #default="{ row }">
+                <div class="num">
+                  <ElTag :type="dimTab !== 'endpoint' || row.successRate >= 0.99 ? 'success' : 'warning'" effect="light" size="small">{{ fmtPct(row.successRate) }}</ElTag>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn label="4xx / 5xx">
+              <template #default="{ row }">
+                <span class="num"><span style="color: var(--warn)">{{ row.s4xx }}</span> / <span style="color: var(--danger)">{{ row.s5xx }}</span></span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="dimTab === 'key'" label="Tokens">
+              <template #default="{ row }">
+                <span class="num">{{ fmtTokens(row.tokens) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="dimTab === 'endpoint'" :label="tr('触发换站')">
+              <template #default="{ row }">
+                <div class="num">
+                  <ElTag v-if="row.failoverOut > 0" type="warning" effect="light" size="small">{{ tr('{0} 次', row.failoverOut) }}</ElTag><span v-else style="color: var(--text-muted)">{{ fmtInt(row.failoverOut) }}</span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('P95 / 首响')">
+              <template #default="{ row }">
+                <div class="num">
+                  {{ fmtInt(row.p95Ms) }}ms <span style="color: var(--text-muted)">/ {{ fmtInt(row.ttftMs) }}ms</span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="dimTab === 'model'" label="Tokens">
+              <template #default="{ row }">
+                <span class="num">{{ fmtTokens(row.tokens) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="dimTab === 'model'" :label="tr('期间营收')">
+              <template #default="{ row }">
+                <ElTooltip :content="isUnknownSentinel(row.revenue) ? '—' : formatExactDecimal(row.revenue, row.currency || 'CNY')">
+                  <span class="num" style="font-weight: 600">{{ formatChargeMoney(row.revenue, row.currency || 'CNY') }}</span>
+                </ElTooltip>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('操作')">
+              <template #default="{ row }">
+                <ElButton v-if="dimTab === 'model'" class="btn btn-sm btn-ghost" :aria-label="tr('聚焦此模型')" @click="focusByDimension({ publicModel: row.id })"><Crosshair :size="13" /></ElButton>
+                <ElButton v-else-if="dimTab === 'key'" class="btn btn-sm btn-ghost" :aria-label="tr('聚焦此 API Key')" @click="focusByDimension({ keyId: row.id })"><Crosshair :size="13" /></ElButton>
+                <ElButton v-else class="btn btn-sm btn-ghost" :aria-label="tr('聚焦此接入点')" @click="focusByDimension({ endpointId: row.id })"><Crosshair :size="13" /></ElButton>
+              </template>
+            </ElTableColumn>
+          </ElTable>
         </div>
         <PaginationBar v-model:page="dimPage" v-model:pageSize="dimPageSize" :total="activeDimRows.length" />
       </section>
@@ -770,56 +790,74 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
         <div class="card-header">
           <h2><AlertTriangle :size="15" style="color: var(--warn)" /> {{ tr('慢请求排行') }}</h2>
           <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-            <select v-model="slowSort" class="select" style="width: auto">
-              <option value="duration">{{ tr('按总耗时排序') }}</option>
-              <option value="ttft">{{ tr('按首响 TTFT 排序') }}</option>
-            </select>
-            <select v-model.number="slowThreshold" class="select" style="width: auto">
-              <option :value="1000">&gt; 1,000 ms</option>
-              <option :value="2000">&gt; 2,000 ms</option>
-              <option :value="5000">&gt; 5,000 ms</option>
-              <option :value="10000">&gt; 10,000 ms</option>
-            </select>
+            <ElSegmented v-model="slowSort" size="small" :options="slowSortOptions" :aria-label="tr('排序方式')" />
+            <ElSelect
+              v-model="slowThreshold"
+              popper-class="zw-select-popper"
+              :aria-label="tr('慢请求排行')"
+              style="width: 140px"
+            >
+              <ElOption :value="1000" label="> 1,000 ms" />
+              <ElOption :value="2000" label="> 2,000 ms" />
+              <ElOption :value="5000" label="> 5,000 ms" />
+              <ElOption :value="10000" label="> 10,000 ms" />
+            </ElSelect>
           </div>
         </div>
         <div class="table-wrap">
-          <table class="data-table">
-            <thead>
-              <tr>
-                <th>Request ID</th>
-                <th>{{ tr('模型 / Endpoint') }}</th>
-                <th>{{ tr('团队 / 用户 / API Key') }}</th>
-                <th>{{ tr('状态') }}</th>
-                <th style="text-align: right">{{ tr('首响 TTFT') }}</th>
-                <th style="text-align: right">{{ tr('总耗时') }}</th>
-                <th style="text-align: right">{{ tr('发生时间') }}</th>
-                <th v-if="hasPerm('audit')" style="text-align: right">{{ tr('操作') }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="r in pagedSlow" :key="r.requestId">
-                <td class="mono" style="font-weight: 600; font-size: 12px">{{ r.requestId }}</td>
-                <td>
-                  <div class="mono" style="font-weight: 550">{{ r.publicModel }}</div>
-                  <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ r.endpointId }} · {{ r.stream == null ? '—' : r.stream ? 'SSE' : 'JSON' }}</div>
-                </td>
-                <td>
-                  <div>{{ r.teamName }} <span class="mono" style="font-size: 11px; color: var(--text-muted)">· {{ r.ownerUser }}</span></div>
-                  <div style="font-size: 11.5px; color: var(--text-muted)">{{ r.keyName }}</div>
-                </td>
-                <td><span class="badge mono" :class="r.httpStatus == null || r.httpStatus < 0 ? '' : r.httpStatus < 300 ? 'badge-ok' : r.httpStatus < 500 ? 'badge-warn' : 'badge-danger'">{{ fmtStatus(r.httpStatus) }}</span></td>
-                <td class="num" style="text-align: right">{{ fmtInt(r.ttftMs) }}<span v-if="r.ttftMs != null && r.ttftMs >= 0"> ms</span></td>
-                <td class="num" style="text-align: right; font-weight: 650" :style="{ color: r.durationMs >= 10000 ? 'var(--danger)' : 'var(--warn)' }">{{ fmtInt(r.durationMs) }}<span v-if="r.durationMs != null && r.durationMs >= 0"> ms</span></td>
-                <td class="num" style="text-align: right; color: var(--text-muted)">{{ fmtTime(r.occurredAt) }}</td>
-                <td v-if="hasPerm('audit')" style="text-align: right">
-                  <button class="btn btn-sm" type="button" :title="tr('查看完整调用链')" @click="emit('inspect-trace', r.requestId, analysisContext(r))"><span>{{ tr('排查链路') }}</span><ArrowRight :size="13" /></button>
-                </td>
-              </tr>
-              <tr v-if="!pagedSlow.length">
-                <td :colspan="hasPerm('audit') ? 8 : 7" style="text-align: center; color: var(--text-muted); padding: 28px"><Clock :size="16" style="vertical-align: -3px; margin-right: 6px" />{{ tr('当前筛选条件与阈值下暂无慢请求') }}</td>
-              </tr>
-            </tbody>
-          </table>
+          <ElTable class="zw-table" table-layout="auto" :data="pagedSlow" row-key="requestId">
+            <template #empty>
+              <Clock :size="16" style="vertical-align: -3px; margin-right: 6px" />{{ tr('当前筛选条件与阈值下暂无慢请求') }}
+            </template>
+            <ElTableColumn label="Request ID">
+              <template #default="{ row: r }">
+                <span class="mono" style="font-weight: 600; font-size: 12px">{{ r.requestId }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('模型 / 接入点')">
+              <template #default="{ row: r }">
+                <div class="mono" style="font-weight: 550">{{ r.publicModel }}</div>
+                <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ r.endpointId }} · {{ r.stream == null ? '—' : r.stream ? 'SSE' : 'JSON' }}</div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('团队 / 用户 / API Key')">
+              <template #default="{ row: r }">
+                <div><TeamName :name="r.teamName" :diagnostic="r.diagnosticTeam" /> <span class="mono" style="font-size: 11px; color: var(--text-muted)">· {{ r.ownerUser }}</span></div>
+                <div style="font-size: 11.5px; color: var(--text-muted)">{{ r.keyName }}</div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('状态')">
+              <template #default="{ row: r }">
+                <ElTag :type="r.httpStatus == null || r.httpStatus < 0 ? 'info' : r.httpStatus < 300 ? 'success' : r.httpStatus < 500 ? 'warning' : 'danger'" effect="light" size="small" class="mono">{{ fmtStatus(r.httpStatus) }}</ElTag>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('首响 TTFT')">
+              <template #default="{ row: r }">
+                <div class="num">
+                  {{ fmtInt(r.ttftMs) }}<span v-if="r.ttftMs != null && r.ttftMs >= 0"> ms</span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('总耗时')">
+              <template #default="{ row: r }">
+                <div class="num" style="font-weight: 650" :style="{ color: r.durationMs >= 10000 ? 'var(--danger)' : 'var(--warn)' }">
+                  {{ fmtInt(r.durationMs) }}<span v-if="r.durationMs != null && r.durationMs >= 0"> ms</span>
+                </div>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn :label="tr('发生时间')">
+              <template #default="{ row: r }">
+                <span class="num" style="color: var(--text-muted)">{{ fmtTime(r.occurredAt) }}</span>
+              </template>
+            </ElTableColumn>
+            <ElTableColumn v-if="hasPerm('audit')" :label="tr('操作')">
+              <template #default="{ row: r }">
+                <ElTooltip :content="tr('查看完整调用链')">
+                  <ElButton class="btn btn-sm" @click="emit('inspect-trace', r.requestId, analysisContext(r))"><span>{{ tr('排查链路') }}</span><ArrowRight :size="13" /></ElButton>
+                </ElTooltip>
+              </template>
+            </ElTableColumn>
+          </ElTable>
         </div>
         <PaginationBar v-model:page="slowPage" v-model:pageSize="slowPageSize" :total="filteredSlow.length" />
       </section>
@@ -827,43 +865,48 @@ watch([slowSort, slowThreshold], () => { slowPage.value = 1 })
     </template>
 
     <!-- Add External Dashboard Modal -->
-    <dialog ref="extModal" class="modal" @click.self="extModal?.close()">
+    <EditorDialog ref="extModal" class="modal" @cancel="closeExternal">
       <form class="modal-inner" @submit.prevent="saveExternal">
         <div class="modal-header">
           <h3>{{ tr('绑定外部监控大盘 (Grafana / Kibana)') }}</h3>
-          <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="extModal?.close()"><X :size="16" /></button>
+          <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="closeExternal"><X :size="16" /></ElButton>
         </div>
         <div class="modal-body">
           <div style="display: flex; gap: 6px; flex-wrap: wrap">
-            <button type="button" class="btn btn-sm" @click="applyPreset('traffic')">{{ tr('填入 Grafana 流量模板') }}</button>
-            <button type="button" class="btn btn-sm" @click="applyPreset('jvm')">{{ tr('填入 Grafana JVM 模板') }}</button>
-            <button type="button" class="btn btn-sm" @click="applyPreset('kibana')">{{ tr('填入 Kibana 检索模板') }}</button>
+            <ElButton class="btn btn-sm" @click="applyPreset('traffic')">{{ tr('填入 Grafana 流量模板') }}</ElButton>
+            <ElButton class="btn btn-sm" @click="applyPreset('jvm')">{{ tr('填入 Grafana JVM 模板') }}</ElButton>
+            <ElButton class="btn btn-sm" @click="applyPreset('kibana')">{{ tr('填入 Kibana 检索模板') }}</ElButton>
           </div>
-          <div class="field"><label>{{ tr('大盘名称') }}</label><input v-model="extForm.name" class="input" required /></div>
-          <div class="field"><label>{{ tr('平台类型') }}</label><select v-model="extForm.kind" class="select"><option value="grafana">Grafana</option><option value="kibana">Kibana</option><option value="other">{{ tr('其他') }}</option></select></div>
-          <div class="field"><label>{{ tr('大盘 URL') }}</label><input v-model="extForm.url" class="input mono" required /></div>
-          <label style="display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer">
-            <input v-model="extForm.embed" type="checkbox" /><span>{{ tr('允许通过 iframe 直接内嵌至当前页面') }}</span>
-          </label>
+          <ElAlert v-if="pendingPreset" type="warning" :closable="false" show-icon role="group">
+            <div class="preset-confirm">
+              <span>{{ tr('用「{0}」替换当前大盘设置？', pendingPreset.name) }}</span>
+              <ElButton class="btn btn-sm" @click="pendingPreset = null">{{ tr('取消') }}</ElButton>
+              <ElButton class="btn btn-sm btn-primary" @click="replaceDraft">{{ tr('替换草稿') }}</ElButton>
+            </div>
+          </ElAlert>
+          <div class="field"><label>{{ tr('大盘名称') }}</label><ElInput v-model="extForm.name" required /></div>
+          <div class="field"><label>{{ tr('平台类型') }}</label><ElSegmented v-model="extForm.kind" :options="extKindOptions" :aria-label="tr('平台类型')" /></div>
+          <div class="field"><label>{{ tr('大盘 URL') }}</label><ElInput v-model="extForm.url" class="mono" required /></div>
+          <ElCheckbox v-model="extForm.embed">{{ tr('允许通过 iframe 直接内嵌至当前页面') }}</ElCheckbox>
         </div>
         <div class="modal-footer">
-          <button class="btn" type="button" @click="extModal?.close()">{{ tr('取消') }}</button>
-          <button class="btn btn-primary" type="submit">{{ tr('保存大盘') }}</button>
+          <ElButton class="btn" @click="closeExternal">{{ tr('取消') }}</ElButton>
+          <ElButton class="btn btn-primary" native-type="submit" :disabled="!!pendingPreset">{{ tr('保存大盘') }}</ElButton>
         </div>
       </form>
-    </dialog>
+    </EditorDialog>
   </div>
 </template>
 
 <style scoped>
+.table-wrap :deep(td.requests) { min-width: 160px; }
+.table-wrap :deep(td.key-requests) { min-width: 140px; }
 .empty-metric { color: var(--text-muted); }
+.preset-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .section-gap { margin-bottom: 18px; }
 .triage-bar { padding: 14px 16px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 10px; }
 .triage-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .triage-title { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--text); }
-.triage-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; }
-@media (max-width: 1380px) { .triage-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (max-width: 680px) { .triage-grid { grid-template-columns: 1fr; } }
 
 .blast-banner { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 12px 16px; border-radius: 12px; margin-bottom: 18px; border: 1px solid var(--border); background: var(--surface); flex-wrap: wrap; }
 .blast-ok { background: rgba(52, 199, 89, 0.06); border-color: rgba(52, 199, 89, 0.25); }

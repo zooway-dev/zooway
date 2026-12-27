@@ -9,7 +9,7 @@ import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.jdbc.core.JdbcTemplate
 
-internal enum class PriceChange { TEAM, GROUP, MODEL, SALE_ENDPOINT, PURCHASE_ENDPOINT, CARD }
+internal enum class PriceChange { TEAM, GROUP, MODEL, SALE_ENDPOINT, PURCHASE_ENDPOINT, CARD, DIAGNOSTIC }
 internal data class LeasedPrice(val team: UUID, val model: String, val endpoints: List<String>, val quotedAt: Instant, val until: Instant)
 
 internal data class PublishedCard(val versionId: UUID, val currency: String, val rates: Rates, val multiplier: BigDecimal)

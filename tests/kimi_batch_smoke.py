@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlsplit
 
-from accounts_smoke import call as control_call, history_url, issue_model_key, postgres, wait_for_model_key
+from accounts_smoke import call as control_call, history_url, issue_model_key, wait_for_model_key
+from smoke_postgres import case_database
 from chat_chain_smoke import HOST, ROOT, service
 from local_mode_smoke import wait_for
 from runtime_catalog_fixture import control_connection
@@ -199,16 +200,22 @@ class KimiBatchHandler(BaseHTTPRequestHandler):
         return self.reply(200, {**job, "input_file_id": "file-wrong-owner"} if self.server.wrong_input else job)
 
 
+def reset_kimi(server):
+    # Keep native IDs unique across cases in the same isolated database.
+    server.calls, server.files, server.jobs, server.inputs = [], {}, {}, []
+    server.fail_next_create = False
+    server.wrong_input = False
+    server.allow_recovery_list = False
+    server.accepted, server.release_reply = threading.Event(), threading.Event()
+
+
 @contextmanager
 def fake_kimi_batch():
     with ThreadingHTTPServer((HOST, 0), KimiBatchHandler) as server:
         server.key = "test-vendor-" + secrets.token_hex(16)
         server.env = {"KIMI_BASE_URL": f"http://{HOST}:{server.server_port}", "MOONSHOT_API_KEY": server.key}
-        server.calls, server.files, server.jobs, server.inputs = [], {}, {}, []
         server.counter = itertools.count(1)
-        server.fail_next_create = False
-        server.wrong_input = False
-        server.accepted, server.release_reply = threading.Event(), threading.Event()
+        reset_kimi(server)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -225,7 +232,7 @@ class KimiBatchSmoke(unittest.TestCase):
         self.root.mkdir(parents=True)
 
     def control_fixture(self, stack, public, model, *, endpoint="kimi-k3", chat_only=False):
-        db, self.database, self.docker = stack.enter_context(postgres(retain_on_failure=self.root))
+        db, self.database, self.docker = stack.enter_context(case_database(self, self.root))
         self.admin, internal = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         self.control = stack.enter_context(service("control", {**db, "CONTROL_ACCOUNTS_ADMIN_TOKEN": self.admin,
             "CONTROL_ACCOUNTS_SERVICE_TOKEN": internal}, self.root))

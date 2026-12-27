@@ -1,6 +1,7 @@
 package org.zooway.protocol.catalog.factory
 
 import org.zooway.common.catalog.ChatApi
+import org.zooway.common.catalog.RuntimeCatalog
 import org.zooway.protocol.catalog.ProviderProtocol
 import org.zooway.protocol.catalog.ProviderSettings
 import org.zooway.protocol.catalog.UpstreamAuth
@@ -18,7 +19,12 @@ internal interface ProviderTransportFactory {
     val conversation: ProviderConversation? get() = null
 
     fun probeRegion(host: String): String? = null
-    fun matches(id: String): Boolean = id == providerId
+    /** A catalog-selected transport must never be inferred from an arbitrary operator-chosen provider ID. */
+    val catalogMode: String? get() = null
+    fun matches(id: String): Boolean = catalogMode == null && id == providerId
+    fun catalogSettings(id: String, origin: URI, auth: RuntimeCatalog.ProviderAuth): ProviderSettings = error("Unknown catalog transport")
+    fun identities(host: String): List<String> = emptyList()
+    fun installed(catalog: RuntimeCatalog) {}
     fun settings(id: String, origin: URI?, configured: ProviderSettings?): ProviderSettings? =
         configured ?: origin?.let {
             val protocols = ChatApi.entries.filter { api -> api != ChatApi.SYSTEM_ONE }.map { api -> ProviderProtocol(api.profile) }

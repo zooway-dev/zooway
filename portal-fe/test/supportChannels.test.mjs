@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { reactive } from 'vue'
 import { createAccountsApi } from '../src/api/accounts.js'
-import { inlineImageLimit, loadSupportImage, supportLink, urlImageLimit } from '../src/utils/supportMedia.js'
+import { inlineImageLimit, loadSupportImage, supportLink, urlImageLimit } from '../../common-fe/src/utils/supportMedia.js'
 import { sanitizeSiteSettings } from '../src/utils/format.js'
 
 const path = '/settings/site/support-channels'
@@ -12,6 +13,15 @@ function fixture(liveFetch) {
   const api = createAccountsApi({ session, setToken, liveFetch })
   return { session, setToken, api }
 }
+
+test('both portal headers keep support keys distinct from Vue’s numeric branch keys', () => {
+  const app = readFileSync(new URL('../src/App.vue', import.meta.url), 'utf8')
+  const headers = app.split('<SupportChannels').slice(1)
+  assert.equal(headers.length, 2)
+  for (const header of headers) {
+    assert.ok(header.slice(0, header.indexOf('>')).includes(':key="`support-${session.authRevision}`"'))
+  }
+})
 
 test('no first-paint details, one request for both headers, and no cache across logins', async () => {
   const calls = []

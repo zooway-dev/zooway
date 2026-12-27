@@ -1,21 +1,24 @@
 <script setup>
 import { tr } from '../../i18n/index.js'
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
-import { CheckCircle2, Copy, Download, Eye, X } from 'lucide-vue-next'
-import PaginationBar from '../PaginationBar.vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { ArrowUpRight, CheckCircle2, Copy, Download, Eye, X } from 'lucide-vue-next'
+import PaginationBar from '../../../../common-fe/src/components/PaginationBar.vue'
 import HistoryFilter from '../catalog/HistoryFilter.vue'
 import { reportTeamItems, teamChoices } from '../reports/reportChoices.js'
-import TimeRangePicker from '../TimeRangePicker.vue'
+import TimeRangePicker from '../../../../common-fe/src/components/TimeRangePicker.vue'
 import { adminSession, controlApi, fmtTime } from '../../api/client.js'
 import { orderContext } from '../../utils/routeContext.js'
 import {
   createRelativeRange, formatExactDecimal, formatRechargeChannel, formatRechargeStatus,
   formatSummaryMoney, isExactZero, minorToDecimalString,
 } from '../../utils/format.js'
+import EditorDialog from '../../../../common-fe/src/components/EditorDialog.vue'
+import { ElAlert, ElButton, ElInput, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from '../../utils/ui.js'
 
 const props = defineProps({
   tab: String,
   initialTeamId: String,
+  initialOrderId: String,
   canManageFinance: Boolean,
   billingPresets: Array,
   csvExportError: String,
@@ -32,7 +35,10 @@ const rechargeOrdersPage = ref(1)
 const rechargeOrdersPageSize = ref(20)
 const rechargeOrderDetailDialog = ref(null)
 const rechargeOrderDetail = ref(null)
-const manualCompleteDialog = ref(null)
+const manualTrigger = ref(null)
+const tradeInput = ref(null)
+const readingOrder = ref(false)
+const unverifiedOrder = ref(false)
 const manualCompleteOrder = ref(null)
 const manualCompleteBusy = ref(false)
 const manualCompleteError = ref('')
@@ -64,33 +70,92 @@ async function loadAdminRechargeOrders() {
   }
 }
 
-async function openAdminOrderDetail(row) {
-  if (!props.canManageFinance) return
+function sameOrder(a, b) {
+  return !!a?.orderId && a.orderId === b?.orderId && a.teamId === b.teamId &&
+    a.channel === b.channel && a.currency === b.currency && a.amount === b.amount && a.bonusAmount === b.bonusAmount
+}
+
+async function openAdminOrderDetail(row, manual = false, paidLink = false) {
+  if (!props.canManageFinance || !row?.orderId || manualCompleteBusy.value) return
   const revision = ++detailRevision
+  resetManualComplete()
+  rechargeOrderDetail.value = null
+  readingOrder.value = true
+  if (!rechargeOrderDetailDialog.value?.open) rechargeOrderDetailDialog.value?.showModal()
   try {
     const order = await controlApi.getRechargeOrder(row.orderId)
     if (revision !== detailRevision || !props.canManageFinance) return
+    const matches = paidLink ? order?.orderId === row.orderId && order.teamId === row.teamId && order.status === 'paid'
+      : sameOrder(row, order)
+    if (!matches) throw new Error(tr('订单信息已变化，请刷新核对。'))
     rechargeOrderDetail.value = order
-    rechargeOrderDetailDialog.value?.showModal()
+    if (manual && !paidLink) completeFromDetail()
   } catch (e) {
-    if (revision === detailRevision) emit('toast', e.message || tr('读取订单详情失败'), 'danger')
+    if (revision === detailRevision) manualCompleteError.value = e.message || tr('读取订单详情失败')
+  } finally {
+    if (revision === detailRevision) readingOrder.value = false
   }
-}
-
-function openManualComplete(order) {
-  if (!props.canManageFinance || manualCompleteBusy.value || !order || order.status === 'paid') return
-  ++detailRevision
-  manualCompleteOrder.value = order
-  manualCompleteError.value = ''
-  manualCompleteForm.providerTradeNo = ''
-  manualCompleteForm.note = ''
-  manualCompleteDialog.value?.showModal()
 }
 
 function completeFromDetail() {
   const order = rechargeOrderDetail.value
+  if (!props.canManageFinance || manualCompleteBusy.value || !order || order.status === 'paid') return
+  manualCompleteOrder.value = order
+  manualCompleteError.value = ''
+  nextTick(() => tradeInput.value?.focus())
+}
+
+function dismissOrder() {
+  if (manualCompleteBusy.value) return
+  if (manualCompleteOrder.value) {
+    manualCompleteOrder.value = null
+    nextTick(() => manualTrigger.value?.ref?.focus({ preventScroll: true }))
+    return
+  }
+  closeOrder()
+}
+
+function closeOrder() {
+  ++detailRevision
   rechargeOrderDetailDialog.value?.close()
-  openManualComplete(order)
+  rechargeOrderDetail.value = null
+  readingOrder.value = false
+  resetManualComplete()
+}
+
+async function rereadOrder() {
+  const order = rechargeOrderDetail.value
+  if (!order || !props.canManageFinance) return false
+  const current = detailRevision
+  readingOrder.value = true
+  try {
+    const updated = await controlApi.getRechargeOrder(order.orderId)
+    if (current !== detailRevision) return false
+    if (!sameOrder(order, updated)) throw new Error(tr('订单信息已变化，请刷新核对。'))
+    rechargeOrderDetail.value = updated
+    unverifiedOrder.value = false
+    if (updated.status === 'paid') {
+      const trade = manualCompleteForm.providerTradeNo.trim()
+      resetManualComplete()
+      if (trade && trade !== updated.providerTradeNo) manualCompleteError.value = tr('订单已使用另一笔第三方流水入账。')
+      await loadAdminRechargeOrders()
+      return false
+    }
+    if (manualCompleteOrder.value) manualCompleteOrder.value = updated
+    if (order.status !== updated.status) {
+      manualCompleteError.value = tr('订单信息已变化，请刷新核对。')
+      return false
+    }
+    return true
+  } catch (e) {
+    if (current === detailRevision) {
+      unverifiedOrder.value = true
+      manualCompleteError.value = tr('暂时无法核实订单状态，请先重查原单。{0}', e.message)
+    }
+    return false
+  } finally {
+    if (current === detailRevision) readingOrder.value = false
+  }
 }
 
 function manualTradeNoHint(channel) {
@@ -101,7 +166,9 @@ function manualTradeNoHint(channel) {
 }
 
 async function submitManualComplete() {
-  if (!props.canManageFinance || manualCompleteBusy.value || !manualCompleteOrder.value) return
+  if (!props.canManageFinance || manualCompleteBusy.value || !manualCompleteOrder.value || readingOrder.value || unverifiedOrder.value) return
+  const current = detailRevision
+  const order = manualCompleteOrder.value
   manualCompleteError.value = ''
   const trade = manualCompleteForm.providerTradeNo.trim()
   const note = manualCompleteForm.note.trim()
@@ -111,48 +178,68 @@ async function submitManualComplete() {
   }
   manualCompleteBusy.value = true
   try {
-    const updated = await controlApi.completeRechargeOrder(manualCompleteOrder.value.orderId, {
+    if (!await rereadOrder() || current !== detailRevision || !props.canManageFinance ||
+        trade !== manualCompleteForm.providerTradeNo.trim() || note !== manualCompleteForm.note.trim()) return
+    const updated = await controlApi.completeRechargeOrder(order.orderId, {
       providerTradeNo: trade,
       note,
     })
-    manualCompleteDialog.value?.close()
+    if (current !== detailRevision) return
+    if (!sameOrder(order, updated) || updated.status !== 'paid' || updated.providerTradeNo !== trade) {
+      throw new Error(tr('订单信息已变化，请刷新核对。'))
+    }
+    rechargeOrderDetail.value = updated
+    resetManualComplete()
     emit('toast', tr('订单 {0} 人工补单完成，资金已入账', updated.orderId))
     await loadAdminRechargeOrders()
   } catch (e) {
+    if (current !== detailRevision) return
     const message = e.status === 409
       ? tr('业务冲突 (409)：{0}', e.message || tr('流水号已被其他订单使用或订单已用另一笔流水入账，请核对商户账单。'))
       : (e.message || tr('人工补单失败'))
-    if (manualCompleteDialog.value?.open) manualCompleteError.value = message
-    else emit('toast', message, 'danger')
+    manualCompleteError.value = message
+    await rereadOrder()
+    if (current === detailRevision && e.status === 409) manualCompleteError.value = message
   } finally {
     manualCompleteBusy.value = false
   }
 }
 
 function resetManualComplete() {
-  if (active && manualCompleteDialog.value?.open) return
+  unverifiedOrder.value = false
   manualCompleteOrder.value = null
   manualCompleteForm.providerTradeNo = ''
   manualCompleteForm.note = ''
   manualCompleteError.value = ''
 }
 
-watch([() => props.tab, () => props.canManageFinance], () => {
-  ++detailRevision
-  rechargeOrderDetailDialog.value?.close()
-  manualCompleteDialog.value?.close()
-})
+function openPaidLink() {
+  const { initialOrderId: orderId, initialTeamId: teamId } = props
+  if (props.tab !== 'rechargeOrders' || !props.canManageFinance || !orderId || !teamId) return
+  return openAdminOrderDetail({ orderId, teamId }, false, true)
+}
+
+onMounted(openPaidLink)
+watch([() => props.initialOrderId, () => props.initialTeamId], () => {
+  closeOrder()
+  if (!props.canManageFinance || props.tab !== 'rechargeOrders') return
+  rechargeOrdersFilter.teamId = props.initialTeamId || ''
+  if (rechargeOrdersPage.value === 1) loadAdminRechargeOrders()
+  else rechargeOrdersPage.value = 1
+  openPaidLink()
+}, { flush: 'post' })
+watch([() => props.tab, () => props.canManageFinance, () => adminSession.mode, () => adminSession.userId], closeOrder, { flush: 'sync' })
 onBeforeUnmount(() => {
   active = false
-  ++detailRevision
-  resetManualComplete()
+  ++listRevision
+  closeOrder()
 })
 
-function rechargeStatusBadge(status) {
-  if (status === 'paid') return 'badge-ok'
-  if (status === 'pending') return 'badge-warn'
-  if (status === 'failed') return 'badge-danger'
-  return ''
+function rechargeStatusTagType(status) {
+  if (status === 'paid') return 'success'
+  if (status === 'pending') return 'warning'
+  if (status === 'failed') return 'danger'
+  return 'info'
 }
 
 function creemReceipt(order) {
@@ -180,22 +267,36 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('分页检索团队充值订单；核实外部商户账单后可对未入账订单执行人工补单并留存永久审计。') }}</div>
       </div>
       <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-        <HistoryFilter v-model="rechargeOrdersFilter.teamId" :label="tr('团队 ID')" :load-page="teamChoices()" :items="reportTeamItems(rechargeOrders.items)"
-          style="width: 218px" :placeholder="tr('全部团队')" @submit="rechargeOrdersPage === 1 ? loadAdminRechargeOrders() : rechargeOrdersPage = 1" />
-        <select v-model="rechargeOrdersFilter.channel" class="select" style="width: auto">
-          <option value="">{{ tr('全部渠道') }}</option>
-          <option value="epay">{{ tr('易支付 (EPay)') }}</option>
-          <option value="stripe">Stripe Checkout</option>
-          <option value="creem">Creem</option>
-        </select>
-        <select v-model="rechargeOrdersFilter.status" class="select" style="width: auto">
-          <option value="">{{ tr('全部状态') }}</option>
-          <option value="pending">{{ tr('待支付') }}</option>
-          <option value="paid">{{ tr('已入账') }}</option>
-          <option value="failed">{{ tr('支付失败') }}</option>
-          <option value="expired">{{ tr('已过期') }}</option>
-        </select>
-        <button class="btn btn-primary btn-sm" type="button" :disabled="rechargeOrdersLoading" @click="rechargeOrdersPage === 1 ? loadAdminRechargeOrders() : rechargeOrdersPage = 1">{{ tr('查询') }}</button>
+        <HistoryFilter kind="team" v-model="rechargeOrdersFilter.teamId" :label="tr('团队 ID')" :load-page="teamChoices()" :items="reportTeamItems(rechargeOrders.items)"
+          @submit="rechargeOrdersPage === 1 ? loadAdminRechargeOrders() : rechargeOrdersPage = 1" />
+        <ElSelect
+          v-model="rechargeOrdersFilter.channel"
+          style="width: 152px"
+          popper-class="zw-select-popper"
+          :empty-values="[null, undefined]"
+          :placeholder="tr('全部渠道')"
+          :aria-label="tr('支付渠道')"
+        >
+          <ElOption value="" :label="tr('全部渠道')" />
+          <ElOption value="epay" :label="tr('易支付 (EPay)')" />
+          <ElOption value="stripe" label="Stripe Checkout" />
+          <ElOption value="creem" label="Creem" />
+        </ElSelect>
+        <ElSelect
+          v-model="rechargeOrdersFilter.status"
+          style="width: 140px"
+          popper-class="zw-select-popper"
+          :empty-values="[null, undefined]"
+          :placeholder="tr('全部状态')"
+          :aria-label="tr('状态')"
+        >
+          <ElOption value="" :label="tr('全部状态')" />
+          <ElOption value="pending" :label="tr('待支付')" />
+          <ElOption value="paid" :label="tr('已入账')" />
+          <ElOption value="failed" :label="tr('支付失败')" />
+          <ElOption value="expired" :label="tr('已过期')" />
+        </ElSelect>
+        <ElButton class="btn btn-primary btn-sm" :disabled="rechargeOrdersLoading" @click="rechargeOrdersPage === 1 ? loadAdminRechargeOrders() : rechargeOrdersPage = 1">{{ tr('查询') }}</ElButton>
         <TimeRangePicker
           v-model="rechargeOrdersExportRange"
           align="left"
@@ -203,97 +304,108 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
           :time-zone="adminSession.timeZone"
           :max-days="93"
         />
-        <button class="btn btn-sm" type="button" :disabled="!!csvExportingKind" @click="emit('export', 'orders', rechargeOrdersExportRange, rechargeOrdersFilter)">
+        <ElButton class="btn btn-sm" :disabled="!!csvExportingKind" @click="emit('export', 'orders', rechargeOrdersExportRange, rechargeOrdersFilter)">
           <Download :size="13" />
           <span>{{ csvExportingKind === 'orders' ? tr('导出中…') : tr('导出 CSV') }}</span>
-        </button>
+        </ElButton>
       </div>
     </div>
     <div v-if="csvExportError" style="padding: 10px 16px 0">
-      <div class="alert alert-danger" style="margin: 0">{{ csvExportError }}</div>
+      <ElAlert type="error" :closable="false" show-icon role="alert">{{ csvExportError }}</ElAlert>
     </div>
     <div class="table-wrap">
-      <table class="data-table commerce-table">
-        <thead>
-          <tr>
-            <th>{{ tr('订单号 / 时间') }}</th>
-            <th>{{ tr('团队 ID') }}</th>
-            <th>{{ tr('渠道与商品') }}</th>
-            <th>{{ tr('本金 / 赠金') }}</th>
-            <th>{{ tr('实付 / 税额') }}</th>
-            <th>{{ tr('状态 / 流水号') }}</th>
-            <th style="text-align: right">{{ tr('操作') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr v-for="{ order: o, receipt } in orderRows" :key="o.orderId">
-            <td>
-              <div class="id-row">
-                <span class="mono id-ellipsis order-id-ell" :title="o.orderId">{{ o.orderId }}</span>
-                <button type="button" class="btn btn-ghost btn-sm btn-icon copy-inline-btn" :title="tr('复制订单号')" @click="emit('copy', o.orderId, tr('已复制订单号'))">
-                  <Copy :size="11" />
-                </button>
-              </div>
-              <div class="num id-sub">{{ fmtTime(o.createTime) }}</div>
-            </td>
-            <td class="mono"><span class="id-ellipsis team-id-ell" :title="o.teamId">{{ o.teamId }}</span></td>
-            <td>
-              <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap">
-                <span class="badge">{{ formatRechargeChannel(o.channel) }}</span>
-                <span v-if="o.channel === 'creem' && o.creemTestMode" class="badge badge-warn">{{ tr('测试') }}</span>
-              </div>
-              <div v-if="o.creemProductId" class="mono id-ellipsis team-id-ell id-sub" :title="o.creemProductId">{{ o.creemProductId }}</div>
-            </td>
-            <td class="num" style="white-space: nowrap">
+      <ElTable class="zw-table commerce-table" table-layout="auto" :data="orderRows" row-key="order.orderId"
+        :empty-text="rechargeOrdersLoading ? tr('加载中…') : tr('暂无匹配的充值订单。')">
+        <ElTableColumn :label="tr('订单号 / 时间')">
+          <template #default="{ row: { order: o } }">
+            <div class="id-row">
+              <span class="mono id-ellipsis order-id-ell" :title="o.orderId">{{ o.orderId }}</span>
+              <ElButton class="btn btn-ghost btn-sm btn-icon copy-inline-btn" :aria-label="tr('复制订单号')" @click="emit('copy', o.orderId, tr('已复制订单号'))">
+                <Copy :size="11" />
+              </ElButton>
+            </div>
+            <div class="num id-sub">{{ fmtTime(o.createTime) }}</div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('团队 ID')">
+          <template #default="{ row: { order: o } }">
+            <span class="mono"><span class="id-ellipsis team-id-ell" :title="o.teamId">{{ o.teamId }}</span></span>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('渠道与商品')">
+          <template #default="{ row: { order: o } }">
+            <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap">
+              <ElTag type="info" effect="light" size="small">{{ formatRechargeChannel(o.channel) }}</ElTag>
+              <ElTag v-if="o.channel === 'creem' && o.creemTestMode" type="warning" effect="light" size="small">{{ tr('测试') }}</ElTag>
+            </div>
+            <div v-if="o.creemProductId" class="mono id-ellipsis team-id-ell id-sub" :title="o.creemProductId">{{ o.creemProductId }}</div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('本金 / 赠金')">
+          <template #default="{ row: { order: o } }">
+            <div class="num" style="white-space: nowrap">
               <div style="font-weight: 600" :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</div>
               <div v-if="o.bonusAmount && !isExactZero(o.bonusAmount)" style="font-size: 11.5px; color: var(--ok)"
                 :title="formatExactDecimal(o.bonusAmount, o.currency)">{{ tr('+ 赠 {0}', formatSummaryMoney(o.bonusAmount, o.currency)) }}</div>
-            </td>
-            <td class="num" style="font-size: 12px; white-space: nowrap">
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('实付 / 税额')">
+          <template #default="{ row: { order: o, receipt } }">
+            <div class="num" style="font-size: 12px; white-space: nowrap">
               <template v-if="receipt">
                 <div :title="formatExactDecimal(receipt.paid, o.currency)">{{ formatSummaryMoney(receipt.paid, o.currency) }}</div>
                 <div class="id-sub" :title="formatExactDecimal(receipt.tax, o.currency)">{{ tr('税 {0}', formatSummaryMoney(receipt.tax, o.currency)) }}</div>
               </template>
               <span v-else-if="o.channel === 'creem'" style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
               <span v-else style="color: var(--text-muted)">—</span>
-            </td>
-            <td>
-              <span class="badge" :class="rechargeStatusBadge(o.status)">{{ formatRechargeStatus(o.status) }}</span>
-              <div v-if="o.providerTradeNo" class="mono id-ellipsis team-id-ell id-sub" :title="o.providerTradeNo">{{ o.providerTradeNo }}</div>
-            </td>
-            <td style="text-align: right; white-space: nowrap">
+            </div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('状态 / 流水号')">
+          <template #default="{ row: { order: o } }">
+            <ElTag :type="rechargeStatusTagType(o.status)" effect="light" size="small">{{ formatRechargeStatus(o.status) }}</ElTag>
+            <div v-if="o.providerTradeNo" class="mono id-ellipsis team-id-ell id-sub" :title="o.providerTradeNo">{{ o.providerTradeNo }}</div>
+          </template>
+        </ElTableColumn>
+        <ElTableColumn :label="tr('操作')">
+          <template #default="{ row: { order: o } }">
+            <div style="white-space: nowrap">
               <div class="row-actions">
-                <button class="btn btn-sm" type="button" @click="openAdminOrderDetail(o)"><Eye :size="12" /><span>{{ tr('详情') }}</span></button>
-                <button class="btn btn-sm" type="button" @click="emit('navigate', 'billing', orderContext(o, adminSession.timeZone))">{{ tr('当日账单') }}</button>
-                <button v-if="o.status !== 'paid'" class="btn btn-sm btn-primary" type="button" :disabled="manualCompleteBusy" @click="openManualComplete(o)">
+                <ElButton class="btn btn-sm" @click="openAdminOrderDetail(o)"><Eye :size="12" /><span>{{ tr('详情') }}</span></ElButton>
+                <ElButton class="btn btn-sm" @click="canManageFinance && emit('navigate', 'billing', orderContext(o, adminSession.timeZone))">{{ tr('当日账单') }} <ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                <ElButton v-if="o.status !== 'paid'" class="btn btn-sm btn-primary" :disabled="manualCompleteBusy" @click="openAdminOrderDetail(o, true)">
                   <CheckCircle2 :size="12" /><span>{{ tr('人工补单') }}</span>
-                </button>
+                </ElButton>
               </div>
-            </td>
-          </tr>
-          <tr v-if="!rechargeOrders.items.length && !rechargeOrdersLoading">
-            <td colspan="7" class="empty-state">{{ tr('暂无匹配的充值订单。') }}</td>
-          </tr>
-        </tbody>
-      </table>
+            </div>
+          </template>
+        </ElTableColumn>
+      </ElTable>
     </div>
     <PaginationBar v-model:page="rechargeOrdersPage" v-model:page-size="rechargeOrdersPageSize" :total="rechargeOrders.total" />
   </div>
 
   <!-- Admin Recharge Order Detail Modal -->
-  <dialog ref="rechargeOrderDetailDialog" class="modal" @click.self="rechargeOrderDetailDialog?.close()">
-    <div v-if="rechargeOrderDetail" class="modal-inner">
+  <EditorDialog ref="rechargeOrderDetailDialog" class="modal order-detail" @cancel="dismissOrder"
+    @close="!rechargeOrderDetailDialog?.open && resetManualComplete()">
+    <div v-if="!rechargeOrderDetail" class="modal-body">
+      <p v-if="readingOrder" role="status">{{ tr('加载中…') }}</p>
+      <p v-else-if="manualCompleteError" role="alert">{{ manualCompleteError }}</p>
+      <ElButton class="btn" @click="dismissOrder">{{ tr('关闭') }}</ElButton>
+    </div>
+    <div v-else class="modal-inner">
       <div class="modal-header">
         <div>
           <h3>{{ tr('充值订单详情') }}</h3>
           <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ rechargeOrderDetail.orderId }}</div>
         </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="rechargeOrderDetailDialog?.close()"><X :size="16" /></button>
+        <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="dismissOrder"><X :size="16" /></ElButton>
       </div>
       <div class="modal-body">
         <div class="summary-grid">
-          <div class="summary-cell"><div class="hint">{{ tr('状态') }}</div><div><span class="badge" :class="rechargeStatusBadge(rechargeOrderDetail.status)">{{ formatRechargeStatus(rechargeOrderDetail.status) }}</span></div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('渠道') }}</div><div>{{ formatRechargeChannel(rechargeOrderDetail.channel) }} <span v-if="rechargeOrderDetail.creemTestMode" class="badge badge-warn">testMode</span></div></div>
+          <div class="summary-cell"><div class="hint">{{ tr('状态') }}</div><div><ElTag :type="rechargeStatusTagType(rechargeOrderDetail.status)" effect="light" size="small">{{ formatRechargeStatus(rechargeOrderDetail.status) }}</ElTag></div></div>
+          <div class="summary-cell"><div class="hint">{{ tr('渠道') }}</div><div>{{ formatRechargeChannel(rechargeOrderDetail.channel) }} <ElTag v-if="rechargeOrderDetail.creemTestMode" type="warning" effect="light" size="small">testMode</ElTag></div></div>
           <div class="summary-cell"><div class="hint">{{ tr('锁定本金') }}</div><div class="num" style="font-weight: 650">{{ formatExactDecimal(rechargeOrderDetail.amount, rechargeOrderDetail.currency) }}</div></div>
           <div class="summary-cell"><div class="hint">{{ tr('锁定赠金') }}</div><div class="num" style="font-weight: 650; color: var(--ok)">{{ formatExactDecimal(rechargeOrderDetail.bonusAmount, rechargeOrderDetail.currency) }}</div></div>
           <div class="summary-cell"><div class="hint">{{ tr('目标团队') }}</div><div class="mono" style="font-size: 12px; word-break: break-all">{{ rechargeOrderDetail.teamId }}</div></div>
@@ -312,54 +424,45 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
           <div class="summary-cell"><div class="hint">{{ tr('创建时间') }}</div><div class="num">{{ fmtTime(rechargeOrderDetail.createTime) }}</div></div>
           <div class="summary-cell"><div class="hint">{{ tr('支付 / 过期时间') }}</div><div class="num">{{ rechargeOrderDetail.paidAt ? fmtTime(rechargeOrderDetail.paidAt) : tr('过期 {0}', fmtTime(rechargeOrderDetail.expiresAt)) }}</div></div>
         </div>
-      </div>
-      <div class="modal-footer">
-        <button v-if="rechargeOrderDetail.status !== 'paid'" class="btn btn-primary" type="button" :disabled="manualCompleteBusy" @click="completeFromDetail">{{ tr('去人工补单') }}</button>
-        <button class="btn" type="button" @click="rechargeOrderDetailDialog?.close()">{{ tr('关闭') }}</button>
-      </div>
-    </div>
-  </dialog>
-
-  <!-- Manual Complete Recharge Order Modal -->
-  <dialog ref="manualCompleteDialog" @close="resetManualComplete" class="modal" @click.self="manualCompleteDialog?.close()">
-    <form v-if="manualCompleteOrder" class="modal-inner" @submit.prevent="submitManualComplete">
-      <div class="modal-header">
-        <div>
+        <form v-if="manualCompleteOrder" id="manual-complete" class="manual-complete" @submit.prevent="submitManualComplete">
           <h3>{{ tr('财务人工核实补单') }}</h3>
-          <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ manualCompleteOrder.orderId }}</div>
-        </div>
-        <button class="btn btn-ghost btn-sm btn-icon" type="button" :aria-label="tr('关闭')" @click="manualCompleteDialog?.close()"><X :size="16" /></button>
-      </div>
-      <div class="modal-body">
-        <div class="summary-grid">
-          <div class="summary-cell"><div class="hint">{{ tr('支付渠道') }}</div><div>{{ formatRechargeChannel(manualCompleteOrder.channel) }} <span v-if="manualCompleteOrder.creemTestMode" class="badge badge-warn">testMode</span></div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('当前状态') }}</div><div><span class="badge" :class="rechargeStatusBadge(manualCompleteOrder.status)">{{ formatRechargeStatus(manualCompleteOrder.status) }}</span></div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('入账本金') }}</div><div class="num" style="font-weight: 700">{{ formatExactDecimal(manualCompleteOrder.amount, manualCompleteOrder.currency) }}</div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('入账赠金') }}</div><div class="num" style="font-weight: 700; color: var(--ok)">{{ formatExactDecimal(manualCompleteOrder.bonusAmount, manualCompleteOrder.currency) }}</div></div>
-        </div>
-        <div class="alert alert-info" style="margin: 0">
+          <strong>{{ tr('入账本金') }} {{ formatExactDecimal(manualCompleteOrder.amount, manualCompleteOrder.currency) }} ·
+            {{ tr('入账赠金') }} {{ formatExactDecimal(manualCompleteOrder.bonusAmount, manualCompleteOrder.currency) }}</strong>
+        <ElAlert type="info" :closable="false" show-icon>
           <strong>{{ tr('流水号口径：') }}</strong>{{ tr('{0}。同订单重复提交同一流水号保持幂等不重复入账；若返回 409 冲突，请核查该流水号是否已关联其他订单。', manualTradeNoHint(manualCompleteOrder.channel)) }}
-        </div>
+        </ElAlert>
         <div class="field">
-          <label for="mc-trade-no">{{ tr('第三方商户流水号 (providerTradeNo)') }}</label>
-          <input
+          <label for="mc-trade-no">{{ tr('第三方商户流水号') }}</label>
+          <ElInput
             id="mc-trade-no"
+            ref="tradeInput"
+            :disabled="manualCompleteBusy || readingOrder || unverifiedOrder"
             v-model="manualCompleteForm.providerTradeNo"
-            class="input mono"
-            :placeholder="manualCompleteOrder.channel === 'creem' ? 'ord_...' : manualCompleteOrder.channel === 'stripe' ? 'cs_live_...' : 'trade_no'"
+            class="mono"
+            :placeholder="tr('如：{0}', manualCompleteOrder.channel === 'creem' ? 'ord_...' : manualCompleteOrder.channel === 'stripe' ? 'cs_live_...' : 'trade_no')"
             required
           />
         </div>
         <div class="field">
-          <label for="mc-note">{{ tr('财务核实说明 (note，写入永久审计)') }}</label>
-          <textarea id="mc-note" v-model="manualCompleteForm.note" class="textarea" rows="3" :placeholder="tr('例如：已在商户后台核实付款成功与金额一致，因 Webhook 超时执行人工补单')" required />
+          <label for="mc-note">{{ tr('财务核实说明') }}</label>
+          <ElInput id="mc-note" v-model="manualCompleteForm.note" type="textarea" :rows="3" :disabled="manualCompleteBusy || readingOrder || unverifiedOrder" :placeholder="tr('例如：已在商户后台核实付款成功与金额一致，因 Webhook 超时执行人工补单')" required />
+          <span class="field-focus-tip">{{ tr('写入永久操作审计') }}</span>
         </div>
-        <p v-if="manualCompleteError" class="alert alert-danger" role="alert" style="margin: 0">{{ manualCompleteError }}</p>
+        </form>
+        <ElAlert v-if="manualCompleteError" type="error" :closable="false" show-icon role="alert">{{ manualCompleteError }}</ElAlert>
+        <ElButton v-if="unverifiedOrder" class="btn btn-sm" :disabled="readingOrder" @click="rereadOrder">{{ tr('重查原单') }}</ElButton>
       </div>
       <div class="modal-footer">
-        <button class="btn" type="button" @click="manualCompleteDialog?.close()">{{ tr('取消') }}</button>
-        <button class="btn btn-primary" type="submit" :disabled="manualCompleteBusy">{{ manualCompleteBusy ? tr('补单入账中…') : tr('确认核实并补单入账') }}</button>
+        <ElButton v-if="!manualCompleteOrder && rechargeOrderDetail.status !== 'paid'" ref="manualTrigger" class="btn btn-primary" :disabled="manualCompleteBusy || unverifiedOrder" @click="completeFromDetail">{{ tr('去人工补单') }}</ElButton>
+        <ElButton class="btn" :disabled="manualCompleteBusy" @click="dismissOrder">{{ manualCompleteOrder ? tr('取消') : tr('关闭') }}</ElButton>
+        <ElButton v-if="manualCompleteOrder" form="manual-complete" class="btn btn-primary" native-type="submit" :disabled="manualCompleteBusy || readingOrder || unverifiedOrder">{{ manualCompleteBusy ? tr('补单入账中…') : tr('确认核实并补单入账') }}</ElButton>
       </div>
-    </form>
-  </dialog>
+    </div>
+  </EditorDialog>
 </template>
+
+<style scoped>
+.manual-complete { display: grid; gap: 12px; border-top: 1px solid var(--border); padding-top: 14px; }
+.order-detail .modal-body > * { flex-shrink: 0; }
+.order-detail .modal-footer { flex-wrap: wrap; }
+</style>

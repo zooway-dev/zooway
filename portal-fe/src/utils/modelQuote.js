@@ -1,5 +1,5 @@
 import { tr } from '../i18n/index.js'
-import { compareDecimalStrings, formatNativeMetric, formatNativeUnit, formatPriceRate, isUnknownSentinel, stripTrailingZeros } from './format.js'
+import { compareDecimalStrings, formatDecimalMoney, formatNativeMetric, formatNativeUnit, isExactZero, isUnknownSentinel } from './format.js'
 
 const textRateLabels = [
   { key: 'cacheHit', get label() { return tr('缓存命中输入') } },
@@ -13,10 +13,7 @@ function unitPrice(raw, currency) {
   if (raw == null || raw === '' || typeof raw === 'object' || isUnknownSentinel(raw)) return null
   // 演示目录中的媒体单价已带计量单位。
   if (String(raw).includes('/')) return String(raw)
-  const price = formatPriceRate(raw, currency)
-  const dot = price.indexOf('.')
-  if (dot < 0 || price.length <= dot + 3) return price
-  return price.slice(0, dot + 3) + stripTrailingZeros(price.slice(dot + 3))
+  return isExactZero(raw) ? tr('免费') : formatDecimalMoney(raw, currency)
 }
 
 function rateBounds(rates, key, native) {
@@ -75,8 +72,13 @@ function priceTable(entry, nativeUnits, guestMode) {
 }
 
 export function modelQuote(item, team) {
+  if (!item) return null
   const raw = item?.category === 'batch' ? item.price
     : team ? item?.teamQuote || item?.price : item?.guestQuote || item?.guestPrice || item?.price
+  // Internal usage has no customer price, even if a public listing also carries a price.
+  if (team?.internalUse || raw?.mode === 'INTERNAL') {
+    return team ? { mode: 'INTERNAL', discount: null, tables: [] } : null
+  }
   if (!raw || raw.mode === 'NONE' || raw.aggregation === 'NONE') return null
   const mode = raw.mode || raw.aggregation || ''
   const prices = Array.isArray(raw.prices) ? raw.prices : [raw]

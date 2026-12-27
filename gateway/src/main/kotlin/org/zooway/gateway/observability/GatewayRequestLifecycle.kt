@@ -9,6 +9,7 @@ import org.zooway.common.delegation.ChatDelegation
 import org.zooway.common.delegation.ENDPOINT_ID_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
 import org.zooway.common.delegation.REALTIME_API
+import org.zooway.common.access.TrialAuthorization
 import org.zooway.common.id.UuidV7
 import org.zooway.common.lifecycle.InFlightCalls
 import org.zooway.common.metrics.NodeMetrics
@@ -94,6 +95,7 @@ internal class GatewayAttempts(val startedAt: Instant, initial: AttemptRef = Att
 
     @Volatile var client: AccessSnapshot.Client? = null
     @Volatile var diagnosticRequestId: String? = null
+    @Volatile var siteTrial: TrialAuthorization? = null
     @Volatile var publicModel: String? = null
     var meteringOutcome: Map<String,Any?>? = null
     @Volatile var endpointId: String? = null
@@ -173,6 +175,7 @@ class GatewayRequestLifecycle(private val embedded: ChatDelegation?, mapper: Obj
             api != null -> api.path
             request.method == HttpMethod.POST && (path == DiagnosticEndpoints.INVOKE || path == DiagnosticEndpoints.BASE) -> "operator-invoke"
             request.method == HttpMethod.POST && DiagnosticEndpoints.probePath.matches(requestPath) -> "operator-probe"
+            request.method == HttpMethod.POST && DiagnosticEndpoints.trialPath.matches(requestPath) -> "operator-trial"
             path == ModelEndpoints.FILES || path.startsWith("${ModelEndpoints.FILES}/") -> "files"
             path == ModelEndpoints.BATCHES || path.startsWith("${ModelEndpoints.BATCHES}/") -> "batches"
             path == ModelEndpoints.MEDIA_BATCHES || path.startsWith("${ModelEndpoints.MEDIA_BATCHES}/") -> "media-batches"
@@ -307,6 +310,10 @@ class GatewayRequestLifecycle(private val embedded: ChatDelegation?, mapper: Obj
             outcome["gatewayInstance"] = it.holder
         }
         attempts.diagnosticRequestId?.let { outcome["diagnosticRequestId"] = it }
+        attempts.siteTrial?.let {
+            outcome["siteTrial"] = mapOf("requestId" to attempts.diagnosticRequestId,
+                "authorizedAt" to it.authorizedAt.toString(), "endpointId" to it.target.endpointId)
+        }
         outcome["httpStatus"] = status
         outcome["signal"] = signal.toString()
         outcome["delivery"] = delivery

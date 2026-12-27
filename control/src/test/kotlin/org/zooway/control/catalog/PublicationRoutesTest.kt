@@ -9,8 +9,8 @@ import org.zooway.control.api.portal.catalog.CatalogDirectoryController
 import org.zooway.control.asTestOperator
 import org.zooway.control.catalog.runtime.ModelDirectoryFacade
 import org.zooway.control.catalog.runtime.ModelDirectoryQuery
-import org.zooway.control.catalog.runtime.protocolSupport
 import org.zooway.control.pricing.*
+import org.zooway.control.routing.pools.BusinessPoolPreviewQuery
 import java.math.BigDecimal
 import java.util.UUID
 import org.junit.jupiter.api.Assertions.*
@@ -123,13 +123,87 @@ internal class PublicationRoutesTest {
             assertEquals(false, draft["active"])
             assertEquals(listOf("signed"), draft["contractTags"])
             assertEquals(mapOf(chat to listOf(type)), draft["apiEndpoints"])
-            assertEquals(listOf(PublishedEndpoint("standby", false), PublishedEndpoint(type, true)), draft["endpoints"])
+            assertEquals(listOf(PublishedEndpoint("standby", false, type), PublishedEndpoint(type, true, type)), draft["endpoints"])
             assertTrue(pg.db.publicationEndpoints().getValue(name).isEmpty())
             api.publication(admin, name, CatalogPublication(contractTags = emptySet(), apiEndpoints = emptyMap(), endpoints = emptyList()))
             val cleared = api.detail(admin, "publications", name)
             assertEquals(emptyList<String>(), cleared["contractTags"])
             assertEquals(emptyList<PublishedEndpoint>(), cleared["endpoints"])
             assertEquals(emptyMap<String, List<String>>(), cleared["apiEndpoints"])
+        }
+    }
+
+    @Test
+    fun mixedTextPreviewAndSaveKeepRealModelsOrderedWithoutReducingActivePromises() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val store = CatalogFixture(pg.db, pg.tx)
+            val api = store.admin(tokens)
+            val primary = CatalogModel("moonshot", "Large", "chat", contextWindow = 131072L, maxOutputTokens = 8192L,
+                inputModalities = setOf("text", "image"), outputModalities = setOf("text"), capabilities = setOf("tools", "vision"))
+            api.model(admin, "large", primary)
+            api.model(admin, "small", primary.copy(displayName = "Small", contextWindow = 32768L, maxOutputTokens = 4096L,
+                inputModalities = setOf("text"), capabilities = setOf("tools")))
+            api.endpoint(admin, "a", CatalogEndpoint("kimi-official", "large", setOf(chat, responses, "openai-batch")))
+            api.endpoint(admin, "b", CatalogEndpoint("deepseek-official", "small", setOf(chat, "openai-batch")))
+            val single = CatalogPublication("large", listOf(PublishedEndpoint("a", true)), guestVisible = true)
+            val mixed = single.copy(endpoints = listOf(PublishedEndpoint("a", true), PublishedEndpoint("b")),
+                apiEndpoints = mapOf(chat to listOf("b", "a"), responses to listOf("a")), allowMixedModels = true)
+            fun version() = store.publicationQuery.revision()
+            fun reject(body: CatalogPublication, revision: Long? = version()) {
+                val before = version()
+                assertEquals(409, assertThrows(ResponseStatusException::class.java) {
+                    api.publication(admin, name, body, revision)
+                }.statusCode.value())
+                assertEquals(before, version())
+            }
+            reject(mixed)
+            pg.db.update("UPDATE catalog_endpoint SET validation_status='passed',approved_protocols=protocols WHERE id IN ('a','b')")
+            reject(mixed.copy(allowMixedModels = false))
+            reject(mixed.copy(endpoints = listOf(PublishedEndpoint("a"), PublishedEndpoint("b", modelId = "large"))))
+            reject(mixed.copy(apiEndpoints = emptyMap()))
+            reject(mixed.copy(apiEndpoints = mapOf(chat to listOf("b"))))
+            reject(mixed.copy(apiEndpoints = mapOf("openai-batch" to listOf("a", "b"))))
+            reject(mixed, null)
+            api.publication(admin, name, single)
+            reject(mixed)
+            api.publication(admin, name, CatalogPublication(active = false))
+            val before = version()
+            val draft = mixed.copy(active = true)
+            val preview = pg.mapper.valueToTree<tools.jackson.databind.JsonNode>(api.preview(admin, name, draft))
+            assertEquals(before, version())
+            assertEquals(before, preview.path("catalogRevision").longValue())
+            assertEquals(32768L, preview.at("/mixedRoutes/openai-chat/contextWindow").longValue())
+            assertEquals(4096L, preview.at("/mixedRoutes/openai-chat/maxOutputTokens").longValue())
+            assertEquals("deepseek-official", preview.at("/endpoints/1/providerId").asString(""))
+            assertTrue(preview.at("/endpoints/1/publicQuote").isBoolean)
+            assertFalse(preview.at("/endpoints/1/publicQuote").booleanValue())
+            api.publication(admin, name, draft, before)
+            reject(draft, before)
+            reject(CatalogPublication(allowMixedModels = false))
+            api.publication(admin, name, CatalogPublication(contractTags = setOf("signed")))
+            val saved = api.detail(admin, "publications", name)
+            assertEquals(true, saved["allowMixedModels"])
+            assertEquals(listOf(PublishedEndpoint("a", true, "large"), PublishedEndpoint("b", false, "small")), saved["endpoints"])
+            assertEquals(mapOf(chat to setOf("a", "b"), responses to setOf("a")), pg.db.publicationEndpoints()[name])
+            assertEquals(listOf("b", "a"), BusinessPoolPreviewQuery(pg.db).published(name, chat).toList())
+            fun current() = store.runtimeQuery.snapshot(version(), emptyMap()).publications().single { it.publicModel() == name }
+            assertEquals(emptyList<String>(), current().apiEndpoints()[chat])
+            assertEquals(listOf("b", "a"), current().mixedRoutes().getValue(chat).endpointIds())
+            assertEquals(409, assertThrows(ResponseStatusException::class.java) {
+                api.model(admin, "small", CatalogModel(maxOutputTokens = 2048))
+            }.statusCode.value())
+            api.endpoint(admin, "b", CatalogEndpoint(enabled = false))
+            assertEquals(listOf("a"), current().mixedRoutes().getValue(chat).endpointIds())
+            val directory = ModelDirectoryQuery(pg.db, pg.tx)
+            val public = directory.consistent { cards(visible(null, null, name), null, null, 0)!!.rows.single() }
+            assertEquals(32768L, public["contextWindow"])
+            assertEquals(4096L, public["maxOutputTokens"])
+            assertEquals(listOf("tools"), public["capabilities"])
+            assertEquals(listOf("text"), public["inputModalities"])
+            assertFalse(public.containsKey("endpoints"))
+            api.publication(admin, name, single.copy(apiEndpoints = emptyMap(), allowMixedModels = false))
+            assertTrue(current().mixedRoutes().isEmpty())
+            assertEquals(listOf("a"), current().endpointIds())
         }
     }
 

@@ -9,6 +9,8 @@
 !control/src/main/**
 !protocol/pom.xml
 !protocol/src/main/**
+!common-fe/package.json
+!common-fe/src/**
 !portal-fe/package*.json
 !portal-fe/vite.config.js
 !portal-fe/index.html

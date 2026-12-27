@@ -70,8 +70,7 @@ class BatchProtocol internal constructor(private val registry: BatchEndpointLook
         val route = batch.chat
         val endpoint = route.endpoint
         val provider = batch.provider
-        val token = endpoint.staticKey()
-            ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Batch endpoint credentials unavailable")
+        val token = endpoint.staticCredential()
         val upstreamPath = if (kind == BatchOperation.USAGE) path.removeSuffix("usage") + "content" else path
         val uri = UriComponentsBuilder.fromUri(endpoint.baseUrl).path(upstreamPath).build(true).toUri()
         val attempt = context.getOrDefault<AttemptRef>(AttemptRef::class.java, null)
@@ -82,7 +81,7 @@ class BatchProtocol internal constructor(private val registry: BatchEndpointLook
                 headers.clear()
                 if (type != null) headers.contentType = type
                 headers.accept = listOf(if (kind == BatchOperation.CONTENT || kind == BatchOperation.USAGE) MediaType.ALL else MediaType.APPLICATION_JSON)
-                headers.setBearerAuth(token)
+                endpoint.applyStaticAuth(headers, token)
                 endpoint.upstreamHeaders.writeTo(headers)
             }
         fun jobReply(response: ClientResponse, pending: AtomicReference<BillingReservation?>? = null): Mono<ClientResponse> =
@@ -187,7 +186,7 @@ class BatchProtocol internal constructor(private val registry: BatchEndpointLook
         .onErrorMap(WebClientRequestException::class.java) { ResponseStatusException(HttpStatus.BAD_GATEWAY, "Batch endpoint unreachable") }
         .onErrorMap(DataBufferLimitException::class.java) { ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE, "Batch definition too large") }
 
-    private fun createErrorReply(response: ClientResponse, credential: String, masked: Boolean, creation: Boolean): Mono<ClientResponse> =
+    private fun createErrorReply(response: ClientResponse, credential: String?, masked: Boolean, creation: Boolean): Mono<ClientResponse> =
         response.bodyToMono(ByteArray::class.java).defaultIfEmpty(ByteArray(0)).map { bytes ->
             val upstream = response.headers().asHttpHeaders()
             val error = providerTaskError(response.statusCode().value(), upstream.contentType, bytes,

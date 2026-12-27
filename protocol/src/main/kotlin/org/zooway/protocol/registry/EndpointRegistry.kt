@@ -1,5 +1,6 @@
 package org.zooway.protocol.registry
 
+import org.zooway.common.catalog.AzureBinding
 import org.zooway.common.catalog.CatalogConsumer
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.EndpointValidationResults
@@ -74,7 +75,8 @@ internal class EndpointRegistry(
     private val clientsById = clients.indexById("protocol", ChatClient::protocol)
     private val formatsById = formats.indexById("usage format", ChatUsageFormat::id)
     private val configured = properties.providers.indexById("provider", ProviderSettings::id)
-    private val transportsById = transportFactories.indexById("provider transport", ProviderTransportFactory::providerId)
+    private val transportsById = transportFactories.filter { it.catalogMode == null }
+        .indexById("provider transport", ProviderTransportFactory::providerId)
     private val conversations = transportFactories.mapNotNull { it.conversation }.indexById("conversation", ProviderConversation::protocol)
     private val batchByFormat = batchProviders.indexById("Batch usage format", BatchProviderAdapter::usageFormat)
     private val schemas = RequestProfiles(properties.validationProfiles, emptyMap(), mapper, formatProviders)
@@ -89,7 +91,9 @@ internal class EndpointRegistry(
     private data class Routes(val active: Set<String>, val tasks: Set<String>, val chat: Map<ChatApi, ChatRoute>,
                               val batch: BatchEndpoint?, val native: Map<String, UpstreamEndpoint>, val invalid: Set<String> = emptySet())
     private data class Installed(val revision: Long, val routes: Map<String, Routes>, val prompts: Map<String, String>,
-                                 val credentialIssue: String?, val discoveries: Map<String, () -> UpstreamEndpoint>)
+                                 val credentialIssue: String?, val discoveries: Map<String, () -> UpstreamEndpoint>,
+                                 val mixed: Map<String, RuntimeCatalog.Publication>, val models: Map<String, String>,
+                                 val factories: Map<String, ProviderTransportFactory>)
     @Volatile private var installed: Installed? = null
     internal val loaded: Boolean get() = installed != null
     private fun current() = installed ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Model catalog unavailable")
@@ -104,7 +108,12 @@ internal class EndpointRegistry(
     }
 
     // Diagnostics are keyed by the catalog provider, never by an endpoint's optional request profile.
-    override fun diagnosticTransport(provider: String) = transportsById[provider] ?: ProviderTransportFactory.Default
+    override fun diagnosticTransport(provider: String) =
+        installed?.factories?.get(provider) ?: transportsById[provider] ?: ProviderTransportFactory.Default
+
+    override fun presetCredentials() = presetCredentialFlags(::upstreamEnvironment) { id ->
+        diagnosticTransport(id).settings(id, null, configured[id])
+    }
 
     override fun diagnostic(id: String, api: ChatApi): Pair<Long, ChatRoute>? {
         val catalog = current()
@@ -129,14 +138,25 @@ internal class EndpointRegistry(
         // A concurrently retired/reconfigured provider requires fresh authorization before contacting it.
         require(catalog.revision() == target.catalogRevision)
         val row = catalog.providers().first { it.id() == target.providerId }
-        return discoveryEndpoint(row, catalog.outbound()?.providers()?.get(row.id()), catalog.outbound()?.security(),
-            ManagedCatalogKeys(catalog).forProvider(row.id()), connection(row))
+        val supplier = catalog.outbound()?.providers()?.get(row.id())
+        return discoveryEndpoint(row, supplier, catalog.outbound()?.security(),
+            ManagedCatalogKeys(catalog).forProvider(row.id()), connection(row, supplier))
     }
 
     override operator fun get(id: String?, api: ChatApi): ChatRoute? {
         val row = endpoint(id) ?: return null
         if (api.profile in row.invalid) throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Endpoint configuration unavailable")
         return row.chat[api].takeIf { api.profile in row.active }
+    }
+    override fun mixedRoute(id: String, api: ChatApi, name: String, revision: Long, limit: Long?): ChatRoute? {
+        val snapshot = current()
+        if (snapshot.revision != revision) return null
+        val publication = snapshot.mixed[name] ?: return null
+        val mixed = publication.mixedRoutes()[api.profile] ?: return null
+        if (id !in mixed.endpointIds()) return null
+        if (snapshot.models[id] != publication.modelId() && (limit == null || limit !in 1L..mixed.maxOutputTokens())) return null
+        val row = snapshot.routes[id] ?: return null
+        return row.chat[api]?.takeIf { api.profile in row.active && api.profile !in row.invalid }
     }
     override fun batch(id: String, existing: Boolean): BatchEndpoint? = endpoint(id)?.takeIf { "openai-batch" in (if (existing) it.tasks else it.active) }?.batch
     override fun native(id: String, api: String, existing: Boolean): UpstreamEndpoint? =
@@ -156,7 +176,9 @@ internal class EndpointRegistry(
             var error: String? = null
             try {
                 val transport = transports.getOrPut(row.providerId()) {
-                    requireNotNull(connection(providers.getValue(row.providerId()))) { "Provider unavailable on this Protocol" }
+                    requireNotNull(connection(providers.getValue(row.providerId()), catalog.outbound()?.providers()?.get(row.providerId()))) {
+                        "Provider unavailable on this Protocol"
+                    }
                 }
                 next[row.id()] = routesFor(row, transport, profiles, catalog.outbound(), row.protocols(), row.protocolConversions(), managed.forEndpoint(row))
             } catch (invalid: RuntimeException) {
@@ -168,7 +190,9 @@ internal class EndpointRegistry(
                 val invalid = if (row.enabled()) (row.protocols() + row.protocolConversions().keys) - valid.active else emptySet()
                 next[row.id()] = valid.copy(invalid = invalid)
             }
-            if (row.validationStatus() != "passed" && (error == null || error != row.validationError())) checks += RuntimeCatalog.EndpointCheck(row.id(), error)
+            if (row.validationStatus() != "passed" && (error == null || row.validationStatus() != "failed")) {
+                checks += RuntimeCatalog.EndpointCheck(row.id(), error)
+            }
         }
         val outbound = catalog.outbound()
         val configured = outbound?.providers().orEmpty().values + outbound?.endpoints().orEmpty().values
@@ -181,14 +205,18 @@ internal class EndpointRegistry(
             val key = managed.forProvider(id)
             // A discovery-only provider may be incomplete. Resolve the factory now, but isolate its failure
             // from published routes and defer credential access until the operator actually requests discovery.
-            val knownConnection = transports[id] ?: try { connection(provider) } catch (_: RuntimeException) { null }
+            val knownConnection = transports[id] ?: try { connection(provider, supplier) } catch (_: RuntimeException) { null }
+            if (knownConnection != null) transports[id] = knownConnection
             val resolve = { discoveryEndpoint(provider, supplier, policy, key, knownConnection) }
             resolve
         }
         val prompts = catalog.systemPromptPrefixes().associate { it.version().toString() to it.prefix() }
         return {
             installClients()
-            installed = Installed(catalog.revision(), next, prompts, managed.issue, discoveries)
+            installed = Installed(catalog.revision(), next, prompts, managed.issue, discoveries,
+                catalog.publications().filter { it.mixedRoutes().isNotEmpty() }.associateBy { it.publicModel() },
+                catalog.endpoints().associate { it.id() to it.modelId() }, transports.mapValues { it.value.factory })
+            transportFactories.forEach { it.installed(catalog) }
             endpointChecks = checks
         }
     }
@@ -208,12 +236,16 @@ internal class EndpointRegistry(
         null // The original job cannot be looked up on this Pod either.
     }
 
-    private fun connection(row: RuntimeCatalog.Provider): Connection? {
+    private fun connection(row: RuntimeCatalog.Provider, supplier: RuntimeCatalog.Transport?): Connection? {
         val origin = row.baseUrl()?.let(URI::create)
-        val matches = transportFactories.filter { it.matches(row.id()) }
+        val selection = supplier?.providerAuth()
+        val matches = transportFactories.filter { it.matches(row.id()) || it.catalogMode != null && it.catalogMode == selection?.mode() }
         require(matches.size <= 1) { "Multiple transport factories for provider ${row.id()}" }
         val factory = matches.firstOrNull() ?: ProviderTransportFactory.Default
-        val settings = factory.settings(row.id(), origin, configured[row.id()]) ?: return null
+        val settings = if (factory.catalogMode != null) {
+            require(row.id() !in configured) { "A locally configured provider cannot change its transport" }
+            factory.catalogSettings(row.id(), requireNotNull(origin), requireNotNull(selection))
+        } else factory.settings(row.id(), origin, configured[row.id()]) ?: return null
         val base = origin ?: settings.baseUrl
         val adapters = settings.protocols.indexById("provider protocol", ProviderProtocol::id).mapValues { (_, protocol) ->
             val client = clientsById.getValue(conversations[protocol.id]?.client?.profile ?: protocol.id)
@@ -239,15 +271,51 @@ internal class EndpointRegistry(
     private fun discoveryEndpoint(row: RuntimeCatalog.Provider, supplier: RuntimeCatalog.Transport?,
                                   policy: RuntimeCatalog.Isolation?, managed: ManagedCatalogKeys.Key?, prepared: Connection?): UpstreamEndpoint {
         val connection = requireNotNull(prepared)
+        require(!connection.factory.manualModelDiscovery && supplier?.providerAuth()?.mode() != AzureBinding.MODE) {
+            "This provider requires manual deployment selection"
+        }
         val chat = requireNotNull(connection.adapters[ChatApi.CHAT_COMPLETIONS.profile])
         require(credentials.provider(chat.auth) === StaticKeyAuth)
         val settings = connection.settings
         val proxy = supplier?.proxy()?.toProxy() ?: settings.proxy
         require(proxy.hasCredentials())
-        val key = managed?.token()
-        val env = if (key == null) credentials.validate(chat.auth, connection.keyEnv, chat.baseUrl, settings.baseUrl, proxy) else ""
         val headers = providerHeaders(row.id(), settings, supplier, policy).blocking(blockedHeaders(policy))
-        return UpstreamEndpoint(row.id(), row.id(), "", null, chat.baseUrl, env, headers, proxy, chat.auth, null, managedKey = key)
+        val auth = providerAuth(connection, supplier, chat.auth, headers, connection.keyEnv, managed)
+        val key = managed?.token()
+        val env = if (key == null && auth != UpstreamAuth.NONE)
+            credentials.validate(auth, connection.keyEnv, chat.baseUrl, settings.baseUrl, proxy) else ""
+        return UpstreamEndpoint(row.id(), row.id(), "", null, chat.baseUrl, env, headers, proxy, auth, null,
+            managedKey = key, authHeader = supplier?.providerAuth()?.header())
+    }
+
+    // Resolve against this instance's actual adapter and merged headers, including local settings.
+    private fun providerAuth(connection: Connection, supplier: RuntimeCatalog.Transport?, method: UpstreamAuth,
+                             headers: OutboundHeaders, reference: String?, managed: ManagedCatalogKeys.Key?): UpstreamAuth {
+        val choice = supplier?.providerAuth()
+        val id = connection.settings.id
+        if (choice?.mode() == AzureBinding.MODE) {
+            require(choice.validFor(id) && connection.factory.catalogMode == AzureBinding.MODE &&
+                headers.availableForCredential("api-key")) { "Invalid Azure transport or conflicting api-key header" }
+            if (choice.azure().identity().isEmpty()) require(method == UpstreamAuth.AZURE_KEY)
+            else require(method == UpstreamAuth.AZURE_ENTRA && reference.isNullOrEmpty() && managed == null) {
+                "Remove API keys before using an Azure identity"
+            }
+            return method
+        }
+        require(method != UpstreamAuth.AZURE_KEY && method != UpstreamAuth.AZURE_ENTRA) { "Azure transport required" }
+        if (choice == null) return method
+        require(choice.validFor(id) && method == UpstreamAuth.BEARER &&
+            connection.factory === ProviderTransportFactory.Default && id !in configured) {
+            "Authentication override requires a custom OpenAI-compatible provider"
+        }
+        if (choice.mode() == "none") {
+            require(reference.isNullOrEmpty() && managed == null) { "Unauthenticated providers cannot have credentials" }
+            return UpstreamAuth.NONE
+        }
+        require(choice.mode() == "header" && headers.availableForCredential(choice.header())) {
+            "Invalid or conflicting provider authentication header"
+        }
+        return method
     }
 
     private fun providerHeaders(id: String, settings: ProviderSettings, supplier: RuntimeCatalog.Transport?,
@@ -269,6 +337,13 @@ internal class EndpointRegistry(
         val local = connection.overrides[row.id()]
         val model = row.upstreamModel() ?: row.modelId()
         val supplier = outbound?.providers()?.get(row.providerId())
+        val azure = supplier?.providerAuth()?.azure()
+        if (azure != null) {
+            require(AzureBinding.validName(row.upstreamModel()) && row.providerEndpointId().isNullOrEmpty() &&
+                declared.all(azure::supports) && row.taskProtocols().none(taskApis::contains)) {
+                "Invalid Azure deployment or unsupported protocol"
+            }
+        }
         val override = outbound?.endpoints()?.get(row.id())
         val policy = outbound?.security()
         var headers = providerHeaders(row.id(), transport, supplier, policy)
@@ -277,19 +352,25 @@ internal class EndpointRegistry(
         headers = headers.blocking(blockedHeaders(policy))
         val proxy = override?.proxy()?.toProxy() ?: local?.proxy ?: supplier?.proxy()?.toProxy() ?: transport.proxy
         require(proxy.hasCredentials()) { "Proxy credential unavailable on this Protocol" }
-        fun target(url: URI, auth: UpstreamAuth, usage: Boolean?, path: String? = null, api: ChatApi? = null): UpstreamEndpoint {
+        fun target(url: URI, method: UpstreamAuth, usage: Boolean?, path: String? = null, api: ChatApi? = null): UpstreamEndpoint {
+            val reference = row.apiKeyEnv() ?: connection.keyEnv
+            val auth = providerAuth(connection, supplier, method, headers, reference, managed)
             val signer = credentials.provider(auth)
             val base = signer.baseUrl(url, api)
             val token = if (signer === StaticKeyAuth) managed?.token() else null
-            val keyEnv = if (token == null) credentials.validate(auth, row.apiKeyEnv() ?: connection.keyEnv, base, transport.baseUrl, proxy) else ""
+            val keyEnv = if (token == null && auth != UpstreamAuth.NONE)
+                credentials.validate(auth, azure?.identity()?.takeIf { it.isNotEmpty() } ?: reference, base, transport.baseUrl, proxy) else ""
             return UpstreamEndpoint(row.id(), row.providerId(), model, row.providerEndpointId(), base, keyEnv, headers, proxy, auth,
                 usage, policy?.hideProviderInErrors() == true, outbound?.transforms()?.get(row.id()), path,
-                override?.forbiddenRules() ?: supplier?.forbiddenRules().orEmpty(), token, signer)
+                override?.forbiddenRules() ?: supplier?.forbiddenRules().orEmpty(), token, signer, supplier?.providerAuth()?.header(), azure)
         }
 
         val active = if (row.enabled()) (declared + conversions.keys).intersect(row.approvedProtocols()) else emptySet()
         val tasks = row.taskProtocols().intersect(taskApis)
         val supported = declared + tasks
+        require(supplier?.providerAuth() == null || supported.all { it.startsWith("openai-") }) {
+            "Authentication override applies only to OpenAI-compatible protocols"
+        }
         require(supported.all { it in chatIds || it in nativeApis || it in conversations || it == "openai-batch" }) { "Unsupported endpoint protocol" }
         val native = supported.intersect(nativeApis).associateWith {
             if (it in InferenceApi.IDS) connection.factory.validateInference(it)

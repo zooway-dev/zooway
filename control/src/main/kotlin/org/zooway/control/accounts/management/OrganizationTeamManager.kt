@@ -17,11 +17,12 @@ internal class OrganizationTeamManager(
     // Directory sync and manual import both hold the operator singleton until the transaction ends.
     fun save(update: TeamUpdate): ImportedRow {
         val (index, id, old, next) = update
-        if (old == next) return ImportedRow(index, "team", id, false)
+        val result = ImportedRow(index, "team", id, old != next, next.internalUse, next.billingMode)
+        if (old == next) return result
         if (old == null) {
             teams.createDepartment(id, next)
-            tx.configureWallet(teams, wallets, audit, id, next.billingMode, "CNY", newTeam = true)
+            if (!next.internalUse) tx.configureWallet(teams, wallets, audit, id, next.billingMode, "CNY", newTeam = true)
         } else teams.updateSubtree(id, old, next)
-        return ImportedRow(index, "team", id, true)
+        return result
     }
 }

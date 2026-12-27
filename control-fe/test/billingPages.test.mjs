@@ -26,9 +26,12 @@ test('admin list requests send the selected page and details negotiate columns w
   await controlApi.getPricingPage('cards', 'price/A', 3, 5)
   await controlApi.getAccountPage('teams', 3, 5)
   assert.deepEqual((await controlApi.getBillingRequest('bill-1')).evidence, [raw])
+  const pending = await controlApi.listBillingRequests({ pendingOnly: true, teamId: 'team-a', status: 'missing_usage', page: 3, size: 5 })
+  assert.equal(pending.total, 16)
   assert.deepEqual(paths, [
     '/admin/v1/api/billing/tasks?page=3&size=5&status=retry_pending', '/admin/v1/api/pricing/cards?page=3&size=5&id=price%2FA',
     '/admin/v1/api/accounts/teams?page=3&size=5', '/admin/v1/api/billing/requests/bill-1',
+    '/admin/v1/api/billing/requests?page=3&size=5&pendingOnly=true&teamId=team-a&status=missing_usage',
   ])
 })
 

@@ -15,12 +15,58 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from accounts_smoke import call, issue_model_key, postgres, wait_for_model_key
-from chat_chain_smoke import HOST, ROOT, post, service
+from chat_chain_smoke import HOST, ROOT, native_reply, post, service, sse_frame
 from local_mode_smoke import wait_for
 from operations_checks import business_metrics, check_import, scrape
 from operator_access_checks import operator_access_checks
-from route_capabilities_checks import routing_capabilities
+from route_capabilities_checks import routing_capabilities, team_account, wait_catalog
 from runtime_catalog_fixture import control_connection, request_body
+
+
+def supplier_prompt(path, body):
+    if "/models/" in path:
+        model, action = path.rsplit("/", 1)[1].split(":", 1)
+        return ("google-gemini", body["contents"][0]["parts"][0]["text"], model,
+                body.get("generationConfig", {}).get("maxOutputTokens"), action == "streamGenerateContent?alt=sse")
+    if path.endswith("/responses"):
+        return "openai-responses", body["input"], body["model"], body.get("max_output_tokens"), body.get("stream")
+    api = "anthropic-messages" if path.endswith("/messages") else "openai-chat"
+    return api, body["messages"][0]["content"], body.get("model"), body.get("max_tokens"), body.get("stream")
+
+
+def mixed_reply(api, model, endpoint):
+    # All four dialects report the same two input tokens (one cached) and one generated token.
+    if api == "google-gemini":
+        return {"modelVersion": model, "responseId": endpoint, "candidates": [
+            {"content": {"parts": [{"text": endpoint}]}, "finishReason": "STOP"}],
+            "usageMetadata": {"promptTokenCount": 2, "cachedContentTokenCount": 1,
+                              "candidatesTokenCount": 1, "totalTokenCount": 3}}
+    dialect = "responses" if api == "openai-responses" else "messages"
+    reply = native_reply(dialect, endpoint)
+    reply.pop("metadata")
+    reply["model"] = model
+    reply["usage"] = ({"input_tokens": 2, "input_tokens_details": {"cached_tokens": 1}, "output_tokens": 1, "total_tokens": 3}
+                      if dialect == "responses" else {"input_tokens": 1, "cache_read_input_tokens": 1,
+                                                      "cache_creation_input_tokens": 0, "output_tokens": 1})
+    return reply
+
+
+def mixed_frames(api, model, endpoint):
+    reply = mixed_reply(api, model, endpoint)
+    if api == "google-gemini":
+        usage = reply.pop("usageMetadata")
+        return b"".join(b"data: " + json.dumps(frame).encode() + b"\n\n"
+                        for frame in [reply, {"modelVersion": model, "usageMetadata": usage}])
+    if api == "openai-responses":
+        start = {"model": model, "id": reply["id"], "object": "response", "status": "in_progress"}
+        return (sse_frame("response.created", sequence_number=0, response=start)
+                + sse_frame("response.output_text.delta", sequence_number=1, delta=endpoint)
+                + sse_frame("response.completed", sequence_number=2, response=reply))
+    start = {**reply, "stop_reason": None, "content": [], "usage": {**reply["usage"], "output_tokens": 0}}
+    return (sse_frame("message_start", message=start)
+            + sse_frame("content_block_delta", index=0, delta={"type": "text_delta", "text": endpoint})
+            + sse_frame("message_delta", delta={"stop_reason": "end_turn"}, usage={"output_tokens": 1})
+            + sse_frame("message_stop"))
 
 
 class Supplier(BaseHTTPRequestHandler):
@@ -35,23 +81,31 @@ class Supplier(BaseHTTPRequestHandler):
             self.end_headers()
             return
         endpoint = self.path.split("/")[1]
-        tag = body["messages"][0]["content"]
+        api, tag, model, limit, stream = supplier_prompt(self.path, body)
         server = self.server
         with server.guard:
             server.calls.append((tag, endpoint))
+            if isinstance(tag, str) and tag.startswith("mixed-"):
+                server.mixed_calls.setdefault(tag, []).append((endpoint, model, limit, api))
             with server.log.open("a", encoding="utf-8") as out:
                 print(json.dumps({"time": time.time(), "endpoint": endpoint, "tag": tag}), file=out)
-        if any(self.headers.get(h) for h in ("X-Gateway-Probe-Id", "X-Gateway-Channel-Outcome")):
+        if any(self.headers.get(h) for h in ("X-Gateway-Probe-Id", "X-Gateway-Channel-Outcome", "X-Gateway-Mixed-Catalog-Revision")):
             server.leaked.set()
         gate = server.gates.get(tag)
         if gate and not gate.wait(15):
             return
         status, code, retry = server.errors.get(endpoint, (200, "", None))
-        if status == 200 and body.get("stream"):
-            return self.sse(endpoint, tag)
-        reply = ({"id": endpoint, "model": "native", "choices": [{"message": {"role": "assistant", "content": endpoint}}],
-                  "usage": {"prompt_tokens": 2, "prompt_tokens_details":{"cached_tokens":1}, "completion_tokens": 1, "total_tokens": 3}}
-                 if status == 200 else {"error": {"code": code, "message": "fixture refusal"}})
+        if not isinstance(tag, str) or not tag.startswith("mixed-"):
+            model = "native"
+        if status == 200 and stream:
+            return self.sse(endpoint, tag, model, api)
+        if status != 200:
+            reply = {"error": {"code": code, "message": "fixture refusal"}}
+        elif api != "openai-chat":
+            reply = mixed_reply(api, model, endpoint)
+        else:
+            reply = {"id": endpoint, "model": model, "choices": [{"message": {"role": "assistant", "content": endpoint}}],
+                     "usage": {"prompt_tokens": 2, "prompt_tokens_details":{"cached_tokens":1}, "completion_tokens": 1, "total_tokens": 3}}
         data = json.dumps(reply).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -64,20 +118,27 @@ class Supplier(BaseHTTPRequestHandler):
         except ConnectionError:
             pass
 
-    def sse(self, endpoint, tag):
+    def sse(self, endpoint, tag, model, api):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         self.wfile.flush()
         time.sleep(self.server.delays.get(endpoint, 0))
+        if api != "openai-chat":
+            self.wfile.write(mixed_frames(api, model, endpoint))
+            return
         if tag != "metrics-usage-only":
-            chunk = {"id": endpoint, "model": "native", "choices": [{"delta": {"content": endpoint}}]}
+            chunk = {"id": endpoint, "model": model, "choices": [{"delta": {"content": endpoint}}]}
             self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
             self.wfile.flush()
         gate = self.server.tails.get(tag)
         if gate:
             gate.wait(15)
         if tag == "incomplete-affinity":
+            return
+        if isinstance(tag, str) and tag.startswith("mixed-") and tag != "mixed-incomplete":
+            self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":2,"prompt_tokens_details":{"cached_tokens":1},'
+                             b'"completion_tokens":1,"total_tokens":3}}\n\ndata: [DONE]\n\n')
             return
         self.wfile.write(b'data: {"choices":[],"usage":{"prompt_tokens":2,"completion_tokens":1,"total_tokens":3}}\n\ndata: [DONE]\n\n')
 
@@ -92,6 +153,7 @@ def supplier(root):
     with SupplierServer((HOST, 0), Supplier) as server:
         server.guard, server.leaked = threading.Lock(), threading.Event()
         server.calls, server.errors, server.gates, server.tails, server.delays = [], {}, {}, {}, {}
+        server.mixed_calls = {}
         server.alerts = []
         server.log = root / "supplier.jsonl"
         worker = threading.Thread(target=server.serve_forever, daemon=True)
@@ -500,6 +562,210 @@ class Cluster:
         self.stats["ownerCrash"] = "single replacement after expiry; stale completion rejected"
 
 
+def mixed_request(api, public, tag, stream):
+    if api == "google-gemini":
+        action = "streamGenerateContent?alt=sse" if stream else "generateContent"
+        body = {"contents": [{"role": "user", "parts": [{"text": tag}]}]}
+        return f"/gateway/v1beta/models/{public}:{action}", body, {"generationConfig": {"maxOutputTokens": 4097}}
+    if api == "openai-responses":
+        body = {"model": public, "input": tag, "store": False, "stream": stream}
+        return "/gateway/v1/responses", body, {"max_output_tokens": 4097}
+    body = {"model": public, "stream": stream, "messages": [{"role": "user", "content": tag}]}
+    if api == "anthropic-messages":
+        return "/gateway/v1/messages", {**body, "max_tokens": 4096}, {"max_tokens": 4097}
+    return "/gateway/v1/chat/completions", body, {"max_tokens": 4097}
+
+
+def check_mixed_reply(api, raw, public, backup, stream):
+    assert backup.encode() in raw and b"mixed-small" not in raw and b"mixed-large" not in raw, raw[:300]
+    if not stream:
+        assert json.loads(raw)["modelVersion" if api == "google-gemini" else "model"] == public, raw[:300]
+        return
+    frames = [json.loads(line[5:]) for line in raw.splitlines() if line.startswith(b"data:") and b"[DONE]" not in line]
+    if api == "google-gemini":
+        assert frames[-1]["usageMetadata"]["totalTokenCount"] == 3 and all(row["modelVersion"] == public for row in frames)
+    elif api == "openai-responses":
+        assert frames[0]["type"] == "response.created" and frames[-1]["type"] == "response.completed"
+        assert frames[0]["response"]["model"] == frames[-1]["response"]["model"] == public
+    elif api == "anthropic-messages":
+        assert frames[0]["type"] == "message_start" and frames[-1]["type"] == "message_stop"
+        assert frames[0]["message"]["model"] == public
+    else:
+        assert b"[DONE]" in raw and frames[0]["model"] == public, raw[:300]
+
+
+def mixed_call(cluster, port, key, api, public, primary, backup, stream):
+    tag = primary + "-text"
+    path, body, oversize = mixed_request(api, public, tag, stream)
+    call(port, "POST", path, key, {**body, **oversize}, expect=400)
+    assert not cluster.seen(tag)
+    cluster.mock.errors[primary] = 429, "rate_limit", None
+    try:
+        with post(port, path, body, {"Authorization": "Bearer " + key}) as reply:
+            raw = reply.read()
+            assert reply.status == 200, (api, reply.status, raw[:300])
+            request = str(uuid.UUID(reply.getheader("X-Request-Id")))
+    finally:
+        cluster.mock.errors.pop(primary, None)
+    check_mixed_reply(api, raw, public, backup, stream)
+    observed = cluster.mock.mixed_calls[tag]
+    assert observed == [(primary, "mixed-large", 4096, api), (backup, "mixed-small", 4096, api)], observed
+    return request
+
+
+def mixed_models(cluster):
+    """Separate primary credentials keep one protocol's 429 cooldown from skipping another protocol's first attempt."""
+    public, backup = "mixed-alias", "mixed-backup"
+    apis = ("openai-chat", "openai-responses", "anthropic-messages", "google-gemini")
+    routes = {}
+    for mode, port in [("embedded", cluster.a), ("remote", cluster.b)]:
+        for stream, encoding in [(False, "json"), (True, "sse")]:
+            routes[mode, port, stream] = {api: f"mixed-{mode}-{encoding}-{api}" for api in apis}
+    primaries = {primary: [api] for route in routes.values() for api, primary in route.items()}
+    department_primary = "mixed-department-openai-chat"
+    primaries[department_primary] = ["openai-chat"]
+    endpoints = {**primaries, backup: list(apis)}
+    for model, context, output in [("mixed-large", 131072, 8192), ("mixed-small", 32768, 4096)]:
+        cluster.put("catalog/models/" + model, {"vendorId": "test", "displayName": model, "category": "chat",
+                    "contextWindow": context, "maxOutputTokens": output, "inputModalities": ["text"], "outputModalities": ["text"]})
+    for ep, protocols in endpoints.items():
+        cluster.put("catalog/providers/" + ep, {"name": ep, "apiKeyEnv": "MOCK_ROUTING_KEY",
+                    "baseUrl": f"http://{HOST}:{cluster.mock.server_port}/{ep}"})
+        cluster.put("catalog/endpoints/" + ep, {"modelId": "mixed-small" if ep == backup else "mixed-large",
+                    "providerId": ep, "protocols": protocols, "requestStreamUsage": True})
+    for ep, protocols in endpoints.items():
+        wait_for(lambda: call(cluster.control, "GET", "/admin/catalog/endpoints/" + ep, cluster.admin),
+                 lambda row: set(row["approvedProtocols"]) == set(protocols), "native approval for " + ep)
+    previous = call(cluster.control, "GET", "/admin/catalog/chat-failover", cluster.admin)
+    cluster.put("catalog/chat-failover", {"defaultStatuses": previous["defaultStatuses"],
+                "endpointStatuses": {**previous["endpointStatuses"], **{ep: [429] for ep in primaries}}})
+
+    def publish(route, foreign_first=False):
+        ordered = [*route.values(), backup]
+        draft = {"modelId": "mixed-large", "allowMixedModels": True,
+                 "endpoints": [{"endpointId": ep} for ep in ordered],
+                 "apiEndpoints": {api: [backup, primary] if foreign_first else [primary, backup] for api, primary in route.items()}}
+        url = "/admin/v1/api/catalog/"
+        preview = call(cluster.a, "POST", url + "publication-preview/" + public, cluster.admin, draft)
+        assert set(preview["mixedRoutes"]) == set(apis)
+        for common in preview["mixedRoutes"].values():
+            assert (common["contextWindow"], common["maxOutputTokens"]) == (32768, 4096)
+        assert [row["modelId"] for row in preview["endpoints"]] == ["mixed-large"] * len(route) + ["mixed-small"]
+        assert not any(row["publicQuote"] for row in preview["endpoints"])
+        target = url + "publications/" + public + "?expectedRevision=" + str(preview["catalogRevision"])
+        call(cluster.b, "PUT", target, cluster.admin, draft, expect=204)
+        call(cluster.a, "PUT", target, cluster.admin, draft, expect=409)
+        return wait_catalog(cluster)["revision"]
+
+    def price(resource, body):
+        call(cluster.control, "POST", "/admin/pricing/" + resource, cluster.admin, body, expect=201)
+
+    initial = routes["embedded", cluster.a, False]
+    publish(initial, foreign_first=True)
+    team, session, _ = team_account(cluster, public)
+    for card, unit, output in [("mixed-low", "1", "2"), ("mixed-cost", "2", "3"), ("mixed-sale", "4", "8")]:
+        price("cards?id=" + card, {"currency": "CNY", "rates": {"cacheHit": unit, "cacheMiss": unit, "output": output}})
+    for ep in endpoints:
+        for purpose, card in [("PURCHASE", "mixed-cost"), ("SALE", "mixed-sale")]:
+            price(f"endpoints?id={ep}&purpose={purpose}", {"mode": "CARD", "cardId": card if ep == backup else "mixed-low"})
+    price("models?id=" + public, {"rules": [{"id": "mixed", "mode": "ENDPOINT_LIST"}]})
+    wallet = "billing/wallets/" + team
+    cluster.put(wallet, {"billingMode": "PREPAID", "currency": "CNY"})
+    cluster.put(wallet + "/entries/" + str(uuid.uuid4()), {"currency": "CNY", "amount": "2", "reason": "fixture"})
+    path = "/gateway/v1/chat/completions"
+    call(cluster.a, "POST", path, cluster.key,
+         {"model": public, "messages": [{"role": "user", "content": "mixed-unauthorized"}]}, expect=403)
+    assert not cluster.seen("mixed-unauthorized")
+    # A newly issued key fences independent account refreshes after each wallet or publication edit.
+    def current_key(port, name):
+        key = call(cluster.control, "POST", "/portal/v1/api/account/keys", session,
+                   {"teamId": team, "name": name, "retryEnabled": True}, expect=201)["apiKey"]
+        wait_for_model_key(port, key, [public])
+        return key
+
+    # The alternate model is first. A tool declaration must keep the entire request on the primary model.
+    tool = {"type": "function", "function": {"name": "ping", "parameters": {"type": "object"}}}
+    call(cluster.a, "POST", path, current_key(cluster.a, "mixed-tool"), {"model": public, "max_tokens": 32, "tools": [tool],
+         "messages": [{"role": "user", "content": "mixed-tool"}]})
+    anchor = initial["openai-chat"]
+    assert cluster.mock.mixed_calls["mixed-tool"] == [(anchor, "mixed-large", 32, "openai-chat")]
+    reports = []
+    for (mode, port, stream), route in routes.items():
+        version = publish(route)
+        key = current_key(port, route["openai-chat"])
+        for api, primary in route.items():
+            request = mixed_call(cluster, port, key, api, public, primary, backup, stream)
+            mixed_settlement(cluster, request, version, primary, backup, team, public, api)
+            reports.append({"mode": mode, "api": api, "stream": stream, "requestId": request,
+                            "attempts": 2, "debited": "0.000016", "currency": "CNY"})
+    incomplete = {"model": public, "stream": True, "messages": [{"role": "user", "content": "mixed-incomplete"}]}
+    with post(cluster.b, path, incomplete, {"Authorization": "Bearer " + current_key(cluster.b, "mixed-incomplete")}) as reply:
+        assert reply.status == 200 and b"[DONE]" in reply.read()
+        request = str(uuid.UUID(reply.getheader("X-Request-Id")))
+    wait_for(lambda: cluster.query(f"SELECT sale_status FROM billing_request WHERE request_id='{request}'"),
+             lambda state: state == "missing_usage", "incomplete cache usage must remain unpriced")
+    assert cluster.query(f"SELECT count(*) FROM billing_wallet_entry WHERE request_id='{request}' AND kind='sale'") == "0"
+    # Retain the commercial sale rule. The same employee and alias now use a department key.
+    publish({**initial, "openai-chat": department_primary})
+    mixed_department(cluster, session, public, department_primary, backup)
+    cluster.put("catalog/publications/" + public, {"endpoints": [{"endpointId": anchor}],
+                "apiEndpoints": {"openai-chat": [anchor]}, "allowMixedModels": False})
+    reverted = next(row for row in wait_catalog(cluster)["publications"] if row["publicModel"] == public)
+    assert not reverted.get("mixedRoutes") and reverted["endpointIds"] == [anchor]
+    cluster.put("catalog/chat-failover", previous)
+    cluster.stats["mixedModels"] = reports
+    cluster.stats["mixedSafety"] = {"tools": "primary only", "incompleteUsage": "unpriced", "rollback": "primary only"}
+
+
+def mixed_department(cluster, session, public, primary, backup):
+    portal = "/portal/v1/api/account"
+    preset = "/admin/v1/api/settings/site/preset"
+    teams = "/admin/v1/api/accounts/teams"
+    previous = call(cluster.a, "GET", preset, cluster.admin)
+    try:
+        call(cluster.a, "PUT", preset, cluster.admin, {"sitePreset": "internal"})
+        team = call(cluster.b, "POST", teams, cluster.admin, {"name": "R&D", "internalUse": True})["id"]
+    finally:
+        call(cluster.a, "PUT", preset, cluster.admin, previous)
+    user = call(cluster.b, "GET", portal + "/me", session)["id"]
+    call(cluster.a, "PUT", f"{teams}/{team}/members/{user}", cluster.admin)
+    call(cluster.a, "PUT", f"{teams}/{team}/models", cluster.admin, {"models": [public]})
+    key = call(cluster.b, "POST", portal + "/keys", session, {
+        "teamId": team, "name": "department", "retryEnabled": True,
+    }, expect=201)["apiKey"]
+    wait_for_model_key(cluster.b, key, [public])
+    request = mixed_call(cluster, cluster.b, key, "openai-chat", public, primary, backup, True)
+    path = f"{portal}/teams/{team}/billing/requests/{request}"
+    bill = wait_for(lambda: call(cluster.a, "GET", path, session),
+                    lambda row: row.get("ready") and row.get("saleStatus") == "not_billable", "mixed department usage")
+    assert bill["delivered"] and bill["publicModel"] == public and int(bill["outputTokens"]) == 1
+    assert bill["holdState"] == "none" and bill["saleAmount"] == "-1" and "purchaseAmount" not in bill
+    assert cluster.query(f"SELECT count(*) FROM billing_wallet_entry WHERE request_id='{request}'") == "0"
+    mixed_purchases(cluster, request, primary, backup, public)
+    cluster.stats["mixedDepartment"] = {"attempts": 2, "purchase": "0.000007", "currency": "CNY", "debited": False}
+
+
+def mixed_settlement(cluster, request, version, primary, backup, team, public, api):
+    # Compare NUMERIC in PostgreSQL. The explicit 429 has no usage, the delivered attempt has 2 input + 1 output.
+    row = f"FROM billing_request WHERE request_id='{request}'"
+    wait_for(lambda: cluster.query("SELECT hold_state " + row), lambda state: state == "settled", "one mixed-model debit")
+    assert cluster.query(f"""SELECT count(*) {row} AND hold_catalog_revision={version} AND hold_max_output_tokens=4096
+        AND hold_amount*1000000=hold_max_input_tokens*4+4096*8 AND hold_team_id='{team}' AND public_model='{public}'
+        AND hold_api='{api}' AND sale_status='priced' AND sale_currency='CNY' AND sale_amount=0.000016
+        AND hold_endpoints=ARRAY['{primary}','{backup}']""") == "1"
+    mixed_purchases(cluster, request, primary, backup, public)
+    assert cluster.query(f"""SELECT count(*) FROM billing_wallet_entry WHERE request_id='{request}' AND team_id='{team}'
+        AND kind='sale' AND amount=-0.000016""") == "1"
+
+
+def mixed_purchases(cluster, request, primary, backup, public):
+    assert cluster.query(f"""SELECT count(*) FROM billing_attempt a JOIN billing_request r ON r.request_id=a.request_id
+        WHERE a.request_id='{request}' AND a.public_model='{public}' AND a.purchase_status='priced' AND (
+            (a.endpoint_id='{primary}' AND a.purchase_amount=0 AND a.attempt_id<>r.delivered_attempt_id)
+            OR (a.endpoint_id='{backup}' AND a.purchase_currency='CNY' AND a.purchase_amount=0.000007
+                AND a.cache_hit=1 AND a.cache_miss=1 AND a.output_tokens=1 AND a.attempt_id=r.delivered_attempt_id))""") == "2"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--verify-retention", action="store_true")
@@ -507,6 +773,7 @@ def main():
     parser.add_argument("--endpoint-connections-only", action="store_true", help="Exercise the per-endpoint chat limit across two gateways")
     parser.add_argument("--operator-access-only", action="store_true", help="Exercise named operator provisioning, cross-use and diagnostic billing")
     parser.add_argument("--ttft-only", action="store_true", help="Reverse the two suppliers' measured SSE latency and check both Gateways' selections")
+    parser.add_argument("--mixed-models-only", action="store_true", help="Exercise cross-model JSON and SSE failover for prepaid teams and internal departments")
     args = parser.parse_args()
     root = ROOT / "logs" / "channel-routing" / (time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6])
     root.mkdir(parents=True)
@@ -521,7 +788,9 @@ def main():
                 cluster.send(cluster.a, "route-fast", "retention-proof")
                 cluster.send(cluster.b, "route-slow", "retention-proof")
                 raise AssertionError("intentional failure to verify artifact retention")
-            if args.capabilities_only or args.endpoint_connections_only or args.operator_access_only or args.ttft_only:
+            if args.capabilities_only or args.endpoint_connections_only or args.operator_access_only or args.ttft_only or args.mixed_models_only:
+                if args.mixed_models_only:
+                    mixed_models(cluster)
                 if args.operator_access_only:
                     operator_access_checks(cluster, db)
                 if args.endpoint_connections_only:
@@ -540,6 +809,7 @@ def main():
                 print(step.__name__, "passed", flush=True)
                 (root / "result.json").write_text(json.dumps(cluster.stats, indent=2), encoding="utf-8")
             routing_capabilities(cluster)
+            mixed_models(cluster)
             cluster.crashed_lease()
             (root / "result.json").write_text(json.dumps(cluster.stats, indent=2), encoding="utf-8")
             assert not mock.leaked.is_set()

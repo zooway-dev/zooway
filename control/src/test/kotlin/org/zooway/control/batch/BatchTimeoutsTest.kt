@@ -105,7 +105,8 @@ internal class BatchTimeoutsTest {
             val release = f.job("B","12h",BatchSettings(Duration.ofHours(3)))
             assertEquals(f.started.plus(Duration.ofHours(96)),f.deadline(keep))
             assertEquals(f.started.plus(Duration.ofHours(15)),f.deadline(release))
-            assertTrue(f.catalog.endpoint("B",CatalogEndpoint(batchTimeoutReleaseConcurrency=true)))
+            assertTrue(f.catalog.endpoint("A",CatalogEndpoint(batchTimeoutReleaseConcurrency=false)))
+            assertTrue(f.catalog.endpoint("A",CatalogEndpoint()))
             assertTrue(f.catalog.endpoint("B",CatalogEndpoint()))
             pg.db.update("UPDATE async_task_resource SET poll_deadline=now()-interval '1 second' WHERE kind='batch'")
             assertTrue(f.meter.claim(setOf("A","B")).isEmpty())
@@ -150,6 +151,24 @@ internal class BatchTimeoutsTest {
                 WHERE i.batch_id=? AND r.sale_amount>0""",Int::class.java,job))
             f.review.recheck(job)
             assertTrue(f.meter.claim(setOf("A")).isEmpty())
+        }
+    }
+
+    @Test fun `incomplete evidence from a previous poll cannot clear a newer unclaimed recheck`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val f = Fixture(pg)
+            val job = f.job("A","12h").toString()
+            pg.db.update("UPDATE async_task_resource SET poll_deadline=clock_timestamp() WHERE id=?",job)
+            f.timeouts.expire()
+            f.review.recheck(job)
+            assertEquals(job,f.meter.claim(setOf("A")).single().id())
+            f.review.recheck(job)
+            pg.tx.executeWithoutResult { f.meter.finish(job,BatchCounts(0,0,1,"completed")) }
+            assertEquals("review",f.review.lookup(job)["meter_status"])
+            assertEquals(listOf(job),f.meter.claim(setOf("A")).map { it.id() })
+            assertTrue(f.meter.claim(setOf("A")).isEmpty())
+            pg.tx.executeWithoutResult { f.meter.finish(job,BatchCounts(0,0,1,"expired")) }
+            assertEquals("collected",f.review.lookup(job)["meter_status"])
         }
     }
 

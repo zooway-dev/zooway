@@ -59,9 +59,20 @@ internal class InferenceFacade(
     }
 
     fun ownRequests(user: UUID, team: UUID, page: Int, size: Int, from: Instant?, to: Instant?,
+                    publicModel: String? = null, keyId: UUID? = null, outcome: String? = null,
                     verifySession: () -> Unit): RequestPage = InferenceReadBudget.list(pageQuery) {
         requirePortalAccess(team, user)
-        val result = withRoutes(this.page(page, size, from, to, mapOf("teamId" to team.toString()), user))
+        val filters = mutableMapOf("teamId" to team.toString())
+        publicModel?.trim()?.takeIf(String::isNotEmpty)?.let {
+            if (it.length > 256 || it.any(Char::isISOControl)) badInput(uiText("inference.portalModel"))
+            filters["publicModel"] = it
+        }
+        keyId?.let { filters["keyId"] = it.toString() }
+        outcome?.trim()?.takeIf(String::isNotEmpty)?.let {
+            if (it != "ok" && it != "error" && it != "unknown") badInput(uiText("inference.portalOutcome"))
+            filters["outcome"] = it
+        }
+        val result = withRoutes(this.page(page, size, from, to, filters, user))
         requirePortalAccess(team, user)
         InferenceReadBudget.local(verifySession)
         result

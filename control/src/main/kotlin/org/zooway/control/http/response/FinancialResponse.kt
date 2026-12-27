@@ -41,7 +41,7 @@ private val moneyFields = setOf(
     "revenue", "cost", "profit", "grossProfit", "purchaseCost", "cacheSavings", "walletAvailable", "dailyBurn",
     "avgCostPer1k", "overdueAmount", "totalFrozen", "oldestHoldAmount",
 )
-private val rateObjects = setOf("rates", "baseRates", "payableRates", "listRates", "unitRatesBeforeDiscount")
+private val rateObjects = setOf("rates", "baseRates", "payableRates", "listRates", "unitRatesBeforeDiscount", "saleUnitRates")
 private val cardColumns = setOf("cache_hit", "cacheHit", "cache_miss", "cacheMiss", "cache_write", "cacheWrite",
     "cache_write_1h", "cacheWrite1h", "output")
 private val usageSeconds = setOf("duration", "seconds", "input_seconds", "output_seconds", "total_seconds",

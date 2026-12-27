@@ -1,5 +1,5 @@
 import { tr } from '../i18n/index.js'
-import { imageAddress, imageData, inlineImageLimit, inlineImageSize, rasterType, supportLink } from './supportMedia.js'
+import { imageAddress, imageData, inlineImageLimit, inlineImageSize, rasterType, supportLink } from '../../../common-fe/src/utils/supportMedia.js'
 
 export const channelLimit = 8
 const uploadLimit = 10 * 1024 * 1024

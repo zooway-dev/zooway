@@ -3,7 +3,8 @@ import { after, before, beforeEach, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, session, api, choices, language
@@ -18,7 +19,7 @@ before(async () => {
   globalThis.localStorage = { getItem: () => 'live', setItem() {} }
   globalThis.sessionStorage = { getItem: () => 'fixture-session', removeItem() {} }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
   const client = await vite.ssrLoadModule('/src/api/client.js')
@@ -366,6 +367,22 @@ test('诊断复现分别核实原接入点和发布名，不回填已下架的�
   assert.equal(calls.mock.callCount(), 0)
 })
 
+test('快速接入转试调保留指定协议、调用名与接入点，只读取配置', async t => {
+  const model = 'suite/workshop'
+  const endpointId = 'workshop-v2'
+  const calls = t.mock.method(globalThis, 'fetch', assert.fail)
+  t.mock.method(api, 'listCatalog', async kind => ({
+    items: [kind === 'endpoints' ? { id: endpointId, enabled: true } : { publicModel: model, active: true }], total: 1,
+  }))
+  for (const protocol of ['openai-responses', 'anthropic-messages', 'google-gemini', 'openai-chat']) {
+    const { page } = await render('PlaygroundOps', undefined, { initialFilter: { model, endpointId, protocol } })
+    await page.loadCatalog()
+    const request = page.diagnosticRequest
+    assert.deepEqual([request.protocol, request.publicModel, request.endpointId], [protocol, model, endpointId])
+  }
+  assert.equal(calls.mock.callCount(), 0)
+})
+
 test('仅带已下架或消失的模型书签时保持空选，不选搜索到的其他发布名或默认接入点', async t => {
   const model = 'vendor/old'
   const other = { publicModel: 'vendor/old-v2', active: true }
@@ -436,7 +453,7 @@ test('调试书签按完整发布名核实，默认项只取一条，双语标�
   assert.equal(page.form.publicModel, 'vendor/m')
   assert.equal(paths.length, 3)
   assert.ok(paths.slice(0, 2).every(path => path.includes('page=1&size=1')))
-  assert.ok(html.includes('指定接入点') && html.includes('出站请求头') && html.includes('调用费用由运营测试团队承担。'))
+  assert.ok(html.includes('指定接入点') && html.includes('出站请求头') && html.includes('计入管理员诊断，不扣客户费用'))
   language.setLocale('en')
   const playground = await render('PlaygroundOps')
   assert.ok(playground.html.includes('Specific endpoint') && playground.html.includes('Outbound headers'))

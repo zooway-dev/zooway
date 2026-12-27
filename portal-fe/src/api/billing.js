@@ -48,8 +48,9 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
         return { from: fromIso, to: toIso, timeZone: session.timeZone, ...st }
       }
       const q = new URLSearchParams({ from: fromIso, to: toIso })
+      const revision = session.authRevision
       const res = await liveFetch(`/account/teams/${encodeURIComponent(teamId)}/billing/statement?${q.toString()}`)
-      if (res?.timeZone) session.timeZone = res.timeZone
+      if (res?.timeZone && revision === session.authRevision && teamId === session.activeTeamId) session.timeZone = res.timeZone
       return res
     },
 
@@ -88,13 +89,22 @@ export function createBillingApi({ session, liveFetch, liveDownload }) {
 
     getRequestBilling(teamId, requestId, signal) {
       if (demoBuild && session.mode === 'demo') {
-        const detail = session.demo.inferenceLogDetails?.[requestId]
-        if (detail?.teamId === teamId && detail.charge) return Promise.resolve(detail.charge)
+        if (!session.user?.teams?.some(team => team.id === teamId) ||
+            (session.demo.me && session.demo.me.id !== session.user.id)) return Promise.resolve({ ready: false })
         const row = session.demo.billingRequests?.[teamId]?.find(r => r.requestId === requestId)
         if (!row) return Promise.resolve({ ready: false })
+        const wallet = session.demo.wallets?.[teamId]
+        const sale = wallet?.entries?.find(e => e.kind === 'sale' && e.requestId === requestId)
+        const hold = wallet?.reservations?.find(r => r.requestId === requestId)
         return Promise.resolve({
           ready: true, requestId, publicModel: row.publicModel, acceptedAt: row.acceptedAt,
+          teamId, protocol: row.protocol, credentialKind: row.credentialKind, delivered: row.delivered,
+          ...(row.credentialKind === 'personal' ? { keyId: row.keyId } : {}),
           saleStatus: row.status, saleAmount: row.amount, saleCurrency: row.currency, holdState: row.holdState,
+          billingMode: row.billingMode ?? '', debitedAmount: sale?.amount?.startsWith('-') ? sale.amount.slice(1) : '-1',
+          debitedCurrency: sale ? wallet.currency : '', holdAmount: hold?.amount ?? '-1',
+          holdCurrency: hold ? wallet.currency : '', holdWalletBacked: !!hold,
+          nativeLines: row.nativeLines, cacheWrite1hTokens: row.cacheWrite1hTokens ?? -1,
           cacheHitTokens: row.cacheHitTokens ?? -1, cacheMissTokens: row.cacheMissTokens ?? -1,
           cacheWriteTokens: row.cacheWriteTokens ?? -1, outputTokens: row.outputTokens ?? -1,
         })

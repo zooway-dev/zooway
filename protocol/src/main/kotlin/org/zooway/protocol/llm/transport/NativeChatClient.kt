@@ -1,6 +1,7 @@
 package org.zooway.protocol.llm.transport
 
 import org.zooway.common.catalog.ChatApi
+import org.zooway.common.routing.ChannelRouting
 import org.zooway.protocol.llm.conversion.ConvertedStream
 import org.zooway.protocol.llm.sse.AnswerParts
 import org.zooway.protocol.llm.sse.SseEventResult
@@ -44,10 +45,11 @@ internal abstract class NativeChatClient(
     protected open fun isUsageOnlyEvent(name: String?, body: ObjectNode) = false
     protected open fun errorContainer(type: String?, envelope: ObjectNode) = envelope
 
-    private fun maskErrorEvent(type: String?): ObjectNode {
+    private fun maskErrorEvent(type: String?, filtered: Boolean): ObjectNode {
         val masked = tools.jackson.databind.node.JsonNodeFactory.instance.objectNode()
         if (type != null) masked.put("type", type)
-        errorContainer(type, masked).putObject("error").put("message", "Provider request failed")
+        val error = errorContainer(type, masked).putObject("error").put("message", "Provider request failed")
+        if (filtered) error.put("code", "content_filter")
         return masked
     }
 
@@ -65,7 +67,8 @@ internal abstract class NativeChatClient(
     protected open fun outputSnapshot(type: String?, body: ObjectNode): String? = null
 
     fun events(reader: ObjectReader, mapper: ObjectMapper, record: ChatUsageLog, publicModel: String?, maskErrors: Boolean = false,
-               conversion: ConvertedStream? = null, hideUsageFrame: Boolean = false, capture: ((String?, ObjectNode) -> Unit)? = null): (String?, String, Boolean, Long) -> SseEventResult {
+               conversion: ConvertedStream? = null, hideUsageFrame: Boolean = false, sanitize: ((ObjectNode) -> Boolean)? = null,
+               capture: ((String?, ObjectNode) -> Unit)? = null): (String?, String, Boolean, Long) -> SseEventResult {
         val observe = eventObserver(record)
         val endMarker = sseEndMarker
         var sawOutput = false
@@ -79,7 +82,6 @@ internal abstract class NativeChatClient(
                     type != null && name != type) throw InvalidUpstreamResponse()
                 if (writingPublic && body == null) throw InvalidUpstreamResponse()
                 val kind = type ?: name
-                if (body != null) capture?.invoke(kind, body)
                 val delta = body?.let { outputDelta(kind, it) }?.takeIf(String::isNotEmpty)
                 val output = delta ?: if (sawOutput || body == null) null else outputSnapshot(kind, body)?.takeIf(String::isNotEmpty)
                 if (!sawOutput && output != null) {
@@ -88,17 +90,24 @@ internal abstract class NativeChatClient(
                 }
                 val owner = body?.let { eventModelOwner(kind, it, writingPublic) }
                 val reason = observe(kind, body)
-                val reportedError = api == ChatApi.CHAT_COMPLETIONS && publicModel != null && body != null && isErrorEnvelope(body)
+                // Keep reading through [DONE] so an intervening final usage event is still billed.
+                val filtered = sanitize != null && body != null && filteredOutput(body)
+                if (filtered) record.refusal(ChannelRouting.Cause.CONTENT, null)
+                val reportedError = api == ChatApi.CHAT_COMPLETIONS && body != null &&
+                    (publicModel != null && isErrorEnvelope(body) || sanitize != null && (kind == "error" || body.hasNonNull("error")))
+                val changed = body != null && sanitize?.invoke(body) == true
+                val mask = maskErrors && (reportedError || reason == "upstream_error" || sanitize != null && body?.hasNonNull("error") == true)
+                if (body != null && !(sanitize != null && mask)) capture?.invoke(kind, body)
                 // Observe the original provider model before editing the public representation.
                 val frames = if (writingPublic) conversion?.accept(kind, body) else null
                 val replacement = when {
-                    conversion != null -> null
-                    writingPublic && maskErrors && (reportedError || reason == "upstream_error") -> mapper.writeValueAsString(maskErrorEvent(kind))
-                    writingPublic && body != null && owner != null && expose(owner, publicModel) -> mapper.writeValueAsString(body)
+                    conversion != null && sanitize == null -> null
+                    mask && (writingPublic || sanitize != null) -> mapper.writeValueAsString(maskErrorEvent(kind, filtered))
+                    writingPublic && body != null && owner != null && expose(owner, publicModel) || changed -> mapper.writeValueAsString(body)
                     else -> null
                 }
                 val hide = hideUsageFrame && body != null && isUsageOnlyEvent(name, body)
-                SseEventResult(reason, replacement, reportedError, output, frames, hide, unreadable = body == null)
+                SseEventResult(reason, replacement, reportedError, output.takeUnless { sanitize != null && mask }, frames, hide, unreadable = body == null)
             }
         }
     }

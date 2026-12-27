@@ -2,38 +2,45 @@
 
 English · [简体中文](README.zh-CN.md) · [GitHub Repository](../README.md)
 
-High-performance, self-hosted AI gateway with auditable billing. Route across providers and protocols behind one API, track the cost of every upstream attempt, and bill customers once per request.
+Zooway lets you share models across departments or sell API access to customers. Start with your role below. These guides cover v0.0.3. If you run another version, use the documentation at the matching [release tag](https://github.com/zooway-dev/zooway/releases).
 
-## Operators & Infrastructure
-
-Deploy on a single 2 vCPU / 4 GiB host in minutes, customize branding, upgrade safely, and tune for scale.
+## Set up or upgrade a site
 
 | Goal | Guide |
 | --- | --- |
-| Deploy from scratch | [Deploy & first setup](deployment.md) — Install with Docker Compose, bootstrap admin, add encrypted provider keys, and grant team access. |
-| Upgrade an existing site | [Upgrade & rollback](upgrade.md) — Pin image tags, back up PostgreSQL and `.env`, and verify existing keys and bills. |
-| Tune production settings | [Environment variables](configuration.md) — All verified production settings grouped by scenario, plus copy-ready `.env` recipes. |
-| Reconcile a customer bill | [Verify one tenant charge](deployment.md#operator-bill) — Compare one customer charge against every upstream attempt and trace failures. |
+| Start a new site | [Deploy & first setup](deployment.md) — Install with Docker, create the first admin account and keep the setup token private. |
+| Get a reply from a provider | [Setup wizard](deployment.md#quick-upstream) — Fetch model names, then optionally send a short test message at the site's expense. |
+| Give people access | [Publish and deliver a model](deployment.md#publish-and-deliver) — Choose a public name and protocols, check who can use them and verify access with a member. |
+| Upgrade an existing site | [Upgrade & rollback](upgrade.md) — Drain traffic, back up the database and credentials, and check existing keys and bills before reopening. |
+| Configure production | [Environment variables](configuration.md) — Find settings for your deployment, including credentials, logging and storage. |
+| Investigate a bill | [Trace one request](deployment.md#operator-bill) — Compare one customer charge with the cost of each upstream attempt, including retries. |
 
-## Developers & Tenants
+## Choose who will use the gateway
 
-Already have a gateway URL and a team account? Check permissions, send your first request, and verify the receipt.
+| Audience | What to verify |
+| --- | --- |
+| Employees | [Department usage](deployment.md#operator-internal) — Add an employee, grant the department access and check that employee's usage without charging them. |
+| Paying individuals | [Self-service signup and top-ups](deployment.md#operator-b2c) — Check a new user's price and access, confirm a paid order reached their wallet and verify the first debit. |
+| Contract customers | [Customer delivery](deployment.md#operator-b2b) — Check the customer's effective price, prepaid funds or credit limit, then verify a member's request. |
+
+## Use a model
 
 | Goal | Guide |
 | --- | --- |
-| Make your first API call | [First API call & bill](quickstart-api.md) — Verify key access for free, then call OpenAI, Anthropic, or Gemini protocols. |
-| Verify a charge | [Check your first bill](quickstart-api.md#first-bill) — Look up `X-Request-Id` to confirm usage, debit, and released holds. |
-| Report an issue safely | [Redacted issue report](quickstart-api.md#support) — Gather the details your operator needs without exposing keys or prompts. |
-
-## Benchmarks, Roadmap & Support
-
-| Topic | Document |
-| --- | --- |
-| Capacity & latency | [Capacity benchmarks](benchmarks.md) — Forwarding and real-time billing boundaries, JFR tuning results, and reproduction steps. |
-| What's next | [Product roadmap](roadmap.md) — Highlights shipped in v0.0.2 and upcoming plans for ARM64, Nacos, and protocol benchmarks. |
-| Issues & feedback | [GitHub Issues](https://github.com/zooway-dev/zooway/issues) — Report bugs, request features, or share feedback with maintainers. |
-| Consulting & custom setup | [Contact maintainers](mailto:roamingchou@gmail.com) — Private deployment help, custom provider channels, and tuning (`roamingchou@gmail.com`). |
-| Security disclosures | [Security policy](../SECURITY.md) — Report vulnerabilities privately rather than opening a public issue. |
+| Try a model in the portal | [First API call](quickstart-api.md#first-request) — Select your team and a native protocol. Playground works without a personal key. |
+| Use an app or SDK | [Create a personal key](quickstart-api.md#personal-key) — Limit its scope and lifetime, check access for free and choose a client example. |
+| Verify usage or a charge | [Look up a request](quickstart-api.md#first-bill) — Use the request ID to check department usage, a wallet debit or a postpaid charge. |
+| Get help from your operator | [Redacted issue report](quickstart-api.md#support) — Share the request ID and symptoms privately. Leave out keys, prompts and replies. |
 
 > [!NOTE]
-> **Check retention before sending sensitive data**: the default installation retains prompts and assembled answers for 30 days. See [Branding & retention policy](deployment.md#branding-and-config) to disable new body capture.
+> Check your site's [retention settings](deployment.md#branding-and-config) before sending sensitive data. The default retention period for request bodies and assembled replies is 30 days.
+
+## Benchmarks, plans and support
+
+| Topic | Guide |
+| --- | --- |
+| Capacity and latency | [Capacity benchmarks](benchmarks.md) — Compare forwarding and live billing tests with a simulated upstream, and reproduce the measurements. |
+| Development status | [Product roadmap](roadmap.md) — Explore v0.0.3 and see what is being considered for future releases. |
+| Public feedback | [GitHub Issues](https://github.com/zooway-dev/zooway/issues) — Report a bug or describe a feature you need. |
+| Deployment help | [Contact maintainers](mailto:roamingchou@gmail.com) — Ask about private deployments, custom providers or performance tuning. |
+| Security disclosures | [Security policy](../SECURITY.md) — Report vulnerabilities privately. |

@@ -50,5 +50,5 @@ export function selectBailianRegion(form, region) {
   // Keys belong to one region. Do not carry even unsaved credentials into a different selection.
   form.apiKeyEnv = ''
   form.managedApiKey = ''
-  form.credAction = region ? 'managed' : 'keep'
+  form.credAction = 'managed'
 }

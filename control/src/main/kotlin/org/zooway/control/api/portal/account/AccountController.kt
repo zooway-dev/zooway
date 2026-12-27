@@ -27,6 +27,7 @@ internal class AccountController(
     private val attempts: PublicLoginAttempts = PublicLoginAttempts(),
 ) {
     class SessionToken(val sessionToken: String)
+    class PasswordChange(val currentPassword: String, val newPassword: String)
     data class InferenceVisibility(val visible: Boolean?)
     data class ProtocolConversion(val allowProtocolConversion: Boolean?)
 
@@ -42,6 +43,13 @@ internal class AccountController(
     @FinancialResponse
     @GetMapping("/me")
     fun me(request: HttpServletRequest) = profile.me(credentials.portalDigest(request))
+
+    @PutMapping("/me/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun password(request: HttpServletRequest, @RequestBody input: PasswordChange) =
+        attempts.authenticate(request, WebAudience.PORTAL) {
+            credentials.changePortalPassword(credentials.portalDigest(request), input.currentPassword, input.newPassword)
+        }
 
     @PutMapping("/me/inference-visibility")
     @ResponseStatus(HttpStatus.NO_CONTENT)

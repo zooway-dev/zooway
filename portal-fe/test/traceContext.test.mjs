@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 import { contextRange, orderContext, readContext, routeHash } from '../src/utils/routeContext.js'
 import { requestOperation, resolveTimeRange } from '../src/utils/format.js'
@@ -18,7 +19,7 @@ before(async () => {
   globalThis.sessionStorage = { getItem: () => '' }
   globalThis.window = { location: { origin: 'https://fixture.invalid', hash: '' }, scrollTo() {} }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
   const client = await vite.ssrLoadModule('/src/api/client.js')

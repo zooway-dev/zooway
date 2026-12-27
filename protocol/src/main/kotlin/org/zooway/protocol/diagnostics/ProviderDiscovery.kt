@@ -56,9 +56,7 @@ internal class ProviderDiscovery(private val registry: DiagnosticEndpointLookup,
     private fun read(reply: ClientResponse, id: String, privateValues: Set<String>, language: UiLanguage): Mono<ObjectNode> {
         val status = reply.statusCode().value()
         if (status !in 200..299) {
-            // Cancel even an endless error body. Provider error text and response headers are private.
-            return reply.bodyToFlux(DataBuffer::class.java).take(1).doOnNext { DataBufferUtils.release(it) }.then(
-                Mono.just(failure(id, language.text("discovery.missing"), status)))
+            return rejectDiscovery(reply, failure(id, language.text("discovery.missing"), status))
         }
         return DataBufferUtils.join(reply.bodyToFlux(DataBuffer::class.java), 2 * 1024 * 1024)
             .map { buffer ->
@@ -78,6 +76,11 @@ internal class ProviderDiscovery(private val registry: DiagnosticEndpointLookup,
             it.putArray("models")
         }
 }
+
+// Stop even an endless error body. Discard the release result, never the original buffer:
+// WebFlux's downstream DataBuffer discard hook would otherwise release Netty's own reference too.
+internal fun rejectDiscovery(reply: ClientResponse, result: ObjectNode): Mono<ObjectNode> =
+    reply.bodyToFlux(DataBuffer::class.java).take(1).map(DataBufferUtils::release).then(Mono.just(result))
 
 internal fun discoveryModels(mapper: ObjectMapper, root: JsonNode, privateValues: Set<String>): JsonNode {
     val data = root.path("data")

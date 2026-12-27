@@ -11,6 +11,7 @@ import org.zooway.common.billing.WalletReservation
 import org.zooway.common.catalog.InferenceApi
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.delegation.HttpReply
+import org.zooway.common.delegation.TRIAL_OUTPUT_TOKENS
 import org.zooway.gateway.config.GatewayAccountSettings
 import org.zooway.gateway.config.GatewayNodeSettings
 import org.zooway.gateway.control.controlRequestTrace
@@ -43,19 +44,34 @@ class WalletAdmission internal constructor(
 
     internal fun chat(
         team: UUID, model: String, api: String, candidates: List<String>, attempts: GatewayAttempts,
-        requestedMaxOutputTokens: Long?, bodyBytes: Long?, webSearch: Boolean, dispatch: (Long?) -> Mono<Void>,
+        requestedMaxOutputTokens: Long?, bodyBytes: Long?, webSearch: Boolean, catalogRevision: Long?, dispatch: (Long?) -> Mono<Void>,
     ): Mono<Void> {
         val client = attempts.client
+        // Only the single-use loopback ticket supplies this grant. Keep all configured TPM limits.
+        val trial = attempts.siteTrial
+        if (trial != null) {
+            val target = trial.target
+            if (attempts.diagnosticRequestId == null || client?.keyId() != trial.identity.keyId || team != trial.identity.teamId ||
+                target.publicModel != model || target.protocol != api || candidates.singleOrNull() != target.endpointId || webSearch)
+                return Mono.error(ResponseStatusException(HttpStatus.FORBIDDEN))
+            val cap = minOf(TRIAL_OUTPUT_TOKENS.toLong(), target.outputCap)
+            if (BillingMode.current == BillingMode.OFF || !rates.hasTokenLimit(client)) return dispatch(cap)
+            val meter = WalletReservation.Request(team, attempts.current.requestId(), model, api, candidates,
+                attempts.startedAt, instance, trial.identity.keyId, cap, bodyBytes, null, null, false, catalogRevision)
+            return rates.estimate(meter).flatMap { dispatch(minOf(cap, it.requestedMaxOutputTokens() ?: cap)) }
+        }
         if (BillingMode.current == BillingMode.OFF) return dispatch(null)
+        // Internal use is fixed at team creation. Commercial terms and Key budgets can change between snapshots.
         if (client != null && !rates.hasTokenLimit(client) && (BillingMode.current == BillingMode.USAGE_ONLY ||
-                client.unlimitedPostpaidChat() && attempts.diagnosticRequestId == null)) return dispatch(null)
+                client.internalChatWithoutHold() && attempts.diagnosticRequestId == null)) return dispatch(null)
         val request = WalletReservation.Request(team, attempts.current.requestId(), model, api, candidates,
-            attempts.startedAt, instance, attempts.client?.keyId(), requestedMaxOutputTokens, bodyBytes, null, null, webSearch)
+            attempts.startedAt, instance, attempts.client?.keyId(), requestedMaxOutputTokens, bodyBytes, null, null, webSearch, catalogRevision)
         if (BillingMode.current == BillingMode.USAGE_ONLY) return rates.estimate(request).flatMap { rated ->
             dispatch(rated.requestedMaxOutputTokens().takeIf { rated.rateEstimate() != null })
         }
         // A full-window image and a search share the same token estimate, but only search has a per-call fee.
-        val leaseEligible = !webSearch && client?.prepaidLeaseChat() == true && !rates.hasTokenLimit(client) &&
+        // A reusable lease carries no catalog revision. Quote a mixed request once for its exact candidates.
+        val leaseEligible = catalogRevision == null && !webSearch && client?.prepaidLeaseChat() == true && !rates.hasTokenLimit(client) &&
             attempts.diagnosticRequestId == null && api != ChatApi.SYSTEM_ONE.profile
         return rates.estimate(request).flatMap { rated ->
             val eligible = leaseEligible && rated.rateEstimate() == null

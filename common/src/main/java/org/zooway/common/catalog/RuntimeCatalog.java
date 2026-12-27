@@ -33,8 +33,35 @@ public record RuntimeCatalog(long revision, List<Provider> providers, List<Endpo
 
     public record Outbound(Map<String, Transport> providers, Map<String, Transport> endpoints,
                            Map<String, Compat> transforms, Isolation security) {}
+    /** Optional catalog override for a custom OpenAI-compatible origin. No credential values travel here. */
+    public record ProviderAuth(String mode, String header, @JsonInclude(JsonInclude.Include.NON_NULL) AzureBinding azure) {
+        public ProviderAuth(String mode, String header) { this(mode, header, null); }
+
+        private static final Set<String> FACTORY = Set.of("deepseek-official", "kimi-official", "bailian-beijing",
+                "volcengine-ark-beijing", "amazon-bedrock", "google-vertex", "openrouter");
+        public boolean validFor(String providerId) {
+            if (FACTORY.contains(providerId) || Provider.isBailian(providerId)) return false;
+            if ("azure".equals(mode)) return azure != null && azure.valid() && (header == null || header.isEmpty());
+            if (azure != null) return false;
+            if ("none".equals(mode) || "default".equals(mode)) return header == null || header.isEmpty();
+            if (!"header".equals(mode) || header == null || header.isEmpty() || header.length() > 128) return false;
+            for (int i = 0; i < header.length(); i++) {
+                char c = header.charAt(i);
+                if (!(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' && i > 0)) return false;
+            }
+            String name = header.toLowerCase(java.util.Locale.ROOT);
+            return !Transport.MANAGED_HEADERS.contains(name) && !name.startsWith("x-gateway-")
+                    && !name.startsWith("proxy-") && !name.startsWith("x-forwarded-") && !name.startsWith("sec-")
+                    && !Set.of("user-agent", "anthropic-version", "anthropic-beta", "forwarded", "origin", "referer",
+                            "traceparent", "tracestate", "baggage").contains(name);
+        }
+    }
     public record Transport(Map<String, String> upstreamHeaders, Map<String, String> upstreamHeaderGenerators,
-                            Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules) {
+                            Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules, ProviderAuth providerAuth) {
+        public Transport(Map<String, String> upstreamHeaders, Map<String, String> upstreamHeaderGenerators,
+                         Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules) {
+            this(upstreamHeaders, upstreamHeaderGenerators, proxy, usageFormat, forbiddenRules, null);
+        }
         public static final Set<String> MANAGED_HEADERS = Set.of(
                 "host", "content-length", "transfer-encoding", "connection", "keep-alive", "upgrade", "http2-settings",
                 "te", "trailer", "expect", "proxy-connection", "proxy-authorization", "proxy-authenticate",
@@ -42,7 +69,7 @@ public record RuntimeCatalog(long revision, List<Provider> providers, List<Endpo
                 "x-goog-api-key", "x-goog-user-project", "x-amz-security-token", "x-amz-date", "x-amz-content-sha256",
                 "x-business-id", "cookie", "set-cookie", "x-request-id", "request-id",
                 "x-attempt-id", "x-request-deadline-ms", "x-ds-trace-id", "x-gateway-attempt-result", "x-gateway-public-model",
-                "x-gateway-channel-outcome", "x-gateway-probe-id", "x-gateway-system-prompt-versions",
+                "x-gateway-channel-outcome", "x-gateway-probe-id", "x-gateway-system-prompt-versions", "x-gateway-mixed-catalog-revision",
                 "x-gateway-endpoint-id", "x-gateway-failover", "x-gateway-request-profile", "x-gateway-task-error",
                 "x-gateway-prepaid-max-output-tokens", "x-gateway-media-prepaid-limits", "x-gateway-gemini-action", "x-gateway-allow-protocol-conversion",
                 "x-gateway-key-id", "x-gateway-team-id", "x-gateway-user-id", "x-gateway-task-admission-denied",
@@ -94,10 +121,24 @@ public record RuntimeCatalog(long revision, List<Provider> providers, List<Endpo
     /** Protocol checked this endpoint against the exact catalog revision in the request URL. */
     public record EndpointCheck(String endpointId, String error) {}
 
+    /** Mixed routes carry their ordered eligible targets separately. A pre-feature reader sees a closed API. */
+    public record MixedRoute(List<String> endpointIds, long contextWindow, long maxOutputTokens) {
+        public MixedRoute {
+            endpointIds = List.copyOf(endpointIds);
+            if (contextWindow <= 0 || maxOutputTokens <= 0) throw new IllegalArgumentException("Invalid published limits");
+        }
+    }
+
     public record Publication(String publicModel, String modelId, List<String> endpointIds, Map<String, String> requestProfiles,
-                              Map<String, List<String>> apiEndpoints) {
+                              Map<String, List<String>> apiEndpoints, Map<String, MixedRoute> mixedRoutes) {
         public Publication {
             if (apiEndpoints == null) apiEndpoints = Map.of();
+            mixedRoutes = mixedRoutes == null ? Map.of() : Map.copyOf(mixedRoutes);
+        }
+
+        public Publication(String publicModel, String modelId, List<String> endpointIds, Map<String, String> requestProfiles,
+                           Map<String, List<String>> apiEndpoints) {
+            this(publicModel, modelId, endpointIds, requestProfiles, apiEndpoints, Map.of());
         }
 
         public Publication(String publicModel, String modelId, List<String> endpointIds, Map<String, String> requestProfiles) {

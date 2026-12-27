@@ -24,7 +24,7 @@ import tools.jackson.databind.node.ObjectNode
 internal class MediaBatchTest {
     @Test
     fun `expired queued native creation returns its reservation before any worker can dispatch`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val api = "dashscope-video"
             val account = NativeSettlementTest.Account(pg,api,mapOf("videoSecond" to "0.1"))
             val team = account.team
@@ -68,7 +68,7 @@ internal class MediaBatchTest {
 
     @Test
     fun `two workers share idempotent items and preserve ambiguous sync execution across restart`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val secret = UUID.randomUUID().toString()
             val credentials = AccountFixture(pg.db, pg.tx).credentials(MockEnvironment().withProperty("control.accounts.admin-token", UUID.randomUUID().toString())
                 .withProperty("control.accounts.service-token", secret))

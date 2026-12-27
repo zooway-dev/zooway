@@ -220,6 +220,15 @@ internal class SlowElasticReportTest {
                 assertEquals(ids[1],page.items.single()["requestId"])
                 assertEquals(14L,page.items.single()["usageTokens"])
                 assertFalse(page.items.single().containsKey("lookup_usage"))
+                fun filtered(number: Int = 1, model: String = accounts.customer, selected: UUID = key, outcome: String = "unknown") =
+                    queries.ownRequests(user,accounts.team,number,1,at.minusSeconds(1),at.plusSeconds(5),model,selected,outcome) {}
+                assertEquals(ids[1], filtered().items.single()["requestId"])
+                val second = filtered(2)
+                assertTrue(second.items.isEmpty())
+                assertEquals(1L, second.total)
+                assertEquals(0L, filtered(model = "not-this-model").total)
+                assertEquals(0L, filtered(selected = UUID.randomUUID()).total)
+                assertEquals(0L, filtered(outcome = "ok").total)
             }
         }
     }

@@ -16,14 +16,35 @@ internal fun catalogRead(transactions: TransactionTemplate) = TransactionTemplat
 internal const val TEAM_PUBLICATION_AUDIENCE = """($OPEN_PUBLICATION_AUDIENCE
     OR t.group_id=ANY(p.group_ids) OR p.contract_tags && t.tags)"""
 
-// An existing grant keeps its static routing semantics until its public name is managed in the catalog.
-internal const val EFFECTIVE_TEAM_MODELS = """(SELECT team.id AS team_id, g.model FROM account_team team
-    CROSS JOIN LATERAL unnest(team.granted_models) g(model)
+// Resolve the built-in identity by ID only. An explicit customer grant survives a temporary
+// opening to everyone. Never copy the expanded list into a team's stored grants.
+internal const val CONFIGURED_TEAM_MODELS = """(
+    SELECT team.id AS team_id, g.model, sys.singleton IS TRUE AS diagnostic,
+        sys.diagnostic_auto_grant IS TRUE AS auto_grant
+    FROM account_team team
+    LEFT JOIN operator_system_state sys ON sys.singleton AND sys.diagnostic_team_id=team.id
+    CROSS JOIN LATERAL (
+        SELECT unnest(team.granted_models)
+        WHERE sys.singleton IS NULL OR (NOT sys.deleted AND NOT sys.diagnostic_auto_grant)
+        UNION
+        SELECT listed.public_model FROM catalog_publication listed
+        WHERE NOT listed.deleted AND CASE WHEN sys.singleton THEN
+            NOT sys.deleted AND sys.diagnostic_auto_grant AND NOT (listed.public_model=ANY(team.denied_models))
+            ELSE listed.open_to_all_teams END
+    ) g(model) WHERE NOT team.deleted)"""
+
+// Upgraded diagnostic teams retain explicit grants (including static routes) and audience restrictions.
+// Pricing previews use projected terms instead of this current audience.
+internal const val TEAM_MODELS_IN_AUDIENCE = """(SELECT g.team_id, g.model, g.diagnostic, p.public_model IS NOT NULL AS managed
+    FROM $CONFIGURED_TEAM_MODELS g
     LEFT JOIN catalog_publication p ON p.public_model=g.model
-    LEFT JOIN $CURRENT_TEAM_TERMS t ON t.team_id=team.id
-    WHERE NOT team.deleted AND (p.public_model IS NULL OR (NOT p.deleted AND
-        EXISTS (SELECT 1 FROM $AVAILABLE_ENDPOINTS e WHERE e.public_model=p.public_model)
-        AND $TEAM_PUBLICATION_AUDIENCE)))"""
+    LEFT JOIN $CURRENT_TEAM_TERMS t ON t.team_id=g.team_id
+    WHERE p.public_model IS NULL OR (NOT p.deleted AND (g.auto_grant OR $TEAM_PUBLICATION_AUDIENCE)))"""
+
+internal const val EFFECTIVE_TEAM_MODELS = """(SELECT g.team_id, g.model, g.diagnostic
+    FROM $TEAM_MODELS_IN_AUDIENCE g
+    WHERE NOT g.managed
+       OR EXISTS (SELECT FROM $AVAILABLE_ENDPOINTS e WHERE e.public_model=g.model))"""
 
 // Arguments are SQL placeholders or column names supplied by these Control queries.
 internal fun publishedEndpointAllowed(model: String, api: String, endpoint: String) = """(SELECT

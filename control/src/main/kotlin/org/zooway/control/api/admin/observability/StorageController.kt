@@ -4,10 +4,13 @@ import org.zooway.common.i18n.uiText
 import org.zooway.control.accounts.operator.OperatorAudit
 import org.zooway.control.accounts.operator
 import org.zooway.control.http.ControlProblem
+import org.zooway.control.http.HistoryWindow
 import org.zooway.control.observability.external.ElasticStorageService
 import org.zooway.control.storage.LedgerRepackService
 import org.zooway.control.storage.PostgresStorageService
+import org.zooway.control.storage.RepackQuery
 import jakarta.servlet.http.HttpServletRequest
+import java.time.Instant
 import java.time.LocalDate
 import java.util.UUID
 import org.springframework.http.HttpStatus
@@ -16,13 +19,14 @@ import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
 
 @RestController
 @RequestMapping("/admin/operations/storage")
 internal class StorageController(private val pg: PostgresStorageService, private val elastic: ElasticStorageService,
-                                 private val repack: LedgerRepackService) {
+                                 private val repack: LedgerRepackService, private val history: RepackQuery) {
     data class Cleanup(val backend: String, val family: String, val day: LocalDate? = null,
                        val before: LocalDate? = null, val confirm: Boolean = false)
     data class Confirmation(val confirm: Boolean = false, val backupConfirmed: Boolean = false, val acknowledgeExtraDisk: Boolean = false)
@@ -61,6 +65,11 @@ internal class StorageController(private val pg: PostgresStorageService, private
         request.setAttribute(OperatorAudit.targetDetails, "week=$week, jobId=${job["id"]}")
         return job
     }
+
+    @GetMapping("/repack/jobs")
+    fun jobs(@RequestParam week: LocalDate?, @RequestParam status: String?, @RequestParam from: Instant?, @RequestParam to: Instant?,
+             @RequestParam(defaultValue = "1") page: Int, @RequestParam(defaultValue = "10") size: Int) =
+        history.jobs(week, status, HistoryWindow.observation(from, to), page, size)
 
     @GetMapping("/repack/jobs/{id}")
     fun job(@PathVariable id: UUID) = repack.job(id)

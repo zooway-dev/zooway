@@ -6,11 +6,21 @@ import org.zooway.common.delegation.DIAGNOSTIC_AUTHORIZATION_PATH
 import org.zooway.common.delegation.DIAGNOSTIC_OPERATOR_HEADER
 import org.zooway.common.id.UuidV7
 import org.zooway.control.PostgresFixture
+import org.zooway.control.api.admin.observability.TaskQueryController
+import org.zooway.control.api.admin.routing.TaskConcurrencyAdminController
+import org.zooway.control.taskconcurrency.TaskPermitRepo
+import org.zooway.control.taskconcurrency.TaskPermitReviewManager
+import org.zooway.control.taskconcurrency.TaskPermitReviewService
+import org.zooway.control.tasks.TaskQuery
 import org.zooway.control.accounts.management.TeamMembersQuery
+import org.zooway.control.accounts.operator.NavigationManager
+import org.zooway.control.accounts.operator.NavigationService
 import org.zooway.control.accounts.operator.OperatorAudit
+import org.zooway.control.accounts.store.OperatorAccountRepo
 import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.api.admin.accounts.AccountAdminController
 import org.zooway.control.api.admin.accounts.AdminSessionController
+import org.zooway.control.api.admin.accounts.NavigationController
 import org.zooway.control.api.admin.accounts.OperatorAdminController
 import org.zooway.control.api.admin.accounts.OperatorBootstrapController
 import org.zooway.control.api.admin.accounts.PersonalModelsController
@@ -20,6 +30,7 @@ import org.zooway.control.api.admin.billing.PricingController
 import org.zooway.control.api.admin.billing.WalletController
 import org.zooway.control.api.admin.catalog.CatalogAdminController
 import org.zooway.control.api.admin.catalog.OutboundAdminController
+import org.zooway.control.api.admin.catalog.ProviderProbeController
 import org.zooway.control.api.admin.catalog.RetryPoliciesController
 import org.zooway.control.api.admin.catalog.SystemPromptPrefixController
 import org.zooway.control.api.admin.platform.SiteSettingsController
@@ -32,6 +43,7 @@ import org.zooway.control.api.portal.catalog.PublicSiteController
 import org.zooway.control.billing.reports.PostpaidQuery
 import org.zooway.control.billing.reports.TeamBillingQuery
 import org.zooway.control.billing.wallet.BillingAlertQuery
+import org.zooway.control.billing.wallet.WalletQuery
 import org.zooway.control.billing.wallet.WalletRepo
 import org.zooway.control.catalog.CatalogAdministration
 import org.zooway.control.catalog.CatalogDatabase
@@ -45,6 +57,8 @@ import org.zooway.control.config.SystemConfigRepo
 import org.zooway.control.config.site.PersonalModelsQuery
 import org.zooway.control.config.site.SiteManager
 import org.zooway.control.config.site.SiteService
+import org.zooway.control.diagnostics.EndpointProbeFacade
+import org.zooway.control.diagnostics.EndpointProbeQuery
 import org.zooway.control.pageApi
 import org.zooway.control.pageResult
 import org.zooway.control.pricing.pricingAdmin
@@ -80,15 +94,21 @@ internal class OperatorAccountsTest {
         val provisioning = fixture.operatorAccounts
         private val settings = CatalogDatabase(pg.db, pg.tx)
         private val site = SiteService(SiteManager(SystemConfigRepo(pg.db), fixture.audit), PersonalModelsQuery(pg.db))
+        private val navigation = NavigationService(NavigationManager(OperatorAccountRepo(pg.db), SystemConfigRepo(pg.db), fixture.audit))
         private val wallets = fixture.wallets
         private val postpaid = PostpaidQuery(pg.db)
+        private val probes = EndpointProbeQuery(pg.db, pg.tx)
+        private val preview = EndpointProbeFacade(probes, WalletQuery(pg.db), PricingQuery(pg.db))
         private val app = MockMvcBuilders.standaloneSetup(
             BusinessPoolAdminController(credentials, pg.businessPoolService()),
             OutboundAdminController(catalog, CatalogOutboundSettings(settings)), RetryPoliciesController(catalog, CatalogRetryPolicies(settings)),
             SystemPromptPrefixController(catalog, SystemPromptPrefixes(settings)),
-            OperatorBootstrapController(credentials,provisioning), AdminSessionController(credentials, site),
+            OperatorBootstrapController(credentials,provisioning), AdminSessionController(credentials, site, navigation),
+            NavigationController(credentials, navigation),
             OperatorAdminController(credentials,provisioning,fixture.operatorQuery,OperatorAuditHistoryQuery(pg.reporting)),
-            AccountAdminController(credentials, fixture.administration),
+            AccountAdminController(credentials, fixture.administration, fixture.pricingPreview),
+            TaskQueryController(credentials, TaskQuery(pg.db)),
+            TaskConcurrencyAdminController(credentials, TaskPermitReviewService(TaskPermitReviewManager(TaskPermitRepo(pg.db), pg.tx))),
             PersonalModelsController(credentials, site), SiteSettingsController(credentials, site), PublicSiteController(site, credentials),
             PricingController(credentials, pricingAdmin(pg.db,pg.tx), EndpointCostsQuery(pg.db)),
             WalletController(credentials, wallets.funding, wallets.admission, wallets.history,
@@ -99,9 +119,8 @@ internal class OperatorAccountsTest {
             CatalogAdminController(catalog, CatalogAdministration(CatalogDatabase(pg.db, pg.tx))), pg.portalAccount(credentials),
             CatalogDirectoryController(credentials, ModelDirectory(pg.db, pg.tx, PricingQuery(pg.db))),
             PortalPublicationController(credentials, PortalPublications(PortalNoticeRepo(pg.db))),
-            DiagnosticOperationsController(catalog, provisioning, EndpointDiagnostics(CatalogDatabase(pg.db, pg.tx)),
-                org.zooway.control.diagnostics.EndpointProbeFacade(org.zooway.control.diagnostics.EndpointProbeQuery(pg.db),
-                    org.zooway.control.pricing.lookup.EndpointCostsQuery(pg.db), PricingQuery(pg.db))),
+            ProviderProbeController(catalog, EndpointDiagnostics(settings), probes, preview),
+            DiagnosticOperationsController(catalog, provisioning, EndpointDiagnostics(settings), preview),
         ).addMappedInterceptors(arrayOf("/admin/**", DIAGNOSTIC_AUTHORIZATION_PATH), OperatorAudit(credentials, catalog, fixture.audit)).pageApi(pg.mapper).build()
         val password = UUID.randomUUID().toString()
         private val initial = UUID.randomUUID().toString()
@@ -217,6 +236,10 @@ internal class OperatorAccountsTest {
             http.call(put(defaults),staff,selection,403)
             val costs = http.call(get("/admin/pricing/endpoint-costs").param("id","ds-flash"),staff).single()
             assertEquals("DEFAULT_ZERO", costs["priceSource"].asString())
+            assertEquals("DeepSeek", costs["providerName"].asString())
+            assertEquals("deepseek-flash", costs["upstreamModel"].asString())
+            assertFalse(costs["batchOnly"].asBoolean())
+            assertFalse(costs.has("apiKeyEnv") || costs.has("baseUrl") || costs.has("credentialMask"))
             assertTrue(costs["publicModels"].any { it.asString() == "deepseek-flash" })
             http.grant(id,"accounts",true,http.root)
             val initial = http.call(get(defaults),staff)
@@ -331,7 +354,7 @@ internal class OperatorAccountsTest {
     }
 
     @Test fun `legacy account lists stop at one thousand and large team details link to every member`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val http = AdminHttp(pg)
             val root = http.root
             // V1 seeds one operator, one user and one diagnostic team.
@@ -508,7 +531,7 @@ internal class OperatorAccountsTest {
     }
 
     @Test fun `operator roles apply to business routes and revoked sessions cannot revive after regrant`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val http = AdminHttp(pg)
             val id = http.user("operator")
             http.login("operator", 401)
@@ -544,7 +567,7 @@ internal class OperatorAccountsTest {
     }
 
     @Test fun `private diagnostics require the gateway and audit the named operator with catalog permission`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val http = AdminHttp(pg)
             val id = http.user("diagnostician")
             http.provision(id, "diagnostician", "audit")
@@ -580,7 +603,7 @@ internal class OperatorAccountsTest {
     }
 
     @Test fun `audit includes accepted and rejected writes for the actual operator without capturing credentials or bodies`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val http = AdminHttp(pg)
             val first = http.user("first")
             val second = http.user("second")
@@ -613,7 +636,7 @@ internal class OperatorAccountsTest {
     }
 
     @Test fun `configuration writes record their operation and target without capturing prompt or credential text`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val http = AdminHttp(pg)
             val secretPrompt = "private-prompt-" + UUID.randomUUID()
             val pool = UUID.randomUUID().toString()

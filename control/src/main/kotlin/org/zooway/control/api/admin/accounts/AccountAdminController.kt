@@ -11,6 +11,7 @@ import org.zooway.control.accounts.management.AccountAdministrationService.NewTe
 import org.zooway.control.accounts.management.AccountAdministrationService.NewUser
 import org.zooway.control.accounts.management.AccountAdministrationService.TeamExpiry
 import org.zooway.control.accounts.operator
+import org.zooway.control.pricing.preview.PricingPreviewFacade
 import jakarta.servlet.http.HttpServletRequest
 import java.util.UUID
 import org.springframework.http.HttpStatus
@@ -21,6 +22,7 @@ import org.springframework.web.bind.annotation.*
 internal class AccountAdminController(
     private val credentials: AccountCredentialsService,
     private val directory: AccountAdministrationService,
+    private val pricing: PricingPreviewFacade,
 ) {
     @PostMapping("/users")
     @ResponseStatus(HttpStatus.CREATED)
@@ -59,15 +61,33 @@ internal class AccountAdminController(
     @FinancialResponse
     @GetMapping("/teams", params=["page"])
     fun teamsPage(request: HttpServletRequest, @RequestParam page: Int, @RequestParam(defaultValue="50") size: Int,
-                  @RequestParam(required=false) q: String? = null): Map<String, Any> {
+                  @RequestParam(required=false) q: String? = null,
+                  @RequestParam(defaultValue="false") excludeDiagnostic: Boolean = false,
+                  @RequestParam(defaultValue="false") diagnosticOnly: Boolean = false,
+                  @RequestParam(defaultValue="false") internalOnly: Boolean = false,
+                  @RequestParam(defaultValue="false") commercialOnly: Boolean = false): Map<String, Any> {
         credentials.admin(request)
-        return directory.teamsPage(page, size, q)
+        return directory.teamsPage(page, size, q, excludeDiagnostic, diagnosticOnly, internalOnly, commercialOnly)
     }
 
     @GetMapping("/teams/{team}")
     fun team(request: HttpServletRequest, @PathVariable team: UUID): Map<String, Any?> {
         credentials.admin(request)
         return directory.team(team)
+    }
+
+    @GetMapping("/choices/teams")
+    fun teamChoices(request: HttpServletRequest, @RequestParam q: String, @RequestParam page: Int,
+                    @RequestParam(defaultValue = "50") size: Int): Map<String, Any> {
+        credentials.admin(request)
+        return directory.choices(page, size, q, null)
+    }
+
+    @GetMapping("/choices/users")
+    fun userChoices(request: HttpServletRequest, @RequestParam teamId: UUID, @RequestParam q: String,
+                    @RequestParam page: Int, @RequestParam(defaultValue = "50") size: Int): Map<String, Any> {
+        credentials.admin(request)
+        return directory.choices(page, size, q, teamId)
     }
 
     @PostMapping("/teams/{team}/key-options")
@@ -102,6 +122,9 @@ internal class AccountAdminController(
     @ResponseStatus(HttpStatus.NO_CONTENT)
     fun models(request: HttpServletRequest, @PathVariable team: UUID, @RequestBody grant: Models) {
         credentials.admin(request)
-        directory.models(team, grant)
+        directory.models(team, grant) { reviewed ->
+            credentials.verifyOperatorRead(request, "/admin/pricing/preview")
+            pricing.verifyGrant(team, reviewed.publicModel, reviewed.api, reviewed.revision)
+        }
     }
 }

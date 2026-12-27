@@ -2,8 +2,12 @@ package org.zooway.control.accounts.operator
 
 import org.zooway.common.access.ModelKeyFormat
 import org.zooway.common.access.ModelKeyIdentity
+import org.zooway.common.access.TrialAuthorization
+import org.zooway.common.delegation.TrialTarget
+import org.zooway.common.i18n.uiText
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.credentialDigest
+import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.newSecret
 import org.zooway.control.accounts.state.OperatorSystemRepo
 import org.zooway.control.accounts.store.AccountRepo
@@ -13,11 +17,13 @@ import org.zooway.control.accounts.store.PortalPassword
 import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.http.ControlProblem
+import org.zooway.control.http.forbidden
 import org.zooway.control.http.missing
 import java.util.UUID
 import org.springframework.http.HttpStatus
 import org.springframework.stereotype.Component
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.server.ResponseStatusException
 
 internal data class Provisioned(val userId: UUID, val diagnosticTeamId: UUID, val diagnosticKeyId: UUID)
 
@@ -31,6 +37,19 @@ internal class OperatorAccountManager(
     private val keys: PortalKeyRepo,
     private val audit: OperatorAuditRepo,
 ) {
+    fun authorizeTrial(actor: OperatorIdentity, target: TrialTarget, authorizedAt: java.time.Instant,
+                       identify: () -> ModelKeyIdentity?): TrialAuthorization = checkNotNull(tx.execute {
+        // Two Control replicas can both see the third slot. Serialize just this operator's count
+        // and audit update on the existing owner row. No network call or model execution holds it.
+        if ("catalog" !in operators.lockPermissions(actor.userId, actor.epoch)) forbidden()
+        if (audit.trialLimitReached(actor.userId)) throw ResponseStatusException(HttpStatus.TOO_MANY_REQUESTS, uiText("trial.limit"))
+        val identity = identify() ?: missing()
+        audit.auditChange("diagnostics.trial_authorized", "endpoint", target.endpointId, identity.teamId,
+            summary = mapOf("keyId" to identity.keyId, "providerId" to target.providerId, "publicModel" to target.publicModel,
+                "protocol" to target.protocol, "catalogRevision" to target.catalogRevision, "published" to target.published))
+        TrialAuthorization(identity, target, authorizedAt)
+    })
+
     fun authorizeDiagnostic(operation: String, target: String, identify: () -> ModelKeyIdentity?): ModelKeyIdentity =
         checkNotNull(tx.execute {
             val identity = identify() ?: missing()
@@ -39,11 +58,11 @@ internal class OperatorAccountManager(
             identity
         })
 
-    fun initialize(name: String, portalHash: String, operatorHash: String, requestId: String?, route: String): UUID? =
+    fun initialize(name: String, portalHash: String, operatorHash: String, requestId: String?, route: String, mustChange: Boolean): UUID? =
         tx.execute {
             val id = system.lockPendingOperator() ?: return@execute null
             accounts.initialize(id, name, portalHash)
-            operators.initialize(id, name, operatorHash)
+            operators.initialize(id, name, operatorHash, mustChange)
             system.markOperatorInitialized()
             audit.initialized(id, name, requestId, route)
             id

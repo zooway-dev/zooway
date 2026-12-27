@@ -11,6 +11,7 @@ import org.zooway.control.http.label
 import org.zooway.control.pricing.Charge
 import org.zooway.control.pricing.NativeQuantity
 import org.zooway.control.pricing.NativeUsageIssue
+import org.zooway.control.pricing.Rates
 import org.zooway.control.pricing.Tariff
 import org.zooway.control.pricing.inferenceQuantities
 import org.zooway.control.pricing.mediaLimitJson
@@ -30,6 +31,9 @@ internal data class PricingPreviewInput(
     val inputTokens: Long? = null, val cacheHitTokens: Long? = null, val outputTokens: Long? = null,
     val unit: String? = null, val quantity: BigDecimal? = null,
 ) {
+    val proposedGrant get() = targetMode == "proposed_team_grant"
+    val product get() = targetMode == "personal_product"
+
     /** Request logs use public resource paths. Publication and business-pool selectors use protocol IDs. */
     fun protocol(): String? {
         val name = api ?: return null
@@ -40,7 +44,15 @@ internal data class PricingPreviewInput(
     }
 
     fun sample(): SampleUsage {
-        if (teamId == null && targetMode != "new_personal_user" || teamId != null && targetMode !in listOf(null,"team"))
+        if (proposedGrant) {
+            // The grant replays this server-owned sample at the current time for exactly one proposal.
+            if (teamId == null || publicModel == null || api == null || at != null || businessId != null ||
+                inputTokens != null || cacheHitTokens != null || outputTokens != null || unit != null || quantity != null)
+                badInput(uiText("pricing.grantInput"))
+            return copy(targetMode = "team", inputTokens = 1000, outputTokens = 500).sample()
+        }
+        if (product && publicModel == null || teamId == null && targetMode != "new_personal_user" && !product ||
+            teamId != null && targetMode !in listOf(null,"team"))
             badInput(uiText("pricing.subject"))
         if (businessId != null && !BusinessPool.validBusinessId(businessId)) badInput(uiText("pricing.businessId"))
         if (publicModel != null && label(publicModel, 256) != publicModel || api != null && label(api, 128) != api)
@@ -171,6 +183,8 @@ internal data class Estimate(val currency: String? = null, val amount: BigDecima
 internal data class PricingPreview(
     val teamId: UUID?, val targetMode: String, val at: Instant, val groupId: String?, val tags: Set<String>,
     val models: List<Model>, val settlementCurrency: String?,
+    val grantRevision: String? = null,
+    val catalogRevision: String? = null,
 ) {
     data class Model(
         val publicModel: String, val authorized: Boolean, val reasons: List<String>,
@@ -186,5 +200,6 @@ internal data class PricingPreview(
         val purchaseCurrency: String?, val purchaseAmount: BigDecimal?,
         val saleMode: String?, val saleCardId: String?, val saleReady: Boolean, val currency: String?,
         val saleAmount: BigDecimal?, val grossProfit: BigDecimal?, val reasons: List<String>, val admissionIssues: List<String>,
+        val saleUnitRates: Rates? = null,
     )
 }

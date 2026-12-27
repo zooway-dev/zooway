@@ -1,32 +1,36 @@
 name: Backend service boundaries
 on: [push, pull_request]
 
+permissions:
+  contents: read
+
 jobs:
-  boundaries:
+  build:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:15-alpine
-        env:
-          POSTGRES_HOST_AUTH_METHOD: trust
-        ports:
-          - 127.0.0.1:5432:5432
-        # Disposable schemas dominate this suite. Keep real PostgreSQL but avoid container volume I/O.
-        options: --tmpfs /var/lib/postgresql/data:rw --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
-    env:
-      CONTROL_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/postgres
-      CONTROL_TEST_DB_USER: postgres
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      reuse: ${{ steps.scope.outputs.reuse }}
+      evidence: ${{ steps.scope.outputs.evidence }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Check CI scope for ${{ github.ref }}
+        id: scope
+        if: github.event_name == 'push' && !github.event.forced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B -m tools.ci_evidence
       - uses: actions/setup-java@v4
+        if: steps.scope.outputs.reuse != 'true'
         with:
           distribution: temurin
           java-version: '21'
           cache: maven
-      - name: Check the single SQL baseline
-        run: test "$(git ls-files -- '*.sql')" = "control/src/main/resources/db/postgresql/V1__init.sql"
+      - name: Keep versioned SQL in the Control migration directory
+        run: test -z "$(git ls-files -- '*.sql' ':!control/src/main/resources/db/postgresql/*.sql')"
       - name: Check production environment variables and public distribution
         run: |
           python3 -B tools/check_env_docs.py --strict
@@ -41,6 +45,10 @@ jobs:
         run: python3 -B -m unittest discover -s tests -p 'release_*_test.py'
       - name: Test service boundaries and controller package placement
         run: python3 -m unittest discover -s tests -p service_boundaries_test.py
+      - name: Test CI sharding and coverage checks
+        run: |
+          python3 -B -m unittest discover -s tests -p backend_ci_test.py
+          python3 -B -m unittest discover -s tests -p ci_evidence_test.py
       - name: Test layer, ownership and package width rules
         run: python3 -B -m unittest discover -s tests -p architecture_guard_test.py
       - name: Test capacity CLI, scoring and reconciliation rules
@@ -60,21 +68,54 @@ jobs:
           else
             python3 -B tools/check_architecture.py --no-cache
           fi
-      - name: Compile once and run the full JUnit suite
-        run: sh mvnw -B -Dmaven.build.cache.enabled=false -pl gateway -am clean package
-      - run: python3 tools/check_service_boundaries.py --bytecode --packaged
-      - run: python3 tools/protocol_dependencies.py --module control --forbid-cycles packages
-      - run: python3 tools/protocol_dependencies.py --module control --forbid-cycles files
-      - run: python3 tools/protocol_dependencies.py --module protocol --forbid-cycles packages
-      - run: python3 tools/protocol_dependencies.py --module protocol --forbid-cycles files
-      - run: python3 tools/protocol_dependencies.py --module common --forbid-cycles packages
-      - run: python3 tools/protocol_dependencies.py --module common --forbid-cycles files
-      - run: python3 tools/protocol_dependencies.py --module gateway --forbid-cycles packages
-      - run: python3 tools/protocol_dependencies.py --module gateway --forbid-cycles files
+      - name: Compile main and test classes and package once
+        if: steps.scope.outputs.reuse != 'true'
+        shell: bash
+        run: |
+          if [[ -d ~/.m2/repository/org/zooway ]]; then
+            mv ~/.m2/repository/org/zooway "$RUNNER_TEMP/previous-zooway"
+          fi
+          sh mvnw -B -Dmaven.build.cache.enabled=false -DskipTests -pl gateway -am clean install
+      - name: Prepare JUnit plan, bytecode and reactor dependencies
+        if: steps.scope.outputs.reuse != 'true'
+        shell: bash
+        run: |
+          workspace="$GITHUB_WORKSPACE"
+          repository="$HOME/.m2/repository"
+          mkdir -p target
+          java tools/CompiledTests.java common control protocol gateway > target/tests.tsv
+          python3 -B tools/backend_ci.py split target/tests.tsv
+          tar cf target/junit.tar {common,control,protocol,gateway}/target/{classes,test-classes} \
+            {control,protocol}/target/lib/*-runtime.jar target/control-1.txt
+          (cd "$repository" && tar cf "$workspace/target/project.tar" org/zooway/{zooway-parent,common} \
+            org/zooway/{control,protocol}/*/{*.pom,*-runtime.jar})
+          # Keep this run's SNAPSHOTs out of the shared Maven cache.
+          mv "$repository/org/zooway" "$RUNNER_TEMP/installed-zooway"
+      - uses: actions/upload-artifact@v7
+        if: steps.scope.outputs.reuse != 'true'
+        with:
+          name: evidence-plan
+          path: target/tests.tsv
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+      - uses: actions/upload-artifact@v7
+        if: steps.scope.outputs.reuse != 'true'
+        with:
+          name: junit-runtime
+          path: |
+            target/junit.tar
+            target/project.tar
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 1
       # The shutdown and login fixtures also load compiled test classes alongside the executable JARs.
       - uses: actions/upload-artifact@v7
+        if: steps.scope.outputs.reuse != 'true'
         with:
           name: smoke-runtime
+          overwrite: true
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
@@ -86,32 +127,132 @@ jobs:
             protocol/target/test-classes/
             control/target/test-classes/
 
+  junit:
+    needs: build
+    if: needs.build.outputs.reuse != 'true'
+    name: JUnit / ${{ matrix.suite }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [control-1, control-2, other]
+    services:
+      postgres:
+        image: ${{ matrix.suite != 'other' && 'postgres:15-alpine' || '' }}
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 127.0.0.1:5432:5432
+        # Disposable schemas dominate this suite. Keep real PostgreSQL but avoid container volume I/O.
+        options: --tmpfs /var/lib/postgresql/data:rw --health-cmd pg_isready --health-interval 5s --health-timeout 3s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+      - uses: actions/download-artifact@v8
+        with:
+          name: junit-runtime
+      - name: Run compiled tests with this build's dependencies
+        shell: bash
+        env:
+          SHARD: ${{ matrix.suite }}
+        run: |
+          tar xf junit.tar
+          repo="$RUNNER_TEMP/maven"
+          mkdir -p "$repo"
+          if [[ -d "$HOME/.m2/repository" ]]; then
+            tar -C "$HOME/.m2/repository" --exclude=./org/zooway -cf - . | tar -C "$repo" -xf -
+          fi
+          test ! -e "$repo/org/zooway"
+          tar -C "$repo" -xf project.tar
+          modules=common,protocol,gateway
+          args=()
+          if [[ "$SHARD" != other ]]; then
+            export CONTROL_TEST_JDBC_URL=jdbc:postgresql://127.0.0.1:5432/postgres
+            export CONTROL_TEST_DB_USER=postgres
+            export CONTROL_TEST_TIMINGS_DIR="$RUNNER_TEMP"
+            modules=control
+            # The second shard keeps default discovery, including any new test style missing from the plan.
+            filter=includesFile
+            if [[ "$SHARD" == control-2 ]]; then filter=excludesFile; fi
+            args+=("-Dsurefire.$filter=$PWD/target/control-1.txt")
+          fi
+          sh mvnw -B -Dmaven.build.cache.enabled=false "-Dmaven.repo.local=$repo" -pl "$modules" \
+            -DfailIfNoTests=true "${args[@]}" surefire:test
+          if [[ "$modules" == control ]]; then
+            echo "PostgreSQL fixture timings (summed across forks, not wall time)"
+            awk '{ count[$1]++; ns[$1]+=$2 }
+              END { for (s in count) printf "%-12s %4d calls %8.2f s total %8.1f ms mean\n", s, count[s], ns[s]/1e9, ns[s]/count[s]/1e6 }
+            ' "$CONTROL_TEST_TIMINGS_DIR"/pg-*.tsv | sort
+          fi
+          python3 -B tools/backend_ci.py report "$SHARD" > "$SHARD.tsv"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: evidence-${{ matrix.suite }}
+          path: ${{ matrix.suite }}.tsv
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  bytecode:
+    needs: build
+    if: needs.build.outputs.reuse != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: '*-runtime'
+          merge-multiple: true
+      - name: Check bytecode and packaged boundaries
+        run: |
+          tar xf junit.tar
+          python3 -B tools/check_service_boundaries.py --bytecode --packaged
+      - name: Check all eight cycle graphs
+        run: |
+          for module in control protocol common gateway; do
+            python3 -B tools/protocol_dependencies.py --module "$module" --forbid-cycles both
+          done
+
   smoke:
-    needs: boundaries
+    needs: build
+    if: needs.build.outputs.reuse != 'true'
     name: Smoke / ${{ matrix.suite }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
-          - suite: Billing spool and managed keys
+          - id: billing
+            suite: Billing spool, prepaid wallets and managed keys
             commands: |
               python3 -B tests/billing_spool_smoke.py -v
+              python3 -B tests/wallet_safety_smoke.py -v
               python3 -B tests/managed_provider_keys_smoke.py -v
-          - suite: Provider probes, Realtime and Batch
+          - id: providers
+            suite: Provider probes, Realtime and Batch
             commands: |
               python3 -B tests/provider_runtime_smoke.py ProviderRuntime.test_factory_prepaid_and_postpaid_probe_profiles
               python3 -B tests/realtime_concurrency_smoke.py RealtimeConcurrency.test_prepaid_two_sockets_rounds_vad_and_terminal_replay
               python3 -B tests/kimi_batch_smoke.py KimiBatchSmoke.test_embedded KimiBatchSmoke.test_remote
               python3 -B tests/kimi_batch_billing_smoke.py ManagedKimiBatch.test_protocol_receipt_recovers_an_unbound_prepaid_batch_and_replays_once
-          - suite: Payments and operations
+          - id: operations
+            suite: Payments and operations
             commands: |
               python3 -B tests/payment_channel_smoke.py -v
               python3 -B tests/ops_identity_smoke.py -v
               python3 -B tests/ops_wallet_smoke.py -v
               python3 -B tests/ops_pricing_smoke.py -v
               python3 -B tests/ops_finance_smoke.py -v
-          - suite: Bailian, media and login
+          - id: media
+            suite: Bailian, media and login
             commands: |
               python3 -B tests/bailian_realtime_smoke.py RealtimeTest.test_embedded_two_way_websocket RealtimeTest.test_remote_managed_websocket
               python3 -B tests/media_prepaid_smoke.py MediaPrepaid.test_shared_image_hold_and_async_video_settlement
@@ -132,4 +273,52 @@ jobs:
           name: smoke-runtime
       - name: Run smoke tests
         shell: bash
-        run: ${{ matrix.commands }}
+        env:
+          COMMANDS: ${{ matrix.commands }}
+        run: |
+          printf '%s\n' "$COMMANDS" > "$RUNNER_TEMP/commands.sh"
+          bash -eo pipefail "$RUNNER_TEMP/commands.sh" 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+          python3 -B tools/backend_ci.py smoke "$RUNNER_TEMP/commands.sh" "$RUNNER_TEMP/smoke.log" > "smoke-${{ matrix.id }}.txt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: evidence-smoke-${{ matrix.id }}
+          path: smoke-${{ matrix.id }}.txt
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  boundaries:
+    if: always()
+    needs: [build, junit, bytecode, smoke]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Accept verified main results
+        if: needs.build.outputs.reuse == 'true'
+        env:
+          EVIDENCE: ${{ needs.build.outputs.evidence }}
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.junit.result }}" = skipped
+          test "${{ needs.bytecode.result }}" = skipped
+          test "${{ needs.smoke.result }}" = skipped
+          test -n "$EVIDENCE"
+          echo "$EVIDENCE" >> "$GITHUB_STEP_SUMMARY"
+      - name: Require every upstream job to pass
+        if: needs.build.outputs.reuse != 'true'
+        run: |
+          test "${{ needs.build.result }}" = success
+          test "${{ needs.junit.result }}" = success
+          test "${{ needs.bytecode.result }}" = success
+          test "${{ needs.smoke.result }}" = success
+      - uses: actions/checkout@v4
+        if: needs.build.outputs.reuse != 'true'
+      - uses: actions/download-artifact@v8
+        if: needs.build.outputs.reuse != 'true'
+        with:
+          pattern: evidence-*
+          merge-multiple: true
+          path: evidence
+      - name: Reconcile every compiled test and smoke lane
+        if: needs.build.outputs.reuse != 'true'
+        shell: bash
+        run: python3 -B tools/backend_ci.py verify evidence | tee -a "$GITHUB_STEP_SUMMARY"

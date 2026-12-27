@@ -1,8 +1,6 @@
 .search-field { position: relative; display: inline-flex; align-items: center; }
+.zw-table :deep(td.health-reason) { max-width: 280px; overflow-wrap: anywhere; }
 .search-icon { position: absolute; left: 10px; color: var(--text-muted); pointer-events: none; }
-.search-input { padding-left: 30px; }
-.spin { animation: spin 0.9s linear infinite; }
-@keyframes spin { to { transform: rotate(360deg); } }
 .inline-check {
   display: inline-flex;
   align-items: center;
@@ -25,7 +23,10 @@
 }
 .chip-grid { display: flex; flex-wrap: wrap; gap: 6px; }
 .chip-toggle {
-  padding: 5px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 11px;
   border-radius: 999px;
   border: 1px solid var(--border-strong);
   background: var(--surface);
@@ -34,9 +35,13 @@
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
+.chip-toggle:hover {
+  border-color: rgba(0, 113, 227, 0.45);
+  color: var(--text);
+}
 .chip-toggle.active {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: #fff;
-  font-weight: 500;
+  background: var(--accent-soft);
+  border-color: rgba(0, 113, 227, 0.42);
+  color: var(--accent-soft-text);
+  font-weight: 600;
 }

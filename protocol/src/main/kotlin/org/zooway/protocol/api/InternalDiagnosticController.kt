@@ -16,6 +16,16 @@ import tools.jackson.databind.node.ObjectNode
 
 @RestController
 internal class InternalDiagnosticController(private val diagnostics: ProviderDiagnostics, private val probes: ProviderProbes) {
+    @PostMapping("/internal/provider-probes/preset-credentials")
+    fun presetCredentials(): ObjectNode = probes.presetCredentials()
+
+    @PostMapping("/internal/provider-probes/azure-identities")
+    fun azureIdentities(@RequestBody input: ObjectNode): ObjectNode = probes.azureIdentities(input.path("host").asString(""))
+
+    @PostMapping("/internal/provider-probes/trial-sync")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun syncForTrial(@RequestBody revision: Long): Mono<Void> = probes.syncForTrial(revision)
+
     @PostMapping("/internal/provider-probes/discover-models")
     fun discover(@RequestBody target: ProviderDiscoveryTarget,
                  @RequestHeader(HttpHeaders.ACCEPT_LANGUAGE, required = false) language: String?): Mono<ObjectNode> =
@@ -31,7 +41,8 @@ internal class InternalDiagnosticController(private val diagnostics: ProviderDia
                 @RequestHeader(HttpHeaders.ACCEPT_LANGUAGE, required = false) language: String?): ObjectNode =
         diagnostics.prepare(call, UiLanguage.from(language))
 
-    @PostMapping("/internal/provider-diagnostics")
+    // A previous Protocol release cannot validate a trial revision. Its missing URL must fail closed.
+    @PostMapping("/internal/provider-diagnostics", "/internal/provider-diagnostics/trial")
     fun invoke(@RequestHeader("X-Request-Deadline-Ms") deadline: Long, @RequestBody call: DiagnosticCall,
                @RequestHeader(HttpHeaders.ACCEPT_LANGUAGE, required = false) language: String?): Mono<ObjectNode> =
         Mono.deferContextual { ctx ->

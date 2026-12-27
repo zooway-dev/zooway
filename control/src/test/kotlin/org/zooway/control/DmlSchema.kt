@@ -86,7 +86,7 @@ internal class DmlSchema(val pool: HikariDataSource, val name: String) {
         if (!idle.compareAndSet(null, this)) discard()
     }
 
-    private fun discard() = dropTestSchema(pool, name)
+    private fun discard() = pgPhase("drop") { dropTestSchema(pool, name) }
 
     companion object {
         private val idle = AtomicReference<DmlSchema?>()
@@ -98,7 +98,7 @@ internal class DmlSchema(val pool: HikariDataSource, val name: String) {
         fun acquire(): DmlSchema? {
             val schema = idle.getAndSet(null) ?: return null
             try {
-                if (schema.restore()) return schema
+                if (pgPhase("reset") { schema.restore() }) return schema
             } catch (error: Throwable) {
                 schema.pool.close()
                 System.err.println("Retained PostgreSQL reset schema: ${schema.name}")

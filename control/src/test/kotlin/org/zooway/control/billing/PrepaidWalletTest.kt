@@ -8,8 +8,14 @@ import org.zooway.control.accounts.management.AccountAdministrationService
 import org.zooway.control.billing.ledger.BillingEvidenceJournal
 import org.zooway.control.billing.wallet.BillingAlertQuery
 import org.zooway.control.billing.wallet.WalletFunding
+import org.zooway.control.catalog.CatalogEndpoint
+import org.zooway.control.catalog.CatalogFixture
+import org.zooway.control.catalog.CatalogModel
+import org.zooway.control.catalog.CatalogPublication
+import org.zooway.control.catalog.PublishedEndpoint
 import org.zooway.control.config.BillingAlertSettings
 import org.zooway.control.pricing.CardVersion
+import org.zooway.control.pricing.EndpointVersion
 import org.zooway.control.pricing.PricingQuery
 import org.zooway.control.pricing.Rates
 import java.math.BigDecimal
@@ -33,7 +39,7 @@ import tools.jackson.databind.json.JsonMapper
 internal class PrepaidWalletTest {
     private val history get() = org.zooway.control.http.HistoryWindow.require(Instant.now().minusSeconds(3600),Instant.now().plusSeconds(3600))
     @Test fun `a missing or foreign Key cannot become the billing owner of a media request`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg)
             val other = UUID.randomUUID()
             pg.db.update("INSERT INTO account_team(id,name) VALUES (?,'other-team')", other)
@@ -85,7 +91,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun webSearchHoldsOneCallAndBooksOnlyReturnedResults() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg)
             val a = f.account
             f.enable(BigDecimal.TEN)
@@ -144,8 +150,123 @@ internal class PrepaidWalletTest {
         }
     }
 
+    @Test fun `one prepaid debit survives a change of terms and only the delivered web search reaches the receipt`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val f = Fixture(pg)
+            val a = f.account
+            f.enable(BigDecimal.TEN)
+            val key = pg.apiKey(f.team)
+            val owner = pg.db.queryForObject("SELECT user_id FROM account_api_key WHERE id=?", UUID::class.java, key)!!
+            val id = UUID.randomUUID().toString()
+            pg.db.update("""UPDATE catalog_endpoint SET protocols=ARRAY['openai-responses'],
+                approved_protocols=ARRAY['openai-responses'] WHERE id IN ('A','B')""")
+            a.prices.card("buy", CardVersion("CNY", Rates(BigDecimal.ONE, BigDecimal("4"), BigDecimal("8"),
+                native = mapOf("searchCall" to BigDecimal("0.004")))))
+            val at = pg.db.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+            val input = WalletReservation.Request(f.team, id, a.customer, "openai-responses", listOf("A","B"),
+                at, "gateway-1", key, null, null, null, null, true)
+            f.wallets.admission.reserve(input)
+            f.wallets.funding.configure(f.team, "POSTPAID")
+            fun receipt() = a.reports.receipt(owner, f.team, id)
+            assertEquals("PREPAID", receipt()["billingMode"])
+            assertEquals("-1", receipt()["debitedAmount"])
+            val first = a.finish(id, "first", "A", 2, 20, 8).put("api", "responses").put("startedAt", at.toString())
+            val second = a.finish(id, "second", "B", 0, 100, 50).put("api", "responses").put("startedAt", at.toString())
+            first.withObjectProperty("reconciliation").put("searchCalls", 2)
+            second.withObjectProperty("reconciliation").put("searchCalls", 1)
+            val outcome = a.outcome(id, "second").put("api", "responses").put("keyId", key.toString())
+                .put("startedAt", at.toString()).put("attemptCount", 2).put("dispatched", true)
+            a.events.accept(first)
+            a.events.accept(outcome)
+            assertEquals("-1", receipt()["saleAmount"])
+            assertEquals("-1", receipt()["debitedAmount"])
+            repeat(2) { a.events.accept(second) }
+            val paid = receipt()
+            assertEquals("PREPAID", paid["billingMode"])
+            assertEquals(true, paid["delivered"])
+            assertEquals("settled", paid["holdState"])
+            assertEquals("CNY", paid["debitedCurrency"])
+            val amount = BigDecimal("0.001152")
+            for (field in listOf("saleAmount", "debitedAmount")) assertEquals(0, amount.compareTo((paid[field] as String).toBigDecimal()))
+            val lines = pg.mapper.valueToTree<tools.jackson.databind.JsonNode>(paid["nativeLines"])
+            assertEquals(setOf("searchCall"), lines.propertyNames().toSet())
+            val line = lines.path("searchCall")
+            assertEquals(setOf("quantity","unit","amount"), line.propertyNames().toSet())
+            assertTrue(line.path("quantity").isString && line.path("amount").isString)
+            assertEquals("1", line.path("quantity").asString())
+            assertEquals("PER_CALL", line.path("unit").asString())
+            assertEquals(0, BigDecimal("0.00096").compareTo(line.path("amount").asString().toBigDecimal()))
+            f.balance(BigDecimal.TEN - amount, BigDecimal.ZERO)
+            assertEquals(paid, receipt())
+        }
+    }
+
+    @Test fun mixedChatReservesLargestQuoteOnceAndSettlesOnlyTheDeliveredAttempt() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val f = Fixture(pg)
+            val account = f.account
+            val catalog = CatalogFixture(pg.db, pg.tx)
+            val pricing = PricingQuery(pg.db)
+            val protocol = "openai-chat"
+            val model = account.customer
+            f.enable(BigDecimal.TEN)
+            catalog.publications.save(model, CatalogPublication(active = false))
+            catalog.items.model("type", CatalogModel(inputModalities = setOf("text"), outputModalities = setOf("text")))
+            catalog.items.model("backup", CatalogModel("vendor", "Alternate", "chat", contextWindow = 2048,
+                maxOutputTokens = 256, inputModalities = setOf("text"), outputModalities = setOf("text")))
+            catalog.items.endpoint("C", CatalogEndpoint("provider", "backup", setOf(protocol)))
+            pg.db.update("UPDATE catalog_endpoint SET validation_status='passed',approved_protocols=protocols WHERE id='C'")
+            val order = listOf("A", "C")
+            catalog.publications.save(model, CatalogPublication(active = true, allowMixedModels = true,
+                endpoints = order.map { PublishedEndpoint(it) }, apiEndpoints = mapOf(protocol to order)),
+                expectedRevision = catalog.publicationQuery.revision())
+            val revision = catalog.publicationQuery.revision()
+            fun now() = pg.db.queryForObject("SELECT clock_timestamp()", Timestamp::class.java)!!.toInstant()
+            assertThrows(ResponseStatusException::class.java) {
+                pricing.prepaidChatQuote(f.team, model, protocol, order, now(), 64L, 286L, catalogRevision = revision)
+            }
+            account.prices.endpoint("C", "PURCHASE", EndpointVersion(cardId = "buy"))
+            account.prices.endpoint("C", "SALE", EndpointVersion("COST_PLUS", currency = "CNY", multiplier = "2.4".toBigDecimal()))
+            val at = now()
+            fun quote(ids: List<String>, bytes: Long) =
+                pricing.prepaidChatQuote(f.team, model, protocol, ids, at, null, bytes, catalogRevision = revision)
+            assertEquals(quote(order, 286L), quote(order.reversed(), 286L))
+            assertEquals(256L, quote(order, 286L).maxOutputTokens)
+            assertEquals(20L, quote(order, 1900L).maxOutputTokens)
+            assertThrows(ResponseStatusException::class.java) { quote(order, 1920L) }
+            val id = UUID.randomUUID().toString()
+            fun request(version: Long = revision, ids: List<String> = order, bytes: Long? = 286L, limit: Long = 64L) =
+                WalletReservation.Request(f.team, id, model, protocol, ids, at, "gateway-1", null, limit, bytes, null, null, false, version)
+            val expected = BigDecimal("0.00104064")
+            repeat(2) {
+                val grant = f.wallets.admission.reserve(request())
+                assertEquals(0, expected.compareTo(grant.amount()))
+                assertEquals(64L, grant.maxOutputTokens())
+            }
+            f.balance(BigDecimal.TEN, expected)
+            for (changed in listOf(request(bytes = null), request(bytes = 287L), request(limit = 65L),
+                    request(ids = order + "B"), request(version = revision + 1))) {
+                assertEquals(HttpStatus.CONFLICT, assertThrows(ResponseStatusException::class.java) {
+                    f.wallets.admission.reserve(changed)
+                }.statusCode)
+            }
+            catalog.publications.save(model, CatalogPublication(guestVisible = false))
+            assertThrows(ResponseStatusException::class.java) { quote(order, 286L) }
+            assertEquals(0, expected.compareTo(f.wallets.admission.reserve(request()).amount()))
+            val first = account.finish(id, "first", "A", 2, 20, 8).put("startedAt", at.toString())
+            val second = account.finish(id, "second", "C", 0, 100, 50).put("startedAt", at.toString())
+            val outcome = account.outcome(id, "second").put("startedAt", at.toString()).put("attemptCount", 2).put("dispatched", true)
+            for (event in listOf(first, outcome, second, second, outcome)) account.events.accept(event)
+            f.balance(BigDecimal.TEN - BigDecimal("0.000384"), BigDecimal.ZERO)
+            assertEquals(2, pg.db.queryForObject("SELECT count(*) FROM billing_attempt WHERE request_id=? AND purchase_status='priced'",
+                Int::class.java, id))
+            assertEquals(1, pg.db.queryForObject("SELECT count(*) FROM billing_wallet_entry WHERE request_id=? AND kind='sale'",
+                Int::class.java, id))
+        }
+    }
+
     @Test fun chatInputEstimateFreezesOnceAcrossCandidates() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg)
             val funds = BigDecimal("0.001")
             f.enable(funds)
@@ -171,7 +292,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `replaying a short reservation cannot enlarge its funded output limit`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             f.enable()
             val id = UUID.randomUUID().toString()
@@ -220,7 +341,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `unfunded bills stay out of reservations and authorization does not assign the delivered sale`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg)
             f.enable()
             pg.db.update("""INSERT INTO billing_request(request_id,first_seen_at,team_id,public_model)
@@ -244,7 +365,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `only funded admissions survive a two-node burst and replays cannot reopen a closed reservation`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val other = WalletFixture(pg.db, pg.tx, PricingQuery(pg.db))
             assertEquals(HttpStatus.SERVICE_UNAVAILABLE, assertThrows(ResponseStatusException::class.java) {
@@ -291,7 +412,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `failover uses admission sale terms and late final usage spends once leaving other requests protected`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val a = f.account
             val initial = f.hold * BigDecimal.TWO
@@ -354,7 +475,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `each overdue request shows and releases only its own amount even on replay`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val f = Fixture(pg)
             f.enable(BigDecimal.TEN)
             val first = f.input(limit = 64, bytes = 286)
@@ -383,7 +504,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `switching to postpaid preserves earlier holds until each original request is resolved`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             f.enable(BigDecimal.TEN)
             val first = f.input()
@@ -420,7 +541,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `duplicate concurrent admission shares one hold and contradictory non-dispatch proof cannot free it`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val a = f.account
             f.enable()
@@ -450,7 +571,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `evidence contradicting an earlier release goes to review without spending someone else's hold`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val a = f.account
             f.enable()
@@ -469,7 +590,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun `a lost admission acknowledgement cannot recreate money and an uncertain execution waits for evidence`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val a = f.account
             f.enable()
@@ -491,7 +612,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun tokenOverrunSettlesOnceWithinReservation() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val a = f.account
             f.enable(BigDecimal.TEN)
@@ -522,7 +643,7 @@ internal class PrepaidWalletTest {
     }
 
     @Test fun chargeAboveReservationStaysInReview() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val f = Fixture(pg)
             val a = f.account
             f.enable(BigDecimal.TEN)

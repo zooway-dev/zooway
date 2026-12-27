@@ -16,11 +16,8 @@ internal class TeamBillingController(
     private val reports: BillingReportQuery,
 ) {
     @GetMapping("/account/teams/{team}/billing/statement")
-    fun statement(request: HttpServletRequest, @PathVariable team: UUID, @RequestParam from: Instant?, @RequestParam to: Instant?): Map<String, Any> {
-        reports.requireMember(credentials.user(request), team)
-        val window = HistoryWindow.require(from,to)
-        return reports.statement(team, window.from, window.to)
-    }
+    fun statement(request: HttpServletRequest, @PathVariable team: UUID, @RequestParam from: Instant?, @RequestParam to: Instant?) =
+        reports.portalStatement(credentials.user(request), team, HistoryWindow.require(from, to))
 
     @GetMapping("/account/teams/{team}/billing/requests/{requestId}")
     fun receipt(request: HttpServletRequest, @PathVariable team: UUID, @PathVariable requestId: String) =

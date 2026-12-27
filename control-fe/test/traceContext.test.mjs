@@ -3,10 +3,24 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 import { alertContext, contextRange, orderContext, readContext, routeHash } from '../src/utils/routeContext.js'
 import { requestOperation, resolveTimeRange } from '../src/utils/format.js'
+
+test('a diagnostic handoff keeps only supported chat protocols and the selected route', () => {
+  const input = { model: 'vendor/v1', endpointId: 'trial-1', protocol: 'anthropic-messages' }
+  const target = routeHash('playground', { ...input, managedApiKey: 'private' })
+  assert.deepEqual(readContext(target), input)
+  assert.ok(!target.includes('private'))
+  assert.deepEqual(readContext('#/playground?protocol=not-a-chat-api'), {})
+  const scoped = { ...input, endpointId: 'vendor/line' }
+  assert.deepEqual(readContext(routeHash('pricing', scoped)), scoped)
+  for (const endpointId of ['../other', 'vendor//line', 'vendor/sk-hidden', 'line?bad', 'vendor/..']) {
+    assert.deepEqual(readContext(routeHash('pricing', { endpointId })), {})
+  }
+})
 
 let vite
 const timeZone = 'Asia/Shanghai'
@@ -16,7 +30,7 @@ before(async () => {
   globalThis.localStorage = { getItem: () => 'live', setItem() {} }
   globalThis.sessionStorage = { getItem: () => '' }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
 })
@@ -50,8 +64,8 @@ test('充值只定位付款自然日，投递 ID 不会被当作请求，已记�
 
 test('运营台直接加载、内部切页和浏览器后退共用同一哈希上下文', async () => {
   const previous = routeHash('billing', { tab: 'rechargeOffers' })
-  globalThis.window = { location: { origin: 'https://fixture.invalid', hash: previous }, scrollTo() {} }
-  globalThis.document = { querySelector() { return null } }
+  globalThis.window = { navigator: { userAgent: '' }, location: { origin: 'https://fixture.invalid', hash: previous }, scrollTo() {}, addEventListener() {}, removeEventListener() {} }
+  globalThis.document = { querySelector() { return null }, addEventListener() {}, removeEventListener() {} }
   const view = (await vite.ssrLoadModule('/src/App.vue')).default
   let page
   await renderToString(createSSRApp({

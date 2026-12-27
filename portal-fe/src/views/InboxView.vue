@@ -1,4 +1,5 @@
 <script setup>
+import { ElButton, ElTag } from '../../../common-fe/src/utils/ui.js'
 import { tr } from '../i18n/index.js'
 import { computed, onMounted, ref } from 'vue'
 import { ArrowRight, Bell, CheckCheck, Inbox, MailOpen, ShieldAlert, Sparkles, Wallet } from 'lucide-vue-next'
@@ -11,9 +12,9 @@ const filterCat = ref('all')
 const selectedId = ref('')
 
 const catMeta = {
-  release: { get label() { return tr('发布与上新') }, cls: 'badge-brand', icon: Sparkles },
-  billing: { get label() { return tr('账务与额度') }, cls: 'badge-warn', icon: Wallet },
-  ops: { get label() { return tr('协议与运维') }, cls: 'badge-info', icon: ShieldAlert },
+  release: { get label() { return tr('发布与上新') }, cls: 'primary', icon: Sparkles },
+  billing: { get label() { return tr('账务与额度') }, cls: 'warning', icon: Wallet },
+  ops: { get label() { return tr('协议与运维') }, cls: 'info', icon: ShieldAlert },
 }
 
 const unreadCount = computed(() => messages.value.filter(m => !m.read).length)
@@ -64,19 +65,19 @@ onMounted(load)
         <p>{{ tr('集中接收团队账务余额提醒、单 Key 预算护栏通知、新模型上线及网关协议运维公告。') }}</p>
       </div>
       <div style="display: flex; align-items: center; gap: 10px">
-        <span class="badge" :class="unreadCount > 0 ? 'badge-brand' : ''">{{ tr('{0} 条未读', [unreadCount]) }}</span>
-        <button class="btn" type="button" :disabled="unreadCount === 0" @click="markAllRead">
-          <CheckCheck :size="14" /> {{ tr('全部标为已读') }} </button>
+        <ElTag size="small" :type="unreadCount > 0 ? 'primary' : 'info'">{{ tr('{0} 条未读', [unreadCount]) }}</ElTag>
+        <ElButton class="btn" :disabled="unreadCount === 0" @click="markAllRead">
+          <CheckCheck :size="14" /> {{ tr('全部标为已读') }} </ElButton>
       </div>
     </div>
 
     <div class="inbox-tabs-bar">
       <div class="tabs" style="margin: 0">
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'all' }" @click="filterCat = 'all'">{{ tr('全部 ({0})', [messages.length]) }}</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'unread' }" @click="filterCat = 'unread'">{{ tr('未读 ({0})', [unreadCount]) }}</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'billing' }" @click="filterCat = 'billing'">{{ tr('账务与额度') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'release' }" @click="filterCat = 'release'">{{ tr('发布与上新') }}</button>
-        <button type="button" class="tab-btn" :class="{ active: filterCat === 'ops' }" @click="filterCat = 'ops'">{{ tr('协议与运维') }}</button>
+        <ElButton link class="tab-btn" :class="{ active: filterCat === 'all' }" @click="filterCat = 'all'">{{ tr('全部 ({0})', [messages.length]) }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: filterCat === 'unread' }" @click="filterCat = 'unread'">{{ tr('未读 ({0})', [unreadCount]) }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: filterCat === 'billing' }" @click="filterCat = 'billing'">{{ tr('账务与额度') }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: filterCat === 'release' }" @click="filterCat = 'release'">{{ tr('发布与上新') }}</ElButton>
+        <ElButton link class="tab-btn" :class="{ active: filterCat === 'ops' }" @click="filterCat = 'ops'">{{ tr('协议与运维') }}</ElButton>
       </div>
     </div>
 
@@ -87,16 +88,11 @@ onMounted(load)
           <Inbox :size="24" style="color: var(--text-muted); margin-bottom: 8px" />
           <div>{{ tr('当前分类下暂无站内信') }}</div>
         </div>
-        <button
-          v-for="m in filtered"
-          :key="m.id"
-          type="button"
-          class="inbox-item"
-          :class="{ active: selected?.id === m.id, unread: !m.read }"
-          @click="selectMessage(m)"
-        >
+        <ElButton
+          link v-for="m in filtered" :key="m.id" class="inbox-item"
+          :class="{ active: selected?.id === m.id, unread: !m.read }" @click="selectMessage(m)">
           <div class="inbox-item-top">
-            <span class="badge" :class="catMeta[m.category]?.cls || ''">{{ catMeta[m.category]?.label || m.category }}</span>
+            <ElTag size="small" :type="catMeta[m.category]?.cls || 'info'">{{ catMeta[m.category]?.label || m.category }}</ElTag>
             <span class="num" style="font-size: 11.5px; color: var(--text-muted)">{{ formatTime(m.createdAt) }}</span>
           </div>
           <div class="inbox-item-title">
@@ -104,7 +100,7 @@ onMounted(load)
             <span>{{ m.title }}</span>
           </div>
           <div class="inbox-item-sum">{{ m.summary }}</div>
-        </button>
+        </ElButton>
       </section>
 
       <!-- Right Detail -->
@@ -112,8 +108,8 @@ onMounted(load)
         <template v-if="selected">
           <div class="detail-head">
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
-              <span class="badge" :class="catMeta[selected.category]?.cls || ''">{{ catMeta[selected.category]?.label || selected.category }}</span>
-              <span class="badge" :class="selected.read ? '' : 'badge-brand'">{{ selected.read ? tr('已读') : tr('未读') }}</span>
+              <ElTag size="small" :type="catMeta[selected.category]?.cls || 'info'">{{ catMeta[selected.category]?.label || selected.category }}</ElTag>
+              <ElTag size="small" :type="selected.read ? 'info' : 'primary'">{{ selected.read ? tr('已读') : tr('未读') }}</ElTag>
               <span class="num" style="font-size: 12px; color: var(--text-muted); margin-left: auto">{{ formatTime(selected.createdAt) }}</span>
             </div>
             <h2 style="margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.015em">{{ selected.title }}</h2>
@@ -122,10 +118,10 @@ onMounted(load)
           <div class="detail-body">{{ selected.content }}</div>
 
           <div v-if="selected.actionRoute" class="detail-foot">
-            <button class="btn btn-primary" type="button" @click="emit('navigate', selected.actionRoute)">
+            <ElButton class="btn btn-primary" @click="emit('navigate', selected.actionRoute)">
               <span>{{ selected.actionLabel || tr('立即查看') }}</span>
               <ArrowRight :size="14" />
-            </button>
+            </ElButton>
           </div>
         </template>
         <div v-else class="empty-state" style="padding: 80px 24px">
@@ -163,6 +159,9 @@ onMounted(load)
 .inbox-item {
   width: 100%;
   text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  align-items: stretch;
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;

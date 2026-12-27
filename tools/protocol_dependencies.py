@@ -173,12 +173,29 @@ def analyze(compiled, source_root=None):
     return result
 
 
+def check_cycles(module, graphs, scope, file_package=None):
+    failed = False
+    for kind in ("packages", "files") if scope == "both" else (scope,):
+        graph = graphs[kind]
+        prefix = file_package.replace(".", "/") + "/" if file_package else ""
+        checked = {node for node in graph["dependencies"] if node.startswith(prefix)}
+        if not checked:
+            raise ValueError(f"no compiled {kind} in the requested scope")
+        # Inspect the full component so a cycle that leaves and re-enters this package is still caught.
+        cycles = [group for group in graph["cyclic_components"] if checked.intersection(group)]
+        for source, target in cycle_edges(cycles, graph["dependencies"]):
+            print(f"{module} {kind}: reference in a cycle: {source} -> {target}", file=sys.stderr)
+            failed = True
+        print(f"{module}: {len(checked)} {kind} checked, {len(cycles)} cycle groups")
+    return not failed
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("compiled", type=Path, nargs="?")
     parser.add_argument("--module", choices=("protocol", "gateway", "control", "common"), default="protocol")
     parser.add_argument("--inline-sources", type=Path, help="also check imports and names of Kotlin top-level const/inline declarations")
-    parser.add_argument("--forbid-cycles", choices=("packages", "files"), help="fail if any group can reach itself through another member")
+    parser.add_argument("--forbid-cycles", choices=("packages", "files", "both"), help="fail if any group can reach itself through another member")
     parser.add_argument("--file-package", help="check file cycles touching this module-relative package or its descendants")
     args = parser.parse_args()
     if args.file_package and args.forbid_cycles != "files":
@@ -190,18 +207,10 @@ if __name__ == "__main__":
         sources = Path(args.module) / "src/main/kotlin" / PREFIX
     report = analyze(compiled.resolve(), sources)
     if args.forbid_cycles:
-        graph = report["including_inline_sources"][args.forbid_cycles]
-        prefix = args.file_package.replace(".", "/") + "/" if args.file_package else ""
-        checked = {node for node in graph["dependencies"] if node.startswith(prefix)}
-        if not checked:
-            parser.error(f"no compiled {args.forbid_cycles} in the requested scope")
-        # Inspect the full component so a cycle that leaves and re-enters this package is still caught.
-        cycles = [group for group in graph["cyclic_components"] if checked.intersection(group)]
-        unexpected = cycle_edges(cycles, graph["dependencies"])
-        for source, target in unexpected:
-            print(f"{args.module} {args.forbid_cycles}: reference in a cycle: {source} -> {target}", file=sys.stderr)
-        if unexpected:
-            sys.exit(1)
-        print(f"{args.module}: {len(checked)} {args.forbid_cycles} checked, {len(cycles)} cycle groups")
+        try:
+            if not check_cycles(args.module, report["including_inline_sources"], args.forbid_cycles, args.file_package):
+                sys.exit(1)
+        except ValueError as error:
+            parser.error(str(error))
     else:
         print(json.dumps(report, ensure_ascii=False, indent=2))

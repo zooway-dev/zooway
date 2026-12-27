@@ -14,4 +14,5 @@ export const demoHints = typeof __DEMO_BUILD__ === 'undefined' || __DEMO_BUILD__
   get analytics() { return tr('；可切至左下角「演示模式」预览完整分析面板') },
   get cost() { return tr('；可切至「演示模式」预览大客户、毛利倒挂与内部成员分摊视图') },
   get routing() { return tr('演示样例') },
+  get playgroundNoCharge() { return tr('计入管理员诊断，演示环境不扣费') },
 } : {}

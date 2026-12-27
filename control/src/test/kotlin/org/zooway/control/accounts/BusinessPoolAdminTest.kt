@@ -55,7 +55,7 @@ internal class BusinessPoolAdminTest {
     }
 
     @Test fun `administrative changes reach the key snapshot and affinity stays separated by business`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             setup(pg)
             val fixture = AccountFixture(pg.db, pg.tx)
             val credentials = fixture.credentials(MockEnvironment().withProperty("control.accounts.admin-token", adminToken)
@@ -210,7 +210,7 @@ internal class BusinessPoolAdminTest {
     }
 
     @Test fun `late stream evidence cannot replace a newer winner or a revised key`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             setup(pg)
             val at = java.time.Instant.parse("2025-01-01T00:00:00Z")
             fun remember(endpoint: String, seconds: Long, owner: UUID = team) =

@@ -1,6 +1,7 @@
 import { tr } from '../i18n/index.js'
-import { compareDecimalStrings, formatNativeUsageSummary, maskManagedCredential } from '../utils/format.js'
+import { addDecimalStrings, compareDecimalStrings, formatNativeUsageSummary, maskManagedCredential } from '../utils/format.js'
 import { columnHeaders, demoBuild, demoColumns, demoListPage, uuid } from './http.js'
+import { hasTextRates } from '../utils/pricingCard.js'
 
 function previewDemoPriceSync(state, payload) {
   const feed = state.priceSyncDemoCatalog?.[payload.source] || []
@@ -106,7 +107,69 @@ function previewDemoPriceSync(state, payload) {
   }
 }
 
-export function createBillingApi({ adminSession, liveRequest, liveDownload }, demo) {
+const pricingKeys = { cards: 'card_id', endpoints: 'endpoint_id', models: 'public_model', diagnostics: 'public_model', groups: 'group_id', teams: 'team_id' }
+
+function demoPricingHistory(state, resource, id) {
+  const all = state.pricing[resource] || []
+  const rows = resource === 'diagnostics' ? all.filter(row => row.team_id === state.teams?.find(team => team.diagnostic)?.id) : all
+  const key = pricingKeys[resource]
+  if (!id) return Array.from(new Set(rows.map(row => row[key])), value => ({ id: value }))
+  const now = Date.now()
+  return rows.filter(row => row[key] === id)
+    .sort((a, b) => Date.parse(b.effective_at) - Date.parse(a.effective_at))
+    .map(row => ({
+      ...demoColumns(row), started: Date.parse(row.effective_at) <= now,
+      versionId: row.version_id || [resource, id, row.effective_at].join('/'),
+    }))
+}
+
+function checkDemoPricing(state, resource, params, payload, demo) {
+  const history = demoPricingHistory(state, resource, params.id)
+  const occupied = history.some(row => resource !== 'endpoints' || row.purpose === params.purpose)
+  const cardId = resource === 'models' ? payload.rules[0]?.cardId : payload.cardId
+  const card = cardId && demoPricingHistory(state, 'cards', cardId).find(row => row.started)
+  if (resource === 'diagnostics') {
+    const team = state.teams?.find(row => row.diagnostic)
+    const terms = demoPricingHistory(state, 'teams', payload.teamId).find(row => row.started)
+    const quote = demo.demoDiagnosticQuote(state, team, params.id, Date.now())
+    const currency = team?.billingMode === 'PREPAID' ? team.wallet?.currency : team?.wallet?.creditCurrency
+    if (!params.createOnly || !hasTextRates(card) || payload.teamId !== team?.id || !quote.authorized || quote.rule ||
+        (terms?.versionId || null) !== payload.expectedTermsVersionId || currency && card?.currency !== currency) {
+      throw Object.assign(new Error(tr('配置已变化，请刷新后重新确认。')), { status: 409 })
+    }
+  }
+  if (occupied || resource !== 'cards' && (!card || card.versionId !== params.expectedCardVersionId ||
+      String(state.catalogRevision) !== String(params.expectedCatalogRevision))) {
+    throw Object.assign(new Error(tr('配置已变化，请刷新后重新确认。')), { status: 409 })
+  }
+}
+
+export function createBillingApi({ adminSession, liveRequest, liveDownload, hasPerm }, demo) {
+  const taskReadScope = () => hasPerm('finance') ? 'finance' : hasPerm('audit') ? 'audit' : 'operations'
+  async function walletHistory(teamId, kind, options = {}) {
+    const { page, size, limit, offset, state, from, to, reference, requestId } = options
+    const numbered = page != null || size != null || reference != null || requestId != null
+    if (numbered && (limit != null || offset != null)) throw new Error(tr('按页或按单号查询时，请去掉 limit 和 offset。'))
+    const paging = numbered ? { page: page ?? 1, size: size ?? 50 } : { limit: limit ?? 50, offset: offset ?? 0 }
+    if (demoBuild && adminSession.mode === 'demo') {
+      const list = adminSession.demo.teams.find(t => t.id === teamId)?.wallet?.[kind] || []
+      const time = row => Date.parse(row.createTime || row.createdAt)
+      const rows = list.filter(row => (!state || row.state === state) &&
+        (!requestId || row.requestId === requestId) && (!reference || row.reference === reference) &&
+        (!from || time(row) >= Date.parse(from)) && (!to || time(row) < Date.parse(to)))
+        .sort((a,b) => time(b) - time(a) || (a.kind || '').localeCompare(b.kind || '') ||
+          (a.reference || a.requestId || '').localeCompare(b.reference || b.requestId || ''))
+      return numbered ? demoListPage(rows, paging.page, paging.size) : rows.slice(paging.offset, paging.offset + paging.limit)
+    }
+    const q = new URLSearchParams(paging)
+    for (const [key, value] of Object.entries({ state, from, to, reference, requestId })) if (value) q.set(key, value)
+    const data = await liveRequest(`/billing/wallets/${encodeURIComponent(teamId)}/${kind}?${q}`, { scope: 'finance', headers: columnHeaders })
+    if (numbered && (!Array.isArray(data?.items) || !Number.isSafeInteger(data.total) ||
+        data.page !== paging.page || data.size !== paging.size)) {
+      throw new Error(tr('无法核实钱包分页结果，请检查服务版本后重试。'))
+    }
+    return data
+  }
   return {
     // [EXISTING] Admin Wallets
     async getTeamWallet(teamId) {
@@ -162,32 +225,19 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       if (demoBuild && adminSession.mode === 'demo') return demo.demoWalletEntry(adminSession.demo, teamId, 'receipt', reference, payload)
       await liveRequest(`/billing/wallets/${encodeURIComponent(teamId)}/receipts/${encodeURIComponent(reference)}`, { scope: 'finance', method: 'PUT', body: payload })
     },
-    async listAdminWalletEntries(teamId, { from, to, limit = 50, offset = 0 } = {}) {
-      if (demoBuild && adminSession.mode === 'demo') {
-        const list = adminSession.demo.teams.find(t => t.id === teamId)?.wallet?.entries || []
-        return list.slice(offset, offset + limit)
-      }
-      const q = new URLSearchParams({ limit: String(limit), offset: String(offset) })
-      if (from) q.set('from', from)
-      if (to) q.set('to', to)
-      return liveRequest(`/billing/wallets/${encodeURIComponent(teamId)}/entries?${q}`, { scope: 'finance' })
-    },
-    async listAdminWalletReservations(teamId, { state = '', from, to, limit = 50, offset = 0 } = {}) {
-      if (demoBuild && adminSession.mode === 'demo') {
-        let list = adminSession.demo.teams.find(t => t.id === teamId)?.wallet?.reservations || []
-        if (state) list = list.filter(r => r.state === state)
-        return list.slice(offset, offset + limit)
-      }
-      const q = new URLSearchParams({ limit: String(limit), offset: String(offset) })
-      if (state) q.set('state', state)
-      if (from) q.set('from', from)
-      if (to) q.set('to', to)
-      return liveRequest(`/billing/wallets/${encodeURIComponent(teamId)}/reservations?${q}`, { scope: 'finance' })
-    },
+    listAdminWalletEntries: (teamId, options) => walletHistory(teamId, 'entries', options),
+    listAdminWalletReservations: (teamId, options) => walletHistory(teamId, 'reservations', options),
     async releaseWalletHold(teamId, requestId, reason) {
       if (demoBuild && adminSession.mode === 'demo') {
         const data = adminSession.demo
-        data.alerts.frozenTeams = data.alerts.frozenTeams.filter(f => f.oldestRequestId !== requestId)
+        const wallet = data.teams.find(t => t.id === teamId)?.wallet
+        const hold = wallet?.reservations?.find(r => r.requestId === requestId)
+        if (hold?.state !== 'held') throw new Error(tr('冻结记录已变化，请重新核对。'))
+        hold.state = 'released'
+        hold.reason = reason
+        wallet.reserved = addDecimalStrings(wallet.reserved, '-' + hold.amount)
+        wallet.available = addDecimalStrings(wallet.available, hold.amount)
+        data.alerts.frozenTeams = data.alerts.frozenTeams.filter(f => f.teamId !== teamId || f.oldestRequestId !== requestId)
         const bill = data.billingDetails?.[requestId]
         if (bill) bill.hold_state = 'released'
         return
@@ -205,25 +255,21 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       return liveRequest(`/pricing/preview?${params}`, { scope: 'pricing' })
     },
     async getEndpointCosts(at, id) {
-      if (demoBuild && adminSession.mode === 'demo') return demo.demoEndpointCosts(adminSession.demo, at, id)
+      if (demoBuild && adminSession.mode === 'demo') return demo.demoEndpointCosts(adminSession.demo, at, id, !!id && !at && hasPerm('pricing'))
       const query = new URLSearchParams()
       if (at) query.set('at', at)
       if (id) query.set('id', id)
       return liveRequest(`/pricing/endpoint-costs${query.size ? '?' + query : ''}`, { scope: 'pricing' })
     },
     async listPricingHistory(resource, id = '') {
-      if (demoBuild && adminSession.mode === 'demo') {
-        const rows = adminSession.demo.pricing[resource] || []
-        return id ? rows.filter(r => Object.values(r).some(v => String(v) === id)) : [...rows]
-      }
+      if (demoBuild && adminSession.mode === 'demo') return demoPricingHistory(adminSession.demo, resource, id)
       const q = id ? `?id=${encodeURIComponent(id)}` : ''
-      return liveRequest(`/pricing/${resource}${q}`, { scope: 'pricing' })
+      return liveRequest(`/pricing/${resource}${q}`, { scope: 'pricing', headers: columnHeaders })
     },
     async getPricingPage(resource, id, page, size) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const keys = { cards: 'card_id', endpoints: 'endpoint_id', models: 'public_model', groups: 'group_id', teams: 'team_id' }
         const all = adminSession.demo.pricing[resource] || []
-        return demoListPage(id ? all.filter(row => row[keys[resource]] === id) : all, page, size)
+        return demoListPage(id ? all.filter(row => row[pricingKeys[resource]] === id) : all, page, size)
       }
       const query = new URLSearchParams({ page: String(page), size: String(size) })
       if (id) query.set('id', id)
@@ -231,14 +277,21 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
     },
     async publishPricing(resource, params, payload) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const now = new Date().toISOString()
-        const list = adminSession.demo.pricing[resource]
-        if (resource === 'groups') list.unshift({ group_id: params.id, effective_at: payload.effectiveAt || now, discount: String(payload.discount) })
-        else if (resource === 'teams') list.unshift({ team_id: params.id, effective_at: payload.effectiveAt || now, group_id: payload.groupId, tags: payload.tags || [] })
-        else if (resource === 'cards') list.unshift({ card_id: params.id, effective_at: payload.effectiveAt || now, currency: payload.currency, cache_hit: payload.rates.cacheHit, cache_miss: payload.rates.cacheMiss, cache_write: payload.rates.cacheWrite, output: payload.rates.output, multiplier: String(payload.multiplier), native_rates: payload.rates.native || {} })
-        else if (resource === 'endpoints') list.unshift({ endpoint_id: params.id, purpose: params.purpose, effective_at: payload.effectiveAt || now, mode: payload.mode, card_id: payload.cardId, currency: payload.currency, multiplier: String(payload.multiplier) })
-        else if (resource === 'models') list.unshift({ public_model: params.id, effective_at: payload.effectiveAt || now, guest_mode: payload.guestMode, guest_card_id: payload.guestCardId, undelivered_policy: payload.undeliveredPolicy, rules: payload.rules || [] })
-        return { versionId: 'demo-ver', effectiveAt: now }
+        if (params.createOnly || resource === 'diagnostics') checkDemoPricing(adminSession.demo, resource, params, payload, demo)
+        const effectiveAt = payload.effectiveAt || new Date().toISOString()
+        const versionId = uuid()
+        const version = { version_id: versionId, effective_at: effectiveAt }
+        const list = adminSession.demo.pricing[resource] ??= []
+        if (resource === 'groups') list.unshift({ ...version, group_id: params.id, discount: String(payload.discount) })
+        else if (resource === 'teams') list.unshift({ ...version, team_id: params.id, group_id: payload.groupId, tags: payload.tags || [] })
+        else if (resource === 'cards') list.unshift({ ...version, card_id: params.id, currency: payload.currency,
+          cache_hit: payload.rates.cacheHit, cache_miss: payload.rates.cacheMiss, cache_write: payload.rates.cacheWrite,
+          cache_write_1h: payload.rates.cacheWrite1h, output: payload.rates.output,
+          multiplier: String(payload.multiplier), native_rates: payload.rates.native || {} })
+        else if (resource === 'endpoints') list.unshift({ ...version, endpoint_id: params.id, purpose: params.purpose, mode: payload.mode, card_id: payload.cardId, currency: payload.currency, multiplier: String(payload.multiplier) })
+        else if (resource === 'models') list.unshift({ ...version, public_model: params.id, guest_mode: payload.guestMode, guest_card_id: payload.guestCardId, undelivered_policy: payload.undeliveredPolicy, rules: payload.rules || [] })
+        else if (resource === 'diagnostics') list.unshift({ ...version, public_model: params.id, team_id: payload.teamId, card_id: payload.cardId })
+        return { versionId, effectiveAt }
       }
       const q = new URLSearchParams(params).toString()
       return liveRequest(`/pricing/${resource}?${q}`, { scope: 'pricing', method: 'POST', body: payload })
@@ -286,19 +339,16 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       if (status) query.set('status', status)
       if (from) query.set('from', from)
       if (to) query.set('to', to)
-      return liveRequest(`/billing/${resource}?${query}`, { scope: 'finance' })
+      return liveRequest(`/billing/${resource}?${query}`, { scope: resource === 'tasks' ? taskReadScope() : 'finance' })
     },
-    async listBillingRequests({ teamId, from, to, status, page = 1, size = 50 } = {}) {
+    async listBillingRequests({ teamId, memberId, from, to, status, pendingOnly = false, publicModel, protocol, endpointId, credentialKind, page = 1, size = 50 } = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
-        const rows = Object.values(adminSession.demo.billingDetails).filter(r => (!teamId || teamId === r.team_id)
-          && (!status || status === r.sale_status) && (!from || r.accepted_at >= from) && (!to || r.accepted_at < to))
-        return { total: rows.length, items: rows.slice((page - 1) * size, page * size).map(r => ({
-          requestId: r.request_id, teamId: r.team_id, publicModel: r.public_model, saleStatus: r.sale_status,
-          saleCurrency: r.sale_currency, saleAmount: r.sale_amount, acceptedAt: r.accepted_at,
-        })) }
+        return demo.demoBillingRequests(adminSession.demo, { teamId, memberId, from, to, status, pendingOnly, publicModel, protocol, endpointId, credentialKind, page, size })
       }
       const query = new URLSearchParams({ page: String(page), size: String(size) })
-      for (const [name, value] of Object.entries({ teamId, from, to, status })) if (value) query.set(name, value)
+      if (pendingOnly) query.set('pendingOnly', 'true')
+      const filters = { teamId, memberId, from, to, status, publicModel, protocol, endpointId, credentialKind }
+      for (const [name, value] of Object.entries(filters)) if (value) query.set(name, value)
       return liveRequest(`/billing/requests?${query}`, { scope: 'finance' })
     },
     async listNativeUsage({ requestId, endpointId, from, to, page = 1, size = 50 } = {}) {
@@ -409,7 +459,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       if (filter.from) q.set('from', filter.from)
       if (filter.to) q.set('to', filter.to)
       q.set('limit', '50')
-      return liveRequest(`/billing/tasks?${q.toString()}`, { scope: 'finance' })
+      return liveRequest(`/billing/tasks?${q.toString()}`, { scope: taskReadScope(), headers: columnHeaders })
     },
     async getTaskAttempts(requestId) {
       if (demoBuild && adminSession.mode === 'demo') {
@@ -417,14 +467,23 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
           { retry_number: 0, attempt_id: 'att_01', started_at: new Date(Date.now() - 14 * 60_000).toISOString(), provider_status: 429, outcome: 'retry_pending', provider_message: 'Rate limit exceeded' },
         ]
       }
-      return liveRequest(`/billing/tasks/${encodeURIComponent(requestId)}/attempts`, { scope: 'finance' })
+      return liveRequest(`/billing/tasks/${encodeURIComponent(requestId)}/attempts`, { scope: taskReadScope(), headers: columnHeaders })
     },
-    async releaseTaskConcurrency(requestId, reason = tr('管理员手动释放超时任务持久并发名额')) {
-      if (demoBuild && adminSession.mode === 'demo') return
+    async releaseTaskConcurrency(requestId, reason) {
+      const auditReason = String(reason || '').trim()
+      if (!requestId || !auditReason) throw new Error(tr('请填写核查结论与操作原因（将写入审计日志）'))
+      if (demoBuild && adminSession.mode === 'demo') {
+        const task = adminSession.demo.tasks.find(t => t.submission_request_id === requestId)
+        if (!task) throw new Error(tr('任务已变化，请重新查询。'))
+        task.concurrency_held = false
+        task.concurrency_released = true
+        task.concurrency_releasable = false
+        return
+      }
       await liveRequest(`/billing/tasks/${encodeURIComponent(requestId)}/release-concurrency`, {
         scope: 'operations',
         method: 'POST',
-        body: { reason: String(reason || '').trim() || 'manual release' },
+        body: { reason: auditReason },
       })
     },
 
@@ -543,6 +602,11 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
       }
       return liveRequest(`/billing/recharge/offers/${encodeURIComponent(id)}`, { scope: 'finance', method: 'PUT', body: payload })
     },
+    async firstPaidUsage(publicModel) {
+      if (demoBuild && adminSession.mode === 'demo') return demo.demoFirstPaidUsage(adminSession.demo, publicModel)
+      const query = new URLSearchParams({ publicModel })
+      return liveRequest(`/billing/recharge/first-paid-usage?${query}`, { scope: 'finance' })
+    },
     async listRechargeOrders({ teamId = '', status = '', channel = '', page = 1, size = 20 } = {}) {
       const p = Math.max(1, Number(page) || 1)
       const s = Math.max(1, Math.min(200, Number(size) || 20))
@@ -590,6 +654,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload }, de
         if (target.status === 'paid' && target.providerTradeNo && target.providerTradeNo !== trade) {
           throw Object.assign(new Error(tr('订单已使用另一笔第三方流水入账。')), { status: 409 })
         }
+        if (target.status !== 'paid') target.manuallyCompleted = true
         target.status = 'paid'
         target.providerTradeNo = trade
         target.paidAt = target.paidAt || new Date().toISOString()

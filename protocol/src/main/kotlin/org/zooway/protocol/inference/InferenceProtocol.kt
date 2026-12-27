@@ -50,7 +50,7 @@ class InferenceProtocol internal constructor(private val registry: NativeEndpoin
         val accounting = context.getOrEmpty<BillingMode>(BillingMode::class.java).orElse(BillingMode.current)
         val endpoint: UpstreamEndpoint
         val request: WebClient.RequestHeadersSpec<*>
-        val credential: String
+        val credential: String?
         val reservation: BillingReservation?
         try {
             if (expires <= started.toEpochMilli()) throw ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT)
@@ -60,8 +60,7 @@ class InferenceProtocol internal constructor(private val registry: NativeEndpoin
             val recording = if (api.acceptsFile()) audioBytes(payload.path("input_audio")) else null
             if (grant?.inference()?.let { !it.covers(measureInference(api, payload, recording)) } == true)
                 throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Inference input exceeds spending authorization")
-            credential = endpoint.staticKey()
-                ?: throw ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Provider credential unavailable")
+            credential = endpoint.staticCredential()
             payload.put("model", endpoint.outboundModel)
             val uri = UriComponentsBuilder.fromUri(endpoint.baseUrl).path(api.resource).build(true).toUri()
             val outgoing = clients.clientFor(endpoint.proxy).post().uri(uri).httpRequest { wire ->
@@ -71,7 +70,7 @@ class InferenceProtocol internal constructor(private val registry: NativeEndpoin
                 wire.headers.contentType = type
                 wire.headers.accept = if (api == InferenceApi.SPEECH) listOf(MediaType.parseMediaType("audio/*"), MediaType.APPLICATION_OCTET_STREAM)
                     else listOf(MediaType.APPLICATION_JSON)
-                wire.headers.setBearerAuth(credential)
+                endpoint.applyStaticAuth(wire.headers, credential)
                 endpoint.upstreamHeaders.writeTo(wire.headers)
             }
             request = outgoing.inferenceBody(api, payload, recording)

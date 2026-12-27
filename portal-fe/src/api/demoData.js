@@ -3,6 +3,10 @@ export function createDemoState() {
   const redemptionExamples = { welcome: 'LGW-WELCOME-100', vip: 'LGW-VIP-500' }
   const teamA = '3f6a82d1-9c44-4c9a-9f11-2a0e18a00101'
   const teamB = '8b1d5e90-7712-4a8e-a134-7c2f99000202'
+  const userId = '11a0bc23-5d12-4e78-8b20-001122334455'
+  const chatKey = 'a71f0901-88aa-4111-9001-010203040506'
+  const mediaKey = 'b82e1a12-77bb-4222-9002-010203040507'
+  const evaluationKey = 'c93d2b23-66cc-4333-9003-010203040508'
   const now = Date.now()
   const hoursAgo = (h) => new Date(now - h * 3600_000).toISOString()
   const ymdAgo = (days) => new Date(now - days * 86400_000).toISOString().slice(0, 10)
@@ -346,8 +350,9 @@ export function createDemoState() {
       ],
     },
     me: {
-      id: '11a0bc23-5d12-4e78-8b20-001122334455',
+      id: userId,
       login: 'alex.chen',
+      canChangePassword: true,
       catalogOperator: true,
       email: 'alex.chen@acme-studio.cn',
       phone: '+8613800138000',
@@ -403,7 +408,7 @@ export function createDemoState() {
     },
     keys: [
       {
-        id: 'a71f0901-88aa-4111-9001-010203040506',
+        id: chatKey,
         ownerUserId: '11a0bc23-5d12-4e78-8b20-001122334455',
         get name() { return tr('客服对话生产 Key') },
         keyPrefix: 'sk-9f2a••••e81c',
@@ -426,7 +431,7 @@ export function createDemoState() {
         requests24h: 1842,
       },
       {
-        id: 'b82e1a12-77bb-4222-9002-010203040507',
+        id: mediaKey,
         ownerUserId: '11a0bc23-5d12-4e78-8b20-001122334455',
         get name() { return tr('创意生图与视频脚本') },
         keyPrefix: 'sk-userapi-dev-4c0d••••a23f',
@@ -449,7 +454,7 @@ export function createDemoState() {
         requests24h: 126,
       },
       {
-        id: 'c93d2b23-66cc-4333-9003-010203040508',
+        id: evaluationKey,
         ownerUserId: '11a0bc23-5d12-4e78-8b20-001122334455',
         get name() { return tr('Kimi Batch 夜间评测') },
         keyPrefix: 'sk-7e81••••c901',
@@ -1131,10 +1136,12 @@ export function createDemoState() {
         creditUsed: '0',
         creditCurrency: 'CNY',
         entries: [
-          { kind: 'funding', reference: 'fund-20261120-01', requestId: null, amount: '3000.0000', get reason() { return tr('2026-11 月度预充值（对公转账 #20261120088）') }, createdAt: hoursAgo(132) },
           { kind: 'sale', reference: 'req_01jdf8a290b1', requestId: 'req_01jdf8a290b1', amount: '-4.2850', reason: null, createdAt: hoursAgo(1.2) },
           { kind: 'sale', reference: 'req_01jdf7c910a8', requestId: 'req_01jdf7c910a8', amount: '-0.6800', reason: null, createdAt: hoursAgo(2.8) },
+          { kind: 'sale', reference: 'req_01jdf6a005e2', requestId: 'req_01jdf6a005e2', amount: '-3.4000', reason: null, createdAt: hoursAgo(4.1) },
+          { kind: 'sale', reference: 'req_01jdf51120f4', requestId: 'req_01jdf51120f4', amount: '-1.9240', reason: null, createdAt: hoursAgo(5.4) },
           { kind: 'adjustment', reference: 'adj-20261124-03', requestId: 'req_01jd99aa2100', amount: '0.8500', get reason() { return tr('上游异常计费差额退回') }, createdAt: hoursAgo(28) },
+          { kind: 'funding', reference: 'fund-20261120-01', requestId: null, amount: '3000.0000', get reason() { return tr('2026-11 月度预充值（对公转账 #20261120088）') }, createdAt: hoursAgo(132) },
         ],
         reservations: [
           { requestId: 'req_01jdf9911a02', publicModel: 'wan3.0-video', api: 'dashscope-video', amount: '13.6000', state: 'held', reason: null, createdAt: hoursAgo(0.15) },
@@ -1161,6 +1168,10 @@ export function createDemoState() {
     statements: {
       [teamA]: {
         totals: [{ currency: 'CNY', charges: '514.4300', adjustments: '-0.8500', exact: '513.5800', rounded: '513.58' }],
+        settlements: [
+          { kind: 'debited', currency: 'CNY', amount: '513.5800', requests: 6412 },
+          { kind: 'pending', currency: 'CNY', amount: null, requests: 2 },
+        ],
         statuses: [
           { status: 'priced', requests: 6412 },
           { status: 'awaiting_usage', requests: 2 },
@@ -1185,6 +1196,7 @@ export function createDemoState() {
       },
       [teamB]: {
         totals: [{ currency: 'CNY', charges: '1284.9000', adjustments: '0.0000', exact: '1284.9000', rounded: '1284.90' }],
+        settlements: [{ kind: 'receivable', currency: 'CNY', amount: '1284.9000', requests: 12840 }],
         statuses: [
           { status: 'priced', requests: 12840 },
           { status: 'not_billable', requests: 14 },
@@ -1209,6 +1221,8 @@ export function createDemoState() {
       [teamA]: [
         {
           requestId: 'req_01jdf8a290b1',
+          credentialKind: 'personal', keyId: chatKey, protocol: 'openai-chat', delivered: true,
+          billingMode: 'PREPAID',
           holdState: 'settled',
           acceptedAt: hoursAgo(1.2),
           publicModel: 'deepseek-v4-pro',
@@ -1227,6 +1241,8 @@ export function createDemoState() {
         },
         {
           requestId: 'req_01jdf7c910a8',
+          credentialKind: 'personal', keyId: mediaKey, protocol: 'openai-images', delivered: true,
+          billingMode: 'PREPAID',
           holdState: 'settled',
           acceptedAt: hoursAgo(2.8),
           publicModel: 'qwen-image-3.0-pro',
@@ -1242,6 +1258,8 @@ export function createDemoState() {
         },
         {
           requestId: 'req_01jdf6a005e2',
+          credentialKind: 'personal', keyId: mediaKey, protocol: 'dashscope-video', delivered: true,
+          billingMode: 'PREPAID',
           holdState: 'settled',
           acceptedAt: hoursAgo(4.1),
           publicModel: 'wan3.0-video',
@@ -1257,6 +1275,8 @@ export function createDemoState() {
         },
         {
           requestId: 'req_01jdf51120f4',
+          credentialKind: 'playground', protocol: 'openai-chat', delivered: true,
+          billingMode: 'PREPAID',
           holdState: 'settled',
           acceptedAt: hoursAgo(5.4),
           publicModel: 'qwen4-max',
@@ -1272,6 +1292,8 @@ export function createDemoState() {
         },
         {
           requestId: 'req_01jdf9911a02',
+          credentialKind: 'personal', keyId: mediaKey, protocol: 'dashscope-video', delivered: false,
+          billingMode: 'PREPAID',
           holdState: 'held',
           acceptedAt: hoursAgo(0.15),
           publicModel: 'wan3.0-video',
@@ -1285,6 +1307,8 @@ export function createDemoState() {
       [teamB]: [
         {
           requestId: 'req_01jdf4008b22',
+          credentialKind: 'personal', keyId: evaluationKey, protocol: 'openai-chat', delivered: true,
+          billingMode: 'POSTPAID',
           holdState: 'none',
           acceptedAt: hoursAgo(3.1),
           publicModel: 'kimi-k3.1-pro',
@@ -1303,6 +1327,8 @@ export function createDemoState() {
         },
         {
           requestId: 'native-resp-88102',
+          credentialKind: 'personal', keyId: evaluationKey, protocol: 'dashscope-realtime', delivered: true,
+          billingMode: 'POSTPAID',
           holdState: 'none',
           acceptedAt: hoursAgo(4.5),
           publicModel: 'qwen-audio-3.1-realtime-plus',
@@ -1325,6 +1351,7 @@ export function createDemoState() {
       [teamA]: [
         {
           id: 'mt_01jdf9911a02',
+          ownerUserId: userId,
           requestId: 'req_01jdf9911a02',
           kind: 'media',
           api: 'dashscope-video',
@@ -1336,6 +1363,7 @@ export function createDemoState() {
         },
         {
           id: 'mb_01jdf6201c90',
+          ownerUserId: userId,
           requestId: 'req_01jdf6201c90',
           kind: 'media_batch',
           api: 'media-batch',
@@ -1349,6 +1377,7 @@ export function createDemoState() {
       [teamB]: [
         {
           id: 'bt_01jdf3009a11',
+          ownerUserId: 'e4fa31dc-8512-4b15-b876-845a03199876',
           requestId: 'req_01jdf3009a11',
           kind: 'batch',
           api: 'openai-batch',
@@ -1360,6 +1389,7 @@ export function createDemoState() {
         },
         {
           id: 'bt_01jdf8810d44',
+          ownerUserId: userId,
           requestId: 'req_01jdf8810d44',
           kind: 'batch',
           api: 'openai-batch',
@@ -1421,15 +1451,16 @@ export function createDemoState() {
     inferenceLogs: {
       [teamA]: [
         {
-          requestId: 'req_file_demo', timestamp: hoursAgo(0.1), api: 'files', publicModel: '',
+          requestId: 'req_file_demo', keyId: chatKey, timestamp: hoursAgo(0.1), api: 'files', publicModel: '',
           httpMethod: 'GET', requestPath: '/v1/files/{id}', httpStatus: 200, durationMs: 21, usageTokens: -1,
         },
         {
-          requestId: 'req_task_demo', timestamp: hoursAgo(0.2), api: 'media-task', publicModel: '',
+          requestId: 'req_task_demo', keyId: mediaKey, timestamp: hoursAgo(0.2), api: 'media-task', publicModel: '',
           httpStatus: 200, durationMs: 40, usageTokens: -1,
         },
         {
           requestId: 'req_01jdf8a290b1',
+          keyId: chatKey,
           timestamp: hoursAgo(1.2),
           api: 'openai-chat',
           publicModel: 'deepseek-v4-pro',
@@ -1439,6 +1470,7 @@ export function createDemoState() {
         },
         {
           requestId: 'req_01jdf991109',
+          keyId: chatKey,
           timestamp: hoursAgo(0.4),
           api: 'openai-chat',
           publicModel: 'deepseek-v4-pro',
@@ -1448,6 +1480,7 @@ export function createDemoState() {
         },
         {
           requestId: 'req_01jdf7c910a8',
+          keyId: mediaKey,
           timestamp: hoursAgo(2.8),
           api: 'openai-images',
           publicModel: 'qwen-image-3.0-pro',
@@ -1459,6 +1492,7 @@ export function createDemoState() {
       [teamB]: [
         {
           requestId: 'req_01jdf4008b22',
+          keyId: evaluationKey,
           timestamp: hoursAgo(3.1),
           api: 'openai-chat',
           publicModel: 'kimi-k3.1-pro',

@@ -3,29 +3,36 @@ package org.zooway.control.publishing
 import org.zooway.control.audit.auditChange
 import org.zooway.control.catalog.FactoryCatalog
 import org.zooway.control.catalog.PublishedEndpoint
+import org.zooway.control.catalog.catalogJson
 import org.zooway.control.catalog.catalogRoutes
 import org.zooway.control.http.missing
 import org.springframework.jdbc.core.JdbcTemplate
 import org.springframework.stereotype.Repository
 import java.util.UUID
 
-internal data class SavedPublication(val model: String, val active: Boolean, val routes: Map<String, List<String>>)
+internal data class SavedPublication(
+    val model: String, val active: Boolean, val routes: Map<String, List<String>>,
+    val openToAllTeams: Boolean, val groups: Set<String>, val tags: Set<String>, val allowMixedModels: Boolean,
+)
 
 @Repository
 internal class PublicationRepo(private val db: JdbcTemplate) {
     fun current(key: String): SavedPublication? = db.query(
-        "SELECT model_id,active,api_endpoints FROM catalog_publication WHERE public_model=?", { row, _ ->
-            SavedPublication(row.getString(1), row.getBoolean(2), catalogRoutes(row.getString(3)))
+        """SELECT model_id,active AND NOT deleted,api_endpoints,open_to_all_teams,group_ids,contract_tags,allow_mixed_models
+            FROM catalog_publication WHERE public_model=?""", { row, _ ->
+            SavedPublication(row.getString(1), row.getBoolean(2), catalogRoutes(row.getString(3)), row.getBoolean(4),
+                (row.getArray(5).array as Array<*>).filterIsInstance<String>().toSet(),
+                (row.getArray(6).array as Array<*>).filterIsInstance<String>().toSet(), row.getBoolean(7))
         }, key).singleOrNull()
 
-    fun links(key: String): Map<String, Boolean> = db.query("""SELECT endpoint_id,public_quote FROM catalog_publication_endpoint
+    fun links(key: String): List<PublishedEndpoint> = db.query("""SELECT endpoint_id,public_quote,model_id FROM catalog_publication_endpoint
         WHERE public_model=? AND NOT deleted ORDER BY route_order,endpoint_id""", { row, _ ->
-        row.getString(1) to row.getBoolean(2)
-    }, key).toMap()
+        PublishedEndpoint(row.getString(1), row.getBoolean(2), row.getString(3))
+    }, key)
 
     fun save(key: String, model: String, active: Boolean, fields: Map<String, Any?>, restore: Boolean,
-             links: List<PublishedEndpoint>, replaceLinks: Boolean) {
-        if (replaceLinks) retireRemovedLinks(key, model, links.map { it.endpointId })
+             links: List<PublishedEndpoint>, replaceLinks: Boolean, wasOpen: Boolean, display: Map<String, Any?>) {
+        if (replaceLinks) retireRemovedLinks(key, links.map { it.endpointId })
         // model_id and active are always present. The caller holds the catalog revision lock.
         val assignments = fields.keys.map { "$it=?" } + if (restore) listOf("deleted=false") else emptyList()
         val updated = db.update("UPDATE catalog_publication SET last_update_time=clock_timestamp(), ${assignments.joinToString()} WHERE public_model=?",
@@ -35,18 +42,29 @@ internal class PublicationRepo(private val db: JdbcTemplate) {
             db.update("INSERT INTO catalog_publication(${columns.joinToString()}) VALUES (${columns.joinToString { "?" }})",
                 key, *fields.values.toTypedArray())
         }
+        if (display.isNotEmpty()) {
+            val patch = catalogJson.writeValueAsString(display.filterValues { it != null })
+            val changed = db.update("""UPDATE catalog_publication SET last_update_time=clock_timestamp(),
+                metadata=(metadata - ?::text[]) || ?::jsonb WHERE public_model=? AND NOT deleted""",
+                display.keys.toTypedArray(), patch, key)
+            if (changed != 1) missing()
+        }
         if (replaceLinks && links.isNotEmpty()) db.batchUpdate("""INSERT INTO catalog_publication_endpoint
             (public_model,endpoint_id,model_id,public_quote,route_order) VALUES (?,?,?,?,?)
             ON CONFLICT (public_model,endpoint_id) DO UPDATE SET deleted=false,public_quote=excluded.public_quote,
-            route_order=excluded.route_order,last_update_time=clock_timestamp()""",
-            links.mapIndexed { order, link -> arrayOf<Any>(key, link.endpointId, model, link.publicQuote == true, order) })
+            model_id=excluded.model_id,route_order=excluded.route_order,last_update_time=clock_timestamp()""",
+            links.mapIndexed { order, link -> arrayOf<Any>(key, link.endpointId, checkNotNull(link.modelId), link.publicQuote == true, order) })
         db.auditChange("catalog.publication_updated", "publication", key, summary = mapOf(
-            "active" to active, "modelId" to model, "endpointCount" to links.size))
+            "active" to active, "modelId" to model, "endpointCount" to links.size,
+            "displayFields" to display.keys,
+            "allowMixedModels" to fields.getValue("allow_mixed_models"),
+            "candidateModels" to links.associate { it.endpointId to it.modelId },
+            "previousOpenToAllTeams" to wasOpen, "openToAllTeams" to fields.getValue("open_to_all_teams")))
     }
 
-    private fun retireRemovedLinks(key: String, model: String, ids: List<String>) {
-        val retired = if (ids.isEmpty()) "" else " AND (model_id<>? OR endpoint_id NOT IN (${ids.joinToString { "?" }}))"
-        val args = if (ids.isEmpty()) listOf(key) else listOf(key, model) + ids
+    private fun retireRemovedLinks(key: String, ids: List<String>) {
+        val retired = if (ids.isEmpty()) "" else " AND endpoint_id NOT IN (${ids.joinToString { "?" }})"
+        val args = listOf(key) + ids
         db.update("UPDATE catalog_publication_endpoint SET last_update_time=clock_timestamp(), deleted=true WHERE public_model=? AND NOT deleted$retired",
             *args.toTypedArray())
     }

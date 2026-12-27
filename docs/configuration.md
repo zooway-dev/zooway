@@ -11,9 +11,9 @@ First-time installation generates four core secrets in your deployment folder. O
 | Ports, images, time zone, custom host disk for PostgreSQL 15 | [Deployment, ports, images & persistence](#deploy-and-storage) |
 | External PostgreSQL, read replica, master encryption & service keys | [Database, read replica & core secrets](#database-and-secrets) |
 | White-labeling, login rate limits, self-serve signup SMTP | [Branding, auth protection & SMTP](#branding-and-mail) |
-| Billing modes, prepaid leases, media & realtime voice quotas | [Billing, prepaid leases & multimodal quotas](#billing-and-media) |
+| Per-request holds or prepaid leases, media and voice limits | [Billing, prepaid leases & multimodal quotas](#billing-and-media) |
 | Disable prompt capture, plug in Elasticsearch or Prometheus | [Prompt retention, log collection & observability](#observability) |
-| Scale into microservices, configure reverse-proxy trusted IPs | [Microservices & gateway routing](#microservices-and-routing) |
+| When key and customer concurrency changes take effect, trusted proxies | [Microservices & gateway routing](#microservices-and-routing) |
 | Stateless multi-replica billing via shared NFS slots or Kafka | [Multi-replica billing transport: NFS & Kafka](#scale-out-storage) |
 | Fallback upstream API keys & cloud auth via env vars | [Upstream provider env fallbacks](#provider-env) |
 | Heap sizing, peak forwarding throughput, Netty HTTP pools | [Performance, HTTP pools & JVM tuning](#performance-and-jvm) |
@@ -67,7 +67,7 @@ First-time installation generates four core secrets in your deployment folder. O
 | `CONTROL_CATALOG_SERVICE_TOKEN` | `All nodes` | Inherits `CONTROL_ACCOUNTS_SERVICE_TOKEN` | Optional dedicated token for catalog sync calls (verified by Control and sent by Gateway/Protocol). |
 | `ZOOWAY_CREDENTIAL_KEY` | `Control` / `Protocol` | **Required for managed keys** | AES-GCM master key (e.g. `v1:<base64>`) protecting console-managed upstream API keys. Back up securely; supports multi-version rotation. |
 | `CONTROL_ALERT_ENCRYPTION_KEY` | `Control` | Empty | Optional encryption key for stored alert webhook secrets. |
-| `CONTROL_INITIAL_ADMIN_PASSWORD`, `CONTROL_INITIAL_PORTAL_PASSWORD` | `Control` | Empty | Optional initial passwords for unattended scripted bootstrap. |
+| `CONTROL_INITIAL_ADMIN_PASSWORD`, `CONTROL_INITIAL_PORTAL_PASSWORD` | `Control` | Empty | Automated setup can supply just the temporary admin password. Change it at first sign-in. Set a separate portal password during setup or later in the admin console. |
 
 ---
 
@@ -96,18 +96,26 @@ First-time installation generates four core secrets in your deployment folder. O
 <a id="billing-and-media"></a>
 ## Billing, prepaid leases & multimodal quotas
 
+**Keep the default `full` and `strict` settings for commercial teams.** Control checks funds before Gateway forwards each ordinary chat request. A lower credit limit, a new or reduced API key budget, or a switch from postpaid to prepaid applies at the next funding check, without waiting for Gateway to refresh. Unlimited postpaid teams with no key budget need approval but no hold. Existing approvals stand. If Control is unavailable, new requests cannot pass this check.
+
+**Choose `leased` only if you can accept continued use of funds already reserved.** Control holds a block of the team's balance. Gateway allocates funds locally to requests with the same quote and reports each request for settlement.
+
+- Only ordinary prepaid chats with no key budget and no tokens-per-minute (TPM) limit on the key, member or team qualify. Cross-model failover and web search still require individual approval.
+- After you add a key budget, a Gateway with an older [account snapshot](#microservices-and-routing) may still use a valid lease.
+- The team wallet's `inherit` setting follows the site policy. Switching a team to `strict` stops new grants immediately. Gateway stops using existing blocks when it receives a recall on a heartbeat or the lease expires.
+
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
-| `CONTROL_BILLING_MODE` | `All nodes` | `full` (`full` \| `usage-only` \| `off`) | `full` = full wallet holds, two-sided ledger and settlement; `usage-only` = track actual usage without charging wallets; `off` = routing & live metrics only. |
-| `CONTROL_PREPAID_RESERVE_MODE` | `Control` / `Gateway` | `strict` (`strict` \| `leased`) | `strict` = per-request balance hold in Control; `leased` = short-lived prepaid budget leases held in Gateway memory for higher throughput. |
-| `CONTROL_PREPAID_LEASE_TEAM_CAP` | `Control` | `64` | Maximum total active leased budget per prepaid team (in team currency) under `leased` mode. |
-| `CONTROL_PREPAID_LEASE_POD_CAP` | `Control` | `0` (unlimited per pod) | Optional per-Gateway-Pod leased budget cap; `0` defers to team cap. |
+| `CONTROL_BILLING_MODE` | `All nodes` | `full` (`full` \| `usage-only` \| `off`) | `full` records provider costs and prepaid debits or postpaid receivables for commercial teams. Internal departments track only usage and provider costs. `usage-only` records usage alone. `off` disables billing. |
+| `CONTROL_PREPAID_RESERVE_MODE` | `Control` | `strict` (`strict` \| `leased`) | `strict` places a hold per prepaid request. `leased` allows short-lived leases for eligible chats. Control can fall back to individual holds when the balance or a cap rules out the minimum grant. |
+| `CONTROL_PREPAID_LEASE_TEAM_CAP` | `Control` | `64` | Maximum outstanding amount for one team **per Gateway Pod**, summed across models in the wallet currency. |
+| `CONTROL_PREPAID_LEASE_POD_CAP` | `Control` | `0` (disabled) | A positive value also caps outstanding leases across all teams on the same Gateway Pod, separately for each currency. |
 | `CONTROL_PREPAID_LEASE_MIN_REQUESTS`, `CONTROL_PREPAID_LEASE_INITIAL_REQUESTS`, `CONTROL_PREPAID_LEASE_MAX_REQUESTS` | `Control` | `4` / `16` / `1024` | Min, initial and max estimated requests covered per lease grant. |
-| `CONTROL_PREPAID_LEASE_TTL`, `CONTROL_PREPAID_LEASE_GRACE` | `Control` | `60s` / `10m` | Lease validity TTL and grace window before forced reclamation. |
-| `GATEWAY_PREPAID_LEASE_POD_ID` | `Gateway` | Inherits `ZOOWAY_INSTANCE_ID` | Stable Gateway lease holder identity. |
+| `CONTROL_PREPAID_LEASE_TTL`, `CONTROL_PREPAID_LEASE_GRACE` | `Control` | `60s` / `10m` | Maximum lease lifetime and grace period before reclaiming remaining funds. An expired lease cannot fund new requests during grace. |
+| `GATEWAY_PREPAID_LEASE_POD_ID` | `Gateway` | `ZOOWAY_INSTANCE_ID`, then hostname and port | Use a distinct ID for each Pod. Keep it across restarts so outstanding blocks still count toward its limits. |
 | `GATEWAY_PREPAID_LEASE_ACQUIRE_TIMEOUT` | `Gateway` | `5s` | Timeout when acquiring a lease from Control. |
 | `GATEWAY_PREPAID_LEASE_HEARTBEAT`, `GATEWAY_PREPAID_LEASE_HEARTBEAT_TIMEOUT`, `GATEWAY_PREPAID_LEASE_IDLE_TIMEOUT` | `Gateway` | `2s` / `1s` / `10s` | Lease heartbeat interval, heartbeat RPC timeout and idle release delay. |
-| `CONTROL_WALLET_RESERVE_MAX_CONCURRENT`, `CONTROL_WALLET_RESERVE_MAX_WAITERS` | `Control` | `8` / auto | Concurrency cap and waiter limit protecting PG wallet row locks in `strict` mode. |
+| `CONTROL_WALLET_RESERVE_MAX_CONCURRENT`, `CONTROL_WALLET_RESERVE_MAX_WAITERS` | `Control` | `8` / auto | Per-Control concurrency and queue limits shared by individual holds and lease grants. A full queue returns `503 WALLET_ADMISSION_BUSY`. |
 | `CONTROL_WALLET_RESERVE_ACQUIRE_TIMEOUT`, `CONTROL_WALLET_RESERVE_LOCK_TIMEOUT` | `Control` | `200ms` / `250ms` | Semaphore acquire timeout and PostgreSQL row lock timeout. |
 | `CONTROL_WALLET_LOW_BALANCE_INTERVAL` | `Control` | `PT60S` (min `1s`) | Low-balance alert job interval (ISO-8601 duration such as `PT60S`). |
 | `CONTROL_BILLING_EVIDENCE_RETENTION` | `Control` | `3d` | Retention window for raw daily-partitioned `billing_evidence` rows (permanent settled ledger rows remain). |
@@ -116,8 +124,9 @@ First-time installation generates four core secrets in your deployment folder. O
 | `CONTROL_PRICING_SYNC_ALLOWED_ORIGINS` | `Control` | Built-in official origins | Comma-separated allowlist of origins permitted for console upstream price sync. |
 | `CONTROL_REALTIME_PENDING_AUDIO_SECONDS`, `CONTROL_REALTIME_SESSION_AUDIO_SECONDS`, `CONTROL_REALTIME_MAX_ROUNDS` | `Control` | `15` / `120` / `32` | Per-turn reserved audio seconds, per-session audio cap and max turns for realtime voice WebSocket sessions. |
 | `CONTROL_REALTIME_FUNDING_TIMEOUT` | `Gateway` / `Protocol` | `5s` | Timeout for live realtime-voice funding authorization requests to Control. |
-| `CONTROL_MEDIA_IMAGE_EXECUTION_TIMEOUT`, `CONTROL_MEDIA_VIDEO_EXECUTION_TIMEOUT`, `CONTROL_MEDIA_BATCH_QUEUE_TIMEOUT` | `Control` | `24h` / `48h` / `1h` | Execution timeouts for async image/video jobs and batch queue wait limit. |
-| `CONTROL_MEDIA_TIMEOUT_SCAN_INTERVAL`, `CONTROL_BATCH_RESULT_GRACE` | `Control` | `1m` / `72h` | Async task timeout sweep interval and offline batch result retention grace window. |
+| `CONTROL_MEDIA_IMAGE_EXECUTION_TIMEOUT`, `CONTROL_MEDIA_VIDEO_EXECUTION_TIMEOUT`, `CONTROL_MEDIA_BATCH_QUEUE_TIMEOUT` | `Control` | `24h` / `48h` / `1h` | Execution timeouts for async image and video jobs and queue wait limit for each media batch item. |
+| `CONTROL_MEDIA_TIMEOUT_SCAN_INTERVAL` | `Control` | `1m` | Timeout scan interval for async media jobs. |
+| `CONTROL_BATCH_RESULT_GRACE` | `Control` | `72h` | Time to wait for results after `completion_window` for new file Batch jobs. Timed-out jobs go to review with unsettled funds still on hold. New endpoints release concurrency slots by default. Existing settings persist. The upstream job may still be running. |
 
 ---
 
@@ -169,7 +178,11 @@ Run the collector as its own Compose project. Set `COLLECTOR_PULL_DIR` and `COLL
 <a id="microservices-and-routing"></a>
 ## Microservices & gateway routing
 
-All-in-one deployments embed Protocol and Control inside Gateway and need no changes here. Use these settings when running `deploy/cluster/compose.yaml` or Kubernetes microservices:
+All-in-one deployments embed Protocol and Control inside Gateway. Change service URLs and modes only when running separate services.
+
+**Each Gateway refreshes its own account snapshot.** Gateway applies key revocations, tighter IP and model restrictions, and customer concurrency rules for teams, keys, public models and endpoints when it loads a new snapshot. By default, Gateway waits 15 seconds after each fetch before refreshing. A snapshot expires 30 seconds after the fetch started. Other nodes may still admit requests under the old rules during that window. If the snapshot expires without a replacement, new model requests return 503.
+
+The same window applies to customer concurrency even with `strict` billing. Gateway normally acquires slots per request. With preallocation enabled, Gateway can reuse a batch until it receives a revised rule or 60 seconds elapse from the grant, whichever comes first. In-flight requests keep their slots. Even if you set a limit to zero, pause affected traffic at all entry points for an immediate cutoff and confirm every node has updated before resuming.
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
@@ -180,17 +193,19 @@ All-in-one deployments embed Protocol and Control inside Gateway and need no cha
 | `GATEWAY_PROTOCOL_BASE_URL` | `Gateway` | `http://127.0.0.1:8082` | Standalone Protocol private base URL, e.g. `http://protocol:8082`. |
 | `CONTROL_BASE_URL` | `Protocol` / `Gateway` | Empty | Private Control base URL used by standalone Protocol or Gateway. |
 | `GATEWAY_RATE_CALLBACK_URL` | `Gateway` | Empty | HTTP(S) origin of this Gateway instance for distributed realtime token-rate callbacks. |
-| `ZOOWAY_INSTANCE_ID` | `All nodes` | `<hostname>-<PID>` | Stable instance ID for spool directories, recovery and node monitoring. |
+| `ZOOWAY_INSTANCE_ID` | Per instance | `<hostname>-<PID>` | Set a distinct ID for each instance for spool directories, recovery and node monitoring. |
 | `SERVER_ADDRESS` | `Protocol` / `Gateway` | `127.0.0.1` | Bind address; set `0.0.0.0` inside containers/K8s. |
-| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | `Gateway` | Empty | Comma-separated trusted reverse-proxy CIDRs/IPs. Include `127.0.0.1/32` for the built-in Nginx loopback hop plus your outer proxy CIDR (e.g. `127.0.0.1/32,10.0.0.0/8`) for accurate client IP extraction and key IP allowlists. |
+| `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | `Gateway` | Empty | Comma-separated proxy IPs or CIDRs. Trust the built-in Nginx hop (`127.0.0.1/32`) and only the proxies that actually forward traffic to it. Each trusted hop must append its peer to `X-Forwarded-For`. Gateway reads the chain from the right and checks the first untrusted address against the key’s IP allowlist. |
 | `GATEWAY_ACCOUNTS_SNAPSHOT_TTL`, `GATEWAY_ACCOUNTS_WEB_SESSION_TTL`, `GATEWAY_AFFINITY_CACHE_TTL` | `Gateway` | `30s` / `30s` / `5s` | Account snapshot cache, web session cache and sticky upstream affinity cache TTLs. |
-| `GATEWAY_ACCOUNTS_REFRESH_INTERVAL`, `GATEWAY_DIAGNOSTIC_METADATA_TIMEOUT` | `Gateway` | Follows snapshot TTL / `5s` | Optional periodic account snapshot refresh override, and metadata lookup timeout for diagnostic runs. |
+| `GATEWAY_ACCOUNTS_REFRESH_INTERVAL`, `GATEWAY_DIAGNOSTIC_METADATA_TIMEOUT` | `Gateway` | Half the snapshot TTL (`15s` by default) / `5s` | The account snapshot refresh interval must be positive and shorter than the TTL. The second setting limits diagnostic metadata lookup time. |
 | `GATEWAY_ROUTING_REFRESH_INTERVAL`, `CONTROL_CATALOG_REFRESH_INTERVAL`, `GATEWAY_MEDIA_BATCH_POLL_INTERVAL` | `Gateway` / `Protocol` | `5s` / `30s` / `10s` | Route status refresh, published catalog snapshot pull and async media/batch polling intervals. |
 | `GATEWAY_PROVIDER_CONCURRENCY_POD_NAME`, `GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME` | `Gateway` | `HOSTNAME` | Pod identity for distributed concurrency quota allocation. |
 | `GATEWAY_PROVIDER_CONCURRENCY_REFRESH_INTERVAL`, `GATEWAY_PROVIDER_CONCURRENCY_TIMEOUT`, `GATEWAY_PROVIDER_CONCURRENCY_BUSY_BACKOFF` | `Gateway` | `1m` / `1s` / `1s` | Provider quota lease refresh, RPC timeout and busy backoff interval. |
 | `PROTOCOL_MAX_NON_STREAM_RESPONSE_SIZE`, `PROTOCOL_BATCH_MAX_LINE_BYTES` | `Protocol` / `Gateway` | `8MB` / `8388608` (8 MiB) | Maximum buffered size for non-streaming upstream responses and max JSONL line bytes for offline Batch uploads. |
 | `GATEWAY_CHAT_MODEL` | `Gateway` | Empty (all published models) | Optional single-model filter; when set to a published model ID, Gateway only exposes and routes that model (useful for dedicated single-model nodes or canary isolation). |
-| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | Empty | Comma-separated allowlist of env vars permitted inside console-defined outbound header templates. |
+| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | Empty | Comma-separated list of variables allowed in outbound header templates. For a custom OpenAI-compatible provider, configure a key header in the provider's authentication settings. It sends the managed or environment key directly. Keep that header out of templates. To use no authentication, clear both provider and endpoint keys. |
+| `PROTOCOL_AZURE_` | Protocol or embedded Gateway | Reserved prefix | Configure the same `protocol.azure.identities` list on every execution instance. Each entry binds an exact public Azure resource `host` to an `alias`. Use `type: application` with `tenant-id`, `client-id` and `secret-env` for Entra. Use `type: managed` on Azure VMs, adding `client-id` for a user-assigned identity. Resource API keys need no identity entries. Clear provider and endpoint keys before selecting an identity. |
+| `ZOOWAY_AZURE_SECRET_` | Protocol or embedded Gateway | Reserved prefix | Set an Entra application secret in a dedicated variable such as `ZOOWAY_AZURE_SECRET_INTERNAL` and put only its name in `secret-env`. Neither reserved prefix is available for ordinary upstream credentials or custom headers. Restart every execution instance after rotation. |
 
 ---
 
@@ -320,13 +335,16 @@ Add this entry to `env` on each billing writer as shown in the [Deployment examp
 ```
 
 <a id="recipe-commercial"></a>
-### Recipe B: Commercial API operator (reverse proxy, self-serve SMTP, prepaid leases)
+### Recipe B · Commercial API operator (reverse proxy, email signup, per-request holds)
+
+Keep these billing defaults for commercial traffic. Before switching to leases, check the [eligibility rules and per-Pod limits](#billing-and-media). Replace `192.0.2.10/32` below with the address of your outer proxy. Omit that entry if there is no outer proxy.
 
 ```dotenv
 TZ=Asia/Shanghai
 ZOOWAY_SITE_NAME='MyAI Hub'
 ZOOWAY_PG_DATA=/data/zooway-pg
-CONTROL_PREPAID_RESERVE_MODE=leased
+CONTROL_BILLING_MODE=full
+CONTROL_PREPAID_RESERVE_MODE=strict
 CONTROL_INFERENCE_RETENTION=7d
 CONTROL_SIGNUP_SMTP_HOST=smtp.example.com
 CONTROL_SIGNUP_SMTP_PORT=465
@@ -334,7 +352,7 @@ CONTROL_SIGNUP_SMTP_SECURITY=tls
 CONTROL_SIGNUP_SMTP_FROM=noreply@example.com
 CONTROL_SIGNUP_SMTP_USERNAME=noreply@example.com
 CONTROL_SIGNUP_SMTP_PASSWORD=your-smtp-app-password
-GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,10.0.0.0/8
+GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,192.0.2.10/32
 ```
 
 <a id="recipe-observability"></a>

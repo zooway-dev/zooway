@@ -152,7 +152,7 @@ class ManagedProviderKeysSmoke(unittest.TestCase):
                                                          "endpoints": [{"endpointId": "managed-a"}]})
         self.model_key = issue_model_key(gateway, self.admin, ["managed-public"])
 
-    def upstream_accepts(self, gateway, expected):
+    def upstream_accepts(self, gateway, expected, header="Authorization"):
         def sent():
             with post(gateway, "/gateway/v1/chat/completions", {"model": "managed-public", "messages": [{"role": "user", "content": "hello"}]},
                       {"Authorization": "Bearer " + self.model_key}) as reply:
@@ -165,8 +165,40 @@ class ManagedProviderKeysSmoke(unittest.TestCase):
             except Empty:
                 return False  # A request may still have used the previous catalog revision.
             self.assertEqual(path, "/chat/completions")
-            return secrets.compare_digest(headers["Authorization"], "Bearer " + expected)
-        wait_for(sent, bool, "updated upstream Authorization", timeout=32)
+            credentials = {k.lower(): v for k, v in headers.items()
+                           if k.lower() in ("authorization", "x-api-key", "x-goog-api-key", "api-key")}
+            if expected is None:
+                return not credentials
+            value = "Bearer " + expected if header == "Authorization" else expected
+            return len(credentials) == 1 and secrets.compare_digest(credentials.get(header.lower(), ""), value)
+        wait_for(sent, bool, "updated upstream credentials", timeout=32)
+
+    def custom_auth(self, gateway, key):
+        custom = {"mode": "header", "header": "Api-Key"}
+        no_key = {"mode": "none"}
+        for name in ("AUTHORIZATION", "x-api-key", "Host", "x-gateway-key-id", "anthropic-version", "x\r\nother"):
+            self.put(gateway, PROVIDER, {"providerAuth": {"mode": "header", "header": name}}, expect=400)
+        self.put(gateway, "providers/deepseek-official", {"providerAuth": no_key}, expect=400)
+        self.put(gateway, PROVIDER, {"providerAuth": no_key}, expect=400)
+        transport = "/admin/v1/api/outbound/"
+        call(gateway, "PUT", transport + ENDPOINT, self.admin, {"upstreamHeaders": {"api-key": "assigned"}}, expect=204)
+        self.put(gateway, PROVIDER, {"providerAuth": custom}, expect=400)
+        call(gateway, "PUT", transport + ENDPOINT, self.admin, {}, expect=204)
+        self.put(gateway, PROVIDER, {"providerAuth": custom})
+        for target in (PROVIDER, ENDPOINT):
+            call(gateway, "PUT", transport + target, self.admin,
+                 {"upstreamHeaderGenerators": {"API-KEY": "unix-seconds"}}, expect=400)
+        call(gateway, "PUT", transport + PROVIDER, self.admin, {"upstreamHeaders": {"X-Route": "local"}}, expect=204)
+        self.assertEqual(self.detail(gateway, PROVIDER)["providerAuth"], custom)
+        self.upstream_accepts(gateway, key, "Api-Key")
+        self.put(gateway, PROVIDER, {"apiKeyEnv": "FIXTURE_UPSTREAM_KEY"})
+        self.upstream_accepts(gateway, self.env_key, "Api-Key")
+        self.put(gateway, PROVIDER, {"apiKeyEnv": "", "providerAuth": no_key})
+        self.put(gateway, ENDPOINT, {"managedApiKey": key}, expect=400)
+        self.assertEqual(self.detail(gateway, PROVIDER)["credentialMode"], "anonymous")
+        self.upstream_accepts(gateway, None)
+        self.put(gateway, PROVIDER, {"managedApiKey": key, "providerAuth": {"mode": "default"}})
+        self.upstream_accepts(gateway, key)
 
     def no_secrets(self, value, label):
         data = value if isinstance(value, bytes) else json.dumps(value).encode()
@@ -225,7 +257,8 @@ class ManagedProviderKeysSmoke(unittest.TestCase):
                             "CONTROL_ACCOUNTS_ADMIN_TOKEN": self.admin, "FIXTURE_UPSTREAM_KEY": self.env_key})
         first = self.new_secret()
         self.seed(gateway, first)
-        self.rotate_override_clear(gateway, first, "v1")
+        current = self.rotate_override_clear(gateway, first, "v1")
+        self.custom_auth(gateway, current)
         self.surfaces(gateway)
         team = self.query("SELECT team_id FROM account_member WHERE portal_access AND NOT deleted ORDER BY create_time DESC LIMIT 1").strip()
         members = "/admin/v1/api/accounts/teams/" + team + "/members"

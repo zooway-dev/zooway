@@ -1,8 +1,10 @@
 <script setup>
+import EditorDialog from '../../../../common-fe/src/components/EditorDialog.vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Crop, X } from 'lucide-vue-next'
 import { tr } from '../../i18n/index.js'
 import { cropSquare } from '../../utils/supportChannels.js'
+import { ElButton, ElSlider } from '../../utils/ui.js'
 
 const props = defineProps({ file: { type: Blob, required: true }, initial: Object, busy: Boolean, issue: String })
 const emit = defineEmits(['apply', 'cancel'])
@@ -92,11 +94,11 @@ const previewStyle = computed(() => ({
 
 <template>
   <Teleport to="body">
-    <dialog class="modal crop-dialog" ref="dialog" aria-labelledby="crop-title" @cancel.prevent="cancel" @click.self="cancel">
+    <EditorDialog class="modal crop-dialog" ref="dialog" aria-labelledby="crop-title" @cancel="cancel">
       <div class="modal-inner">
         <div class="modal-header">
           <h3 id="crop-title">{{ tr('裁剪渠道图片') }}</h3>
-          <button type="button" class="btn btn-icon btn-ghost" :disabled="busy" :aria-label="tr('关闭')" @click="cancel"><X :size="16" /></button>
+          <ElButton class="btn btn-icon btn-ghost" :disabled="busy" :aria-label="tr('关闭')" @click="cancel"><X :size="16" /></ElButton>
         </div>
         <div class="modal-body">
           <p v-if="failed" role="alert">{{ tr('图片无法读取，请重新选择。') }}</p>
@@ -118,8 +120,17 @@ const previewStyle = computed(() => ({
                 <div class="size-controls">
                   <label for="crop-size">{{ tr('选框大小') }}</label>
                   <span class="num">{{ area.size }} × {{ area.size }} {{ tr('像素') }}</span>
-                  <input type="range" id="crop-size" :min="Math.min(limit, 32)" :max="limit" :value="area.size"
-                    :disabled="busy" @input="resize($event.target.valueAsNumber)" />
+                  <ElSlider
+                    id="crop-size"
+                    size="small"
+                    :min="Math.min(limit, 32)"
+                    :max="limit"
+                    :model-value="area.size"
+                    :disabled="busy"
+                    :show-tooltip="false"
+                    :aria-label="tr('选框大小')"
+                    @update:model-value="resize(Number($event))"
+                  />
                 </div>
               </div>
             </div>
@@ -127,18 +138,18 @@ const previewStyle = computed(() => ({
           <p v-if="issue" class="error" role="alert">{{ issue }}</p>
         </div>
         <div class="modal-footer">
-          <button type="button" class="btn" :disabled="busy" @click="cancel">{{ tr('取消') }}</button>
-          <button type="button" class="btn btn-primary apply-crop" :disabled="busy || !area || failed" @click="emit('apply', area)">
+          <ElButton class="btn" :disabled="busy" @click="cancel">{{ tr('取消') }}</ElButton>
+          <ElButton class="btn btn-primary apply-crop" :disabled="busy || !area || failed" @click="emit('apply', area)">
             <Crop :size="14" /> {{ busy ? tr('正在压缩…') : tr('应用裁剪') }}
-          </button>
+          </ElButton>
         </div>
       </div>
-    </dialog>
+    </EditorDialog>
   </Teleport>
 </template>
 
 <style scoped>
-.crop-dialog { width: min(744px, 100vw - 28px); }
+:global(.zw-editor.el-dialog.crop-dialog) { width: min(744px, 100vw - 28px); }
 p { margin: 0; color: var(--text-muted); line-height: 1.55; font-size: 13px; }
 .error, [role="alert"] { color: var(--danger); }
 .crop-workspace { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) 166px; align-items: center; gap: 18px; }
@@ -162,7 +173,6 @@ p { margin: 0; color: var(--text-muted); line-height: 1.55; font-size: 13px; }
 .crop-preview img { position: absolute; max-width: none; }
 .size-controls { gap: 4px; font-size: 13px; min-width: 0; }
 .num { font-size: 12px; color: var(--text-muted); }
-input[type=range] { width: 100%; min-width: 0; height: 28px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 @media (max-width: 600px) {
   .crop-workspace { grid-template-columns: minmax(0, 1fr); gap: 14px; }
   .crop-controls { grid-template-columns: minmax(60px, 28%) minmax(0, 1fr); align-items: center; }

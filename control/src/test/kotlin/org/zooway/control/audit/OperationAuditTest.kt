@@ -35,7 +35,7 @@ internal class OperationAuditTest {
     }
 
     @Test fun `operator rollback preserves the attempted row and the actual outcome`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val actor = UUID.randomUUID()
             withRequest("PATCH") { request ->
                 val attempt = pg.db.beginOperatorAudit(request,actor,"editor","/admin/fixture","id=original")
@@ -91,7 +91,7 @@ internal class OperationAuditTest {
     }
 
     @Test fun `team admins see allowlisted actions and summaries in their team only`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val actor = pg.financeActor
             val team = UUID.randomUUID()
             val other = UUID.randomUUID()
@@ -125,7 +125,7 @@ internal class OperationAuditTest {
     }
 
     @Test fun `gateway permission denial preserves the source and excludes the redemption secret`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             OperatorSessionAccessService(OperatorQuery(pg.db), OperatorAuditRepo(pg.db)).denied("denied",OperatorDenial(UUID.randomUUID(),"operator","POST",
                 "/admin/v1/api/%72edemptions/private-code/revoke/","192.0.2.8"))
             val row = pg.db.queryForMap("SELECT route,source_ip,http_status FROM operator_audit")

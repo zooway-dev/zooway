@@ -1,7 +1,11 @@
 package org.zooway.protocol.diagnostics
 
 import org.zooway.common.delegation.DIAGNOSTIC_PROMPT_LIMIT
+import org.zooway.common.delegation.TRIAL_OUTPUT_TOKENS
+import org.zooway.common.billing.BillingMode
+import org.zooway.common.billing.mq.BillingMqMessage
 import org.zooway.common.i18n.UiLanguage
+import org.zooway.common.catalog.CatalogRefresh
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.GeminiAction
 import org.zooway.common.delegation.DiagnosticCall
@@ -24,24 +28,52 @@ import org.springframework.web.server.ResponseStatusException
 import reactor.core.publisher.Flux
 import reactor.core.publisher.Mono
 import tools.jackson.databind.ObjectMapper
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 @Component
-class ProviderDiagnostics internal constructor(private val registry: DiagnosticEndpointLookup, private val mapper: ObjectMapper) : DiagnosticDelegation {
+class ProviderDiagnostics internal constructor(private val registry: DiagnosticEndpointLookup, private val mapper: ObjectMapper,
+                                               private val catalogs: CatalogRefresh) : DiagnosticDelegation {
     override fun prepare(call: DiagnosticCall, language: UiLanguage): ObjectNode {
         val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST)
         if (call.prompt.length > DIAGNOSTIC_PROMPT_LIMIT) throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("probe.promptLimit"))
-        val body = call.body?.deepCopy() ?: diagnosticBody(mapper, api, call.prompt, 128, call.features, language)
+        val body = if (call.trial == null) call.body?.deepCopy() ?: diagnosticBody(mapper, api, call.prompt, 128, call.features, language)
+        else {
+            val cap = call.maxOutputTokens ?: TRIAL_OUTPUT_TOKENS.toLong()
+            if (call.stream || cap !in 1L..TRIAL_OUTPUT_TOKENS.toLong()) throw ResponseStatusException(HttpStatus.BAD_REQUEST)
+            // Even a stale peer cannot turn a site trial into arbitrary user content or tools.
+            diagnosticBody(mapper, api, language.text("trial.prompt"), cap.toInt(), emptySet(), language)
+        }
         if (api != ChatApi.GEMINI) body.put("model", call.publicModel).put("stream", call.stream)
         return body
     }
-    override fun execute(call: DiagnosticCall, attempt: AttemptRef, deadline: Long, language: UiLanguage): Mono<ObjectNode> = Mono.defer {
+    override fun execute(call: DiagnosticCall, attempt: AttemptRef, deadline: Long, language: UiLanguage): Mono<ObjectNode> {
+        // The preflight may have reached another replica. Resolve the route only after this instance catches up.
+        val trial = call.trial
+        val send = executeCurrent(call, attempt, deadline, language)
+        val result = if (trial == null) send else catalogs.syncForTrial(trial.revision)
+            .onErrorMap { PrepaidRequestRejected(ResponseStatusException(HttpStatus.CONFLICT, language.text("trial.refresh"))) }
+            .then(send)
+        return result.onErrorResume(PrepaidRequestRejected::class.java) { rejection ->
+            // The wallet can release the hold only when Protocol confirms that no provider POST was sent.
+            Mono.just(mapper.createObjectNode().put("notDispatched", true).put("httpStatus", rejection.statusCode.value()))
+        }.contextWrite { it.withAttempt(attempt) }
+    }
+
+    private fun executeCurrent(call: DiagnosticCall, attempt: AttemptRef, deadline: Long, language: UiLanguage): Mono<ObjectNode> = Mono.defer {
         val api = ChatApi.entries.firstOrNull { it.profile == call.protocol } ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, language.text("probe.unsupported"))
-        val route = registry.diagnostic(call.endpointId, api)?.second ?: throw PrepaidRequestRejected(
+        val (revision, route) = registry.diagnostic(call.endpointId, api) ?: throw PrepaidRequestRejected(
             ResponseStatusException(HttpStatus.NOT_FOUND, language.text("probe.unsupportedEndpoint")))
         val inspection = ProviderInspection(call.applyCompatTransform)
         val response = PreviewResponse()
         val headers = HttpHeaders()
+        call.trial?.let { trial ->
+            if (revision != trial.revision || route.endpoint.providerId != trial.providerId || route.endpoint.id != call.endpointId)
+                throw PrepaidRequestRejected(ResponseStatusException(HttpStatus.CONFLICT, language.text("trial.refresh")))
+            if (call.maxOutputTokens == null) throw PrepaidRequestRejected(ResponseStatusException(HttpStatus.BAD_REQUEST))
+            headers.set(BillingMode.HEADER, trial.mode.wire)
+            trial.partitionKey?.let { headers.set(BillingMqMessage.KEY_HEADER, it) }
+        }
         val started = System.nanoTime()
         val request = prepare(call, language)
         call.maxOutputTokens?.let { headers.set(PREPAID_MAX_OUTPUT_HEADER, it.toString()) }
@@ -64,16 +96,24 @@ class ProviderDiagnostics internal constructor(private val registry: DiagnosticE
                 val status = response.statusCode?.value() ?: 200
                 val counts = fact?.get("reconciliation") as? ObjectNode
                 val result = mapper.createObjectNode()
-                    .put("ok", status in 200..299 && fact?.get("reason") != "upstream_error").put("httpStatus", status)
+                    .put("ok", status in 200..299 && fact?.get("reason") != "upstream_error" &&
+                        fact?.get("channelRefusal") != "CONTENT").put("httpStatus", status)
                     .put("requestId", attempt.requestId()).put("traceId", attempt.requestId()).put("attemptId", attempt.attemptId())
                     .put("endpointId", route.endpoint.id).put("providerId", route.endpoint.providerId)
                     .put("providerRequestId", fact?.get("providerRequestId") as? String)
                     .put("durationMs", (System.nanoTime() - started) / 1_000_000)
                     .put("ttftMs", fact?.get("ttftMs") as? Long ?: -1L).put("bodyText", response.preview())
                     .put("bodyTruncated", response.truncated)
-                result.set("outboundBody", inspection.outboundBody)
-                result.set("outboundHeaders", mapper.valueToTree(inspection.outboundHeaders))
-                if (counts != null && counts.path("status").asString() != "unknown") {
+                if (call.trial != null) {
+                    if (!response.truncated && result.path("ok").asBoolean(false))
+                        result.put("reply", trialReply(mapper, api, response.preview()))
+                    result.remove("bodyText")
+                } else {
+                    result.set("outboundBody", inspection.outboundBody)
+                    result.set("outboundHeaders", mapper.valueToTree(inspection.outboundHeaders))
+                }
+                if (counts != null && counts.path("status").asString() != "unknown" &&
+                    (call.trial == null || counts.path("status").asString() == "consistent")) {
                     val usage = result.putObject("usage")
                     usage.put("promptTokens", counts.path("inputTokens").asLong(-1))
                     usage.put("cachedTokens", counts.path("cacheHitTokens").asLong(-1))
@@ -82,10 +122,28 @@ class ProviderDiagnostics internal constructor(private val registry: DiagnosticE
                 call.probeField?.let { result.set("verdict", probeVerdict(mapper, api, it, result, language)) }
                 result
             })
-    }.onErrorResume(PrepaidRequestRejected::class.java) { rejection ->
-        // The wallet can release the hold only when Protocol confirms that no provider POST was sent.
-        Mono.just(mapper.createObjectNode().put("notDispatched", true).put("httpStatus", rejection.statusCode.value()))
-    }.contextWrite { it.withAttempt(attempt) }
+    }
+}
+
+/** Only visible assistant text counts as the first reply. Never surface reasoning, tool input or upstream errors. */
+internal fun trialReply(mapper: ObjectMapper, api: ChatApi, preview: String): String {
+    val reply = try { mapper.readTree(preview) } catch (_: tools.jackson.core.JacksonException) { return "" }
+    if (reply == null || reply.hasNonNull("error")) return ""
+    fun text(part: JsonNode): String = part.get("text")?.takeIf { it.isString }?.stringValue().orEmpty()
+    fun blocks(parts: JsonNode, type: String) =
+        parts.filter { it.path("type").asString("") == type }.joinToString("", transform = ::text)
+    return when (api) {
+        ChatApi.CHAT_COMPLETIONS -> {
+            val content = reply.path("choices").firstOrNull()?.path("message")?.path("content") ?: return ""
+            if (content.isString) content.stringValue() else blocks(content, "text")
+        }
+        ChatApi.RESPONSES -> reply.path("output").filter { it.path("type").asString("") == "message" }
+            .joinToString("") { blocks(it.path("content"), "output_text") }
+        ChatApi.MESSAGES -> blocks(reply.path("content"), "text")
+        ChatApi.GEMINI -> reply.path("candidates").firstOrNull()?.path("content")?.path("parts")
+            ?.filterNot { it.path("thought").asBoolean(false) }?.joinToString("", transform = ::text).orEmpty()
+        ChatApi.SYSTEM_ONE -> ""
+    }.trim()
 }
 
 /** A probe consumes the entire execution for correct accounting and keeps a bounded preview for the browser. */

@@ -1,6 +1,68 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAccountsApi } from '../src/api/accounts.js'
+import { teamLabel } from '../src/utils/teamLabel.js'
+
+test('delivery teams exclude diagnostics before paging and never infer identity from the name', async () => {
+  const diagnostic = { id: 'builtin', diagnostic: true, name: 'Operator diagnostics', deniedModels: [], models: [] }
+  const customer = { id: 'ordinary', name: 'Operator diagnostics', models: [] }
+  const demo = { teams: [diagnostic, customer], publications: [
+    { publicModel: 'restricted', active: true, groupIds: ['staff'], endpoints: [{ endpointId: 'a' }] },
+    { publicModel: 'shared', active: true, openToAllTeams: true, endpoints: [{ endpointId: 'a' }] },
+  ], endpoints: [{ id: 'a', enabled: true, protocols: ['openai-chat'] }] }
+  const api = createAccountsApi({ adminSession: { mode: 'demo', demo }, liveRequest: assert.fail })
+  const regular = await api.getAccountPage('teams', 1, 1, '', '', { excludeDiagnostic: true })
+  assert.equal(regular.total, 1)
+  assert.equal(regular.items[0].id, 'ordinary')
+  assert.equal(teamLabel(regular.items[0]), 'Operator diagnostics')
+  assert.equal(teamLabel(diagnostic), '系统诊断团队')
+  assert.equal((await api.getAccountPage('teams', 1, 1, '', '', { diagnosticOnly: true })).items[0].id, 'builtin')
+  assert.deepEqual((await api.listTeams({ excludeDiagnostic: true })).map(t => t.id), ['ordinary'])
+  assert.deepEqual((await api.getTeam('builtin')).effectiveModels, ['restricted', 'shared'])
+  assert.deepEqual((await api.getTeam('ordinary')).effectiveModels, ['shared'])
+  await api.setDiagnosticExclusions('builtin', ['shared'], [])
+  await assert.rejects(api.setDiagnosticExclusions('builtin', ['restricted'], []), { status: 409 })
+  await assert.rejects(api.setDiagnosticExclusions('ordinary', [], []))
+  await assert.rejects(api.setTeamModels('builtin', ['shared']))
+  assert.deepEqual((await api.getTeam('builtin')).effectiveModels, ['restricted'])
+  assert.deepEqual((await api.getTeam('ordinary')).effectiveModels, ['shared'])
+  await api.setDiagnosticExclusions('builtin', [], ['shared'])
+  assert.deepEqual((await api.getTeam('builtin')).effectiveModels, ['restricted', 'shared'])
+})
+
+test('upgraded diagnostics only use explicit grants within the publication audience', async () => {
+  const team = { id: 'old', diagnostic: true, diagnosticAutoGrant: false, models: ['static'] }
+  const demo = { teams: [team], publications: [
+    { publicModel: 'staff', active: true, groupIds: ['staff'], endpoints: [{ endpointId: 'a' }] },
+    { publicModel: 'shared', active: true, openToAllTeams: true, endpoints: [{ endpointId: 'a' }] },
+  ], endpoints: [{ id: 'a', enabled: true, protocols: ['openai-chat'] }] }
+  const api = createAccountsApi({ adminSession: { mode: 'demo', demo }, liveRequest: assert.fail })
+  assert.deepEqual((await api.getTeam('old')).effectiveModels, ['static'])
+  await assert.rejects(api.setDiagnosticExclusions('old', [], []), { status: 409 })
+  await api.setTeamModels('old', ['staff', 'shared'], { expectedModels: ['static'] })
+  assert.deepEqual((await api.getTeam('old')).effectiveModels, ['shared'])
+  await assert.rejects(api.setTeamModels('old', [], { expectedModels: ['static'] }), { status: 409 })
+  await api.setTeamModels('old', [], { expectedModels: ['staff', 'shared'] })
+  assert.deepEqual((await api.getTeam('old')).effectiveModels, [])
+})
+
+test('live team scopes are sent to the server and exclusions compare the exact saved list', async () => {
+  const calls = []
+  const api = createAccountsApi({ adminSession: { mode: 'live' }, liveRequest: async (path, options) => {
+    calls.push([path, options])
+    return { total: 0, items: [] }
+  } })
+  await api.getAccountPage('teams', 2, 20, 'x', '', { excludeDiagnostic: true })
+  await api.getAccountPage('teams', 1, 1, '', '', { diagnosticOnly: true })
+  await api.listTeams({ excludeDiagnostic: true })
+  await api.setDiagnosticExclusions('team-id', [], ['costly/model'])
+  assert.deepEqual(calls, [
+    ['/accounts/teams?page=2&size=20&q=x&excludeDiagnostic=true', undefined],
+    ['/accounts/teams?page=1&size=1&diagnosticOnly=true', undefined],
+    ['/accounts/teams?page=1&size=200&excludeDiagnostic=true', undefined],
+    ['/accounts/teams/team-id/models', { method: 'PUT', body: { deniedModels: [], expectedDeniedModels: ['costly/model'] } }],
+  ])
+})
 
 test('account selectors request one filtered page and propagate a denied search', async () => {
   const paths = []

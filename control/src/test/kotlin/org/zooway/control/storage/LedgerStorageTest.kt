@@ -108,7 +108,12 @@ class LedgerStorageTest {
                 assertEquals(true,repack.preflight()["repackSupported"],repack.preflight().toString())
                 val week=LocalDate.now(ZoneOffset.UTC).with(DayOfWeek.MONDAY).minusWeeks(2)
                 prepareLedgerWeek(fixture.db,fixture.tx,week)
-                val request=ledgerLeafNames(week).first()
+                val leaves = ledgerLeafNames(week)
+                val request = leaves.first()
+                fun files() = leaves.map { table ->
+                    fixture.db.queryForObject("SELECT pg_relation_filenode(?::regclass)::bigint", Long::class.java, table)
+                }
+                val before = files()
                 val entered=CountDownLatch(1)
                 val release=CountDownLatch(1)
                 fun submitWhileLocked(): UUID {
@@ -130,6 +135,12 @@ class LedgerStorageTest {
                 val done = fixture.mapper.valueToTree<JsonNode>(repack.job(job))
                 assertEquals("skipped_lock_timeout",done["status"].asString(),done.toString())
                 assertEquals(listOf("skipped_lock_timeout","completed","completed","completed"),done["tables"].toList().map { it["status"].asString() },done.toString())
+                val after = files()
+                assertEquals(before.first(), after.first(), "The active reader's leaf must not be rewritten")
+                for (index in 1 until leaves.size) assertNotEquals(before[index], after[index], leaves[index])
+                val history = fixture.mapper.valueToTree<JsonNode>(
+                    RepackQuery(fixture.db).jobs(week, "skipped_lock_timeout", null, 1, 10))
+                assertEquals(listOf(job.toString()), history.path("items").toList().map { it.path("id").asString() })
             } finally { repack.stop(); peer.stop() }
         }
     }

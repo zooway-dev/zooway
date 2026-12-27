@@ -64,7 +64,7 @@ internal class FinancialExportTest {
     }
 
     @Test fun countBoundaryAndLastMomentRevocation() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val team = UUID.randomUUID()
             val from = Instant.now().minusSeconds(60)
             val window = HistoryWindow.require(from, from.plusSeconds(600))

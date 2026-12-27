@@ -27,7 +27,7 @@ private val auditUsageStatuses = setOf("consistent", "inconsistent", "incomplete
 private val deliveryStatuses = setOf("delivered", "undelivered", "unknown")
 private val auditReasons = setOf("complete", "done", "eof", "missing_terminal", "non_sse", "incomplete",
     "cancelled", "queued", "in_progress", "shutdown", "deadline", "upstream_error", "http_error", "internal_error",
-    "response_too_large", "unexpected_event_stream")
+    "response_too_large", "unexpected_event_stream", "content_filter")
 
 internal fun auditMetadata(event: ObjectNode): ObjectNode {
     val audit = JsonNodeFactory.instance.objectNode()

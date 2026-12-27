@@ -98,7 +98,7 @@ internal class PaymentChannelTest {
 
     @Test
     fun `same order credentials survive rotation and checkout sends a real bounded form after commit`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val captured = AtomicReference<Map<String,String>>()
             val server = HttpServer.create(InetSocketAddress(InetAddress.getLoopbackAddress(),0),0)
             server.createContext("/v1/checkout/sessions") { exchange ->

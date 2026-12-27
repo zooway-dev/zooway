@@ -96,6 +96,16 @@ internal class SystemConfigRepo(private val db: JdbcTemplate) {
     fun sitePreset(): String? = db.queryForObject("""SELECT value->>'sitePreset' FROM system_config
         WHERE config_key='site' AND NOT deleted""", String::class.java)
 
+    fun navigationDefaults(): JsonNode = db.queryForObject("""
+        SELECT coalesce(value->'navigationDefaults','{}'::jsonb)
+        FROM system_config WHERE config_key='site' AND NOT deleted""") { row, _ -> json.readTree(row.getString(1)) }!!
+
+    fun saveNavigationDefaults(revision: String, next: Map<String, Any>): Boolean =
+        db.update("""UPDATE system_config SET last_update_time=clock_timestamp(),
+            value=value || jsonb_build_object('navigationDefaults',?::jsonb)
+            WHERE config_key='site' AND NOT deleted AND coalesce(value->'navigationDefaults'->>'revision','0')=?""",
+            json.writeValueAsString(next), revision) == 1
+
     // All consumers on a Control instance share the installation's immutable probe key.
     val modelApiProbeKey: UUID by lazy(LazyThreadSafetyMode.PUBLICATION) { probeKey() }
 

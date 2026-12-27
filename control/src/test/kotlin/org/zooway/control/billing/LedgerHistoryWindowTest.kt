@@ -72,6 +72,7 @@ internal class LedgerHistoryWindowTest {
             assertEquals(3,entries.size)
             assertEquals(ids,entries.filter { it["kind"] == "sale" }.map { it["request_id"] }.toSet())
             assertEquals(ids,wallets.history.reservations(a.team,"settled",20,0,window).map { it["request_id"] }.toSet())
+            verifyWalletPages(a,wallets,window,funding,ids,entries.last()["reference"])
             assertEquals(2L,BillDirectoryQuery(pg.reporting,pg.mapper).bills(a.team,window,null,1,10)["total"])
             assertEquals(2,a.reports.teamRequests(a.team,window.from,window.to,10,0).size)
             assertEquals(1,pg.db.queryForObject("SELECT cardinality(history_extra_days) FROM billing_ledger_week WHERE ledger_week=?",
@@ -163,6 +164,48 @@ internal class LedgerHistoryWindowTest {
             fun count(from: Instant,to: Instant) = bills.bills(null,HistoryWindow.require(from,to),null,1,10)["total"]
             assertEquals(1L,count(midnight,midnight.plusNanos(1)))
             assertEquals(0L,count(midnight.plusNanos(1),midnight.plusNanos(2)))
+        }
+    }
+
+    private fun verifyWalletPages(a: BillingLedgerTest.Accounts, wallets: WalletFixture, window: HistoryWindow,
+                                  funding: UUID, ids: Set<String>, lastReference: Any?) {
+        val pg = a.pg
+        val alerts = BillingAlertQuery(pg.db,BillingAlertSettings(Duration.ofHours(1),Duration.ofMinutes(1)))
+        val http = MockMvcBuilders.standaloneSetup(
+            WalletController(a.credentials,wallets.funding,wallets.admission,wallets.history,alerts,PostpaidQuery(pg.db))
+        ).pageApi(pg.mapper).build()
+        fun read(path: String, code: Int = 200, team: UUID = a.team) = http.perform(
+            get("/admin/billing/wallets/$team/$path").with { it.asTestOperator() }
+        ).andReturn().response.pageResult(pg.mapper,code)["data"]
+        val dates = "from=${window.from}&to=${window.to}"
+        assertTrue(read("entries?$dates&limit=1&offset=1").isArray)
+        val page = read("entries?$dates&page=2&size=2")
+        assertEquals(2,page["page"].asInt())
+        assertEquals(2,page["size"].asInt())
+        assertEquals(3,page["total"].asInt())
+        assertEquals(1,page["items"].size())
+        assertEquals(lastReference,page["items"][0]["reference"].asString())
+        assertTrue(page["items"][0].has("createTime"))
+        assertTrue(page["items"][0]["amount"].isString)
+        assertEquals(0,read("entries?$dates&page=3&size=2")["items"].size())
+        val exact = read("entries?reference=$funding")
+        assertEquals(1,exact["total"].asInt())
+        assertEquals(funding.toString(),exact["items"][0]["reference"].asString())
+        assertEquals(0,read("entries?reference=$funding",team=UUID(0,0))["total"].asInt())
+        for (id in ids) {
+            val result = read("reservations?requestId=$id&state=settled")
+            assertEquals(1,result["total"].asInt())
+            assertEquals(id,result["items"][0]["requestId"].asString())
+            assertEquals(0,read("reservations?requestId=$id&state=held")["total"].asInt())
+            assertEquals(0,read("reservations?requestId=$id",team=UUID(0,0))["total"].asInt())
+        }
+        assertEquals(2,read("reservations?$dates&page=2&size=1&state=settled")["total"].asInt())
+        assertEquals(0,read("reservations?state=review&page=1")["total"].asInt())
+        for (kind in listOf("entries","reservations")) {
+            read("$kind?$dates&page=1&limit=1",400)
+            read("$kind?$dates&size=1&offset=1",400)
+            read("$kind?$dates&page=0",400)
+            read("$kind?$dates&size=201",400)
         }
     }
 

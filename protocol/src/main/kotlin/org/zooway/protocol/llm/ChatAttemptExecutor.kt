@@ -8,6 +8,7 @@ import org.zooway.common.delegation.ENDPOINT_ID_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
 import org.zooway.common.delegation.NOT_DISPATCHED
 import org.zooway.common.delegation.PREPAID_MAX_OUTPUT_HEADER
+import org.zooway.common.delegation.MIXED_CATALOG_REVISION_HEADER
 import org.zooway.common.delegation.SYSTEM_PROMPT_VERSIONS_HEADER
 import org.zooway.common.delegation.UNEXPECTED_EVENT_STREAM
 import org.zooway.common.observability.AttemptRef
@@ -114,7 +115,13 @@ internal class ChatAttemptExecutor(
             val systemPrompt: String?
             val route = try {
                 systemPrompt = endpoints.systemPrompt(headers.getFirst(SYSTEM_PROMPT_VERSIONS_HEADER))
-                endpoints[endpointId, api] ?: throw ResponseStatusException(
+                val mixed = headers[MIXED_CATALOG_REVISION_HEADER]
+                val selected = if (mixed == null) endpoints[endpointId, api] else {
+                    val revision = mixed.singleOrNull()?.toLongOrNull() ?: return@flatMap reject(invalidMetadata)
+                    endpoints.mixedRoute(endpointId, api, publicModel ?: return@flatMap reject(invalidMetadata), revision,
+                        headers[PREPAID_MAX_OUTPUT_HEADER]?.singleOrNull()?.toLongOrNull())
+                }
+                selected ?: throw ResponseStatusException(
                     if (publicModel == null) HttpStatus.BAD_REQUEST else HttpStatus.SERVICE_UNAVAILABLE, "Endpoint unavailable for this API")
             } catch (unavailable: ResponseStatusException) {
                 if (unavailable.statusCode.is5xxServerError) log.warn(

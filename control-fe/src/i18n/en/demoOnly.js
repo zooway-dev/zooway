@@ -12,7 +12,7 @@ export default {
   "无法连接后端 Gateway（HTTP {0}）：请确认 Gateway 与 Control 已启动，或切回「本地演示模式」。": "Cannot reach Gateway (HTTP {0}). Check Gateway and Control or switch to local demo mode.",
   "单渠道 / 上游范围": "Single channel or upstream",
   "渠道 {0} 当前影响 {1} 个团队（成功率 {2}% vs 全局 {3}%）": "Channel {0} affects {1} teams ({2}% success vs {3}% overall)",
-  "该渠道期间已触发 {0} 次故障换站，其余备用渠道健康；若持续抖动建议降权或临时下线该 Endpoint。": "This channel triggered {0} failovers. Backups are healthy. If the issue persists, lower the endpoint weight or take it offline.",
+  "该渠道期间已触发 {0} 次故障换站，其余备用渠道健康；若持续抖动建议降权或临时下线该接入模型。": "This channel triggered {0} failovers. Backups are healthy. If the issue persists, lower the endpoint weight or take it offline.",
   "该渠道整体指标与平台基线接近，无跨渠道扩散迹象。": "Channel metrics are close to baseline. No impact on other channels.",
   "前往路由池与容错": "View routing and failover",
   "用户 {0}": "User {0}",
@@ -46,4 +46,5 @@ export default {
   "演示请求通过，已模拟处理 {0} 个字段。": "Demo request passed. Simulated processing of {0} fields.",
   "演示样例": "Demo example",
   "；可切至「演示模式」预览多 Pod、混合嵌入与单进程监控界面": ". Switch to Demo to explore separate pods, hybrid and single JVM deployments",
+  "计入管理员诊断，演示环境不扣费": "Billed to admin diagnostics (no charge in demo mode)",
 }

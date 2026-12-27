@@ -23,6 +23,7 @@ COPY portal-fe/package*.json portal-fe/
 COPY control-fe/package*.json control-fe/
 RUN --mount=type=cache,target=/root/.npm \
     npm --prefix portal-fe ci --no-audit && npm --prefix control-fe ci --no-audit
+COPY common-fe/ common-fe/
 COPY portal-fe/ portal-fe/
 COPY control-fe/ control-fe/
 RUN npm --prefix portal-fe run build -- --base=/portal/ && \

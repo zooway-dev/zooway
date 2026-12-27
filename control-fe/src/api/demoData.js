@@ -1,9 +1,40 @@
 import { bindDemoLabels, sampleLabel, tr } from '../i18n/demo.js'
-import { parseDecimalString, stripTrailingZeros } from '../utils/format.js'
+import { demoAccess, demoAudience, demoEffectiveModels, demoGrant, demoPersonal } from './modelAccessDemo.js'
+import { compareDecimalStrings, isExactZero, parseDecimalString, stripTrailingZeros } from '../utils/format.js'
 import { storageInventory } from './storageDemo.js'
-export { cleanStorage, checkWeek, detachWeek, dropWeek, repackWeek, getRepackJob, acknowledgeStop } from './storageDemo.js'
+export { cleanStorage, checkWeek, detachWeek, dropWeek, repackWeek, listRepackJobs, getRepackJob, acknowledgeStop } from './storageDemo.js'
 import { demoTrafficOptions } from './allocationDemo.js'
 export { demoCostKeys, demoCostCsv, demoPoolImpact } from './allocationDemo.js'
+
+// Only the sample Protocol's built-in credentials. A saved key on a provider takes precedence.
+export function demoPresetCredentials() {
+  return {
+    'deepseek-official': { configured: false },
+    'kimi-official': { configured: true },
+    'openrouter': { configured: false },
+    'amazon-bedrock': { configured: false },
+    'google-vertex': { configured: false },
+    'bailian-beijing': { configured: true },
+    'volcengine-ark-beijing': { configured: false },
+  }
+}
+
+export function demoTrial({ demo }, endpointId, expectedRevision) {
+  const endpoint = demo.endpoints.find(item => item.id === endpointId)
+  if (expectedRevision !== demo.catalogRevision || !endpoint?.enabled) {
+    throw Object.assign(new Error(tr('接入信息已变化，请刷新后重新选择。')), { status: 409 })
+  }
+  const provider = demo.providers.find(item => item.id === endpoint.providerId)
+  if (!['managed', 'anonymous'].includes(provider?.credentialMode) && !demoPresetCredentials()[endpoint.providerId]?.configured &&
+      endpoint.credentialMode !== 'managed') throw Object.assign(new Error(tr('请先配置供应商密钥。')), { status: 400 })
+  const now = Date.now()
+  const recent = (demo.trials || []).filter(time => now - time < 60000)
+  if (recent.length >= 3) throw Object.assign(new Error(tr('每分钟最多试用 3 次，请稍后再试。')), { status: 429 })
+  demo.trials = [...recent, now]
+  const priced = demoEndpointCosts(demo, null, endpointId)[0]?.priceSource === 'CARD'
+  return { ok: true, reply: tr('已收到你的消息，连接成功。（模拟回复）'), requestId: 'trial-' + now,
+    durationMs: 386, usage: { promptTokens: 12, completionTokens: 8 }, costStatus: priced ? 'pending' : 'missing_price' }
+}
 
 export function createControlDemoState() {
   const now = Date.now()
@@ -11,6 +42,8 @@ export function createControlDemoState() {
   const teamRoot = '1a2b3c4d-0000-4000-8000-000000000100'
   const teamA = '3f6a82d1-9c44-4c9a-9f11-2a0e18a00101'
   const teamB = '8b1d5e90-7712-4a8e-a134-7c2f99000202'
+  const diagnosticTeam = 'ca7a1000-0000-4000-8000-000000000003'
+  const diagnosticTag = 'video-diagnostics'
   const user1 = '11a0bc23-5d12-4e78-8b20-001122334455'
   const user2 = '22b1cd34-6e23-4f89-9c31-001122334466'
   const user3 = '33c2de45-7f34-4a90-ad42-001122334477'
@@ -18,8 +51,8 @@ export function createControlDemoState() {
   const demo = {
     defaultPersonalModels: [],
     playgroundDefaults: {
-      endpointId: 'pool-ds-pro-a', publicModel: 'deepseek-v4-pro', routedEndpointId: 'ds-pro',
-      hint: sampleLabel('演示模式默认选中示例接入点。勾选争议字段后点击「立即发起冒烟测试」，可查看上游 400 报错与剥离对比。'),
+      endpointId: 'ds-pro', publicModel: 'deepseek-v4-pro', routedEndpointId: 'ds-pro',
+      hint: sampleLabel('演示模式默认选中官方示例接入点。勾选争议字段后点击「发送」，可查看上游 400 报错与剥离对比。'),
     },
     dashboardSummary: {
       requests24h: 48290,
@@ -46,8 +79,8 @@ export function createControlDemoState() {
         upstreamHeaderGenerators: {},
       },
       {
-        id: 'kimi-official', name: sampleLabel('Kimi 官方'), baseUrl: 'https://api.moonshot.cn', apiKeyEnv: 'MOONSHOT_API_KEY',
-        credentialMode: 'env', credentialMask: null, credentialKeyVersion: null, description: sampleLabel('中国区官方 + Batch'),
+        id: 'kimi-official', name: sampleLabel('Kimi 官方'), baseUrl: '', apiKeyEnv: '',
+        credentialMode: 'none', credentialMask: null, credentialKeyVersion: null, description: sampleLabel('中国区官方 + Batch'),
         proxy: { type: 'direct', host: '', port: null, usernameEnv: '', passwordEnv: '' },
         upstreamHeaders: { 'User-Agent': 'ai-gateway-enterprise/1.0' },
         upstreamHeaderGenerators: {},
@@ -76,6 +109,12 @@ export function createControlDemoState() {
         proxy: { type: 'http', host: 'egress-proxy.corp.internal', port: 3128, usernameEnv: 'CORP_PROXY_USER', passwordEnv: 'CORP_PROXY_PASS' },
         upstreamHeaders: { 'User-Agent': 'ai-gateway-enterprise/1.0' },
         upstreamHeaderGenerators: {},
+      },
+      {
+        id: 'openrouter', name: 'OpenRouter', baseUrl: '', apiKeyEnv: '',
+        credentialMode: 'none', credentialMask: null, credentialKeyVersion: null,
+        proxy: { type: 'direct', host: '', port: null, usernameEnv: '', passwordEnv: '' },
+        upstreamHeaders: {}, upstreamHeaderGenerators: {},
       },
     ],
     models: [
@@ -121,7 +160,7 @@ export function createControlDemoState() {
       { id: 'bl-deepseek-v4-pro-0813', providerId: 'bailian-beijing', modelId: 'deepseek-v4-pro', upstreamModel: 'deepseek-v4-pro-0813', providerEndpointId: null, protocols: ['openai-chat', 'openai-responses', 'anthropic-messages'], enabled: true, apiKeyEnv: 'DASHSCOPE_API_KEY', requestStreamUsage: true, requestProfiles: { 'openai-chat': 'bailian-chat' }, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
       { id: 'ark-deepseek-v4-pro-ga-260813', providerId: 'volcengine-ark-beijing', modelId: 'deepseek-v4-pro', upstreamModel: 'deepseek-v4-pro-ga-260813', providerEndpointId: 'ep-20260813-dspro', protocols: ['openai-chat', 'openai-responses', 'anthropic-messages'], enabled: true, apiKeyEnv: 'ARK_API_KEY', requestStreamUsage: true, requestProfiles: { 'openai-chat': 'ark-chat' }, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
       { id: 'pool-ds-pro-a', providerId: 'studio-pool-relay', modelId: 'deepseek-v4-pro', upstreamModel: 'deepseek-v4-pro', providerEndpointId: null, protocols: ['openai-chat', 'openai-responses'], enabled: true, apiKeyEnv: 'POOL_ACCT_A_KEY', requestStreamUsage: true, requestProfiles: { 'openai-chat': 'openai-chat' }, usageFormat: 'openai', proxy: null, upstreamHeaders: { 'User-Agent': 'pool-acct-a/2.1', 'X-Pool-Lane': 'vip-dedicated' }, upstreamHeaderGenerators: { 'X-Sent-At': 'unix-seconds' } },
-      { id: 'kimi-k31-pro', providerId: 'kimi-official', modelId: 'kimi-k3.1-pro', upstreamModel: 'kimi-k3.1-pro', providerEndpointId: null, protocols: ['openai-chat', 'openai-responses', 'anthropic-messages'], enabled: true, apiKeyEnv: 'MOONSHOT_API_KEY', requestStreamUsage: true, requestProfiles: { 'openai-chat': 'kimi-chat' }, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
+      { id: 'kimi-k31-pro', providerId: 'kimi-official', modelId: 'kimi-k3.1-pro', upstreamModel: 'kimi-k3.1-pro', providerEndpointId: null, protocols: ['openai-chat', 'openai-responses', 'anthropic-messages'], enabled: true, apiKeyEnv: '', requestStreamUsage: true, requestProfiles: { 'openai-chat': 'kimi-chat' }, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
       { id: 'kimi-k31-pro-batch', providerId: 'kimi-official', modelId: 'kimi-k3.1-pro', upstreamModel: 'kimi-k3.1-pro', providerEndpointId: null, protocols: ['openai-batch'], enabled: true, apiKeyEnv: 'MOONSHOT_API_KEY', requestStreamUsage: null, requestProfiles: { 'openai-batch': 'kimi-chat' }, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
       { id: 'bl-qwen4-max', providerId: 'bailian-beijing', modelId: 'qwen4-max', upstreamModel: 'qwen4-max', providerEndpointId: null, protocols: ['openai-chat', 'openai-responses', 'anthropic-messages'], enabled: true, apiKeyEnv: 'DASHSCOPE_API_KEY', requestStreamUsage: true, requestProfiles: { 'openai-chat': 'bailian-chat' }, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
       { id: 'bl-wan3.0-video', providerId: 'bailian-beijing', modelId: 'wan3.0-video', upstreamModel: 'wan3.0-video', providerEndpointId: null, protocols: ['dashscope-video'], enabled: true, apiKeyEnv: 'DASHSCOPE_API_KEY', requestStreamUsage: null, requestProfiles: {}, usageFormat: '', proxy: null, upstreamHeaders: {}, upstreamHeaderGenerators: {} },
@@ -164,7 +203,7 @@ export function createControlDemoState() {
       },
       {
         publicModel: 'wan3.0-video', modelId: 'wan3.0-video', active: true, guestVisible: true, guestPriceMode: 'MIN',
-        groupIds: ['growth-tier'], contractTags: [],
+        groupIds: ['growth-tier'], contractTags: [diagnosticTag],
         endpoints: [{ endpointId: 'bl-wan3.0-video', publicQuote: true }],
         apiEndpoints: {}, requestProfiles: {},
       },
@@ -264,7 +303,8 @@ export function createControlDemoState() {
           creditLimit: '-1', creditUsed: '0', creditCurrency: 'CNY',
           entries: [
             { kind: 'funding', reference: 'fund-20261120-01', requestId: null, amount: '3000.0000', reason: sampleLabel('对公转账 #20261120088'), createdAt: minsAgo(4800) },
-            { kind: 'sale', reference: 'req_01jdf8a290b1', requestId: 'req_01jdf8a290b1', amount: '-4.2850', reason: null, createdAt: minsAgo(72) },
+            { kind: 'recharge', reference: '9f8e7d6c-5b4a-4321-8765-112233445502', currency: 'CNY', amount: '500', createdAt: minsAgo(1795) },
+            { kind: 'sale', reference: 'req_01jdf8a290b1', requestId: 'req_01jdf8a290b1', currency: 'CNY', amount: '-4.2850', reason: null, createdAt: minsAgo(72) },
           ],
           reservations: [
             { requestId: 'req_01jdf9911a02', publicModel: 'wan3.0-video', api: 'dashscope-video', amount: '13.6000', state: 'held', reason: null, createdAt: minsAgo(26) },
@@ -288,6 +328,13 @@ export function createControlDemoState() {
           reservations: [],
         },
       },
+      {
+        id: diagnosticTeam, name: sampleLabel('系统诊断团队'), diagnostic: true,
+        billingMode: 'PREPAID', pricingGroup: 'enterprise-vip', tags: [diagnosticTag], memberCount: 0, members: [],
+        models: [], deniedModels: [],
+        wallet: { billingMode: 'PREPAID', currency: 'CNY', balance: '100', reserved: '0', available: '100',
+          entries: [], reservations: [], prepaidReserveMode: 'inherit' },
+      },
     ],
     pricing: {
       groups: [
@@ -297,6 +344,7 @@ export function createControlDemoState() {
       teams: [
         { team_id: teamA, effective_at: '2026-11-01T00:00:00Z', group_id: 'growth-tier', tags: ['standard-sla'] },
         { team_id: teamB, effective_at: '2026-11-01T00:00:00Z', group_id: 'enterprise-vip', tags: ['enterprise-postpaid', 'batch-enabled'] },
+        { team_id: diagnosticTeam, effective_at: '2026-11-01T00:00:00Z', group_id: 'enterprise-vip', tags: [diagnosticTag] },
       ],
       cards: [
         { card_id: 'ds-pro-buy', effective_at: '2026-11-01T00:00:00Z', currency: 'CNY', cache_hit: '0.35', cache_miss: '1.40', cache_write: null, output: '5.60', multiplier: '1', native_rates: {} },
@@ -350,6 +398,36 @@ export function createControlDemoState() {
       { request_id: 'req_01jdf5880c12', attempt_id: null, side: 'sale', status: 'wallet_above_reservation', event_time: minsAgo(180) },
     ],
     billingDetails: {
+      req_01jdf8a290b1: {
+        request_id: 'req_01jdf8a290b1', accepted_at: minsAgo(72), team_id: teamA, public_model: 'deepseek-v4-pro',
+        protocol: 'openai-chat', credential_kind: 'personal', delivered_attempt_id: 'att_02',
+        sale_status: 'priced', sale_currency: 'CNY', sale_amount: '4.2850', hold_state: 'settled',
+        sale_quote: { cardId: 'ds-pro-list' },
+        attempts: [
+          { request_id: 'req_01jdf8a290b1', public_model: 'deepseek-v4-pro', usage_status: 'consistent',
+            attempt_id: 'att_01', provider_id: 'bailian-beijing', endpoint_id: 'bl-deepseek-v4-pro-0813',
+            purchase_status: 'priced', purchase_currency: 'CNY', purchase_amount: '0', purchase_quote: { priceSource: 'DEFAULT_ZERO' } },
+          { request_id: 'req_01jdf8a290b1', public_model: 'deepseek-v4-pro', usage_status: 'consistent',
+            attempt_id: 'att_02', provider_id: 'deepseek-official', endpoint_id: 'ds-pro',
+            purchase_status: 'priced', purchase_currency: 'CNY', purchase_amount: '2.86', purchase_quote: { cardId: 'ds-pro-buy' } },
+        ],
+        purchases: [{ attempts: 2, pendingAttempts: 0, defaultZeroAttempts: 1, currency: 'CNY', amount: '2.86' }],
+        evidence: [{ event: 'request_outcome', requestId: 'req_01jdf8a290b1', attemptId: 'att_02', attemptCount: 2,
+          delivery: 'delivered', deliveredAttemptId: 'att_02', dispatched: true }],
+      },
+      req_demo_responses: {
+        request_id: 'req_demo_responses', accepted_at: minsAgo(86), team_id: teamB, public_model: 'deepseek-v4-pro',
+        protocol: 'openai-responses', credential_kind: 'playground', delivered_attempt_id: 'att_03',
+        sale_status: 'priced', sale_currency: 'CNY', sale_amount: '0.00432', hold_state: 'none',
+        sale_quote: { cardId: 'ds-pro-list' },
+        attempts: [{ request_id: 'req_demo_responses', public_model: 'deepseek-v4-pro', usage_status: 'consistent',
+          cache_hit: 0, cache_miss: 1000, output_tokens: 500,
+          attempt_id: 'att_03', provider_id: 'deepseek-official', endpoint_id: 'ds-pro',
+          purchase_status: 'priced', purchase_currency: 'CNY', purchase_amount: '0.0042', purchase_quote: { cardId: 'ds-pro-buy' } }],
+        purchases: [{ attempts: 1, pendingAttempts: 0, defaultZeroAttempts: 0, currency: 'CNY', amount: '0.0042' }],
+        evidence: [{ event: 'request_outcome', requestId: 'req_demo_responses', attemptId: 'att_03', attemptCount: 1,
+          delivery: 'delivered', deliveredAttemptId: 'att_03', dispatched: true }],
+      },
       req_01jdf9911a02: {
         request_id: 'req_01jdf9911a02',
         hold_state: 'held',
@@ -366,6 +444,7 @@ export function createControlDemoState() {
       },
     },
     tasks: [
+      { id: 'mt_01jdf9972c89', team_id: teamA, kind: 'media', endpoint_id: 'bl-wan3.0-video', public_model: 'wan3.0-video', task_status: 'acceptance_unknown', concurrency_held: true, concurrency_releasable: true, submission_request_id: 'req_01jdf9972c89', submission_retries: 1, created_at_ms: now - 32 * 60_000 },
       { id: 'mt_01jdf9911a02', team_id: teamA, kind: 'media', endpoint_id: 'bl-wan3.0-video', public_model: 'wan3.0-video', upstream_id: 'dash-task-89102', task_status: 'accepted', meter_status: 'pending', submission_request_id: 'req_01jdf9911a02', submission_retries: 0, created_at_ms: now - 26 * 60_000 },
       { id: 'bt_01jdf8810d44', team_id: teamB, kind: 'batch', endpoint_id: 'kimi-k31-pro-batch', public_model: 'kimi-k3.1-pro', upstream_id: null, task_status: 'retry_pending', meter_status: null, submission_request_id: 'req_01jdf8810d44', submission_retries: 1, created_at_ms: now - 14 * 60_000 },
       { id: 'mt_01jdf4102b77', team_id: teamA, kind: 'media', endpoint_id: 'bl-wan3.0-video', public_model: 'wan3.0-video', upstream_id: 'dash-task-88019', task_status: 'succeeded', meter_status: 'metered', submission_request_id: 'req_01jdf4102b77', submission_retries: 0, created_at_ms: now - 210 * 60_000 },
@@ -1296,23 +1375,21 @@ export function createControlDemoState() {
     },
     alertChannels: [
       { id: 'ch-feishu-ops', name: sampleLabel('飞书 · 网关核心值班群'), kind: 'feishu', target: 'https://open.feishu.cn/open-apis/bot/v2/hook/9f2a••••e81c', enabled: true, lastSentAt: minsAgo(14), lastStatus: 'ok' },
-      { id: 'ch-wecom-fin', name: sampleLabel('企微 · KA 商业化与账务群'), kind: 'wecom', target: 'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=4c0d••••a23f', enabled: true, lastSentAt: minsAgo(48), lastStatus: 'ok' },
-      { id: 'ch-ding-oncall', name: sampleLabel('钉钉 · 基础设施与 JVM 告警'), kind: 'dingtalk', target: 'https://oapi.dingtalk.com/robot/send?access_token=7e81••••c901', enabled: false, lastSentAt: null, lastStatus: 'idle' },
       { id: 'ch-webhook-custom', name: sampleLabel('自建 PagerDuty / Webhook'), kind: 'webhook', target: 'https://alerts.internal.acme.cn/v1/ingest', enabled: true, lastSentAt: minsAgo(90), lastStatus: 'ok' },
     ],
     alertRules: [
-      { id: 'rule-runway', name: sampleLabel('KA 预付余额跑道预警'), metric: 'ka_wallet_runway_days < 3', threshold: sampleLabel('剩余 < 3 天'), severity: 'warn', channelIds: ['ch-wecom-fin'], enabled: true, triggered24h: 1 },
-      { id: 'rule-margin', name: sampleLabel('模型价格倒挂（负毛利）'), metric: 'model_gross_margin_pct < 0%', threshold: '< 0%', severity: 'danger', channelIds: ['ch-wecom-fin', 'ch-feishu-ops'], enabled: true, triggered24h: 1 },
-      { id: 'rule-5xx', name: sampleLabel('单渠道或全局 5xx 飙升'), metric: 'http_5xx_rate_5m > 1.0%', threshold: '> 1.0% (5m)', severity: 'danger', channelIds: ['ch-feishu-ops', 'ch-webhook-custom'], enabled: true, triggered24h: 2 },
-      { id: 'rule-hold', name: sampleLabel('钱包预扣超时冻结'), metric: 'reservation_held_minutes > 15', threshold: sampleLabel('> 15 分钟'), severity: 'warn', channelIds: ['ch-wecom-fin'], enabled: true, triggered24h: 1 },
-      { id: 'rule-report', name: sampleLabel('多 Pod 账务日志上报积压'), metric: 'report_backlog_stalled_sec > 300', threshold: sampleLabel('> 300 秒'), severity: 'warn', channelIds: ['ch-feishu-ops'], enabled: true, triggered24h: 1 },
-      { id: 'rule-netty', name: sampleLabel('Netty Pinned Direct / EventLoop 阻塞'), metric: 'netty_pinned_mb > 48 || pending_tasks > 15', threshold: 'Pinned > 48M / Pending > 15', severity: 'danger', channelIds: ['ch-feishu-ops'], enabled: true, triggered24h: 1 },
+      { id: 'rule-runway', name: sampleLabel('大客户预付余额不足'), metric: 'ka_wallet_runway_days < 3', threshold: sampleLabel('剩余 < 3 天'), severity: 'warn', channelIds: ['ch-feishu-ops'], enabled: true, triggered24h: 1 },
+      { id: 'rule-margin', name: sampleLabel('模型售价低于采购成本'), metric: 'model_gross_margin_pct < 0%', threshold: '< 0%', severity: 'danger', channelIds: ['ch-feishu-ops', 'ch-webhook-custom'], enabled: true, triggered24h: 1 },
+      { id: 'rule-5xx', name: sampleLabel('上游接口错误率飙升（5xx）'), metric: 'http_5xx_rate_5m > 1.0%', threshold: '> 1.0% (5m)', severity: 'danger', channelIds: ['ch-feishu-ops', 'ch-webhook-custom'], enabled: true, triggered24h: 2 },
+      { id: 'rule-hold', name: sampleLabel('预扣额度长时间未释放'), metric: 'reservation_held_minutes > 15', threshold: sampleLabel('> 15 分钟'), severity: 'warn', channelIds: ['ch-webhook-custom'], enabled: true, triggered24h: 1 },
+      { id: 'rule-report', name: sampleLabel('账务日志上报积压'), metric: 'report_backlog_stalled_sec > 300', threshold: sampleLabel('> 300 秒'), severity: 'warn', channelIds: ['ch-feishu-ops'], enabled: true, triggered24h: 1 },
+      { id: 'rule-netty', name: sampleLabel('网关内存或事件队列阻塞'), metric: 'netty_pinned_mb > 48 || pending_tasks > 15', threshold: 'Pinned > 48M / Pending > 15', severity: 'danger', channelIds: ['ch-feishu-ops'], enabled: true, triggered24h: 1 },
     ],
     alertHistory: [
-      { id: 'ah-1', ruleId: 'rule-report', time: minsAgo(8), ruleName: sampleLabel('多 Pod 账务日志上报积压'), severity: 'warn', channelName: sampleLabel('飞书 · 网关核心值班群'), summary: sampleLabel('protocol-pod-1 账务日志积压 48.2 KB 已停滞 8 分钟'), delivery: 'delivered' },
-      { id: 'ah-2', ruleId: 'rule-netty', time: minsAgo(14), ruleName: sampleLabel('Netty Pinned Direct / EventLoop 阻塞'), severity: 'danger', channelName: sampleLabel('飞书 · 网关核心值班群'), summary: 'protocol-pod-1 Pinned Direct 68.5 MiB, EventLoop Pending 19', delivery: 'delivered' },
-      { id: 'ah-3', ruleId: 'rule-runway', time: minsAgo(48), ruleName: sampleLabel('KA 预付余额跑道预警'), severity: 'warn', channelName: sampleLabel('企微 · KA 商业化与账务群'), summary: sampleLabel('Acme 产品研发组可用余额 ¥5,820，按日均消耗仅剩 2.4 天'), delivery: 'delivered' },
-      { id: 'ah-4', ruleId: 'rule-margin', time: minsAgo(90), ruleName: sampleLabel('模型价格倒挂（负毛利）'), severity: 'danger', channelName: sampleLabel('企微 · KA 商业化与账务群'), summary: sampleLabel('qwen4-max 近 7 日毛利率 -3.21%，请检查合同净价与备站采购价'), delivery: 'delivered' },
+      { id: 'ah-1', ruleId: 'rule-report', time: minsAgo(8), ruleName: sampleLabel('账务日志上报积压'), severity: 'warn', channelName: sampleLabel('飞书 · 网关核心值班群'), summary: sampleLabel('protocol-pod-1 账务日志积压 48.2 KB 已停滞 8 分钟'), delivery: 'delivered' },
+      { id: 'ah-2', ruleId: 'rule-netty', time: minsAgo(14), ruleName: sampleLabel('网关内存或事件队列阻塞'), severity: 'danger', channelName: sampleLabel('飞书 · 网关核心值班群'), summary: 'protocol-pod-1 Pinned Direct 68.5 MiB, EventLoop Pending 19', delivery: 'delivered' },
+      { id: 'ah-3', ruleId: 'rule-runway', time: minsAgo(48), ruleName: sampleLabel('大客户预付余额不足'), severity: 'warn', channelName: sampleLabel('飞书 · 网关核心值班群'), summary: sampleLabel('Acme 产品研发组可用余额 ¥5,820，按日均消耗仅剩 2.4 天'), delivery: 'delivered' },
+      { id: 'ah-4', ruleId: 'rule-margin', time: minsAgo(90), ruleName: sampleLabel('模型售价低于采购成本'), severity: 'danger', channelName: sampleLabel('自建 PagerDuty / Webhook'), summary: sampleLabel('qwen4-max 近 7 日毛利率 -3.21%，请检查合同净价与备站采购价'), delivery: 'delivered' },
     ],
     redemptions: [
       { code: 'LGW-WELCOME-100', label: sampleLabel('新客体验赠金'), amount: 100, currency: 'CNY', status: 'unused', expiresAt: new Date(now + 30 * 86400_000).toISOString(), redeemedTeam: null, redeemedAt: null, createdAt: minsAgo(360) },
@@ -1977,6 +2054,19 @@ export function createControlDemoState() {
     storageInventory: storageInventory(),
     repackJobs: {},
   }
+  for (const ep of demo.endpoints) {
+    ep.validationStatus = 'passed'
+    ep.approvedProtocols = [...ep.protocols]
+    ep.credentialMode ||= ep.apiKeyEnv ? 'env' : 'inherit'
+  }
+  const probe = demo.endpointProbes['ds-pro']
+  Object.assign(probe, {
+    endpointId: 'ds-pro', requestId: 'req_demo_probe', catalogRevision: demo.catalogRevision,
+    estimate: {
+      protocol: 'openai-chat', publicModel: 'deepseek-v4-pro', endpointId: 'ds-pro', providerId: 'deepseek-official',
+      providerModel: 'deepseek-v4-pro', catalogRevision: String(demo.catalogRevision), calls: probe.cases.length,
+    },
+  })
   // The demo ledger predates any changes made by the operator in this session.
   demo.costAnalytics.orgAttribution = 'historical'
   for (const row of demo.costAnalytics.byTeam) {
@@ -1993,19 +2083,107 @@ export function createControlDemoState() {
   return demo
 }
 
+export function demoBillingRequests(demo, { teamId, memberId, from, to, status, pendingOnly = false, publicModel, protocol, endpointId, credentialKind, page, size }) {
+  const department = memberId && demo.teams.find(row => row.id === teamId && row.internalUse && !row.diagnostic)
+  const member = department?.members?.find(row => row.id === memberId)
+  if (memberId && (pendingOnly || !protocol || !member || !demoEffectiveModels(demo, department).includes(publicModel) ||
+    !demo.users.some(row => row.id === memberId && !row.deleted && row.status === 'active'))) return { total: 0, items: [] }
+  if (pendingOnly) {
+    const rows = (demo.pendingBilling || []).map(p => {
+      const detail = demo.billingDetails?.[p.request_id]
+      return {
+        requestId: p.request_id,
+        attemptId: p.attempt_id || null,
+        pendingSide: p.side || 'sale',
+        teamId: detail?.team_id || '',
+        publicModel: detail?.public_model || '',
+        saleStatus: p.status,
+        saleCurrency: detail?.sale_currency || 'CNY',
+        saleAmount: detail?.sale_amount ?? -1,
+        acceptedAt: p.event_time || detail?.accepted_at || '',
+        protocol: detail?.protocol || null,
+        credentialKind: detail?.credential_kind || null,
+        delivered: Boolean(detail?.delivered_attempt_id),
+        purchases: detail?.purchases || [],
+        deliveredAttemptId: detail?.delivered_attempt_id || null,
+        deliveredEndpointId: null,
+      }
+    }).filter(row => (!teamId || row.teamId === teamId) && (!status || row.saleStatus === status))
+      .sort((a, b) => Date.parse(a.acceptedAt || 0) - Date.parse(b.acceptedAt || 0))
+    return { total: rows.length, items: rows.slice((page - 1) * size, page * size) }
+  }
+  const targeted = publicModel || protocol || endpointId || credentialKind
+  const rows = Object.values(demo.billingDetails).map(r => {
+    const attempt = r.delivered_attempt_id && r.attempts?.find(row => row.attempt_id === r.delivered_attempt_id)
+    const delivered = !!attempt?.endpoint_id && r.evidence?.some(event => event.event === 'request_outcome' && event.delivery === 'delivered') === true
+    return {
+      requestId: r.request_id, teamId: r.team_id, publicModel: r.public_model, saleStatus: r.sale_status,
+      ...(memberId ? { memberId: r.user_id } : {}),
+      saleCurrency: r.sale_currency, saleAmount: r.sale_amount, acceptedAt: r.accepted_at,
+      protocol: r.protocol, credentialKind: r.credential_kind, delivered, purchases: r.purchases,
+      deliveredAttemptId: delivered ? attempt.attempt_id : null, deliveredEndpointId: delivered ? attempt.endpoint_id : null,
+    }
+  }).filter(row => (!teamId || row.teamId === teamId) && (!status || row.saleStatus === status) &&
+    (!memberId || row.memberId === memberId && Date.parse(row.acceptedAt) >= Date.parse(department.grantedAt) &&
+      Date.parse(row.acceptedAt) >= Date.parse(member.joinedAt)) &&
+    (!targeted || ['personal', 'playground'].includes(row.credentialKind) && demo.teams.some(t => t.id === row.teamId && !t.diagnostic)) &&
+    (!from || Date.parse(row.acceptedAt) >= Date.parse(from)) && (!to || Date.parse(row.acceptedAt) < Date.parse(to)) &&
+    (!publicModel || row.publicModel === publicModel) && (!protocol || row.protocol === protocol) &&
+    (!endpointId || row.deliveredEndpointId === endpointId) && (!credentialKind || row.credentialKind === credentialKind))
+    .sort((a, b) => Date.parse(b.acceptedAt) - Date.parse(a.acceptedAt))
+  return { total: rows.length, items: rows.slice((page - 1) * size, page * size) }
+}
+
+// An ordinary company team can have both paid orders and usage. Only an explicit
+// personal team and the original key owner establish the same customer here.
+export function demoFirstPaidUsage(demo, publicModel) {
+  const requests = demoBillingRequests(demo, { publicModel, status: 'priced', page: 1, size: Object.keys(demo.billingDetails).length })
+  for (const row of requests.items.reverse()) {
+    if (!row.delivered || !(compareDecimalStrings(row.saleAmount, '0') > 0)) continue
+    const bill = demo.billingDetails[row.requestId]
+    const payer = demo.users.find(user => user.personalTeamId === row.teamId && user.id === bill.user_id)
+    if (!payer || !['settled', 'none'].includes(bill.hold_state) || bill.adjustments?.length) continue
+    const team = demo.teams.find(item => item.id === row.teamId)
+    if (!team?.wallet || team.internalUse || team.wallet.currency !== row.saleCurrency) continue
+    const entries = team.wallet.entries.filter(entry => !entry.teamId || entry.teamId === row.teamId)
+    const sales = entries.filter(entry => entry.kind === 'sale' && entry.requestId === row.requestId)
+    const debit = sales[0]
+    if (sales.length !== 1 || debit.reference !== row.requestId || debit.currency !== row.saleCurrency ||
+        compareDecimalStrings(debit.amount, '-' + row.saleAmount) !== 0) continue
+    const credits = entries.filter(entry => entry.kind === 'recharge' && entry.currency === row.saleCurrency &&
+      Date.parse(entry.createdAt) < Date.parse(row.acceptedAt)).sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
+    for (const credit of credits) {
+      const order = demo.rechargeOrders.find(o => o.orderId === credit.reference && o.teamId === row.teamId &&
+        o.payerId === payer.id && o.status === 'paid' && !o.manuallyCompleted && o.creemTestMode === false &&
+        o.currency === credit.currency && Date.parse(o.paidAt) <= Date.parse(credit.createdAt) &&
+        compareDecimalStrings(o.amount, '0') > 0 && compareDecimalStrings(o.amount, credit.amount) === 0)
+      if (order) return {
+        confirmed: true, publicModel, orderId: order.orderId, teamId: row.teamId, payerId: payer.id, currency: order.currency,
+        amount: order.amount, creditedAt: credit.createdAt, requestId: row.requestId, acceptedAt: row.acceptedAt,
+        saleAmount: row.saleAmount, debitedAt: debit.createdAt,
+      }
+    }
+  }
+  return { confirmed: false }
+}
+
 function demoLatest(rows, at, matches) {
   return rows.filter(row => matches(row) && Date.parse(row.effective_at) <= at)
     .sort((a, b) => Date.parse(b.effective_at) - Date.parse(a.effective_at))[0]
 }
 
-export function demoEndpointCosts(demo, at, id) {
+export function demoEndpointCosts(demo, at, id, includeReference = false) {
   const time = at ? Date.parse(at) : Date.now()
+  const names = new Map(demo.providers?.map(row => [row.id, row.name]))
   return demo.endpoints.filter(ep => !id || ep.id === id).map(ep => {
     const binding = purpose => demoLatest(demo.pricing.endpoints, time, row => row.endpoint_id === ep.id && row.purpose === purpose)
     const purchase = binding('PURCHASE')
     const card = purchase && demoLatest(demo.pricing.cards, time, row => row.card_id === purchase.card_id)
     return {
       endpointId: ep.id, saleMode: binding('SALE')?.mode ?? null,
+      ...(includeReference ? { purchaseReference: demo.models?.find(model => model.id === ep.modelId)?.purchaseReference || null } : {}),
+      providerName: names.get(ep.providerId), upstreamModel: ep.upstreamModel || ep.modelId,
+      batchOnly: ep.protocols?.length === 1 && ep.protocols[0] === 'openai-batch',
       priceSource: card ? 'CARD' : 'DEFAULT_ZERO', cardId: card?.card_id ?? null, currency: card?.currency ?? null,
       publicModels: demo.publications.filter(p => p.active && ep.enabled && p.endpoints.some(e => e.endpointId === ep.id)).map(p => p.publicModel),
     }
@@ -2013,46 +2191,140 @@ export function demoEndpointCosts(demo, at, id) {
 }
 
 // The two fixture offers illustrate a contracted card and a missing purchase card. No browser-side pricing engine.
+// Demo has no Control snapshot. Use the bound models and the same explicit text
+// routes for preview and save. Never infer a backup from a shared model name.
+function sharedSpecs(models) {
+  const specs = {
+    contextWindow: Math.min(...models.map(row => row.contextWindow)),
+    maxOutputTokens: Math.min(...models.map(row => row.maxOutputTokens)),
+  }
+  for (const key of ['inputModalities', 'outputModalities', 'capabilities']) {
+    specs[key] = (models[0][key] || []).filter(item => models.every(row => row[key]?.includes(item)))
+  }
+  return specs
+}
+
+export function demoPublicationPreview(state, id, input) {
+  const previous = state.publications.find(pub => pub.publicModel === id)
+  const next = { ...previous, ...input }
+  const links = new Map()
+  const fail = () => { throw Object.assign(new Error(tr('演示线路无法组成跨型号主备，请核对已验证的原生文本协议、规格和主型号。')), { status: 409 }) }
+  const endpoints = (next.endpoints || []).map(link => {
+    const ep = state.endpoints.find(row => row.id === link.endpointId && !row.deleted)
+    if (!ep || links.has(ep.id) || link.modelId && link.modelId !== ep.modelId) fail()
+    links.set(ep.id, ep)
+    return { endpointId: ep.id, modelId: ep.modelId, providerId: ep.providerId, publicQuote: link.publicQuote === true }
+  })
+  const foreign = endpoints.filter(row => row.modelId !== next.modelId)
+  if (foreign.length && !next.allowMixedModels) fail()
+  const protectedRoute = previous?.active && next.active
+  const prior = previous?.endpoints || []
+  const oldModel = key => state.endpoints.find(row => row.id === key)?.modelId
+  if (protectedRoute && previous.modelId !== next.modelId &&
+      (foreign.length || prior.some(link => oldModel(link.endpointId) !== previous.modelId))) fail()
+  const mixedRoutes = {}
+  const used = new Set()
+  for (const [api, order] of Object.entries(next.apiEndpoints || {})) {
+    const rows = order.map(key => links.get(key))
+    if (rows.some(row => !row) || new Set(order).size !== order.length) fail()
+    if (!rows.some(row => row.modelId !== next.modelId)) continue
+    if (!['openai-chat', 'openai-responses', 'anthropic-messages', 'google-gemini'].includes(api) ||
+        !rows.some(row => row.modelId === next.modelId)) fail()
+    const models = rows.map(row => {
+      const model = state.models.find(item => item.id === row.modelId)
+      if (!row.enabled || row.validationStatus !== 'passed' || !row.approvedProtocols?.includes(api) ||
+          !row.protocols?.includes(api) || !(model?.contextWindow > 0) || !(model.maxOutputTokens > 0) ||
+          !model.inputModalities?.includes('text') || !model.outputModalities?.includes('text')) fail()
+      used.add(row.id)
+      return model
+    })
+    const specs = sharedSpecs(models)
+    if (protectedRoute && prior.length) {
+      // The prior promise is the intersection on this protocol, even after a previous mixed release.
+      const route = previous.apiEndpoints?.[api]
+      const keys = route?.length ? route : prior.map(link => link.endpointId)
+      const before = keys.map(key => state.models.find(item => item.id === oldModel(key)))
+      if (before.some(item => !item)) fail()
+      const promised = sharedSpecs(before)
+      if (specs.contextWindow < promised.contextWindow || specs.maxOutputTokens < promised.maxOutputTokens ||
+          ['inputModalities', 'outputModalities', 'capabilities'].some(key => promised[key].some(value => !specs[key].includes(value)))) {
+        throw Object.assign(new Error(tr('演示上架规格会降低，请先下架或使用新调用名。')), { status: 409 })
+      }
+    }
+    mixedRoutes[api] = specs
+  }
+  if (foreign.some(row => !used.has(row.endpointId))) fail()
+  return { catalogRevision: state.catalogRevision, modelId: next.modelId, allowMixedModels: !!next.allowMixedModels, endpoints, mixedRoutes }
+}
+
+// Diagnostic bindings never enter the shared commercial policy or guest price list.
+export function demoDiagnosticQuote(demo, team, publicModel, time) {
+  if (!team?.diagnostic || team.deleted || team.internalUse) return {}
+  const terms = demoLatest(demo.pricing.teams, time, row => row.team_id === team.id)
+  const group = terms ? terms.group_id : team.pricingGroup
+  const tags = terms?.tags || team.tags || []
+  const pub = demo.publications.find(row => row.publicModel === publicModel && row.active)
+  const authorized = demoAccess({ ...team, pricingGroup: group, tags }, pub) &&
+    (!team.expiresAt || Date.parse(team.expiresAt) > time)
+  const policy = demoLatest(demo.pricing.models, time, row => row.public_model === publicModel)
+  const regular = policy?.rules.find(row => (!row.groupId || row.groupId === group) && (!row.tag || tags.includes(row.tag)))
+  if (regular) return { authorized, rule: regular }
+  const binding = demoLatest(demo.pricing.diagnostics || [], time, row => row.public_model === publicModel && row.team_id === team.id)
+  return { authorized, rule: binding && { id: 'diagnostic', mode: 'FIXED_LIST', cardId: binding.card_id } }
+}
+
 export function demoPricingPreview(demo, input) {
-  const at = input.at || new Date().toISOString()
+  const proposed = input.targetMode === 'proposed_team_grant'
+  const product = input.targetMode === 'personal_product'
+  const at = !proposed && input.at || new Date().toISOString()
   const time = Date.parse(at)
   const team = demo.teams.find(item => item.id === input.teamId)
-  const personal = input.targetMode === 'new_personal_user'
+  const personal = product || input.targetMode === 'new_personal_user'
+  if (product && !input.publicModel) throw new Error(tr('请先核对目标调用名及线路。'))
+  if (proposed && (!team || team.internalUse || team.diagnostic || team.deleted || team.expired ||
+      Date.parse(team.expiresAt) <= time || demoPersonal(demo, team) || !input.publicModel || !input.api)) {
+    throw new Error(tr('请选择签约客户团队。'))
+  }
   if (personal ? input.teamId : !team) throw new Error(tr('请选择演示团队或新注册个人用户。'))
   const terms = demoLatest(demo.pricing.teams, time, row => row.team_id === team?.id)
   const groupId = personal ? null : terms ? terms.group_id : team.pricingGroup
   const settlementCurrency = personal ? 'CNY' : team.billingMode === 'PREPAID' ? team.wallet?.currency : team.wallet?.creditCurrency
   const group = demoLatest(demo.pricing.groups, time, row => row.group_id === groupId)
   const defaults = demoDefaultModels(demo)
-  const names = personal ? defaults.defaultPersonalModels : team.models
+  const names = [...new Set([...(personal ? defaults.defaultPersonalModels : team.diagnostic ? [] : team.models),
+    ...demo.publications.filter(pub => personal ? pub.openToAllTeams : demoGrant(team, pub)).map(pub => pub.publicModel)])]
   const costs = demoEndpointCosts(demo, at)
-  const sample = String(input.inputTokens) === '1000' && String(input.cacheHitTokens) === '0' && String(input.outputTokens) === '500' && !input.unit
+  const sample = proposed || String(input.inputTokens) === '1000' && String(input.cacheHitTokens) === '0' && String(input.outputTokens) === '500' && !input.unit
   const apiPath = input.api?.startsWith('/v1/') ? input.api.slice(4) : input.api
   const protocol = new Map([['chat/completions', 'openai-chat'], ['messages', 'anthropic-messages'],
     ['responses', 'openai-responses'], ['gemini', 'google-gemini']]).get(apiPath) || input.api
   const card = id => demoLatest(demo.pricing.cards, time, row => row.card_id === id)
   const models = (input.publicModel ? [input.publicModel] : names).map(publicModel => {
     const pub = demo.publications.find(item => item.publicModel === publicModel && item.active)
-    const authorized = names.includes(publicModel) && !!pub && (personal
-      ? defaults.candidates.some(item => item.publicModel === publicModel && item.eligible)
-      : !pub.groupIds?.length || pub.groupIds.includes(groupId))
+    const diagnostic = demoDiagnosticQuote(demo, team, publicModel, time)
+    const authorized = (product || proposed || names.includes(publicModel)) && !!pub && !pub.deleted && (personal
+      ? pub.openToAllTeams && demoAudience(pub, null, []) || defaults.candidates.some(item => item.publicModel === publicModel && item.eligible)
+      : team.diagnostic ? !!diagnostic.authorized : demoAudience(pub, groupId, terms?.tags || team.tags || []))
     if (!authorized) return { publicModel, authorized, apis: [], reasons: [tr('未授权或上架受众不匹配')] }
-    const policy = demoLatest(demo.pricing.models, time, row => row.public_model === publicModel)
+    const policy = team?.internalUse ? null : demoLatest(demo.pricing.models, time, row => row.public_model === publicModel)
     const vip = groupId === 'enterprise-vip' && policy?.rules?.some(row => row.id === 'vip' && row.cardId === 'ds-pro-list')
-    const retail = policy?.rules?.some(row => row.id === 'standard' && row.mode === 'ENDPOINT_LIST')
-    const discount = groupId ? group?.discount : '1'
+    const retail = team?.diagnostic ? diagnostic.rule?.mode === 'ENDPOINT_LIST' :
+      policy?.rules?.some(row => row.id === 'standard' && row.mode === 'ENDPOINT_LIST')
+    const discount = groupId && diagnostic.rule?.mode !== 'CONTRACT_NET' ? group?.discount : '1'
     const routes = pub.endpoints.map(row => demo.endpoints.find(ep => ep.id === row.endpointId && ep.enabled)).filter(Boolean)
+    const fixed = !vip && policy?.rules?.find(row => !row.groupId && !row.tag && row.mode === 'FIXED_LIST' && row.cardId)
     const protocols = protocol ? [protocol] : [...new Set(routes.flatMap(ep => ep.protocols))]
     const apis = protocols.map(api => {
       const pools = demo.businessPools.filter(pool => pool.publicModel === publicModel && pool.api === api)
       const pool = pools.find(row => (row.businessId || '') === (input.businessId || '') &&
         (row.teamId ? row.teamId === team?.id : !row.groupId || row.groupId === groupId))
-      const live = routes.filter(ep => ep.protocols.includes(api))
+      const live = routes.filter(ep => (ep.approvedProtocols || ep.protocols).includes(api) &&
+        (!Object.keys(pub.apiEndpoints || {}).length || pub.apiEndpoints[api]?.includes(ep.id)))
       const order = pool?.endpoints || (pools.length || input.businessId ? [] : live.map(row => row.id))
       const endpoints = order.map(id => live.find(row => row.id === id)).filter(Boolean).map(ep => {
         const cost = costs.find(row => row.endpointId === ep.id)
         const purchase = card(cost.cardId)
-        const sale = vip ? card('ds-pro-list') : null
+        const sale = team?.diagnostic ? card(diagnostic.rule?.cardId) : vip ? card('ds-pro-list') : fixed ? card(fixed.cardId) : null
         const purchaseReady = !!purchase
         const currency = sale?.currency || (retail ? 'CNY' : null)
         const mismatch = settlementCurrency && currency && settlementCurrency !== currency
@@ -2065,21 +2337,38 @@ export function demoPricingPreview(demo, input) {
         if (!purchaseReady) reasons.push(tr('缺少生效采购价卡，账务按零计，实际成本未知'))
         if (mismatch) reasons.push(tr('对客报价币种与结算币种 {0} 不匹配，无法预授权', settlementCurrency))
         if (purchaseReady && currency && currency !== purchase.currency) reasons.push(tr('币种不同，不折算毛利'))
-        return { endpointId: ep.id, priority: null, conversion: false, priceSource: cost.priceSource, purchaseReady, saleReady,
+        return { endpointId: ep.id, priority: null, conversion: false, priceSource: cost.priceSource, purchaseReady, saleReady, admissionIssues: [],
           purchaseCurrency: purchase?.currency || 'CNY', currency, purchaseCardId: cost.cardId, saleCardId: sale?.card_id,
-          saleMode: retail ? cost.saleMode : null, purchaseAmount: buySample ? '0.0042' : sample && !purchaseReady ? '0' : null,
+          saleMode: retail ? cost.saleMode : diagnostic.rule?.mode || null, purchaseAmount: buySample ? '0.0042' : sample && !purchaseReady ? '0' : null,
           saleAmount: saleSample ? '0.00432' : null,
+          saleUnitRates: saleSample ? { cacheMiss: '1.44', output: '5.76' } : {},
           grossProfit: saleReady && buySample && saleSample ? '0.00012' : null, reasons }
       })
       return { api, poolId: pool?.id, endpoints, reasons: endpoints.length ? [] : [
         !live.length ? tr('协议未发布') : input.businessId ? tr('没有匹配的演示业务池') : tr('未传业务 ID 且没有匹配的默认业务池')] }
     })
-    return { publicModel, authorized, apis, ruleId: vip ? 'vip' : retail ? 'standard' : null,
-      mode: vip ? 'FIXED_LIST' : retail ? 'ENDPOINT_LIST' : null, matchedGroup: vip ? groupId : null, discount: vip || retail ? discount : null,
-      reasons: vip || retail ? [] : [tr('没有匹配的演示报价规则')] }
+    if (team?.internalUse) return { publicModel, authorized, apis, mode: 'INTERNAL', reasons: [] }
+    if (team?.diagnostic) {
+      const { rule } = diagnostic
+      return { publicModel, authorized, apis, ruleId: rule?.id ?? null, mode: rule?.mode ?? null,
+        matchedGroup: rule?.groupId ?? null, matchedTag: rule?.tag ?? null, discount: rule ? discount : null,
+        reasons: rule ? [] : [tr('没有匹配的演示报价规则')] }
+    }
+    return { publicModel, authorized, apis, ruleId: vip ? 'vip' : fixed ? fixed.id : retail ? 'standard' : null,
+      mode: vip || fixed ? 'FIXED_LIST' : retail ? 'ENDPOINT_LIST' : null, matchedGroup: vip ? groupId : null,
+      discount: vip || fixed || retail ? discount : null, reasons: vip || fixed || retail ? [] : [tr('没有匹配的演示报价规则')] }
   })
-  return { at, teamId: team?.id, targetMode: personal ? 'new_personal_user' : 'team', settlementCurrency, groupId, tags: terms?.tags || [], models,
+  const result = { at, teamId: team?.id, targetMode: personal || proposed ? input.targetMode : 'team', settlementCurrency, groupId, tags: terms?.tags || [], models,
     demoNote: tr('演示仅展示预置合同与默认文本样例的金额。实时模式按所填用量和生效时间计算。') }
+  if (product) result.catalogRevision = String(demo.catalogRevision)
+  if (proposed && !team.models.includes(input.publicModel) && models[0].ruleId && models[0].apis[0]?.endpoints.length &&
+      models[0].apis[0].endpoints.every(row => row.saleReady && row.purchaseReady && row.saleAmount && row.purchaseAmount)) {
+    const pub = demo.publications.find(row => row.publicModel === input.publicModel)
+    // Omit the clock. Only returning to the same terms and candidates can confirm this example.
+    result.grantRevision = JSON.stringify([team.id, team.name, team.expiresAt, team.billingMode, team.models, settlementCurrency,
+      team.wallet?.creditLimit, groupId, terms, group, pub, models])
+  }
+  return result
 }
 
 export function demoDefaultModels(demo, selection) {
@@ -2106,10 +2395,71 @@ function demoAmount(text) {
   return negative ? -magnitude : magnitude
 }
 
-function demoDecimal(value) {
-  const digits = String(value < 0n ? -value : value).padStart(37, '0')
-  const frac = stripTrailingZeros(digits.slice(-36))
-  return `${value < 0n ? '-' : ''}${digits.slice(0, -36)}${frac ? '.' + frac : ''}`
+function demoDecimal(value, scale = 36) {
+  const digits = String(value < 0n ? -value : value).padStart(scale + 1, '0')
+  const frac = stripTrailingZeros(digits.slice(-scale))
+  return `${value < 0n ? '-' : ''}${digits.slice(0, -scale)}${frac ? '.' + frac : ''}`
+}
+
+// Use the same 1,000 uncached input and 500 output sample as the demo pricing preview.
+function demoProbeAmount(card, factors) {
+  if (!card || ![card.cache_hit, card.cache_miss, card.output, ...factors].every(v => compareDecimalStrings(v, '0') >= 0)) return null
+  const base = demoAmount(card.cache_miss) * 1000n + demoAmount(card.output) * 500n
+  return demoDecimal(factors.reduce((amount, factor) => amount * demoAmount(factor), base), 36 * (1 + factors.length) + 6)
+}
+
+export function demoProbePlan({ demo, userId }, endpointId, protocol, name) {
+  const endpoint = demo.endpoints.find(e => e.id === endpointId && e.enabled && !e.deleted)
+  const model = demo.models.find(m => m.id === endpoint?.modelId)
+  const publications = demo.publications.filter(p => p.active && !p.deleted &&
+    p.endpoints.some(e => e.endpointId === endpointId && (e.modelId || p.modelId) === model?.id) &&
+    (!Object.keys(p.apiEndpoints || {}).length || p.apiEndpoints[protocol]?.includes(endpointId)))
+  const pub = name ? publications.find(p => p.publicModel === name) : publications[0]
+  const team = demo.teams.find(t => t.diagnostic)
+  if (!team || !model || !pub || !(endpoint.approvedProtocols ?? endpoint.protocols).includes(protocol)) {
+    throw new Error(tr('请核对接入点和协议后重新确认预计费用。'))
+  }
+  const { publicModel } = pub
+  const { providerId, modelId } = endpoint
+  const { wallet, billingMode } = team
+  const time = Date.now()
+  const latest = (kind, matches) => demoLatest(demo.pricing[kind], time, matches)
+  const terms = latest('teams', row => row.team_id === team.id)
+  const group = terms ? terms.group_id : team.pricingGroup
+  const card = id => id && latest('cards', row => row.card_id === id)
+  const binding = purpose => latest('endpoints', row => row.endpoint_id === endpointId && row.purpose === purpose)
+  const buy = card(binding('PURCHASE')?.card_id)
+  const { rule, authorized } = demoDiagnosticQuote(demo, team, publicModel, time)
+  const sale = rule?.mode === 'ENDPOINT_LIST' ? binding('SALE') : null
+  const markup = sale?.mode === 'COST_PLUS'
+  const tariff = markup ? (buy?.currency === sale.currency ? buy : null) : card(sale?.card_id || rule?.cardId)
+  const discount = group ? latest('groups', row => row.group_id === group)?.discount : '1'
+  const factors = rule?.mode === 'CONTRACT_NET' ? [] : [tariff?.multiplier, discount, markup ? sale.multiplier : '1']
+  const video = protocol.endsWith('video')
+  const media = video || protocol.includes('image')
+  const amount = media ? null : demoProbeAmount(buy, [buy?.multiplier])
+  const saleAmount = media ? null : demoProbeAmount(tariff, factors)
+  const prepaid = billingMode === 'PREPAID'
+  const needsHold = prepaid || compareDecimalStrings(wallet.creditLimit, '0') >= 0
+  const currency = prepaid ? wallet.currency : wallet.creditCurrency
+  const saleReady = saleAmount != null && (!needsHold || currency === tariff.currency)
+  const free = saleReady && isExactZero(saleAmount) && (factors.some(isExactZero) ||
+    [tariff.cache_hit, tariff.cache_write, tariff.cache_write_1h].every(rate => rate == null || isExactZero(rate) || compareDecimalStrings(rate, '-1') === 0))
+  const available = prepaid ? compareDecimalStrings(wallet.available, '0') : compareDecimalStrings(wallet.creditLimit, wallet.creditUsed)
+  const keyAvailable = (!team.expiresAt || Date.parse(team.expiresAt) > time) && !!demo.operators?.some(op => op.userId === userId && op.enabled &&
+    !op.passwordChangeRequired && op.permissions.includes('catalog'))
+  const target = { endpointId, protocol, publicModel, modelId, providerId, providerModel: endpoint.upstreamModel || model.modelCode || modelId,
+    catalogRevision: String(demo.catalogRevision), teamId: team.id, teamName: team.name, priceSource: buy ? 'CARD' : 'DEFAULT_ZERO' }
+  const readiness = { ...target, keyAvailable, authorized, saleRuleMatched: !!rule,
+    specsReady: model.contextWindow > 0 && model.maxOutputTokens > 0, billingMode, currency, needsHold,
+    fundsAvailable: !needsHold || available > 0 || free && available === 0,
+    purchaseReady: amount != null, saleReady }
+  const estimate = { ...target, media, currency: buy?.currency, amount, saleCurrency: tariff?.currency, saleAmount, saleMode: rule?.mode,
+    region: providerId === 'bailian-beijing' || providerId === 'volcengine-ark-beijing' ? 'cn-beijing' : null,
+    spec: video ? tr('文生视频 1 条 · 480P · 2 秒') : media ? tr('文生图 1 张 · 1024x1024') : tr('演示样例合计输入 1,000、输出 500 Token'),
+    calls: media ? 1 : demo.endpointProbes?.[endpointId]?.cases?.length || 8,
+    ...(media ? {} : { inputTokens: 1000, outputTokens: 500 }) }
+  return { readiness, estimate, publicModels: publications.map(p => p.publicModel) }
 }
 
 export function demoWalletEntry(demo, teamId, kind, reference, payload) {

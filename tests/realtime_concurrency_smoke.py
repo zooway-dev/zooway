@@ -13,7 +13,7 @@ from pathlib import Path
 
 from accounts_smoke import call, postgres, wait_for_catalog_revision, wait_for_model_key
 from bailian_realtime_smoke import PLUS, handshake, path, read_frame, server
-from chat_chain_smoke import HOST, start_node
+from chat_chain_smoke import HOST, parallel_gateways, start_node
 from local_mode_smoke import wait_for
 from runtime_catalog_fixture import control_connection
 
@@ -103,7 +103,6 @@ class RealtimeConcurrency(unittest.TestCase):
         catalog = {**control_connection(cls.control, internal), "ZOOWAY_LOG_REPORT_INTERVAL":"100ms",
                    "CONTROL_REALTIME_FUNDING_TIMEOUT": "2s"}
         vendor = {"BAILIAN_BASE_URL": vendor_url, "DASHSCOPE_API_KEY": secrets.token_urlsafe(30)}
-        protocol = start_node(stack, root, "protocol", "protocol", {**catalog, **vendor})
         gateway = {**catalog, "GATEWAY_ACCOUNTS_ENABLED": "true", "GATEWAY_ACCOUNTS_CONTROL_URL": f"http://{HOST}:{cls.control}",
                    "CONTROL_ACCOUNTS_SERVICE_TOKEN": internal, "GATEWAY_PROVIDER_CONCURRENCY_REFRESH_INTERVAL": "1s",
                    "GATEWAY_ACCOUNTS_REFRESH_INTERVAL": "100ms", "GATEWAY_ACCOUNTS_SNAPSHOT_TTL": "10s",
@@ -114,13 +113,21 @@ class RealtimeConcurrency(unittest.TestCase):
         embedded_env={**gateway, **vendor, "ZOOWAY_INSTANCE_ID": "embedded",
             "ZOOWAY_LOG_DIR":str(root/"embedded-volume"),"ZOOWAY_LOG_REPORT_URL":f"http://{HOST}:{cls.report_proxy.server_port}",
             "GATEWAY_PROVIDER_CONCURRENCY_POD_NAME": "embedded", "GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME": "embedded"}
+
+        def embedded(resources, label="embedded"):
+            return start_node(resources, root, "gateway", label, embedded_env, controlled_shutdown=True)
+
+        def remote(resources, protocol):
+            return start_node(resources, root, "gateway", "remote", {
+                **gateway, "ZOOWAY_INSTANCE_ID": "remote", "GATEWAY_PROVIDER_CONCURRENCY_POD_NAME": "remote",
+                "GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME": "remote", "GATEWAY_PROTOCOL_MODE": "remote",
+                "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}"})
+
         def boot(label):
-            cls.embedded, cls.process = start_node(stack, root, "gateway", label, embedded_env, controlled_shutdown=True)
-        cls.restart=staticmethod(boot)
-        boot("embedded")
-        cls.remote = start_node(stack, root, "gateway", "remote", {**gateway, "GATEWAY_PROTOCOL_MODE": "remote",
-            "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}", "ZOOWAY_INSTANCE_ID": "remote",
-            "GATEWAY_PROVIDER_CONCURRENCY_POD_NAME": "remote", "GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME": "remote"})
+            cls.embedded, cls.process = embedded(stack, label)
+        cls.restart = staticmethod(boot)
+        (cls.embedded, cls.process), cls.remote, _ = stack.enter_context(parallel_gateways(
+            embedded, lambda resources: start_node(resources, root, "protocol", "protocol", {**catalog, **vendor}), remote))
         for port in (cls.embedded, cls.remote):
             wait_for(lambda: call(port, "GET", "/gateway/v1/models", cls.keys[0]["apiKey"]),
                      lambda row: TWO in [model["id"] for model in row["data"]], "Realtime publication")

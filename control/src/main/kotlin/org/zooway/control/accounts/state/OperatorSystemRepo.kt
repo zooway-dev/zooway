@@ -6,6 +6,11 @@ import org.springframework.stereotype.Repository
 
 @Repository
 internal class OperatorSystemRepo(private val db: JdbcTemplate) {
+    fun enableFactoryDiagnosticAccess() {
+        check(db.update("""UPDATE operator_system_state SET diagnostic_auto_grant=true,
+            last_update_time=clock_timestamp() WHERE singleton AND NOT deleted""") == 1)
+    }
+
     fun lockChanges() = db.lockOperatorChanges()
 
     // Environment and HTTP initialization can finish hashing concurrently. Recheck under the same row

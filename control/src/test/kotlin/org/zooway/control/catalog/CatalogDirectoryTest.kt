@@ -5,13 +5,17 @@ import org.zooway.common.access.AccessSnapshot
 import org.zooway.control.PostgresFixture
 import org.zooway.control.accounts.*
 import org.zooway.control.accounts.AccountFixture
+import org.zooway.control.accounts.management.AccountAdministrationService.Models
+import org.zooway.control.accounts.management.AccountAdministrationService.NewTeam
 import org.zooway.control.api.internal.access.GatewayAccessController
+import org.zooway.control.api.admin.billing.PricingController
 import org.zooway.control.api.portal.catalog.CatalogDirectoryController
 import org.zooway.control.asTestOperator
 import org.zooway.control.catalog.publication.ModelFilter
 import org.zooway.control.catalog.runtime.ModelDirectoryFacade
 import org.zooway.control.catalog.runtime.ModelDirectoryQuery
 import org.zooway.control.pricing.*
+import org.zooway.control.pricing.lookup.EndpointCostsQuery
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -61,6 +65,103 @@ internal class CatalogDirectoryTest {
     }
 
     @Test
+    fun `reference edits preserve exact strings and unrelated metadata while restricting both read paths`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val c = Catalog(pg)
+            val pricing = PricingController(c.credentials, c.prices, EndpointCostsQuery(pg.db))
+            fun viewer(vararg permissions: String) = request(adminToken).apply {
+                setAttribute(OperatorIdentity::class.java.name, OperatorIdentity(UUID.randomUUID(), "staff", permissions.toSet()))
+            }
+            val catalogOnly = viewer("catalog")
+            val priceOnly = viewer("pricing")
+            val audit = viewer("audit")
+            fun write(json: String, actor: MockHttpServletRequest = admin) = c.config.model(actor, "vision",
+                CatalogModel(purchaseReference = catalogJson.readTree(json)))
+            fun reference() = c.config.detail(admin, "models", "vision")["purchaseReference"]
+            pg.db.update("""UPDATE catalog_model SET metadata='{"future":{"extra":null}}' WHERE id='vision'""")
+            val miss = "0.200000000000000001"
+            val out = "0.200000000000000002"
+            write("""{"currency":"USD","cacheMiss":"$miss","cacheHit":"0","output":"1"}""")
+            write("""{"cacheMiss":null,"output":"$out"}""")
+            write("null", catalogOnly)
+            c.config.model(catalogOnly, "vision", CatalogModel(version = "v3"))
+            val expected = mapOf("currency" to "USD", "cacheMiss" to miss, "cacheHit" to "0", "output" to out)
+            assertEquals(expected, reference())
+            assertEquals(expected, pricing.endpointCosts(priceOnly, "ep-a", null).single()["purchaseReference"])
+            assertFalse(pricing.endpointCosts(audit, "ep-a", null).single().containsKey("purchaseReference"))
+            assertFalse(pricing.endpointCosts(priceOnly, "ep-a", Instant.now()).single().containsKey("purchaseReference"))
+            for (actor in listOf(catalogOnly, audit)) {
+                assertFalse(c.config.detail(actor, "models", "vision").containsKey("purchaseReference"))
+                assertFalse(c.config.page(actor, "models", 1, 5, "Vision reader").toString().contains("purchaseReference"))
+                status(HttpStatus.FORBIDDEN) { write("""{"cacheMiss":""}""", actor) }
+            }
+            for (bad in listOf("[]", """{"currency":"EUR"}""", """{"extra":"1"}""", """{"output":0.1}""",
+                """{"output":"-1"}""", """{"cacheHit":"1e1"}""", """{"output":"0.1234567890123456789"}""")) {
+                status(HttpStatus.BAD_REQUEST) { write(bad) }
+            }
+            assertEquals(expected, reference())
+            c.config.publication(admin, "vision", published)
+            for (response in listOf(c.directory.detail(guest, null, "vision").body, c.directory.list(guest, null, ModelFilter()).body)) {
+                assertFalse(response.toString().contains("purchaseReference"))
+                assertFalse(response.toString().contains(miss))
+            }
+            write("""{"cacheMiss":"","cacheHit":"","output":""}""")
+            assertNull(reference())
+            assertTrue(pg.db.queryForObject("""SELECT metadata='{"future":{"extra":null}}'::jsonb FROM catalog_model WHERE id='vision'""",
+                Boolean::class.java)!!)
+        }
+    }
+
+    @Test
+    fun `publication display overrides select the same card for search facets ranking and detail and never edit siblings`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val c = Catalog(pg)
+            fun detail(name: String = "vision") = c.directory.detail(guest, null, name).body!!
+            fun listing(filter: ModelFilter) = c.directory.list(guest, null, filter).body!!
+            c.config.model(admin, "vision", CatalogModel(tags = setOf("featured", "vision", "hot"), releaseDate = LocalDate.now()))
+            c.config.publication(admin, "vision", published.copy(badges = listOf("new"), lifecycle = "deprecated"))
+            c.config.publication(admin, "alias", published)
+            pg.db.update("""UPDATE catalog_publication SET metadata=metadata || '{"other":{"hold":null}}' WHERE public_model='vision'""")
+            c.config.model(admin, "competing", vision.copy(modelCode = "competing", tags = setOf("hot"), releaseDate = LocalDate.of(2020, 1, 1)))
+            c.config.endpoint(admin, "competing", route.copy(modelId = "competing"))
+            pg.db.update("UPDATE catalog_endpoint SET validation_status='passed',approved_protocols=protocols WHERE id='competing'")
+            c.config.publication(admin, "competing", CatalogPublication("competing", listOf(PublishedEndpoint("competing")), guestVisible = true))
+            val page = listing(ModelFilter(q = "deprecated", tag = "new", lifecycle = "deprecated"))
+            assertEquals(detail(), (page["items"] as List<*>).single())
+            assertEquals(mapOf("chat" to 1L), (page["facets"] as Map<*, *>)["categories"])
+            assertEquals(listOf("vision", "new"), detail()["tags"])
+            assertEquals(false, detail()["autoNew"])
+            assertEquals(0L, listing(ModelFilter(q = "featured"))["total"])
+            assertEquals(detail("competing"), (listing(ModelFilter(size = 1))["items"] as List<*>).single())
+            val alias = detail("alias")
+            assertEquals(listOf("featured", "hot", "vision"), alias["tags"])
+            assertEquals("preview", alias["lifecycle"])
+            c.config.publication(admin, "vision", CatalogPublication(badges = emptyList()))
+            assertEquals(listOf("vision"), detail()["tags"])
+            assertEquals(false, detail()["autoNew"])
+            assertEquals("deprecated", detail()["lifecycle"])
+            assertEquals(0L, listing(ModelFilter(tag = "new"))["total"])
+            c.config.publication(admin, "vision", CatalogPublication(lifecycle = ""))
+            assertNull(detail()["lifecycle"])
+            for (invalid in listOf(CatalogPublication(badges = listOf("other")), CatalogPublication(lifecycle = "sold"),
+                CatalogPublication(badges = emptyList(), inheritBadges = true),
+                CatalogPublication(lifecycle = "active", inheritLifecycle = true))) {
+                status(HttpStatus.BAD_REQUEST) { c.config.publication(admin, "vision", invalid.copy(guestVisible = false)) }
+            }
+            c.config.publication(admin, "vision", CatalogPublication(inheritBadges = true))
+            assertNull(detail()["lifecycle"])
+            assertEquals(true, detail()["autoNew"])
+            assertEquals(alias["tags"], detail()["tags"])
+            c.config.publication(admin, "vision", CatalogPublication(inheritLifecycle = true))
+            assertEquals("preview", detail()["lifecycle"])
+            assertEquals(alias, detail("alias"))
+            assertEquals(detail(), (listing(ModelFilter(size = 1))["items"] as List<*>).single())
+            assertTrue(pg.db.queryForObject("""SELECT metadata='{"other":{"hold":null}}'::jsonb FROM catalog_publication WHERE public_model='vision'""",
+                Boolean::class.java)!!)
+        }
+    }
+
+    @Test
     fun `factory promotions populate only the chosen models and retain guest visibility defaults`() {
         PostgresFixture.dml().retainingOnFailure { pg ->
             val promoted = pg.db.queryForList("""SELECT m.id, unnest(m.tags) AS tag FROM catalog_model m
@@ -86,8 +187,29 @@ internal class CatalogDirectoryTest {
         }
     }
 
+    // Independent of the factory JSON. Unknown fields must remain unknown even for a sibling snapshot.
+    private fun expectedLimits(id: String) = when (id) {
+        "deepseek-flash", "deepseek-v4-pro" -> 1_048_576L to 393_216L
+        "kimi-k3.1-pro-prime", "kimi/kimi-k3.1-pro-highspeed", "stepfun/step-5-preview" ->
+            1_048_576L to 1_048_576L
+        "antdigital/Ling-3.1-flash" -> 1_048_576L to 262_144L
+        "glm-5.3", "glm-5.3-prime", "glm-5.2-fast-preview", "ZHIPU/GLM-5.3-FlashX",
+        "xiaomi/mimo-v2.6-pro-ultraspeed" -> 1_048_576L to 131_072L
+        "qwen4-max", "qwen3.8-max", "qwen3.8-max-0902", "qwen3.8-flash", "qwen3.8-27b",
+        "qwen3.8-2.4t-a95b", "qwen3.7-flash", "qwen3.7-flash-2026-07-15" -> 1_000_000L to 131_072L
+        "qwen-audio-3.1-realtime-flash", "qwen-audio-3.1-realtime-plus" -> 262_144L to 16_384L
+        "unisound/unisound-u2" -> 163_840L to 65_536L
+        "MiniMax/MiniMax-M3.1-Flash", "deepseek-v4.1-flash", "deepseek-v4.1-flash-1017",
+        "deepseek-v4-pro-0813" -> 1_000_000L to -1L
+        "kimi-k3", "kimi-k3.1-pro", "glm-5.3-flash", "glm-5-2-260617", "doubao-seed-2-1-lite-260915",
+        "doubao-seed-2-1-pro-260915", "doubao-seed-evolving", "deepseek-v4-1-flash-economy-261017" ->
+            1_048_576L to -1L
+        "qwen3.8-omni-flash" -> -1L to 131_072L
+        else -> -1L to -1L
+    }
+
     @Test
-    fun `factory descriptions and discovery fields are populated without enabling prepaid limits`() {
+    fun `factory descriptions and discovery fields include only verified common limits`() {
         PostgresFixture.dml().retainingOnFailure { pg ->
             val modalities = setOf("text", "image", "audio", "video")
             val capabilities = setOf("reasoning", "tool-calling", "vision", "prompt-caching", "async-task", "realtime-websocket")
@@ -112,8 +234,9 @@ internal class CatalogDirectoryTest {
                     output == listOf("image") -> assertEquals("image", row["category"], id)
                     output == listOf("video") -> assertEquals("video", row["category"], id)
                 }
-                assertEquals(-1L, row["contextWindow"], id)
-                assertEquals(-1L, row["maxOutputTokens"], id)
+                val (context, outputLimit) = expectedLimits(id)
+                assertEquals(context, row["contextWindow"], id)
+                assertEquals(outputLimit, row["maxOutputTokens"], id)
             }
             val image = rows.single { it["id"] == "qwen-image-3.0" }
             assertTrue((image["documentationUrl"] as String).startsWith("https://help.aliyun.com/"))
@@ -257,7 +380,8 @@ internal class CatalogDirectoryTest {
                     }
                 }
                 assertEquals("Endpoint wrong-model belongs to a different model than vision", english.reason)
-                assertEquals(published.endpoints, detail(admin, "publications", "/public/vision")["endpoints"])
+                assertEquals(published.endpoints!!.map { it.copy(modelId = "vision") },
+                    detail(admin, "publications", "/public/vision")["endpoints"])
                 assertEquals("private-wire-id", (page(admin, "endpoints", null, null, null) as List<*>).filterIsInstance<Map<*, *>>().single { it["id"] == "ep-a" }["upstreamModel"])
                 assertEquals(vision.contextWindow, detail(admin, "models", "vision")["contextWindow"])
                 status(HttpStatus.UNAUTHORIZED) { page(guest, "endpoints", null, null, null) }
@@ -622,6 +746,99 @@ internal class CatalogDirectoryTest {
                 status(HttpStatus.FORBIDDEN) { a.catalog.directory.list(a.member, other, ModelFilter()) }
                 status(HttpStatus.FORBIDDEN) { a.catalog.directory.detail(a.member, other, "scope-other") }
             }
+        }
+    }
+
+    @Test
+    fun `all teams includes future customers but preserves explicit grants and audience fences`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val c = Catalog(pg)
+            val fixture = AccountFixture(pg.db, pg.tx)
+            val directory = fixture.administration
+            val access = GatewayAccessController(c.credentials, fixture.gatewayAccess)
+            fun models(id: UUID) = access.access(gateway).body!!.teamModels()[id].orEmpty()
+            fun detail() = c.config.detail(admin, "publications", "studio")
+            fun change(open: Boolean, version: Long) = c.config.publication(admin, "studio",
+                CatalogPublication(openToAllTeams = open), expectedRevision = version)
+            val payer = pg.db.queryForObject("SELECT diagnostic_team_id FROM operator_system_state", UUID::class.java)!!
+            val a = directory.createTeam(NewTeam("Operator diagnostics customer"), false).id
+            val b = directory.createTeam(NewTeam("Second"), false).id
+            c.config.publication(admin, "studio", published.copy(guestVisible = false))
+            assertEquals(false, detail()["openToAllTeams"])
+            assertEquals(0L, detail()["authorizedTeamCount"])
+            assertTrue("studio" in models(payer))
+            assertTrue("studio" !in models(a))
+            directory.models(a, Models(setOf("studio", "static")))
+            val observed = detail()["catalogRevision"] as Long
+            val catalogOnly = request(adminToken).apply {
+                setAttribute(OperatorIdentity::class.java.name, OperatorIdentity(UUID.randomUUID(), "catalog", setOf("catalog")))
+            }
+            status(HttpStatus.FORBIDDEN) {
+                c.config.publication(catalogOnly, "studio", CatalogPublication(openToAllTeams = true))
+            }
+            change(true, observed)
+            status(HttpStatus.CONFLICT) { change(false, observed) }
+            val later = directory.createTeam(NewTeam("New"), false).id
+            assertEquals(3L, detail()["authorizedTeamCount"])
+            assertEquals(listOf("static", "studio"), directory.team(a)["effectiveModels"])
+            assertTrue("studio" in models(later))
+            assertEquals(emptyList<String>(), directory.team(b)["models"])
+            status(HttpStatus.NOT_FOUND) { c.directory.detail(guest, null, "studio") }
+            c.prices.group("S", GroupVersion())
+            c.prices.team(b, TeamVersion(groupId = "S"))
+            c.prices.team(later, TeamVersion(tags = setOf("VIP")))
+            c.config.publication(admin, "studio", CatalogPublication(groupIds = setOf("S"), contractTags = setOf("VIP")))
+            assertEquals(true, detail()["openToAllTeams"])
+            assertEquals(2L, detail()["authorizedTeamCount"])
+            assertTrue("studio" in models(payer))
+            assertEquals(setOf("static"), models(a))
+            assertTrue("studio" in models(b) && "studio" in models(later))
+            status(HttpStatus.FORBIDDEN) {
+                c.config.publication(catalogOnly, "studio", CatalogPublication(groupIds = emptySet()))
+            }
+            c.config.publication(admin, "studio", CatalogPublication(groupIds = emptySet(), contractTags = emptySet()))
+            change(false, detail()["catalogRevision"] as Long)
+            assertEquals(1L, detail()["authorizedTeamCount"])
+            assertEquals(setOf("studio", "static"), models(a))
+            assertTrue("studio" !in models(b) && "studio" !in models(later))
+            c.config.publication(admin, "studio", CatalogPublication(active = false))
+            assertEquals(0L, detail()["authorizedTeamCount"])
+            assertTrue("studio" !in models(payer))
+        }
+    }
+
+    @Test
+    fun `diagnostic exclusions compare the original set and never grant a portal seat`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val c = Catalog(pg)
+            val directory = AccountFixture(pg.db, pg.tx).administration
+            val payer = pg.db.queryForObject("SELECT diagnostic_team_id FROM operator_system_state", UUID::class.java)!!
+            val customer = directory.createTeam(NewTeam("Operator diagnostics customer"), false).id
+            val user = UUID.randomUUID()
+            pg.db.update("INSERT INTO account_user(id,login,password_hash) VALUES (?,'member','unused')", user)
+            status(HttpStatus.NOT_FOUND) { directory.addMember(payer, user) }
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM account_member WHERE team_id=? AND user_id=?",
+                Int::class.java, payer, user))
+            val customers = directory.teamsPage(1, 1, "Operator diagnostics", excludeDiagnostic = true)
+            assertEquals(1L, customers["total"])
+            assertEquals(customer, ((customers["items"] as List<*>).single() as Map<*, *>)["id"])
+            assertEquals(1L, directory.teamsPage(1, 1, diagnosticOnly = true)["total"])
+            c.config.publication(admin, "studio", published)
+            fun allowed() = "studio" in (directory.team(payer)["effectiveModels"] as List<*>)
+            val disabled = Models(deniedModels = setOf("studio"), expectedDeniedModels = emptySet())
+            assertTrue(allowed())
+            directory.models(payer, disabled)
+            assertFalse(allowed())
+            status(HttpStatus.CONFLICT) { directory.models(payer, disabled) }
+            status(HttpStatus.CONFLICT) { directory.models(customer, disabled) }
+            status(HttpStatus.BAD_REQUEST) { directory.models(payer, Models(deniedModels = emptySet())) }
+            status(HttpStatus.BAD_REQUEST) { directory.models(payer, disabled.copy(models = emptySet())) }
+            status(HttpStatus.NOT_FOUND) { directory.models(payer, Models(setOf("studio"))) }
+            assertEquals(listOf("studio"), directory.team(payer)["deniedModels"])
+            directory.models(payer, Models(deniedModels = emptySet(), expectedDeniedModels = setOf("studio")))
+            assertTrue(allowed())
+            pg.db.update("UPDATE catalog_endpoint SET enabled=false WHERE id IN ('ep-a','ep-b')")
+            assertFalse(allowed())
         }
     }
 

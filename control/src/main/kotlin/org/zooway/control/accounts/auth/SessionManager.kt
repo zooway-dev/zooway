@@ -9,6 +9,7 @@ import org.zooway.control.accounts.store.AccountRepo
 import org.zooway.control.accounts.store.OperatorAccountRepo
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.audit.currentAuditSourceIp
+import org.zooway.control.http.conflict
 import org.zooway.control.http.unauthorized
 import jakarta.servlet.http.HttpServletRequest
 import java.util.UUID
@@ -56,11 +57,36 @@ internal class SessionManager(
         return token
     }
 
-    fun changeOperatorPassword(operator: OperatorPassword, hash: String, requestId: String?, route: String) {
+    // Both credentials can change concurrently on different nodes. The shared owner row orders the writes
+    // before checking the other credential again. All BCrypt work finishes before taking this short lock.
+    fun changeOperatorPassword(operator: OperatorPassword, hash: String, portalHash: String?, requestId: String?, route: String) {
         writes.executeWithoutResult {
+            val portal = accounts.lockPortalPassword(operator.id)
+            if (portal.hash.takeIf { portal.enabled } != portalHash) unauthorized(PASSWORD_CHANGE_FAILED)
             val (id, login) = operators.changePassword(operator.id, operator.epoch, operator.hash, hash)
                 ?: unauthorized(PASSWORD_CHANGE_FAILED)
             audit.passwordChanged(id, login, requestId.orEmpty(), route, currentAuditSourceIp())
+        }
+    }
+
+    fun setPortalPassword(operator: OperatorPassword, digest: String, hash: String) {
+        writes.executeWithoutResult {
+            accounts.lockPortalPassword(operator.id)
+            if (!accounts.setInitialPortalPassword(operator.id, digest, operator.hash, hash))
+                conflict(uiText("auth.portalSetupUnavailable"))
+            audit.auditChange("operator.portal_password_set", "user", operator.id)
+        }
+    }
+
+    fun localOperatorHash(user: UUID) = accounts.localOperatorHash(user)
+
+    fun changePortalPassword(user: UUID, digest: String, previous: String, hash: String, operatorHash: String?) {
+        writes.executeWithoutResult {
+            // As in mailbox recovery, the owner UPDATE serializes against an operator password change.
+            // Recheck the other credential only after the UPDATE to reject stale BCrypt results.
+            if (!accounts.changePortalPassword(user, digest, previous, hash)) unauthorized()
+            if (accounts.localOperatorHash(user) != operatorHash) conflict(uiText("auth.resetPasswordConflict"))
+            audit.auditChange("user.password_changed", "user", user, actor = user)
         }
     }
 

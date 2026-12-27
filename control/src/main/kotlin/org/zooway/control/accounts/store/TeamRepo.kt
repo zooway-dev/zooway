@@ -23,7 +23,7 @@ internal const val DEFAULT_TEAM_SQL = """SELECT t.id FROM account_team t
 internal data class RateLimits(val rpmLimit: Long? = null, val tpmLimit: Long? = null)
 
 internal data class TeamNode(val parent: UUID, val path: String, val depth: Int, val name: String, val cost: String,
-                             val source: String, val department: String, val billingMode: String)
+                             val source: String, val department: String, val billingMode: String, val internalUse: Boolean)
 
 // A slash terminates every ancestor, so the next C-collated character bounds the entire subtree.
 internal const val DESCENDANT_RANGE = """org_path COLLATE "C" >= :orgFrom AND org_path COLLATE "C" < :orgUntil"""
@@ -37,7 +37,8 @@ internal fun JdbcTemplate.recordTeamVersions(ids: Collection<UUID>) {
     update("""WITH observed AS MATERIALIZED (SELECT clock_timestamp() AS at_time),
         teams AS (SELECT id,org_path,deleted,expires_at,jsonb_build_object(
             'name',name,'costCenter',cost_center,'parentTeamId',parent_team_id,'orgDepth',org_depth,
-            'billingMode',billing_mode,'deleted',deleted) AS attributes
+            'billingMode',billing_mode,'deleted',deleted) ||
+            CASE WHEN internal_use THEN '{"internalUse":true}'::jsonb ELSE '{}'::jsonb END AS attributes
             FROM account_team WHERE id=ANY(?))
         INSERT INTO account_team_version(version_id,team_id,effective_at,org_path,snapshot)
         SELECT gateway_uuid_v7(),t.id,o.at_time,t.org_path,t.attributes || jsonb_build_object(
@@ -53,6 +54,17 @@ internal fun JdbcTemplate.recordTeamVersions(ids: Collection<UUID>) {
 
 @Repository
 internal class TeamRepo(private val db: JdbcTemplate) {
+    // Only the fresh install transaction can still finalize its single, unpublished team snapshot.
+    fun seedDiagnosticBilling(team: UUID) {
+        val versions = db.update("""WITH payer AS (
+                UPDATE account_team SET billing_mode='POSTPAID', last_update_time=clock_timestamp()
+                WHERE id=? AND NOT deleted RETURNING id,billing_mode)
+            UPDATE account_team_version v SET snapshot=v.snapshot || jsonb_build_object('billingMode',p.billing_mode),
+                last_update_time=clock_timestamp()
+            FROM payer p WHERE v.team_id=p.id AND NOT v.deleted""", team)
+        check(versions == 1) { "Expected one initial diagnostic team version" }
+    }
+
     fun poolAdminGroup(team: UUID, user: UUID, writing: Boolean): String? {
         // Serialize team preference edits with deletion or revocation of the editing member.
         val lock = if (writing) " FOR SHARE OF m" else ""
@@ -133,10 +145,15 @@ internal class TeamRepo(private val db: JdbcTemplate) {
     fun externalDefaultTeamAvailable(team: UUID): Boolean =
         db.queryForList("$DEFAULT_TEAM_SQL FOR SHARE OF t", UUID::class.java, team).isNotEmpty()
 
-    fun createManagedTeam(id: UUID, name: String, expiresAt: Instant?) {
-        db.update("""INSERT INTO account_team(id,name,expires_at) VALUES (?,?,coalesce(?::timestamptz,'infinity'))""",
-            id, name, expiresAt?.let(Timestamp::from))
+    fun createManagedTeam(id: UUID, name: String, expiresAt: Instant?, internalUse: Boolean = false) {
+        db.update("""INSERT INTO account_team(id,name,expires_at,internal_use,billing_mode)
+            VALUES (?,?,coalesce(?::timestamptz,'infinity'),?,?)""",
+            id, name, expiresAt?.let(Timestamp::from), internalUse, if (internalUse) "POSTPAID" else "PREPAID")
+        if (internalUse) db.recordTeamVersions(listOf(id))
     }
+
+    fun internalUse(team: UUID) = db.queryForObject(
+        "SELECT EXISTS(SELECT FROM account_team WHERE id=? AND internal_use AND NOT deleted)", Boolean::class.java, team) == true
 
     fun setTeamExpiry(id: UUID, expiresAt: Instant?): Boolean {
         val updated = db.update("""UPDATE account_team SET expires_at=coalesce(?::timestamptz,'infinity'),last_update_time=clock_timestamp()
@@ -146,10 +163,16 @@ internal class TeamRepo(private val db: JdbcTemplate) {
         return true
     }
 
-    fun setModels(team: UUID, names: List<String>): Int =
-        db.update("""UPDATE account_team SET last_update_time=clock_timestamp(),
-            granted_models=ARRAY(SELECT model FROM unnest(?::text[]) names(model) ORDER BY model)
-            WHERE id=? AND NOT deleted""", names.toTypedArray(), team)
+    // Compare the explicit grants, independent of ordering or any temporary audience restrictions.
+    fun setModels(team: UUID, names: List<String>, expected: List<String>? = null, exclusions: Boolean = false): Int {
+        val column = if (exclusions) "denied_models" else "granted_models"
+        return db.update("""UPDATE account_team SET last_update_time=clock_timestamp(),
+            $column=ARRAY(SELECT model FROM unnest(?::text[]) names(model) ORDER BY model)
+            FROM (VALUES (?::text[])) AS prior(models)
+            WHERE id=? AND NOT deleted AND (id IN $AUTO_DIAGNOSTIC_TEAM_IDS)=?
+            AND (prior.models IS NULL OR ($column @> prior.models AND $column <@ prior.models))""",
+            names.toTypedArray(), expected?.toTypedArray(), team, exclusions)
+    }
 
     fun setTeamConversion(enabled: Boolean, team: UUID, user: UUID): Int =
         db.update("""UPDATE account_team t SET last_update_time=clock_timestamp(), allow_protocol_conversion=? WHERE id=? AND NOT deleted
@@ -158,8 +181,10 @@ internal class TeamRepo(private val db: JdbcTemplate) {
             enabled, team, user)
 
     fun createDepartment(id: UUID, next: TeamNode) {
-        db.update("""INSERT INTO account_team(id,name,parent_team_id,org_path,org_depth,cost_center,external_source_id,external_dept_id)
-            VALUES (?,?,?,?,?,?,?,?)""", id, next.name, next.parent, next.path, next.depth, next.cost, next.source, next.department)
+        db.update("""INSERT INTO account_team(id,name,parent_team_id,org_path,org_depth,cost_center,external_source_id,external_dept_id,
+            billing_mode,internal_use) VALUES (?,?,?,?,?,?,?,?,?,?)""", id, next.name, next.parent, next.path, next.depth,
+            next.cost, next.source, next.department, next.billingMode, next.internalUse)
+        if (next.internalUse) db.recordTeamVersions(listOf(id))
     }
 
     fun updateSubtree(id: UUID, old: TeamNode, next: TeamNode) {
@@ -250,10 +275,10 @@ internal class TeamRepo(private val db: JdbcTemplate) {
     }
 
     fun lockBillingTerms(team: UUID) =
-        db.queryForList("SELECT billing_mode,nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
+        db.queryForList("SELECT internal_use,billing_mode,nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
 
     fun lockReceiptCurrency(team: UUID) =
-        db.queryForList("SELECT nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
+        db.queryForList("SELECT internal_use,nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
 
     fun applyBillingTerms(team: UUID, billingMode: String, creditLimit: BigDecimal?, creditCurrency: String?,
                           prepaidReserveMode: String?, recordVersion: Boolean) {

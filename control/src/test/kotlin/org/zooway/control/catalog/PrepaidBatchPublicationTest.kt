@@ -13,7 +13,7 @@ import org.junit.jupiter.api.Test
 internal class PrepaidBatchPublicationTest {
     @Test
     fun `draft and subsequent releases check the original endpoint and effective team contract`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val db = pg.db
             val model = "kimi-k3"
             val endpoint = "kimi-k3-batch"
@@ -21,6 +21,7 @@ internal class PrepaidBatchPublicationTest {
             db.update("INSERT INTO account_team(id,name) VALUES (?,'prepaid')", team)
             db.update("INSERT INTO billing_wallet(team_id,currency) VALUES (?,'CNY')", team)
             val store = CatalogFixture(db, pg.tx)
+            store.items.model(model, CatalogModel(contextWindow = -1, maxOutputTokens = -1))
             val pricing = pricingAdmin(db, pg.tx)
             val releases = PrepaidBatchPublicationFacade(store.publications, store.publicationQuery, PricingQuery(db))
             val draft = CatalogPublication(model, listOf(PublishedEndpoint(model), PublishedEndpoint(endpoint)), active = false)

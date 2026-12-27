@@ -29,6 +29,8 @@ import org.zooway.control.pageApi
 import org.zooway.control.pageResult
 import org.zooway.control.pricing.*
 import org.zooway.control.pricing.PricingQuery
+import org.zooway.control.accounts.management.AccountAdministrationService.NewTeam
+import org.zooway.control.config.SystemConfigRepo
 import org.zooway.control.reporting.operatingAmounts
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -118,8 +120,60 @@ internal class BillingLedgerTest {
         return event
     }
 
+    @Test fun internalDepartmentsRetainPurchaseAndUsageAcrossPresetChanges() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val fixture = AccountFixture(pg.db, pg.tx)
+            val site = SystemConfigRepo(pg.db)
+            val admin = fixture.administration
+            val department = NewTeam("research", internalUse = true)
+            fun rejected(status: Int, action: () -> Unit) {
+                val error = assertThrows(ResponseStatusException::class.java) { action() }
+                assertEquals(status, error.statusCode.value())
+            }
+            site.patchSite(mapOf("sitePreset" to "b2b"))
+            rejected(403) { admin.createTeam(department, false) }
+            site.patchSite(mapOf("sitePreset" to "internal"))
+            rejected(403) { admin.createTeam(NewTeam("commercial", "POSTPAID"), false) }
+            rejected(400) { admin.createTeam(department.copy(creditLimit = BigDecimal.ZERO), true) }
+            rejected(400) { admin.createTeam(department.copy(billingMode = "PREPAID"), false) }
+            val id = admin.createTeam(department, false).id
+            admin.createTeam(NewTeam("a commercial team"), false)
+            val departments = admin.teamsPage(1, 1, excludeDiagnostic = true, internalOnly = true)
+            assertEquals(1L, departments["total"])
+            assertEquals(id, ((departments["items"] as List<*>).single() as Map<*, *>)["id"])
+            assertEquals(true, admin.team(id)["internalUse"])
+            assertEquals("POSTPAID", admin.team(id)["billingMode"])
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM billing_wallet WHERE team_id=?", Int::class.java, id))
+            rejected(409) { fixture.wallets.funding.configure(id, "PREPAID", "CNY") }
+            val a = Accounts(pg)
+            val prices = PricingQuery(pg.db)
+            assertEquals("INTERNAL", prices.teamQuote(id, a.customer, listOf("A"), a.accepted)?.get("mode"))
+            val delivered = a.outcome("dept", "two").put("teamId", id.toString())
+            a.events.accept(a.finish("dept", "one", "A", 100_000, 0, 0))
+            a.events.accept(delivered)
+            assertEquals("awaiting_usage", a.reports.request("dept")["sale_status"])
+            site.patchSite(mapOf("sitePreset" to "b2c"))
+            val finish = a.finish("dept", "two", "B", 0, 1_000_000, 0)
+            a.events.accept(finish)
+            a.events.accept(delivered)
+            a.events.accept(finish)
+            a.ledger.recheck("dept")
+            val charges = pg.db.queryForList("""SELECT purchase_amount, cache_miss FROM billing_attempt
+                WHERE request_id='dept' ORDER BY endpoint_id""")
+            assertEquals(2, charges.size)
+            assertMoney("0.1", charges[0]["purchase_amount"] as BigDecimal)
+            assertMoney("4", charges[1]["purchase_amount"] as BigDecimal)
+            assertEquals(1_000_000L, charges[1]["cache_miss"])
+            assertEquals("not_billable", a.reports.request("dept")["sale_status"])
+            assertTrue(a.reports.pending(10, 0).isEmpty())
+            a.events.accept(a.finish("customer", "one", "B", 0, 1_000_000, 0))
+            a.events.accept(a.outcome("customer", "one"))
+            assertMoney("0.96", a.reports.request("customer")["sale_amount"] as BigDecimal)
+        }
+    }
+
     @Test fun preExecutionRejectionsCloseOnce() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             for ((status, kind) in mapOf(400 to "INVALID_PARAMETER", 401 to "AUTHENTICATION", 403 to "PERMISSION",
                     422 to "VALIDATION", 429 to "RATE_LIMIT")) {
@@ -151,7 +205,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun rejectionDoesNotHideUsageOrUncertainty() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val charged = a.finish("measured", "one", "A", 0, 1000000, 0)
                 .put("reason", "http_error").put("httpStatus", 400)
@@ -179,7 +233,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun rejectedAttemptAndSuccessfulRetryStaySeparate() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val id = "retry"
             val first = a.refusal(id,429,"RATE_LIMIT")
@@ -222,7 +276,10 @@ internal class BillingLedgerTest {
                 listOf("A", "B"), a.accepted, "test-node", key))
             val held = receipt(owner)
             assertEquals("held", held["holdState"].asString())
+            assertEquals("POSTPAID", held["billingMode"].asString())
+            assertEquals("-1", held["debitedAmount"].asString())
             assertEquals(a.customer, held["publicModel"].asString())
+            assertFalse(held["delivered"].booleanValue())
             assertTrue(held["acceptedAt"].isNull)
             assertEquals(invisible, receipt(peer))
             a.events.accept(a.finish("another-request", "second", "A", 52, 22, 10))
@@ -230,6 +287,7 @@ internal class BillingLedgerTest {
             a.events.accept(a.outcome(id, "second").put("keyId", key.toString()).put("attemptCount", 2))
             val waiting = receipt(owner)
             assertEquals("-1", waiting["saleAmount"].asString())
+            assertFalse(waiting["delivered"].booleanValue())
             assertEquals(listOf(-1L, -1L, -1L, -1L), counts.map { waiting[it].longValue() })
 
             val second = a.finish(id, "second", "B", 0, 80, 5)
@@ -237,11 +295,25 @@ internal class BillingLedgerTest {
             a.events.accept(second)
             val paid = receipt(owner)
             assertEquals(setOf("ready", "requestId", "publicModel", "acceptedAt", "saleStatus", "saleAmount", "saleCurrency",
+                "teamId", "keyId", "credentialKind", "protocol", "delivered",
+                "billingMode", "debitedAmount", "debitedCurrency", "cacheWrite1hTokens", "nativeLines",
                 "holdState", "holdAmount", "holdCurrency", "holdWalletBacked", "holdReason") + counts, paid.propertyNames().toSet())
+            assertEquals(a.team.toString(), paid["teamId"].asString())
+            assertEquals(key.toString(), paid["keyId"].asString())
+            assertEquals("personal", paid["credentialKind"].asString())
+            assertEquals("openai-chat", paid["protocol"].asString())
+            assertTrue(paid["delivered"].booleanValue())
             assertEquals(a.customer, paid["publicModel"].asString())
             assertEquals(pg.mapper.valueToTree<JsonNode>(java.sql.Timestamp.from(a.accepted)), paid["acceptedAt"])
             assertEquals(listOf(0L, 80L, 40L, 5L), counts.map { paid[it].longValue() })
             assertMoney("0.0000864", paid["saleAmount"].asString().toBigDecimal())
+            assertEquals("POSTPAID", paid["billingMode"].asString())
+            assertEquals("-1", paid["debitedAmount"].asString())
+            assertEquals("", paid["debitedCurrency"].asString())
+            assertEquals(-1L, paid["cacheWrite1hTokens"].longValue())
+            assertEquals(pg.mapper.createObjectNode(), paid["nativeLines"])
+            a.fixture.wallets.funding.configure(a.team, "PREPAID", "CNY")
+            assertEquals(paid, receipt(owner))
             assertEquals(invisible, receipt(peer))
             pg.db.update("UPDATE account_api_key SET deleted=true,last_update_time=clock_timestamp() WHERE id=?", key)
             assertEquals(paid, receipt(owner))
@@ -249,7 +321,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `complete single attempt in one delivery matches separate commits in any arrival order`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             fun process(id: String, together: Boolean, order: List<Int>): Map<String, Any?> {
                 val finish = a.finish(id, "one", "A", 7, 3, 2).put("api", "openai-chat")
@@ -276,7 +348,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `one batch uses each request's effective purchase version and contracted group discount`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Accounts(pg)
             val cut = a.prices.card("buy",CardVersion("CNY", Rates(cacheMiss=BigDecimal("9")))).effectiveAt
             val discount = a.prices.group("S",GroupVersion(BigDecimal("0.5"))).effectiveAt
@@ -293,7 +365,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `late usage on an already posted sale makes its original Key window exportable again`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Accounts(pg)
             val key = pg.apiKey(a.team)
             val id = "posted-before-other-receipt"
@@ -505,7 +577,7 @@ internal class BillingLedgerTest {
 
     @Test
     fun `supplier reconciliation can detect a wrong write TTL even when total writes agree`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val finished = a.finish("kimi-ttl", "one", "B", 20, 80, 5)
             finished.withObjectProperty("reconciliation").put("cacheWriteTokens", 40).put("cacheWrite1hTokens", 10)
@@ -519,7 +591,7 @@ internal class BillingLedgerTest {
 
     @Test
     fun `HTTP model publication search and bill reads enforce their audience`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val http = MockMvcBuilders.standaloneSetup(a.catalog,
                 CatalogDirectoryController(a.credentials, ModelDirectory(pg.db, pg.tx, PricingQuery(pg.db))),
@@ -617,7 +689,7 @@ internal class BillingLedgerTest {
 
     @Test
     fun `a rejected local billing line fences its own file until repaired and replay is idempotent`(@TempDir root: Path) {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Accounts(pg)
             val dir = Files.createDirectories(root.resolve("protocol/a"))
             val file = dir.resolve("billing-3.jsonl")
@@ -655,7 +727,7 @@ internal class BillingLedgerTest {
 
     @Test
     fun `uncommitted attempts have procurement costs only and incomplete evidence waits for review`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val failed = a.finish("failure", "one", "A", 0, 1000000, 0)
             a.events.accept(failed)
@@ -684,7 +756,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `unreported counters stay pending and cost plus uses zero for unconfigured purchase units`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val a = Accounts(pg)
             val rate = a.prices.card("buy", CardVersion("CNY", Rates(cacheHit = BigDecimal.ZERO, cacheMiss = BigDecimal.ONE,
                 output = BigDecimal("-1.0"), native = mapOf("audioInput" to BigDecimal("-1"), "audioOutput" to BigDecimal.ZERO))))
@@ -748,7 +820,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `malformed usage and provider extensions stay in the expiring raw archive`() {
-        PostgresFixture.open().retainingOnFailure { pg ->
+        PostgresFixture.dml().retainingOnFailure { pg ->
             val account = Accounts(pg)
             val id = "unsupported-meter"
             val finish = account.finish(id,"one","B",0,32,2)
@@ -774,7 +846,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `archived accounting identities stay reserved across replays and leave operational reports`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val id = "archived-request"
             val finish = a.finish(id, "one", "A", 0, 1_000_000, 0)
@@ -810,7 +882,7 @@ internal class BillingLedgerTest {
     }
 
     @Test fun `an existing login loses access to its team bill as soon as its membership is archived`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val a = Accounts(pg)
             val user = UUID.randomUUID()
             val password = UUID.randomUUID().toString()

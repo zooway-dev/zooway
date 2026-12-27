@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 
 let vite, client, preview
@@ -12,7 +13,7 @@ before(async () => {
   globalThis.sessionStorage = { getItem: () => 'fixture-session', removeItem() {} }
   vite = await createServer({
     root: fileURLToPath(new URL('..', import.meta.url)),
-    configFile: false, envDir: false, plugins: [vue()],
+    configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null },
     optimizeDeps: { noDiscovery: true },
   })
@@ -41,6 +42,30 @@ async function render(view = preview, props = {}, form = {}, results = []) {
   }, props))
   return { page, html }
 }
+
+test('team detail starts with one saved model in the same document and rejects a quote for a different team', async t => {
+  const props = { embedded: true, initialTeamId: 'a', teams, models: ['saved'] }
+  const { page, html } = await render(preview, props)
+  assert.ok(!html.includes('<dialog'))
+  assert.ok(html.includes('详细试算与对比'))
+  assert.ok(!html.includes('双团队对比'))
+  const quote = t.mock.method(client.controlApi, 'pricingPreview', async () => ({ teamId: 'b', models: [] }))
+  page.open()
+  await Promise.resolve()
+  assert.equal(quote.mock.calls[0].arguments[0].teamId, 'a')
+  assert.equal(quote.mock.calls[0].arguments[0].publicModel, 'saved')
+  assert.deepEqual(page.results, [])
+  await page.simulate()
+  assert.ok(page.error.includes('团队不符'))
+  const previous = client.adminSession.permissions
+  t.after(() => { client.adminSession.permissions = previous })
+  client.adminSession.permissions = ['accounts']
+  const restricted = await render(preview, props)
+  const before = quote.mock.callCount()
+  restricted.page.open()
+  await restricted.page.simulate()
+  assert.equal(quote.mock.callCount(), before)
+})
 
 test('team comparison sends two read-only requests with identical usage, schedule and pool criteria', async t => {
   const requests = []

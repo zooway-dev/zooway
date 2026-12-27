@@ -1,21 +1,20 @@
-# Upgrade & Rollback Guide (v0.0.1 → v0.0.2)
+# Upgrade and rollback from v0.0.2 to v0.0.3
 
 English · [简体中文](upgrade.zh-CN.md) · [Deploy & first setup](deployment.md) · [Documentation](README.md)
 
-Use this guide for Docker Compose deployments running the official prebuilt images. For a brand-new site, follow [Quick install](deployment.md#quick-install).
+This guide covers the three prebuilt Docker Compose deployments. **Wait until the [release](https://github.com/zooway-dev/zooway/releases) and every image you need are available.** Rehearse the upgrade and rollback on an isolated restore first. Allow a short maintenance window based on drain time, database size and partition count.
 
-v0.0.2 keeps the same three Compose files and single PostgreSQL schema (V1) as v0.0.1 — **do not bootstrap the site again or rerun V1**. Before switching, verify that the target release images are available on [GitHub Releases](https://github.com/zooway-dev/zooway/releases).
+| Starting point | What Control does at startup |
+| --- | --- |
+| [New site on an empty database](deployment.md#quick-install) | Runs V1 and V2, then initializes the factory catalog and diagnostic team in the same transaction. |
+| v0.0.2 with a valid V1 | Validates V1 and applies only V2. Existing catalog edits, grants, settlement terms and switch settings survive. Restarts do not reload factory data. |
 
 > [!CAUTION]
-> **Two hard rules during an upgrade**:
-> 1. **Never delete or regenerate `.env`** (a new password cannot connect to the existing PostgreSQL database, and a new `ZOOWAY_CREDENTIAL_KEY` cannot decrypt stored provider keys).
-> 2. **Never run `docker compose down -v`** (it destroys database and billing spool volumes).
+> Drain **every old Gateway** before switching. An old Gateway can still bypass the new per-request funds check. Never mix Control versions on a writable database or point v0.0.2 at V2. Keep the original `.env`, all versions of `ZOOWAY_CREDENTIAL_KEY` in order, database and log volumes. Never reinitialize the site or run `docker compose down -v`.
 
-## 1. Identify your existing deployment
+## 1. Identify the live project and check V1
 
-Open a dedicated Bash session and keep using it through the procedure. Stop immediately on any error; if you reopen the shell, rerun this section and keep the `backup` path created in Step 2. Avoid shell exports that override credentials, database settings, volumes, or images in `.env`.
-
-Set `mode` below to `standalone`, `external-pg`, or `cluster` (update the directory or project name if you customized `ZOOWAY_DIR` or `-p`):
+Use a dedicated Bash session without conflicting shell exports. Set `mode`, the directory and project name to match the original installation. Add any extra `-f` files to `dc` in their original order before `ps`. Stop on errors. If you reopen the shell, rebuild `dc` and reuse the backup path from step 2.
 
 ```bash
 set -eu
@@ -39,7 +38,7 @@ fi
 "${dc[@]}" config --images
 ```
 
-Verify that `ps` lists your live containers. If you attach extra monitoring or collector Compose files, include all original `-f` flags in the same order.
+Check that `ps` lists your live containers. Preserve the following resources.
 
 | Mode | Deployment | Applications to replace | Data & logs to preserve |
 | --- | --- | --- | --- |
@@ -47,11 +46,17 @@ Verify that `ps` lists your live containers. If you attach extra monitoring or c
 | `external-pg` (A) | External PostgreSQL / RDS | `app` | Original JDBC URL, database, credentials, and the `jsonl` volume |
 | `cluster` (C) | Three-service reference | `control`, `protocol`, `gateway` | Original PostgreSQL data, `jsonl-protocol`, and `jsonl-gateway` volumes (run one release across all three) |
 
-## 2. Back up config & pull target images
+Run this read-only query on the application database. With bundled PostgreSQL, open `"${dc[@]}" exec postgres psql -U zooway -d zooway` and exit with `\q`.
 
-Record a verification baseline first: admin sign-in method, site name, one model or alias granted to a team, that team's wallet balance and reserved holds, and a past request's `X-Request-Id`, usage, and charge (keep secrets out of screenshots and tickets).
+```sql
+SELECT version, script, checksum, success
+FROM flyway_schema_history
+ORDER BY installed_rank;
+```
 
-Back up your Compose and environment files (`0700` directory):
+Expect exactly one row with `version=1`, `script=V1__init.sql`, Flyway `checksum=-177378753` and `success=true`. **Stop** on unknown versions, a failed entry, a checksum mismatch or a nonempty database with missing history. Check the database, schema and original release files. Never run `repair`, edit history or execute migration SQL by hand.
+
+## 2. Back up configuration and stage the images
 
 ```bash
 umask 077
@@ -64,69 +69,88 @@ done
 printf '%s\n' "$backup"
 ```
 
-Save the printed backup path along with any extra Compose files, external secrets, and previous image digests. Then pin the target version:
+Keep the printed path private. Back up extra Compose files, external secrets and the exact previous image digests separately. Keep those images available for rollback.
 
-- **Reuse your existing Compose files**: `ZOOWAY_REF` only picks which files `install.sh` downloads; reusing your local `compose.yaml` preserves local tweaks.
-- **Pin the image tag**: keep a single `ZOOWAY_IMAGE_TAG=v0.0.2` line in `.env` (explicit `ZOOWAY_IMAGE` or per-service `ZOOWAY_*_IMAGE` entries override the common tag and must be updated together; check for [shell environment overrides](https://docs.docker.com/compose/how-tos/environment-variables/variable-interpolation/)).
-
-Pull the new images while keeping old images cached locally:
+Reuse the original Compose files. In `.env` keep one `ZOOWAY_IMAGE_TAG=v0.0.3` entry. Update any full `ZOOWAY_IMAGE` or per-service `ZOOWAY_*_IMAGE` references together, since these override the tag. `ZOOWAY_REF` selects installer files only. Verify the resolved images before pulling.
 
 ```bash
 "${dc[@]}" config --images
 "${dc[@]}" pull "${apps[@]}"
 ```
 
-If pulling fails, restore the previous image setting — your running services remain untouched. Schedule a maintenance window for the steps below.
+If the pull fails, restore the original image settings and leave the running applications in place.
 
-## 3. Drain writes & back up PostgreSQL
+## 3. Drain and verify a full backup
 
-1. Pause incoming traffic, payment webhooks, and admin writes. Wait for in-flight requests, async jobs, and billing reports to drain, then confirm zero unexpected holds and record final wallet balances.
-2. Stop only the application containers while **leaving PostgreSQL running** (keep log volumes intact in case unacknowledged billing segments remain). In default cluster mode (C), Compose stops `Gateway → Protocol → Control` in reverse `depends_on` order; if you removed dependencies, stop them in that order manually:
+1. Block new requests and admin writes. Pause payment callbacks with a way to replay them. Drain requests, streams, jobs, billing retries and any message queues. Check that Control has acknowledged the billing logs. Record unresolved request IDs, provider jobs and callback references.
+2. Record the site name, admin access, customized models and grants, diagnostic permissions and billing mode, conversion and Batch settings, orders, wallet entries, balances and holds by currency, outstanding requests and sequence values. Save a historical request ID with usage and full-precision charges. Keep credentials out of these records.
+3. Stop only the applications. The loop stops Gateway, Protocol and Control in that order for the cluster. Keep PostgreSQL running and preserve the log volumes and upload positions at this point.
 
 ```bash
-"${dc[@]}" stop "${apps[@]}"
+for ((i=${#apps[@]}-1; i>=0; i--)); do
+  "${dc[@]}" stop "${apps[i]}"
+done
 ```
 
-3. Back up the database:
-
-**Bundled PostgreSQL (B / C)** ships with [pg_dump](https://www.postgresql.org/docs/15/app-pgdump.html) (default role and database shown):
+For bundled PostgreSQL, take a full database dump using the original role and database. These commands use the defaults.
 
 ```bash
 "${dc[@]}" exec -T postgres pg_dump -U zooway -d zooway -Fc > "$backup/zooway.dump"
 "${dc[@]}" exec -T postgres pg_restore --list < "$backup/zooway.dump" > "$backup/contents.txt"
 ```
 
-**External PostgreSQL / RDS (A)**: take a restorable database snapshot or run a matching `pg_dump -Fc` against your database, and record the snapshot ID, timestamp, and connection details.
+For external PostgreSQL, take a restorable snapshot or use a matching `pg_dump -Fc`. Record the backup time and snapshot ID.
 
-> [!IMPORTANT]
-> `pg_restore --list` only checks archive headers. Always verify your backup by restoring with [pg_restore](https://www.postgresql.org/docs/15/app-pgrestore.html) into an empty test database (or restoring your cloud snapshot into a temporary instance) and checking models, wallets, and historical bills. If backup verification fails, revert the image tag and restart the old containers.
+**Verify the restore before starting the new version.** `pg_restore --list` only reads the archive directory. Restore into a separate empty database with `pg_restore --exit-on-error` or restore the snapshot to an isolated instance. Compare V1 history, grants, orders, balances, holds, bills and sequences with the baseline. Keep the restore disconnected from production queues, callbacks and providers. If verification fails, stop here.
 
-## 4. Start & verify
+## 4. Migrate one instance and verify before reopening
 
-Confirm PostgreSQL is healthy and the old apps have stopped, then start only the applications (in cluster mode the loop waits for `Control → Protocol → Gateway` in sequence; adjust the URL if you changed port or host):
+Keep traffic blocked. Check that PostgreSQL is healthy and all old applications have stopped. Start just one `control` in the cluster or one `app` with embedded Control.
 
 ```bash
-for app in "${apps[@]}"; do
-  "${dc[@]}" up -d --no-deps --wait "$app"
+"${dc[@]}" up -d --no-deps --wait "${apps[0]}"
+"${dc[@]}" logs --tail 100 "${apps[0]}"
+```
+
+Repeat the step 1 query. V1 must be unchanged, with exactly one new row containing `version=2`, `script=V2__site_and_catalog.sql`, `checksum=-1184681374` and `success=true`. Compare the step 3 baseline, including the diagnostic grants and settlement mode. Restart that one instance and repeat the checks to rule out reseeding.
+
+```bash
+"${dc[@]}" stop "${apps[0]}"
+"${dc[@]}" up -d --no-deps --wait "${apps[0]}"
+```
+
+Once verified, start the remaining services from the same version, Protocol before Gateway. Adjust the readiness URL for a custom port or host.
+
+```bash
+for ((i=1; i<${#apps[@]}; i++)); do
+  "${dc[@]}" up -d --no-deps --wait "${apps[i]}"
 done
 "${dc[@]}" ps
 "${dc[@]}" images
-curl -fsS http://127.0.0.1:8080/readyz
+curl -fsSi http://127.0.0.1:8080/readyz
 ```
 
-Complete these three checks before reopening traffic:
+- Require HTTP 200 from `/readyz`. Sign in as an existing admin and check the expected site, saved provider credentials and permissions. If the site asks you to initialize it again, stop and check the project, database and volumes.
+- Use an existing team key to [list models without inference](quickstart-api.md#check-access). Check the exact names and aliases. Compare [historical bills](deployment.md#operator-bill), wallet balances and holds to the baseline. No paid test is needed.
+- Restore traffic and callbacks only after all checks pass. Reconcile any queued events by their original references.
 
-1. **Health & startup logs**: `/readyz` returns `HTTP 200`, Flyway validation passes, and stored provider credentials decrypt cleanly. **If an existing site shows Initial Setup, stop immediately and check your project name, database, and volumes.**
-2. **Free key check**: use an original team key to [list models for free](quickstart-api.md#first-request) and confirm model IDs, channel aliases, grants, and existing model categories are intact.
-3. **Ledger & site state**: verify site name, permissions, [historical bills](deployment.md#operator-bill) (same request ID, usage, currency, and full-precision amounts), wallet balance, and holds — no paid inference required. In cluster mode, verify all three services run the same version.
+### What changes for existing operators
 
-## 5. Roll back if needed
+- **Diagnostics stay opt-in.** In **Teams & organization** (or **Departments & teams**) open **Built-in teams → Diagnostic model access**. Even a [short trial](deployment.md#quick-upstream) requires a published name, an explicit diagnostic grant and a matching audience. Opening access to all customer teams does not grant diagnostics. The site pays for a short trial. Full checkups and manual tests use the diagnostic team's original billing terms. V2 creates no default diagnostic prices. Only admins with `catalog` can run diagnostics.
+- **New defaults apply to new records.** New ordinary teams and ordinary keys allow protocol conversion by default. The publication, team and key must all permit it. New endpoints release concurrency by default when file Batch times out for review. The upstream job may still run.
+- **Commercial chat** under `full` billing and `strict` reservations checks funds at each admission. Existing approvals stand. With `leased` reservations, issued blocks can still be used within their limits and lifetime.
+- **Navigation** keeps existing site choices. A legacy **Personal use** preset remains available until you switch away. It cannot be selected again.
 
-1. Pause traffic and writes again, drain in-flight work, and stop the apps as in Step 3. Save current config, logs, and a fresh post-upgrade database backup in a separate directory.
-2. Restore the original Compose files, overrides, and image settings (if you previously used `latest`, explicitly pin the previous image digests or `v0.0.1`). Keep your current volumes and decryption keys. **Never run two Control versions against the same writable database.**
-3. Verify `"${dc[@]}" config --images`, pull previous images if needed, repeat Step 4, and reconcile against the latest ledger recorded right before rollback (the v0.0.1 UI does not display new navigation presets or support channels, while stored data remains intact).
+## 5. Roll back safely
 
-> [!CAUTION]
-> **Restore the database only for actual data loss or corruption.** Always restore into an isolated instance first and reconcile payments, charges, adjustments, and pending reports created after the backup before deciding how to recover — overwriting live PostgreSQL with the pre-upgrade snapshot erases newer transactions.
+If you have enabled Azure routes, disable them, drain requests and remove the Azure bindings before reverting. Stop traffic and writes, drain again and stop the applications as in step 3. Preserve the current database, logs, queues and configuration separately before recovery.
+
+| State | Recovery |
+| --- | --- |
+| No migration attempted and V1 verified unchanged | Restore the original configuration and pinned v0.0.2 images. Restart against the original V1 database. |
+| Migration attempted, no new business activity | Restore the verified pre-upgrade backup into a **separate empty database**. Point the original v0.0.2 deployment at that V1 restore with the original keys and matching log volumes. Preserve the failed database for investigation. |
+| New transactions, upstream work or callbacks since backup | Keep writes blocked. Reconcile payments, debits, adjustments, holds, pending reports and upstream receipts against the backup. Resolve and verify every difference before switching. Never overwrite live data with the old snapshot. |
+
+Check `"${dc[@]}" config --images` and the restored database target before starting v0.0.2. Start Control, Protocol and Gateway in order (or the single `app`). Verify V1, readiness, permissions and the reconciled ledger before reopening.
 
 [Documentation](README.md) · [Deploy & first setup](deployment.md) · [Environment variables](configuration.md) · [Security](../SECURITY.md)

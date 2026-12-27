@@ -20,9 +20,11 @@ internal class TeamOperationsQuery(private val db: JdbcTemplate) {
         return db.teamConcurrency(team)
     }
 
-    fun tasks(user: UUID, team: UUID, kind: String, page: Int, size: Int, window: HistoryWindow): Map<String, Any> {
+    fun tasks(user: UUID, team: UUID, kind: String, page: Int, size: Int, window: HistoryWindow,
+              scope: String = "team"): Map<String, Any> {
         db.requirePortalMember(user, team)
-        if (kind !in setOf("", "media", "batch", "media_batch") || page < 1 || size !in 1..100) badInput("Invalid task page")
-        return sql.teamTasks(team, kind, page, size, window)
+        if (kind !in setOf("", "media", "batch", "media_batch") || page < 1 || size !in 1..100 ||
+            scope !in setOf("team", "own")) badInput("Invalid task page")
+        return sql.teamTasks(team, kind, page, size, window, user.takeIf { scope == "own" })
     }
 }

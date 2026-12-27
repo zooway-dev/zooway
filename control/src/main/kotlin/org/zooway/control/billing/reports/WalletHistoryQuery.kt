@@ -1,7 +1,12 @@
 package org.zooway.control.billing.reports
 
+import org.zooway.common.i18n.uiText
+import org.zooway.control.billing.ledgerRequest
+import org.zooway.control.db.ControlListPage
+import org.zooway.control.db.listPage
 import org.zooway.control.http.HistoryWindow
 import org.zooway.control.http.badInput
+import org.zooway.control.http.label
 import java.sql.Timestamp
 import java.time.Instant
 import java.time.LocalDate
@@ -52,7 +57,7 @@ private const val HOLD_JOINS = """
         AND (h.hold_native_billing_id='' OR (n.request_id IS NOT NULL AND NOT n.deleted))
 """
 
-internal fun JdbcTemplate.teamHoldHistory(team: UUID, state: String?, window: HistoryWindow?): WalletHistory {
+private fun JdbcTemplate.teamHoldHistory(team: UUID, state: String?, window: HistoryWindow?, requestId: String? = null): WalletHistory {
     val active = state == "held" || state == "review"
     if (state != null && !active && state !in setOf("released","settled")) badInput("Unknown reservation state")
     val range = walletHistory(window,"h","hold_created_at")
@@ -63,7 +68,10 @@ internal fun JdbcTemplate.teamHoldHistory(team: UUID, state: String?, window: Hi
         clause += " AND h.hold_state=?"
         args.add(state)
     }
-    if (!active) {
+    if (requestId != null) {
+        clause += " AND ${ledgerRequest("h")}"
+        args.add(label(requestId,128))
+    } else if (!active) {
         requireNotNull(window)
         // A release before admission or an independent native settlement need not have the sale's team/date.
         // Normal rows use the team/time index; the sparse exception index covers the other owners and days.
@@ -80,37 +88,82 @@ internal fun JdbcTemplate.teamHoldHistory(team: UUID, state: String?, window: Hi
     return WalletHistory(clause+range.clause,args+range.args)
 }
 
-internal fun JdbcTemplate.walletEntries(team: UUID, limit: Int, offset: Int, window: HistoryWindow): List<Map<String, Any?>> {
-    walletPage(limit, offset)
-    val filter = walletHistory(window,"e","create_time")
-    return queryForList("""SELECT e.kind,e.reference,e.request_id,w.currency,e.amount,e.reason,e.operator_id,e.create_time
-        FROM billing_wallet_entry e JOIN billing_wallet w USING(team_id) WHERE e.team_id=? AND NOT e.deleted AND NOT w.deleted
-        ${filter.clause} ORDER BY e.create_time DESC,e.kind,e.reference LIMIT ? OFFSET ?""", team, *filter.args.toTypedArray(), limit, offset)
-}
+private const val ENTRY_COLUMNS = "e.kind,e.reference,e.request_id,w.currency,e.amount,e.reason,e.operator_id,e.create_time"
+private const val ENTRY_ORDER = "e.create_time DESC,e.kind,e.reference,e.ledger_week"
+private const val ENTRY_JOINS = """FROM billing_wallet_entry e JOIN billing_wallet w USING(team_id)
+    WHERE e.team_id=? AND NOT e.deleted AND NOT w.deleted"""
 
-internal fun JdbcTemplate.walletReservations(team: UUID, state: String?, limit: Int, offset: Int, window: HistoryWindow?): List<Map<String, Any?>> {
-    walletPage(limit, offset)
-    val filter = teamHoldHistory(team,state,window)
-    return queryForList("""SELECT h.request_id,h.hold_native_billing_id AS native_billing_id,h.hold_batch_parent AS batch_parent,
+private const val HOLD_COLUMNS = """h.request_id,h.hold_native_billing_id AS native_billing_id,h.hold_batch_parent AS batch_parent,
         h.hold_batch_custom_hash AS batch_custom_hash,h.hold_realtime_session AS realtime_session,h.hold_realtime_armed AS realtime_armed,
         h.hold_public_model AS public_model,h.hold_api AS api,h.hold_accepted_at AS accepted_at,h.hold_gateway_instance AS gateway_instance,
         w.currency,h.hold_amount AS amount,h.hold_state AS state,nullif(h.hold_reason,'') AS reason,coalesce(n.sale_status,h.sale_status) AS sale_status,
         h.hold_review_amount AS review_amount,h.hold_review_currency AS review_currency,h.hold_created_at AS create_time,
-        h.hold_updated_at AS last_update_time ${filter.clause}
-        ORDER BY h.hold_created_at DESC,h.request_id LIMIT ? OFFSET ?""", *filter.args.toTypedArray(), limit, offset)
+        h.hold_updated_at AS last_update_time"""
+private const val HOLD_ORDER = "h.hold_created_at DESC,h.request_id,h.ledger_week"
+
+private fun JdbcTemplate.entryHistory(team: UUID, window: HistoryWindow?, reference: UUID?): WalletHistory {
+    require(window != null || reference != null)
+    val range = walletHistory(window,"e","create_time")
+    val args = listOf(team) + range.args
+    if (reference == null) return WalletHistory(ENTRY_JOINS + range.clause, args)
+    // Human funding and receipt references are opaque. Resolve the original posting week even after a late retry.
+    val exact = """ AND e.reference=? AND (e.kind,e.ledger_week) IN
+        (SELECT kind,ledger_week FROM billing_reference_week WHERE kind IN ('funding','receipt') AND reference=? AND NOT deleted)"""
+    return WalletHistory(ENTRY_JOINS + range.clause + exact, args + listOf(reference.toString(),reference.toString()))
 }
+
+private fun JdbcTemplate.walletRows(columns: String, order: String, filter: WalletHistory, limit: Int, offset: Int): List<Map<String, Any?>> {
+    walletPage(limit, offset)
+    return queryForList("SELECT $columns ${filter.clause} ORDER BY $order LIMIT ? OFFSET ?", *filter.args.toTypedArray(), limit, offset)
+}
+
+internal fun JdbcTemplate.walletEntries(team: UUID, limit: Int, offset: Int, window: HistoryWindow) =
+    walletRows(ENTRY_COLUMNS, ENTRY_ORDER, entryHistory(team,window,null), limit, offset)
+
+internal fun JdbcTemplate.walletReservations(team: UUID, state: String?, limit: Int, offset: Int, window: HistoryWindow?) =
+    walletRows(HOLD_COLUMNS, HOLD_ORDER, teamHoldHistory(team,state,window), limit, offset)
+
+private fun JdbcTemplate.historyPage(page: ControlListPage, columns: String, order: String, filter: WalletHistory) =
+    listPage(page,"SELECT count(*) ${filter.clause}","SELECT $columns ${filter.clause} ORDER BY $order",filter.args)
+
+internal fun JdbcTemplate.walletEntryPage(team: UUID, page: ControlListPage, window: HistoryWindow?, reference: UUID? = null) =
+    historyPage(page,ENTRY_COLUMNS,ENTRY_ORDER,entryHistory(team,window,reference))
+
+internal fun JdbcTemplate.walletHoldPage(team: UUID, state: String?, page: ControlListPage, window: HistoryWindow?, requestId: String? = null) =
+    historyPage(page,HOLD_COLUMNS,HOLD_ORDER,teamHoldHistory(team,state,window,requestId))
 
 private fun walletPage(limit: Int, offset: Int) {
     if (limit !in 1..200 || offset < 0) badInput("Expected limit 1..200 and a nonnegative offset")
 }
 
+internal data class WalletHistoryPage(val page: Int? = null, val size: Int? = null, val limit: Int? = null, val offset: Int? = null) {
+    fun numbered(exact: Boolean): ControlListPage? {
+        if (page == null && size == null && !exact) return null
+        if (limit != null || offset != null) badInput(uiText("wallet.pageConflict"))
+        return ControlListPage(page ?: 1, size ?: 50)
+    }
+}
+
 @Repository
+@Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
 internal class WalletHistoryQuery(private val db: JdbcTemplate) {
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
+    fun adminEntries(team: UUID, paging: WalletHistoryPage, from: Instant?, to: Instant?, reference: UUID?): Any {
+        val page = paging.numbered(reference != null)
+        if (page == null) return entries(team,paging.limit ?: 50,paging.offset ?: 0,HistoryWindow.require(from,to))
+        val window = if (reference != null && from == null && to == null) null else HistoryWindow.require(from,to)
+        return db.walletEntryPage(team,page,window,reference)
+    }
+
+    fun adminReservations(team: UUID, state: String?, paging: WalletHistoryPage, from: Instant?, to: Instant?, requestId: String?): Any {
+        val page = paging.numbered(requestId != null)
+        val window = if (requestId != null && from == null && to == null) null else reservationWindow(state,from,to)
+        if (page == null) return reservations(team,state,paging.limit ?: 50,paging.offset ?: 0,window)
+        return db.walletHoldPage(team,state,page,window,requestId)
+    }
+
     fun entries(team: UUID, limit: Int, offset: Int, window: HistoryWindow): List<Map<String, Any?>>
         = db.walletEntries(team, limit, offset, window)
 
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     fun reservations(team: UUID, state: String?, limit: Int, offset: Int, window: HistoryWindow?): List<Map<String, Any?>>
         = db.walletReservations(team, state, limit, offset, window)
 }

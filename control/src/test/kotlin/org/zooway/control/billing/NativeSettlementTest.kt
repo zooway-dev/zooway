@@ -91,6 +91,9 @@ internal class NativeSettlementTest {
     fun `different poll requests and concurrent Control receipts settle one fractional video at submission rates`() {
         PostgresFixture.dml().use { pg ->
             val a = Account(pg, "dashscope-video", mapOf("videoSecond" to ".10"))
+            val key = pg.apiKey(a.team)
+            val owner = pg.db.queryForObject("SELECT user_id FROM account_api_key WHERE id=?", UUID::class.java, key)!!
+            pg.db.update("INSERT INTO billing_native_owner(request_id,key_id) VALUES ('submit',?)", key)
             a.prices.card("buy", CardVersion("CNY", Rates(native = mapOf("videoSecond" to "20".toBigDecimal())),
                 effectiveAt = a.at.plusSeconds(20)))
             val original = pg.mapper.createObjectNode().put("requestId", "submit").put("attemptId", "submit-a")
@@ -128,6 +131,15 @@ internal class NativeSettlementTest {
             money(".61040000000000000016", team.at("/0/nativeLines/videoSecond/amount").decimalValue())
             assertFalse(team.toString().contains("purchaseBasis"))
             assertFalse(team.toString().contains("baseRate"))
+            val receipt = pg.mapper.valueToTree<JsonNode>(a.reports.receipt(owner, a.team, billing))
+            val line = receipt.at("/nativeLines/videoSecond")
+            assertEquals("PER_SECOND", line.path("unit").asString())
+            assertTrue(line.path("quantity").isString && line.path("amount").isString)
+            assertEquals("7.630000000000000002", line.path("quantity").asString())
+            money(".61040000000000000016", line.path("amount").asString().toBigDecimal())
+            assertEquals(setOf("quantity","unit","amount"), line.propertyNames().toSet())
+            assertFalse(receipt.has("unitQuote"))
+            assertFalse(receipt.path("delivered").asBoolean())
             val statement = pg.mapper.valueToTree<JsonNode>(a.reports.statement(a.team, a.at, a.at.plusSeconds(100)))
             money(".61040000000000000016", statement.at("/totals/0/exact").decimalValue())
             val conflict = complete.deepCopy()

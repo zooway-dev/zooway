@@ -20,7 +20,7 @@ from threading import Thread
 
 from accounts_smoke import call, issue_model_key, postgres, wait_for_model_key
 from archive_checks import wire
-from chat_chain_smoke import HOST, ROOT, jsonl_rows, service
+from chat_chain_smoke import HOST, ROOT, jsonl_rows, parallel_gateways, service, start_node
 from http_report_smoke import transfer
 from local_mode_smoke import wait_for
 from runtime_catalog_fixture import control_connection
@@ -128,12 +128,10 @@ class SpecializedInference(unittest.TestCase):
         db, container, docker = stack.enter_context(postgres(retain_on_failure=root))
         admin, internal, log_token = (secrets.token_urlsafe(32) for _ in range(3))
         self.report_token = log_token
-        def start(module, label, env):
-            folder = root / label
-            folder.mkdir()
-            return stack.enter_context(service(module, env, folder, real_catalog=True))
-        control = start("control", "control", {**db, "CONTROL_ACCOUNTS_ADMIN_TOKEN": admin, "CONTROL_ACCOUNTS_SERVICE_TOKEN": internal,
-                                               "ZOOWAY_LOG_REPORT_TOKEN": log_token})
+        (root / "control").mkdir()
+        control_env = {**db, "CONTROL_ACCOUNTS_ADMIN_TOKEN": admin, "CONTROL_ACCOUNTS_SERVICE_TOKEN": internal,
+                       "ZOOWAY_LOG_REPORT_TOKEN": log_token}
+        control = stack.enter_context(service("control", control_env, root / "control", real_catalog=True))
         origin = f"http://{HOST}:{vendor.server_port}"
         def catalog(path, value):
             call(control, "PUT", "/admin/catalog/" + path, admin, value, expect=204)
@@ -156,9 +154,15 @@ class SpecializedInference(unittest.TestCase):
                        "VERTEX_BASE_URL": origin + "/v1/publishers/google", "OPENROUTER_BASE_URL": origin + "/api/v1",
                        "AWS_BEARER_TOKEN_BEDROCK": "synthetic-aws", "VERTEX_API_KEY": "synthetic-google",
                        "OPENROUTER_API_KEY": "synthetic-router", "FIXTURE_SPEECH_KEY": "synthetic-compatible"}
-        protocol = start("protocol", "protocol", service_env)
-        gateways = [start("gateway", "embedded", service_env), start("gateway", "remote", {**service_env,
-                    "GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}"})]
+        def start(resources, module, label, env):
+            return start_node(resources, root, module, label, env, real_catalog=True, wait_ready=False)
+
+        embedded, remote, _ = stack.enter_context(parallel_gateways(
+            lambda group: start(group, "gateway", "embedded", service_env),
+            lambda group: start(group, "protocol", "protocol", service_env),
+            lambda group, protocol: start(group, "gateway", "remote", {
+                **service_env, "GATEWAY_PROTOCOL_MODE": "remote", "GATEWAY_PROTOCOL_BASE_URL": f"http://{HOST}:{protocol}"})))
+        gateways = [embedded, remote]
         for port in gateways:
             wait_for_model_key(port, unmetered)
             for path in ("/internal/chat/completions", "/internal/inference/vec/openai-embeddings",

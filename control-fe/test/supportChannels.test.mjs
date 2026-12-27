@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createAccountsApi } from '../src/api/accounts.js'
 import { channelDraft, channelLimit, compressSupportImage, cropSquare, savedSupportImage, supportChanges, validateSupportFile } from '../src/utils/supportChannels.js'
-import { inlineImageLimit, supportLink, supportSchemes, urlImageLimit } from '../src/utils/supportMedia.js'
+import { inlineImageLimit, supportLink, supportSchemes, urlImageLimit } from '../../common-fe/src/utils/supportMedia.js'
 
 test('support settings preserve order, distinguish omission and clear, and discard local editing keys', () => {
   const a = channelDraft({ name: 'Public', note: 'New customers' })

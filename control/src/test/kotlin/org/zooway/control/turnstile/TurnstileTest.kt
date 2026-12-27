@@ -12,7 +12,7 @@ import org.springframework.web.server.ResponseStatusException
 
 internal class TurnstileTest {
     @Test fun `settings keep the secret write-only and require a complete enabled configuration`() {
-        PostgresFixture.open().use { pg ->
+        PostgresFixture.dml().use { pg ->
             val repo = SystemConfigRepo(pg.db)
             val keys = ManagedCredentials(CredentialKeyring.parse("71".repeat(32))) { _, check -> check }
             val manager = TurnstileManager(repo, keys, OperatorAuditRepo(pg.db))

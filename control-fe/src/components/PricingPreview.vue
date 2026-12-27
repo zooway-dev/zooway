@@ -1,11 +1,16 @@
 <script setup>
 import { locale, tr } from '../i18n/index.js'
-import { computed, reactive, ref, useId, watch } from 'vue'
-import { Calculator, X } from 'lucide-vue-next'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue'
+import { Calculator, ChevronLeft, X } from 'lucide-vue-next'
 import { adminSession, controlApi, fmtTime, hasAnyPerm, hasPerm } from '../api/client.js'
 import { formatExactDecimal, formatNativeMetric, parseDecimalString } from '../utils/format.js'
+import { quoteModes } from '../utils/pricingCard.js'
 import HistoryFilter from './catalog/HistoryFilter.vue'
-import { publicationPage, teamPage } from './catalog/routingChoices.js'
+import { canSearchTeams, publicationPage, teamPage } from './catalog/routingChoices.js'
+import { teamLabel as displayTeam } from '../utils/teamLabel.js'
+import { useWorkspace } from '../utils/workspace.js'
+import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import { ElAlert, ElButton, ElDatePicker, ElInput, ElOption, ElSelect, ElTag } from '../utils/ui.js'
 
 const props = defineProps({
   initialTeamId: { type: String, default: '' },
@@ -13,18 +18,18 @@ const props = defineProps({
   teams: { type: Array, default: () => [] },
   models: { type: Array, default: () => [] },
   personal: Boolean,
+  embedded: Boolean,
 })
+const emit = defineEmits(['back'])
+const packages = useWorkspace()
+const canPreview = computed(() => hasAnyPerm(['pricing', 'audit']))
+const simple = ref(props.embedded)
 const uid = useId()
 const dialog = ref(null)
 const modes = {
   get team() { return tr('单团队预览') },
   get compare() { return tr('双团队对比') },
   get new_personal_user() { return tr('新注册个人用户预览') },
-}
-const rules = {
-  get FIXED_LIST() { return tr('统一价目卡') },
-  get CONTRACT_NET() { return tr('合同净价') },
-  get ENDPOINT_LIST() { return tr('跟随渠道报价') },
 }
 const nativeUnits = ['audioInput', 'cachedAudioInput', 'textOutput', 'audioOutput', 'videoOutputTokens.withVideo', 'videoInputImage', 'searchCall']
 const units = computed(() => ({
@@ -49,11 +54,13 @@ const results = ref([])
 const error = ref('')
 const pending = ref(false)
 const selectedTeams = reactive(new Map())
-const teams = computed(() => new Map([...props.teams.map(t => [t.id, t.name]), ...selectedTeams]))
+const remembered = computed(() => [...props.teams, ...selectedTeams.values()])
+const teams = computed(() => new Map(remembered.value.map(team => [team.id, displayTeam(team)])))
+const builtIn = computed(() => remembered.value.find(team => team.diagnostic)?.id)
 const modelChoices = computed(() => hasAnyPerm(['catalog', 'audit'])
   ? { loadPage: publicationPage } : props.models.length ? { items: props.models.map(id => ({ id })) } : {})
-function rememberTeam({ id, name }) {
-  if (name && hasPerm('accounts')) selectedTeams.set(id, name)
+function rememberTeam(team) {
+  if (team?.name && canSearchTeams()) selectedTeams.set(team.id, team)
 }
 function teamLabel(key) {
   if (key === 'teamB') return tr('乙方团队')
@@ -75,28 +82,37 @@ function invalidate() {
   results.value = []
 }
 watch(form, invalidate, { flush: 'sync' })
-watch([() => adminSession.mode, () => adminSession.userId, () => hasPerm('accounts')], () => {
-  invalidate()
+watch([() => adminSession.mode, () => adminSession.userId, () => hasPerm('accounts'), canPreview], () => {
   selectedTeams.clear()
-  dialog.value?.close()
-})
+  closePreview()
+}, { flush: 'sync' })
+onBeforeUnmount(invalidate)
+onMounted(() => { if (props.embedded) open() })
+
+function closePreview() {
+  invalidate()
+  if (props.embedded) emit('back')
+  else dialog.value?.close()
+}
 watch(locale, refreshQuoteLanguage)
 
 function refreshQuoteLanguage() {
   // Re-read the explanations for the same effective pricing instant.
   if (!requestedAt || (!results.value.length && !pending.value)) return
   const at = requestedAt
-  invalidate()
+  pending.value = false
   return simulate(at)
 }
 
 function open() {
+  if (!canPreview.value) return
   invalidate()
   form.mode = props.personal ? 'new_personal_user' : 'team'
   form.teamA = props.initialTeamId || props.teams[0]?.id || ''
   form.teamB = props.teams.find(t => t.id !== form.teamA)?.id || ''
-  form.publicModel = props.initialModel
-  dialog.value?.showModal()
+  form.publicModel = props.initialModel || (simple.value && props.models[0]) || ''
+  if (!props.embedded) dialog.value?.showModal()
+  if (simple.value && !form.publicModel) return
   if (form.mode === 'new_personal_user' || form.teamA) simulate()
 }
 
@@ -133,9 +149,10 @@ function example() {
 }
 
 async function simulate(at = '') {
-  if (pending.value) return
-  invalidate()
-  const current = revision
+  if (pending.value || !canPreview.value) return
+  // Editing the quote or changing teams still invalidates results immediately.
+  const current = ++revision
+  error.value = ''
   pending.value = true
   try {
     const targets = columns.value.map(key => ({ teamId: form[key] }))
@@ -145,9 +162,15 @@ async function simulate(at = '') {
     requestedAt = at || (form.at ? new Date(form.at) : new Date()).toISOString()
     const params = { publicModel: form.publicModel, api: form.api, businessId: form.businessId, at: requestedAt, ...example() }
     const quotes = await Promise.all(targets.map(target => controlApi.pricingPreview({ ...params, ...target })))
-    if (current === revision) results.value = quotes
+    if (current !== revision) return
+    if (quotes.some((quote, i) => !Array.isArray(quote?.models) || targets[i].teamId && quote.teamId !== targets[i].teamId)) {
+      throw new Error(tr('试算结果与所选团队不符，请重试。'))
+    }
+    results.value = quotes
   } catch (e) {
-    if (current === revision) error.value = e.message
+    if (current !== revision) return
+    results.value = []
+    error.value = e.message
   } finally {
     if (current === revision) pending.value = false
   }
@@ -169,66 +192,96 @@ function caption(result, index) {
 </script>
 
 <template>
-  <button v-if="hasAnyPerm(['pricing', 'audit'])" type="button" class="btn btn-soft" @click="open">
+  <ElButton v-if="canPreview && !embedded" class="btn btn-soft" @click="open">
     <Calculator aria-hidden="true" :size="15" />{{ tr('生效权限与报价试算') }}
-  </button>
-  <dialog ref="dialog" class="modal quote-modal" :aria-labelledby="uid" @close="invalidate" @click.self="dialog.close()">
-    <div class="modal-inner">
+  </ElButton>
+  <component :is="embedded ? 'section' : EditorDialog" ref="dialog" class="quote-modal" :class="embedded ? 'quote-inline' : 'modal'" :aria-labelledby="uid" @close="invalidate" @cancel="closePreview">
+    <div class="step-reveal" :class="{ 'modal-inner': !embedded }">
       <header class="modal-header">
-        <h3 :id="uid">{{ tr('生效权限与报价试算') }}</h3>
-        <button class="btn btn-icon btn-ghost" :aria-label="tr('关闭试算')" type="button" @click="dialog.close()"><X :size="16" /></button>
+        <ElButton v-if="embedded" class="btn btn-ghost btn-sm modal-back" @click="closePreview">
+          <ChevronLeft :size="16" />{{ tr('返回团队') }}
+        </ElButton>
+        <h3 :id="uid">{{ simple ? tr('单团队预览') + ' · ' + (teams.get(form.teamA) || form.teamA) : tr('生效权限与报价试算') }}
+          <ElTag v-if="simple && builtIn && form.teamA === builtIn" type="primary" effect="light" size="small">{{ tr('内置') }}</ElTag>
+        </h3>
+        <ElButton v-if="!embedded" class="btn btn-icon btn-ghost" :aria-label="tr('关闭试算')" @click="closePreview"><X :size="16" /></ElButton>
       </header>
       <div class="modal-body">
         <form @submit.prevent="simulate()">
-          <div class="tabs" role="group" :aria-label="tr('试算对象')">
+          <div v-if="!simple" class="tabs" role="group" :aria-label="tr('试算对象')">
             <button v-for="(name, key) in modes" :key="key" class="tab-btn" type="button" :aria-pressed="form.mode === key"
                     :class="{ active: form.mode === key }" @click="switchMode(key)">{{ name }}</button>
           </div>
-          <div class="quote-grid">
-            <div v-for="key in columns" :key="key" class="field">
-              <span class="team-title" :title="teams.get(form[key])">{{ teamLabel(key) }}<template v-if="teams.get(form[key])"> · {{ teams.get(form[key]) }}</template></span>
-              <HistoryFilter v-model="form[key]" :label="teamLabel(key)" :placeholder="tr('输入团队 ID')" required
-                :load-page="hasPerm('accounts') ? teamPage : undefined" @select="rememberTeam" />
+          <div class="quote-grid" :class="simple ? 'form-stack' : 'form-grid-3'">
+            <div v-for="key in simple ? [] : columns" :key="key" class="field">
+              <label :for="uid + '-' + key">{{ teamLabel(key) }}</label>
+              <HistoryFilter :input-id="uid + '-' + key" v-model="form[key]" :label="teamLabel(key)" :placeholder="tr('输入团队 ID')" required
+                :items="canSearchTeams() ? remembered : undefined"
+                :load-page="canSearchTeams() ? teamPage : undefined" @select="rememberTeam" />
             </div>
             <div class="field">
-              <span>{{ tr('公开模型') }}</span>
-              <HistoryFilter v-model="form.publicModel" :label="tr('公开模型')" :placeholder="tr('全部授权模型')" v-bind="modelChoices" />
+              <label :for="uid + '-model'">{{ tr('公开模型') }}</label>
+              <HistoryFilter :input-id="uid + '-model'" v-model="form.publicModel" :label="tr('公开模型')" :placeholder="tr('全部授权模型')" v-bind="modelChoices" />
             </div>
-            <label class="field">{{ tr('协议') }}<input v-model.trim="form.api" class="input" :placeholder="tr('全部已发布协议')" :list="uid + '-apis'" /></label>
+            <template v-if="!simple">
+            <label class="field">{{ tr('协议') }}<ElInput v-model.trim="form.api" :placeholder="tr('全部已发布协议')" :list="uid + '-apis'" /></label>
             <datalist :id="uid + '-apis'">
               <option v-for="api in ['openai-chat', 'openai-responses', 'anthropic-messages', 'openai-images', 'dashscope-video', 'ark-video',
                 'openai-embeddings', 'cohere-rerank', 'openai-audio-speech', 'openai-audio-transcriptions', 'openai-audio-translations']" :key="api" :value="api" />
             </datalist>
-            <label class="field">{{ tr('业务 ID') }}<input v-model.trim="form.businessId" class="input" maxlength="128" :placeholder="tr('模拟未传业务 ID')" /></label>
-            <label class="field">{{ tr('合同与价卡生效时间（本机时区）') }}<input v-model="form.at" type="datetime-local" class="input" /></label>
-            <label class="field">{{ tr('示例用量') }}
-              <select v-model="form.meter" class="input">
-                <option value="text">{{ tr('文本 Token') }}</option><option value="native">{{ tr('媒体等原生费项') }}</option><option value="access">{{ tr('仅检查授权与价格配置') }}</option>
-              </select>
-            </label>
+            <label class="field">{{ tr('业务 ID') }}<ElInput v-model.trim="form.businessId" :maxlength="128" :placeholder="tr('模拟未传业务 ID')" /></label>
+            <div class="field">
+              <label :for="uid + '-at'">{{ tr('生效时间') }}</label>
+              <ElDatePicker
+                :id="uid + '-at'"
+                v-model="form.at"
+                type="datetime"
+                value-format="YYYY-MM-DDTHH:mm"
+                format="YYYY-MM-DD HH:mm"
+                value-on-clear=""
+                :placeholder="tr('选择日期')"
+                :aria-label="tr('生效时间')"
+                :teleported="false"
+              />
+              <span class="field-focus-tip">{{ tr('合同与价卡生效时间，按本机时区解析') }}</span>
+            </div>
+            <div class="field">
+              <label :for="uid + '-meter'">{{ tr('示例用量') }}</label>
+              <ElSelect :id="uid + '-meter'" v-model="form.meter" popper-class="zw-select-popper" :aria-label="tr('示例用量')" :teleported="false">
+                <ElOption value="text" :label="tr('文本 Token')" />
+                <ElOption value="native" :label="tr('媒体等原生费项')" />
+                <ElOption value="access" :label="tr('仅检查授权与价格配置')" />
+              </ElSelect>
+            </div>
             <template v-if="form.meter === 'text'">
-              <label class="field">{{ tr('输入 Token') }}<input v-model.trim="form.inputTokens" inputmode="numeric" class="input" required /></label>
-              <label class="field">{{ tr('其中缓存命中') }}<input v-model.trim="form.cacheHitTokens" inputmode="numeric" class="input" required /></label>
-              <label class="field">{{ tr('输出 Token') }}<input v-model.trim="form.outputTokens" inputmode="numeric" class="input" required /></label>
+              <label class="field">{{ tr('输入 Token') }}<ElInput v-model.trim="form.inputTokens" inputmode="numeric" required /></label>
+              <label class="field">{{ tr('其中缓存命中') }}<ElInput v-model.trim="form.cacheHitTokens" inputmode="numeric" required /></label>
+              <label class="field">{{ tr('输出 Token') }}<ElInput v-model.trim="form.outputTokens" inputmode="numeric" required /></label>
             </template>
             <template v-else-if="form.meter === 'native'">
-              <label class="field">{{ tr('价卡费项') }}<input v-model.trim="form.unit" class="input" :list="uid + '-units'" required /></label>
+              <label class="field">{{ tr('价卡费项') }}<ElInput v-model.trim="form.unit" :list="uid + '-units'" required /></label>
               <datalist :id="uid + '-units'"><option v-for="(name, key) in units" :key="key" :value="key">{{ name }}</option></datalist>
-              <label class="field">{{ tr('单项计费数量') }}<input v-model.trim="form.quantity" inputmode="decimal" class="input" required /></label>
+              <label class="field">{{ tr('单项计费数量') }}<ElInput v-model.trim="form.quantity" inputmode="decimal" required /></label>
             </template>
-            <button type="submit" class="btn btn-primary" :disabled="pending">{{ pending ? tr('试算中…') : tr('开始试算') }}</button>
+            </template>
+          </div>
+          <div class="quote-actions">
+            <ElButton native-type="submit" class="btn btn-primary" :class="{ 'loading-note': pending }" :disabled="pending || simple && !form.publicModel">{{ pending ? tr('试算中…') : tr('开始试算') }}</ElButton>
+            <ElButton v-if="simple" class="btn" @click="simple = false">{{ tr('详细试算与对比') }}</ElButton>
           </div>
         </form>
+        <div v-if="simple" class="sub">{{ tr('示例用量为输入 {0}、输出 {1} Token，缓存未命中。', form.inputTokens, form.outputTokens) }}</div>
         <div v-if="form.meter === 'native'" class="sub">{{ tr('按单项用量试算，其他费项未计入。向量、重排、语音若配置了按次价，优先按一次调用计算。选择 inferenceCall 时使用填写的次数。') }}</div>
         <div class="sub">{{ tr('按当前已保存的授权、上架和业务池配置试算。时间留空取当前值，仅合同与价格随时间变化。实际调用还受 Key、余额和动态调度限制。此处不会调用模型或扣费。') }}</div>
-        <div v-if="error" role="alert" class="alert alert-danger">{{ error }}</div>
-        <section v-if="results.length" class="quote-results" :class="{ compare: results.length > 1 }" aria-live="polite">
-          <div v-if="results[0].demoNote" class="alert alert-info">{{ results[0].demoNote }}</div>
+        <ElAlert v-if="error" type="error" :closable="false" show-icon role="alert">{{ error }}</ElAlert>
+        <section v-if="results.length" class="quote-results" :class="{ compare: results.length > 1 }" :aria-busy="pending" aria-live="polite">
+          <ElAlert v-if="results[0].demoNote" type="info" :closable="false" show-icon>{{ results[0].demoNote }}</ElAlert>
           <div class="sub">{{ tr('试算时点 {0} · {1} 个模型', fmtTime(results[0].at), rows.length) }}</div>
-          <div class="quote-pair">
+          <div v-if="!simple" class="quote-pair">
             <div v-for="(item, i) in results" :key="i" class="quote-head">
               <strong>{{ caption(item, i) }}</strong>
-              <div class="sub">{{ tr('客户组 {0} · 合同标签 {1}', item.groupId || tr('未分组'), item.tags?.join(tr('、')) || tr('无')) }}</div>
+              <div v-if="packages.contracts" class="sub">{{ tr('客户组 {0} · 合同标签 {1}', item.groupId || tr('未分组'), item.tags?.join(tr('、')) || tr('无')) }}</div>
+              <div v-else-if="item.groupId || item.tags?.length" class="sub">{{ tr('试算已考虑本组的访问和定价条件。') }}</div>
               <div v-if="item.settlementCurrency" class="sub">{{ tr('结算币种 {0}', item.settlementCurrency) }}</div>
             </div>
           </div>
@@ -238,9 +291,12 @@ function caption(result, index) {
             <div class="quote-pair">
               <div v-for="(model, i) in row.models" :key="i" class="quote-model">
                 <strong v-if="results.length > 1">{{ caption(results[i], i) }}</strong>
-                <span class="badge" :class="model?.authorized ? 'badge-ok' : 'badge-warn'">{{ model?.authorized ? tr('已授权') : tr('未授权') }}</span>
-                <span v-if="model?.ruleId"> {{ rules[model.mode] }} · {{ model.ruleId }}
-                  <template v-if="model.matchedTag"> {{ tr('· 标签 {0}', model.matchedTag) }}</template>
+                <ElTag :type="model?.authorized ? 'success' : 'warning'" effect="light" size="small">{{ model?.authorized ? tr('已授权') : tr('未授权') }}</ElTag>
+                <span v-if="model?.mode === 'INTERNAL'" class="sub">{{ tr('内部部门只统计用量和采购成本，无需对客报价。') }}</span>
+                <span v-else-if="model?.ruleId"> {{ quoteModes[model.mode] }}
+                  <template v-if="packages.contracts"> · {{ model.ruleId }}</template>
+                  <template v-if="!packages.contracts && (model.matchedTag || model.matchedGroup)"> {{ tr('· 已应用专属价格') }}</template>
+                  <template v-else-if="model.matchedTag"> {{ tr('· 标签 {0}', model.matchedTag) }}</template>
                   <template v-else-if="model.matchedGroup"> {{ tr('· 客户组 {0}', model.matchedGroup) }}</template>
                   <template v-else> {{ tr('· 默认规则') }}</template>
                   <template v-if="model.mode === 'CONTRACT_NET'"> {{ tr('· 不再打折') }}</template>
@@ -248,21 +304,25 @@ function caption(result, index) {
                 </span>
                 <div v-for="reason in model?.reasons" :key="reason" class="problem">{{ reason }}</div>
                 <div v-for="protocol in model?.apis" :key="protocol.api" class="quote-api">
-                  <b>{{ protocol.api }}</b><span v-if="protocol.poolId" class="sub"> {{ tr('· 业务池 {0}', protocol.poolId) }}</span>
+                  <b>{{ protocol.api }}</b><span v-if="protocol.poolId" class="sub"> {{ packages.routing ? tr('· 业务池 {0}', protocol.poolId) : tr('· 已选择业务池') }}</span>
                   <div v-for="reason in protocol.reasons" :key="reason" class="problem">{{ reason }}</div>
                   <div v-for="(endpoint, rank) in protocol.endpoints" :key="endpoint.endpointId" class="quote-endpoint">
                     <div>
-                      <span class="badge">{{ rankLabel(protocol.endpoints, rank) }}</span>
-                      <code>{{ endpoint.endpointId }}</code>
-                      <span v-if="endpoint.conversion" class="badge badge-info">{{ tr('需 Key 开启协议转换') }}</span>
+                      <ElTag type="info" effect="light" size="small">{{ rankLabel(protocol.endpoints, rank) }}</ElTag>
+                      <code v-if="packages.routing">{{ endpoint.endpointId }}</code>
+                      <ElTag v-if="endpoint.conversion" type="primary" effect="light" size="small">{{ tr('需 Key 开启协议转换') }}</ElTag>
                     </div>
-                    <div class="sub">
+                    <div v-if="packages.contracts && !simple && model.mode !== 'INTERNAL'" class="sub">
                       {{ tr('采购 {0} · 对客 {1}', endpoint.priceSource === 'DEFAULT_ZERO' ? tr('缺卡 · DEFAULT_ZERO') : endpoint.purchaseCardId, endpoint.saleMode === 'COST_PLUS' ? tr('成本加价') : endpoint.saleCardId || tr('未配置')) }}
                     </div>
+                    <template v-else-if="!packages.contracts">
+                      <div v-if="endpoint.priceSource === 'DEFAULT_ZERO' && form.meter === 'access'" class="sub">{{ tr('采购成本待补') }}</div>
+                      <div v-if="model.mode !== 'INTERNAL' && endpoint.saleMode !== 'COST_PLUS' && !endpoint.saleCardId" class="sub">{{ tr('对客价格待补') }}</div>
+                    </template>
                     <dl v-if="form.meter !== 'access'">
                       <div><dt>{{ tr('采购成本') }}</dt><dd>{{ endpoint.priceSource === 'DEFAULT_ZERO' ? tr('成本未知') : money(endpoint.purchaseAmount, endpoint.purchaseCurrency) }}</dd></div>
-                      <div><dt>{{ tr('对客应付') }}</dt><dd>{{ money(endpoint.saleAmount, endpoint.currency) }}</dd></div>
-                      <div><dt>{{ tr('预计毛利') }}</dt><dd>{{ money(endpoint.grossProfit, endpoint.currency) }}</dd></div>
+                      <div v-if="model.mode !== 'INTERNAL'"><dt>{{ tr('对客应付') }}</dt><dd>{{ money(endpoint.saleAmount, endpoint.currency) }}</dd></div>
+                      <div v-if="model.mode !== 'INTERNAL'"><dt>{{ tr('预计毛利') }}</dt><dd>{{ money(endpoint.grossProfit, endpoint.currency) }}</dd></div>
                     </dl>
                     <div v-if="endpoint.admissionIssues?.length" class="problem">
                       <strong>{{ tr('无法预授权') }}</strong> · {{ endpoint.admissionIssues.join(tr('、')) }}
@@ -276,17 +336,22 @@ function caption(result, index) {
         </section>
       </div>
     </div>
-  </dialog>
+  </component>
 </template>
 
 <style scoped>
-dialog.quote-modal { width: min(1060px, calc(100vw - 28px)); }
+:global(.zw-editor.el-dialog.quote-modal) { width: min(1060px, calc(100vw - 28px)); }
+.quote-inline { flex-shrink: 0; border-bottom: 1px solid var(--border-subtle); }
+.quote-inline .modal-body { overflow: visible; }
+.quote-results[aria-busy="true"] { opacity: 0.65; }
+.quote-inline .modal-header { gap: 8px; overflow-wrap: anywhere; }
 .quote-modal .modal-body > * { flex: none; }
 .quote-modal .tabs { margin-bottom: 12px; flex-wrap: wrap; }
-.quote-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 198px), 1fr)); gap: 12px; align-items: end; }
+.quote-grid { min-width: 0; }
 .quote-grid .field { min-width: 0; font-size: 12px; color: var(--text-secondary); }
-.team-title { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
-.quote-grid .input { width: 100%; min-width: 0; }
+.quote-grid .el-input { width: 100%; min-width: 0; }
+.quote-grid :deep(.el-date-editor) { width: min(220px, 100%); --el-date-editor-width: min(220px, 100%); }
+.quote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .quote-results, .quote-pair { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .compare .quote-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .quote-head, .quote-endpoint { padding: 12px; background: var(--surface-subtle); border-radius: 10px; }

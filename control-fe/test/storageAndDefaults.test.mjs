@@ -3,7 +3,8 @@ import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import vue from '@vitejs/plugin-vue'
 import { createServer } from 'vite'
-import { createSSRApp, proxyRefs } from 'vue'
+import { proxyRefs, ref } from 'vue'
+import { createSSRApp } from './ssrApp.mjs'
 import { renderToString } from 'vue/server-renderer'
 import * as demo from '../src/api/demoData.js'
 import { createCatalogApi } from '../src/api/catalog.js'
@@ -16,7 +17,7 @@ before(async () => {
   globalThis.localStorage = { getItem: () => null, setItem() {} }
   globalThis.sessionStorage = { getItem: () => 'fixture-session' }
   vite = await createServer({
-    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()],
+    root: fileURLToPath(new URL('..', import.meta.url)), configFile: false, envDir: false, plugins: [vue()], resolve: { dedupe: ['vue', 'lucide-vue-next', 'element-plus'] },
     server: { middlewareMode: true, hmr: false, ws: false, watch: null }, optimizeDeps: { noDiscovery: true },
   })
   client = await vite.ssrLoadModule('/src/api/client.js')
@@ -24,10 +25,10 @@ before(async () => {
 })
 after(async () => vite?.close())
 
-async function render(name, state = {}, props = {}, whileMounted) {
+async function render(name, state = {}, props = {}, whileMounted, packages) {
   const view = (await vite.ssrLoadModule('/src/' + name + '.vue')).default
   let page
-  const html = await renderToString(createSSRApp({
+  const app = createSSRApp({
     ...view,
     setup(input, ctx) {
       const bindings = view.setup(input, ctx)
@@ -36,7 +37,12 @@ async function render(name, state = {}, props = {}, whileMounted) {
       whileMounted?.(page)
       return bindings
     },
-  }, props))
+  }, props)
+  if (packages) {
+    const { workspaceKey } = await vite.ssrLoadModule('/src/utils/workspace.js')
+    app.provide(workspaceKey, ref(packages))
+  }
+  const html = await renderToString(app)
   return { page, html }
 }
 
@@ -195,6 +201,119 @@ test('按已结束的 UTC 周重组，未知余量需确认，已知不足不能
   assert.equal(page.activeJob.status, 'failed')
 })
 
+const repackHistory = 'components/RepackHistory'
+const jobs = root + '/repack/jobs'
+
+test('重组历史无本机缓存时只拉摘要，按财务周、状态和业务时区翻页，展开才加载对应周详情', async t => {
+  const { weeks } = inventoryFixture()
+  const row = { id: 'job-history', week: weeks[0].week, status: 'completed', createdAt: '2026-12-08T00:00:00Z' }
+  const part = { table: weeks[0].leaves[0].name, status: 'completed', beforeBytes: 80, afterBytes: 70 }
+  const first = { items: [row], page: 1, size: 10, total: 1 }
+  const detail = { ...row, tables: [part] }
+  const calls = intercept(t, first, { ...first, page: 2, total: 11 }, detail)
+  const zone = client.adminSession.timeZone
+  t.after(() => { client.adminSession.timeZone = zone })
+  client.adminSession.timeZone = 'Asia/Shanghai'
+  const { page } = await render(repackHistory, {}, { weeks })
+  await page.loadHistory()
+  assert.deepEqual(calls, [[jobs + '?page=1&size=10', 'GET', null]])
+  assert.deepEqual(page.rows, [row])
+  assert.equal(page.detail, null)
+  Object.assign(page, { week: row.week, status: 'completed', dates: ['2026-12-08', '2026-12-09'], page: 2 })
+  await page.loadHistory()
+  const params = new URLSearchParams({ page: '2', size: '10', week: row.week, status: row.status,
+    from: '2026-12-08T00:00:00+08:00', to: '2026-12-10T00:00:00+08:00' })
+  assert.deepEqual(calls[1], [jobs + '?' + params, 'GET', null])
+  await page.openJob(row.id)
+  assert.deepEqual(calls[2], [jobs + '/' + row.id, 'GET', null])
+  assert.deepEqual(page.commands.map(leaf => leaf.name), [part.table])
+  page.closeDetail()
+  assert.equal(page.detail, null)
+  assert.equal(page.page, 2)
+  const expanded = { items: [row], selected: row.id, detail }
+  const { html } = await render(repackHistory, expanded, { weeks })
+  assert.ok(html.includes(weeks[0].leaves[0].manualCommand))
+  assert.ok(!html.includes(weeks[0].leaves[1].manualCommand))
+  const archived = await render(repackHistory, expanded, { weeks: [{ ...weeks[0], state: 'detached' }] })
+  assert.ok(!archived.html.includes(weeks[0].leaves[0].manualCommand))
+  page.dates = ['2026-10-01', '2026-12-01']
+  await page.loadHistory()
+  assert.ok(page.error.includes('31'))
+  assert.equal(calls.length, 3)
+})
+
+test('迟到的重组列表或详情不覆盖新选择，查看历史不触碰当前运行任务', async t => {
+  const running = { id: 'running', status: 'running', tables: [] }
+  const { page } = await render(repackHistory, {}, { activeJob: running })
+  const requests = []
+  t.mock.method(globalThis, 'fetch', (url, init) => new Promise(resolve => {
+    assert.equal(init.method, 'GET')
+    requests.push(data => resolve(Response.json({ code: 200, message: '', data })))
+  }))
+  const row = { week: '2026-11-02', status: 'failed', createdAt: '2026-12-08T00:00:00Z' }
+  const items = [{ ...row, id: 'a' }, { ...row, id: 'b' }]
+  const old = page.loadHistory()
+  page.status = 'failed'
+  const fresh = page.loadHistory()
+  requests[1]({ items, page: 1, size: 10, total: 2 })
+  await fresh
+  requests[0]({ items: [], page: 1, size: 10, total: 0 })
+  await old
+  assert.deepEqual(page.rows, items)
+  const first = page.openJob('a')
+  const second = page.openJob('b')
+  requests[3]({ ...items[1], tables: [] })
+  await second
+  requests[2]({ ...items[0], tables: [] })
+  await first
+  assert.equal(page.detail.id, 'b')
+  assert.deepEqual(running, { id: 'running', status: 'running', tables: [] })
+})
+
+test('重组历史拒绝单权限和 403，只有旧版服务无列表时才回退本机编号', async t => {
+  const granted = client.adminSession.permissions
+  t.after(() => { client.adminSession.permissions = granted })
+  const statuses = [403, 404, 503]
+  const calls = []
+  t.mock.method(localStorage, 'getItem', key => key === 'control.storage.repackJobIds' ? '["old-id"]' : null)
+  t.mock.method(globalThis, 'fetch', async (path, options) => {
+    calls.push([path, options.method])
+    return Response.json({ code: statuses.shift(), data: null, message: 'fixture' })
+  })
+  for (const role of ['operations', 'finance']) {
+    client.adminSession.permissions = [role]
+    const { page, html } = await render(repackHistory)
+    await page.loadHistory()
+    await page.openJob('old-id')
+    assert.ok(!html.includes('old-id'))
+    assert.equal(calls.length, 0)
+  }
+  client.adminSession.permissions = granted
+  const { page } = await render(repackHistory)
+  await page.loadHistory()
+  assert.equal(page.error, 'fixture')
+  assert.deepEqual(page.rows, [])
+  await page.loadHistory()
+  assert.deepEqual(page.rows, [{ id: 'old-id' }])
+  await page.loadHistory()
+  assert.deepEqual(page.rows, [])
+  assert.equal(page.error, 'fixture')
+  assert.deepEqual(calls, Array(3).fill([jobs + '?page=1&size=10', 'GET']))
+})
+
+test('演示重组历史按同一排序和时间边界分页，不暴露执行人、命令或表明细', async () => {
+  const state = demo.createControlDemoState()
+  const api = createObservabilityApi({ adminSession: { mode: 'demo', demo: state } }, demo)
+  const filters = { week: '2026-11-02', from: '2026-12-01T00:00:00Z', to: '2026-12-02T00:00:00Z', status: 'failed', size: 1 }
+  const row = { id: 'one', week: filters.week, status: filters.status, createdAt: filters.from }
+  const privateRow = { ...row, operatorId: 'owner', manualCommand: 'private', tables: [{ table: 'private' }] }
+  state.repackJobs = { one: privateRow, two: { ...privateRow, id: 'two' }, late: { ...privateRow, id: 'late', createdAt: filters.to },
+    other: { ...privateRow, id: 'other', week: '2026-10-26' }, done: { ...privateRow, id: 'done', status: 'completed' } }
+  assert.deepEqual(await api.listStorageRepackJobs(filters), { items: [{ ...row, id: 'two' }], total: 2, size: 1, page: 1 })
+  assert.deepEqual(await api.listStorageRepackJobs({ ...filters, page: 2 }), { items: [row], total: 2, size: 1, page: 2 })
+  assert.deepEqual(await api.getStorageRepackJob('one'), privateRow)
+})
+
 test('演示与实机共用库存结构和操作结果，归档不释放空间，删除仅计本次释放量', async () => {
   const api = createObservabilityApi({ adminSession: { mode: 'demo', demo: demo.createControlDemoState() } }, demo)
   const inventory = await api.getStorageInventory()
@@ -257,7 +376,7 @@ const model = {
   tags: ['FeatureD', 'Free-Tag', 'HOT'],
 }
 
-async function relatedEditor(t) {
+async function relatedEditor(t, packages) {
   const fixtures = {
     models: [model, { id: 'second', displayName: '模型乙' }],
     providers: [{ id: 'existing', name: '已配渠道' }],
@@ -274,8 +393,9 @@ async function relatedEditor(t) {
   t.mock.method(client.controlApi, 'saveCatalog', async (kind, id, payload) => {
     writes.push({ kind, id, payload })
   })
-  const { page } = await render(editorPath, {}, { data, loadAll() {} })
-  return { data, page, writes }
+  const messages = []
+  const { page } = await render(editorPath, {}, { data, loadAll() {}, onToast: (...args) => messages.push(args) }, null, packages)
+  return { data, page, writes, messages }
 }
 
 const importPath = 'components/catalog/ChannelImport'
@@ -518,13 +638,32 @@ test('导入中的新建供应商和型号独立保存，取消、冲突与失�
   assert.equal(page.importJsonText, JSON.stringify(sampleBatch))
 })
 
+test('重新发现时保留同一供应商的清单，刷新期间不可导出，返回后仅保留仍可用的勾选', async t => {
+  const { page } = await render(importPath)
+  const refresh = Promise.withResolvers()
+  const replies = [{ ok: true, models: [{ id: 'still' }, { id: 'gone' }] }, refresh.promise]
+  t.mock.method(client.controlApi, 'discoverProviderModels', async () => replies.shift())
+  const lists = t.mock.method(client.controlApi, 'listCatalog', assert.fail)
+  await page.openDiscoverModels({ id: 'source' })
+  page.selectAllFilteredDiscovered()
+  const loading = page.executeDiscoverModels()
+  assert.equal(page.discoverLoading, true)
+  assert.equal(page.filteredDiscoveredModels.length, 2)
+  assert.deepEqual(page.discoverSelectedIds, ['still', 'gone'])
+  await page.exportDiscoveredToImport()
+  assert.equal(lists.mock.callCount(), 0)
+  refresh.resolve({ ok: true, models: [{ id: 'still' }, { id: 'new' }] })
+  await loading
+  assert.deepEqual(page.discoverSelectedIds, ['still'])
+  assert.equal(page.discoverLoading, false)
+})
+
 test('发现后新建默认型号保留筛选和勾选，生成草稿时优先匹配 ID 和编码，未匹配才用默认', async t => {
   const models = [{ id: 'exact' }, { id: 'by-code' }, { id: 'other' }]
   let pick
   const { page } = await render(importPath, {}, { onCreate(kind, accept) { assert.equal(kind, 'models'); pick = accept } })
   const lists = t.mock.method(client.controlApi, 'listCatalog', async () => [{ id: 'exact' }, { id: 'mapped', modelCode: 'BY-CODE' }])
   t.mock.method(client.controlApi, 'discoverProviderModels', async () => ({ ok: true, models }))
-  page.discoverDialog = { open: true, showModal() {}, close() { this.open = false } }
   await page.openDiscoverModels({ id: 'source' })
   assert.equal(lists.mock.callCount(), 0)
   assert.equal(page.discoverFallbackModelId, '')
@@ -542,6 +681,63 @@ test('发现后新建默认型号保留筛选和勾选，生成草稿时优先�
   await page.exportDiscoveredToImport()
   assert.equal(lists.mock.callCount(), 1)
   assert.deepEqual(JSON.parse(page.importJsonText).map(item => item.config.modelId), ['exact', 'mapped', 'new'])
+})
+
+test('发现任务切换后旧型号不能回填，替换已有草稿须明确确认并且不会提交', async t => {
+  let pick
+  let shown = 0
+  const { page } = await render(importPath, {}, {
+    onCreate(kind, accept, fallback) { assert.equal(fallback, true); pick = accept },
+    onShowImport() { shown++ },
+  })
+  t.mock.method(client.controlApi, 'discoverProviderModels', async providerId => ({ providerId, ok: true, models: [{ id: 'only' }] }))
+  t.mock.method(client.controlApi, 'listCatalog', async () => [{ id: 'only' }])
+  t.mock.method(client.controlApi, 'importChannels', assert.fail)
+  const old = JSON.stringify(sampleBatch.map(({ id, kind }) => ({ id, kind })))
+  page.importJsonText = old
+  await page.openDiscoverModels({ id: 'first' })
+  page.createChoice('models', true)
+  page.resetDiscovery()
+  await page.openDiscoverModels({ id: 'second' })
+  pick({ id: 'stale' })
+  assert.equal(page.discoverFallbackModelId, '')
+  page.selectAllFilteredDiscovered()
+  await page.exportDiscoveredToImport()
+  assert.equal(page.existingCount, sampleBatch.length)
+  assert.equal(page.importJsonText, old)
+  assert.equal(page.resetDiscovery(), false)
+  assert.equal(page.discoverProvider.id, 'second')
+  assert.deepEqual(page.discoverSelectedIds, ['only'])
+  assert.equal(shown, 0)
+  await page.exportDiscoveredToImport()
+  page.acceptDraft(page.replacement)
+  assert.equal(JSON.parse(page.importJsonText)[0].config.providerId, 'second')
+  assert.equal(shown, 1)
+})
+
+test('切换到接入向导、测活或发现时，晚到的关联选项不能打开旧编辑器', async t => {
+  let done
+  const pending = new Promise(resolve => { done = resolve })
+  const choices = {}
+  const opened = []
+  const { page } = await render(editorPath, {}, { data: choices, loadAll() {}, onOpen() { opened.push(page.editorKind) } })
+  t.mock.method(client.controlApi, 'listCatalog', () => pending)
+  const create = page.openCreate('publications')
+  page.cancelPending()
+  const edit = page.openEdit('endpoints', { id: 'old' })
+  page.cancelPending()
+  const provider = page.openEdit('providers', { id: 'old' })
+  page.cancelPending()
+  done([{ id: 'late' }])
+  await Promise.all([create, edit, provider])
+  assert.deepEqual(opened, [])
+  assert.deepEqual(choices, {})
+  await page.openEdit('providers', { id: 'current' })
+  assert.deepEqual(opened, ['providers'])
+  assert.equal(page.provForm.id, 'current')
+  page.provForm.managedApiKey = '<placeholder>'
+  page.closeEditor()
+  assert.equal(page.provForm.managedApiKey, '')
 })
 
 test('远程分页忽略晚到结果，失败可重试，多选仅追加本页并保留顺序，按回车移除已有项', async () => {
@@ -567,6 +763,13 @@ test('远程分页忽略晚到结果，失败可重试，多选仅追加本页�
   page.onKey({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
   assert.deepEqual(events, [['other', 'present', 'next'], ['other']])
   const third = page.fetchPage(1)
+  assert.equal(page.loading, true)
+  assert.equal(page.page, 21)
+  assert.deepEqual(page.results.map(row => row.id), ['present', 'next'])
+  page.selectPage()
+  page.choose(page.results[1])
+  page.onKey({ key: 'Enter', preventDefault() {}, stopPropagation() {} })
+  assert.equal(events.length, 2)
   calls[2].reject(new Error('offline'))
   await third
   assert.equal(page.failed, true)
@@ -576,6 +779,213 @@ test('远程分页忽略晚到结果，失败可重试，多选仅追加本页�
   await retry
   assert.equal(page.failed, false)
   assert.deepEqual(page.results, [])
+})
+
+test('远程选中的内置团队切换语言后更新名称，不按名称误认普通团队', async t => {
+  const { setLocale } = await vite.ssrLoadModule('/src/i18n/index.js')
+  t.after(() => setLocale('zh-CN'))
+  const { page } = await render(pickerPath, {}, { label: 'Team', modelValue: 'system' })
+  page.trigger = { focus() {} }
+  page.panel = { hidePopover() {} }
+  page.choose({ id: 'system', name: 'Operator diagnostics', diagnostic: true })
+  assert.equal(page.caption, 'system · 系统诊断团队')
+  setLocale('en')
+  assert.equal(page.caption, 'system · Operator diagnostics')
+  setLocale('zh-CN')
+  const normal = { id: 'regular', name: 'Operator diagnostics' }
+  const { html } = await render(pickerPath, {}, { label: 'Team', items: [normal], modelValue: 'regular' })
+  assert.ok(html.includes('regular · Operator diagnostics'))
+  assert.ok(!html.includes('内置'))
+})
+
+test('搜索内容、权限或管理员变化时立即清除翻页旧选项，迟到的页面不可复用', async t => {
+  const { permissions, userId } = client.adminSession
+  t.after(() => Object.assign(client.adminSession, { permissions, userId }))
+  let finish, pending
+  const loadPage = () => new Promise(resolve => { finish = resolve })
+  const { page } = await render(pickerPath, {}, { label: 'Select', loadPage }, picker => {
+    picker.open = true
+    const previous = [{ id: 'previous' }]
+    picker.remoteItems = previous
+    picker.query = 'search'
+    assert.deepEqual(picker.results, [])
+    picker.remoteItems = previous
+    client.adminSession.permissions = ['accounts']
+    assert.deepEqual(picker.results, [])
+    picker.remoteItems = previous
+    pending = picker.fetchPage(2)
+    assert.equal(picker.results[0].id, 'previous')
+    client.adminSession.userId = 'next-operator'
+    assert.deepEqual(picker.results, [])
+    picker.open = false
+  })
+  finish({ items: [{ id: 'stale' }], total: 51 })
+  await pending
+  assert.deepEqual(page.results, [])
+})
+
+test('新建发布默认不向游客报价或授权全部团队，开启全团队必须单独确认', async t => {
+  const permissions = client.adminSession.permissions
+  t.after(() => { client.adminSession.permissions = permissions })
+  client.adminSession.permissions = ['catalog', 'accounts']
+  const { page, writes } = await relatedEditor(t, { routing: true, contracts: false })
+  await page.openCreate('publications')
+  page.pubForm.publicModel = 'private'
+  assert.equal(page.pubForm.openToAllTeams, false)
+  assert.equal(page.pubForm.guestVisible, false)
+  assert.equal(page.pubForm.guestPriceMode, 'NONE')
+  assert.deepEqual(page.pubForm.endpoints, [{ endpointId: 'first', publicQuote: false }])
+  page.pubForm.openToAllTeams = true
+  await page.saveEditor()
+  assert.equal(writes.length, 0)
+  assert.ok(page.editorError.includes('当前和未来'))
+  page.confirmAll = true
+  await page.saveEditor()
+  assert.equal(writes[0].payload.openToAllTeams, true)
+  assert.equal(writes[0].payload.guestVisible, false)
+})
+
+test('内部新发布不展示游客报价和合同字段，保留现有规则摘要且不覆盖', async t => {
+  const { sitePreset, permissions } = client.adminSession
+  t.after(() => Object.assign(client.adminSession, { sitePreset, permissions }))
+  client.adminSession.sitePreset = 'internal'
+  client.adminSession.permissions = ['catalog', 'accounts']
+  const { page, writes } = await relatedEditor(t, { routing: false, contracts: true, growth: true })
+  await page.openCreate('publications')
+  assert.equal(!!page.guestSettings, false)
+  assert.equal(!!page.contractSettings, false)
+  await page.openEdit('publications', {
+    publicModel: 'legacy', modelId: model.id, active: true, endpoints: [{ endpointId: 'first', publicQuote: true }],
+    openToAllTeams: true, guestVisible: true, guestPriceMode: 'MIN', groupIds: ['vip'], contractTags: ['a,b'],
+  })
+  assert.ok(page.pubAdvancedSummary.includes('已限客户组') && page.pubAdvancedSummary.includes('已限合同标签'))
+  assert.ok(page.pubAdvancedSummary.includes('展示最低价'))
+  page.pubForm.active = false
+  await page.saveEditor()
+  assert.deepEqual(writes[0].payload, { active: false })
+})
+
+test('跨型号候选须显式开启并在预览后另行确认，每次编辑都使旧预览失效', async t => {
+  const { page, data, writes } = await relatedEditor(t)
+  const previews = t.mock.method(client.controlApi, 'previewPublication', async (id, payload) => ({
+    catalogRevision: '47', modelId: payload.modelId, allowMixedModels: true,
+    endpoints: payload.endpoints.map(row => ({ ...row, providerId: 'existing' })),
+    mixedRoutes: { 'openai-chat': { contextWindow: 4096, maxOutputTokens: 1024,
+      inputModalities: ['text'], outputModalities: ['text'], capabilities: [] } },
+  }))
+  await page.openCreate('publications')
+  page.pubForm.publicModel = 'switchable'
+  for (const row of data.endpoints) Object.assign(row, {
+    enabled: true, validationStatus: 'passed', approvedProtocols: ['openai-chat'], protocols: ['openai-chat'],
+  })
+  page.addPubEp('other')
+  assert.equal(page.pubForm.endpoints.length, 1)
+  page.pubForm.allowMixedModels = true
+  page.addPubEp('other')
+  assert.equal(page.mixed, true)
+  assert.deepEqual(page.publicationRoutes(), { 'openai-chat': ['first', 'other'] })
+  await page.saveEditor()
+  assert.equal(previews.mock.callCount(), 1, page.editorError)
+  assert.equal(writes.length, 0)
+  page.pubForm.guestVisible = !page.pubForm.guestVisible
+  assert.equal(page.mixedPreview, null)
+  await page.saveEditor()
+  assert.equal(previews.mock.callCount(), 2)
+  assert.equal(writes.length, 0)
+  await page.saveEditor()
+  assert.equal(writes.length, 1)
+  assert.equal(writes[0].payload.allowMixedModels, true)
+  assert.deepEqual(writes[0].payload.endpoints.map(ep => ep.modelId), [model.id, 'second'])
+  assert.equal(client.controlApi.saveCatalog.mock.calls[0].arguments[3].expectedRevision, '47')
+})
+
+test('演示发布复核上次承诺的协议交集，不可用较弱型号降低上限或绕过批准', () => {
+  const api = 'openai-chat'
+  const models = ['primary', 'next', 'weak'].map((id, index) => ({
+    id, contextWindow: [16384, 8192, 4096][index], maxOutputTokens: 1024,
+    capabilities: index ? ['streaming'] : ['streaming', 'tools'],
+    inputModalities: ['text'], outputModalities: ['text'],
+  }))
+  const endpoints = models.map(({ id }) => ({ id, modelId: id, providerId: 'p', enabled: true,
+    validationStatus: 'passed', approvedProtocols: [api], protocols: [api] }))
+  const publication = { publicModel: 'existing', modelId: 'primary', active: true, allowMixedModels: true,
+    endpoints: [{ endpointId: 'primary' }, { endpointId: 'next' }], apiEndpoints: { [api]: ['primary', 'next'] } }
+  const state = { models, endpoints, publications: [publication], catalogRevision: 3 }
+  const preview = input => demo.demoPublicationPreview(state, 'existing', input)
+  assert.equal(preview({ apiEndpoints: { [api]: ['next', 'primary'] } }).mixedRoutes[api].contextWindow, 8192)
+  assert.throws(() => preview({ allowMixedModels: false }), { status: 409 })
+  assert.throws(() => preview({ endpoints: [{ endpointId: 'primary' }, { endpointId: 'weak' }],
+    apiEndpoints: { [api]: ['primary', 'weak'] } }), { status: 409 })
+  assert.throws(() => preview({ modelId: 'next' }), { status: 409 })
+})
+
+test('基础发布只改游客展示时不回写隐藏的主备、校验和合同条件', async t => {
+  const { page, writes } = await relatedEditor(t, { routing: false, contracts: false })
+  const saved = { publicModel: 'main', modelId: model.id, active: true, contractTags: ['north,east'], groupIds: ['vip'],
+    guestVisible: false, guestPriceMode: 'NONE', requestProfiles: { 'openai-chat': 'saved' },
+    endpoints: [{ endpointId: 'first' }] }
+  for (const row of [saved, { ...saved, allowMixedModels: true, apiEndpoints: { 'openai-chat': ['first', 'other'] },
+    endpoints: [{ endpointId: 'first' }, { endpointId: 'other' }] }]) {
+    await page.openEdit('publications', row)
+    page.pubForm.guestVisible = true
+    await page.saveEditor()
+    assert.deepEqual(writes.at(-1)?.payload, { guestVisible: true, guestPriceMode: 'NONE' }, page.editorError)
+  }
+  assert.equal(writes.length, 2)
+})
+
+test('基础发布更换单条线路前，其他管理员刚添加的备用线路不会被覆盖', async t => {
+  const { page, writes } = await relatedEditor(t, { routing: false, contracts: false })
+  const row = { publicModel: 'main', modelId: model.id, active: true, endpoints: [{ endpointId: 'first' }] }
+  await page.openEdit('publications', row)
+  page.pubForm.endpoints[0].endpointId = 'backup'
+  const read = t.mock.method(client.controlApi, 'catalogDetail', async () => ({
+    ...row, endpoints: [...row.endpoints, { endpointId: 'backup' }], catalogRevision: '21',
+  }))
+  await page.saveEditor()
+  assert.equal(writes.length, 0)
+  assert.ok(page.editorError.includes('刷新'))
+  read.mock.mockImplementationOnce(async () => ({ ...row, catalogRevision: '22' }))
+  await page.saveEditor()
+  assert.equal(writes.length, 1, page.editorError)
+  assert.equal(client.controlApi.saveCatalog.mock.calls[0].arguments[3].expectedRevision, '22')
+  assert.equal(writes[0].payload.endpoints[0].endpointId, 'backup')
+})
+
+test('关闭路由治理后编辑线路不解析或覆盖高级配置和凭据', async t => {
+  const { page, writes } = await relatedEditor(t, { routing: false })
+  await page.openEdit('endpoints', { id: 'first', modelId: model.id, providerId: 'existing',
+    enabled: true, upstreamModel: 'chat', protocols: ['openai-chat'], profile: 'custom', requestStreamUsage: true,
+    protocolConversions: { 'anthropic-messages': 'openai-chat' }, batchTimeoutReleaseConcurrency: true })
+  page.epForm.capabilitySupportText = '{'
+  page.epForm.enabled = false
+  await page.saveEditor()
+  assert.deepEqual(writes[0]?.payload, { modelId: model.id, providerId: 'existing',
+    enabled: false, upstreamModel: 'chat', protocols: ['openai-chat'] }, page.editorError)
+})
+
+test('编辑候选时同步按协议指定的线路，移除备选前校验发布版本', async t => {
+  const { page, data, writes } = await relatedEditor(t)
+  const published = {
+    publicModel: 'main', active: true, modelId: model.id, allowMixedModels: true,
+    endpoints: [{ endpointId: 'first', modelId: model.id }, { endpointId: 'other', modelId: 'second' }],
+    apiEndpoints: { 'openai-chat': ['first', 'other'] },
+  }
+  await page.openEdit('publications', published)
+  for (const row of data.endpoints) Object.assign(row, {
+    enabled: true, validationStatus: 'passed', approvedProtocols: ['openai-chat'], protocols: ['openai-chat'],
+  })
+  page.changePubEp(page.pubForm.endpoints[0], 'backup')
+  assert.deepEqual(page.publicationRoutes(), { 'openai-chat': ['backup', 'other'] })
+  page.removePubEp(1)
+  const read = t.mock.method(client.controlApi, 'catalogDetail', async () => ({ ...published, active: false, catalogRevision: '51' }))
+  await page.saveEditor()
+  assert.equal(writes.length, 0)
+  read.mock.mockImplementationOnce(async () => ({ ...published, catalogRevision: '52' }))
+  await page.saveEditor()
+  assert.equal(writes.length, 1, page.editorError)
+  assert.equal(writes[0].payload.allowMixedModels, false)
+  assert.equal(client.controlApi.saveCatalog.mock.calls[0].arguments[3].expectedRevision, '52')
 })
 
 test('公开模型新建型号和厂商逐层回填，切回旧型号恢复该型号的顺序、报价与协议覆盖', async t => {
@@ -669,6 +1079,39 @@ test('快捷新建禁止覆盖已有 ID，取消返回原表单，保留编辑�
   assert.equal(writes[0].payload.clearReleaseDate, true)
 })
 
+test('新增接入点按所选底层型号类别过滤开放协议并自动同步默认协议，编辑态保留已有协议', async t => {
+  const { protocolsForCategory } = await vite.ssrLoadModule('/src/components/catalog/catalogOptions.js')
+  assert.ok(protocolsForCategory('chat').includes('openai-chat') && !protocolsForCategory('chat').includes('dashscope-video'))
+  assert.deepEqual(protocolsForCategory('video'), ['dashscope-video', 'ark-video'])
+  assert.deepEqual(protocolsForCategory('image'), ['openai-images', 'dashscope-image-sync', 'dashscope-image-async', 'ark-images'])
+  assert.ok(protocolsForCategory('custom-unknown').length >= 18)
+  const fixtures = {
+    models: [
+      { id: 'chat-a', displayName: 'Chat A', category: 'chat' },
+      { id: 'vid-a', displayName: 'Video A', category: 'video' },
+      { id: 'img-a', displayName: 'Image A', category: 'image' },
+    ],
+    providers: [{ id: 'bailian-beijing', name: '百炼' }, { id: 'volcengine-ark-beijing', name: '方舟' }],
+    endpoints: [],
+  }
+  t.mock.method(client.controlApi, 'listCatalog', async kind => [...(fixtures[kind] || [])])
+  const { page } = await render(editorPath, {}, { data: {}, loadAll() {} })
+  await page.openCreate('endpoints')
+  assert.deepEqual(page.epForm.protocols, ['openai-chat'])
+  assert.ok(page.visibleProtocols.includes('openai-chat') && !page.visibleProtocols.includes('dashscope-video'))
+  assert.equal(page.hiddenProtocolCount, 3)
+  page.epForm.providerId = 'volcengine-ark-beijing'
+  page.selectEndpointModel('vid-a')
+  assert.deepEqual(page.visibleProtocols, ['dashscope-video', 'ark-video'])
+  assert.equal(page.hiddenProtocolCount, 0)
+  assert.deepEqual(page.epForm.protocols, ['ark-video'])
+  page.selectEndpointModel('img-a')
+  assert.deepEqual(page.visibleProtocols, ['openai-images', 'dashscope-image-sync', 'dashscope-image-async', 'ark-images'])
+  assert.deepEqual(page.epForm.protocols, ['ark-images'])
+  await page.openEdit('endpoints', { id: 'legacy-vid', providerId: 'bailian-beijing', modelId: 'vid-a', protocols: ['openai-chat', 'dashscope-video'], enabled: true })
+  assert.ok(page.visibleProtocols.includes('openai-chat') && page.visibleProtocols.includes('dashscope-video'))
+})
+
 test('模型库按行显示厂商名，规格都缺失只显示一个占位，保留单项与真实零', async () => {
   const paged = [
     { ...model, vendorName: '智谱 AI', contextWindow: -1, maxOutputTokens: -1 },
@@ -676,10 +1119,15 @@ test('模型库按行显示厂商名，规格都缺失只显示一个占位，�
     { ...model, id: 'output', contextWindow: null, maxOutputTokens: 512 },
     { ...model, id: 'zero', contextWindow: 1024, maxOutputTokens: 0 },
   ]
-  const { html } = await render('views/CatalogView', { tab: 'models', paged })
-  assert.ok(html.includes('智谱 AI · '))
-  assert.ok(html.includes('vendor · '))
-  for (const text of ['—', '8K / —', '— / 512', '1K / 0']) assert.ok(html.includes('>' + text + '</td>'), text)
+  const { html, page } = await render('views/CatalogView', { tab: 'models', paged })
+  for (const vendor of ['智谱 AI', 'vendor']) {
+    assert.ok(html.includes(`>${vendor}<`))
+    assert.ok(!html.includes(`${vendor} · `))
+  }
+  const labels = ['—', '8K / —', '— / 512', '1K / 0']
+  assert.deepEqual(paged.map(row => page.modelLimits(row)), labels)
+  assert.deepEqual(paged.map(row => page.modelLimits(row, true)), ['—', '8192 / —', '— / 512', '1024 / 0'])
+  for (const text of labels) assert.ok(html.includes('>' + text + '</span>'), text)
   assert.ok(!html.includes('未知 / 未知'))
 })
 
@@ -721,6 +1169,149 @@ test('新增模型按会话时区预填当天，可清空，编辑时只回填�
     { today, cleared: calls[1][2].releaseDate, known, unknown: page.modelForm.releaseDate },
     { today: '2027-01-01', cleared: null, known: model.releaseDate, unknown: '' },
   )
+})
+
+test('发布角标和生命周期分别保存、隐藏和恢复继承，只发一次发布请求', async t => {
+  const { page, writes } = await relatedEditor(t, { routing: false })
+  const saved = { publicModel: 'alias', modelId: model.id, active: true, endpoints: [{ endpointId: 'first' }] }
+  await page.openEdit('publications', saved)
+  assert.deepEqual(page.pubSelectedBadges.map(badge => badge.tag), ['recommended', 'hot'])
+  page.togglePubModelBadge(page.modelBadges.find(badge => badge.tag === 'recommended'))
+  page.pubForm.lifecycle = 'preview'
+  await page.saveEditor()
+  assert.equal(writes.length, 1, page.editorError)
+  assert.deepEqual(writes[0], { kind: 'publications', id: 'alias',
+    payload: { badges: ['hot'], lifecycle: 'preview' } })
+  await page.openEdit('publications', { ...saved, badges: ['hot'], lifecycle: 'preview' })
+  page.pubForm.badges = []
+  await page.saveEditor()
+  assert.deepEqual(writes[1].payload, { badges: [] })
+  await page.openEdit('publications', { ...saved, badges: [], lifecycle: 'preview' })
+  assert.deepEqual(page.pubSelectedBadges, [])
+  page.pubForm.badges = null
+  page.pubForm.lifecycle = 'inherit'
+  await page.saveEditor()
+  assert.deepEqual(writes[2].payload, { inheritBadges: true, inheritLifecycle: true })
+
+  const state = { publications: [{ ...saved, metadata: { other: 'keep' } }], catalogRevision: 4 }
+  let allowed = false
+  const api = createCatalogApi({ adminSession: { mode: 'demo', demo: state }, hasPerm: key => allowed && key === 'catalog' }, demo)
+  await assert.rejects(api.saveCatalog('publications', 'alias', { badges: [] }), { status: 403 })
+  allowed = true
+  await api.saveCatalog('publications', 'alias', { badges: ['hot'], lifecycle: 'preview', metadata: {} })
+  await api.saveCatalog('publications', 'alias', { badges: null, lifecycle: '' })
+  const result = await api.catalogDetail('publications', 'alias')
+  assert.deepEqual(result.badges, ['hot'])
+  assert.equal(result.lifecycle, '')
+  assert.equal(result.metadata, undefined)
+  assert.deepEqual(state.publications[0].metadata, { other: 'keep' })
+  await api.saveCatalog('publications', 'alias', { inheritBadges: true })
+  assert.equal((await api.catalogDetail('publications', 'alias')).badges, null)
+})
+
+test('共享参考价按权限和字段保存，手工清空与零不混淆，浏览器旧值不参与读写', async t => {
+  const initial = client.adminSession.permissions
+  t.after(() => { client.adminSession.permissions = initial })
+  const { page, writes } = await relatedEditor(t)
+  const reference = { currency: 'USD', cacheHit: '0', cacheMiss: '0.200000000000000001', output: '3.00' }
+  const row = { ...model, purchaseReference: reference }
+  t.mock.method(globalThis.localStorage, 'getItem', key => {
+    assert.ok(!key.includes('modelPurchaseRef'))
+    return null
+  })
+  t.mock.method(globalThis.localStorage, 'setItem', assert.fail)
+  await page.openEdit('models', row)
+  assert.equal(page.modelCostForm.cacheMiss, '')
+  page.modelCostForm.dirty = true
+  await page.saveEditor()
+  assert.equal(writes[0].payload.purchaseReference, undefined)
+  client.adminSession.permissions = ['catalog', 'pricing']
+  await page.openEdit('models', row)
+  assert.equal(page.modelCostForm.cacheMiss, reference.cacheMiss)
+  page.modelCostForm.output = '0.200000000000000002'
+  page.markModelCostEdited()
+  await page.saveEditor()
+  assert.deepEqual(writes[1].payload, { purchaseReference: { output: '0.200000000000000002' } })
+  await page.openEdit('models', row)
+  Object.assign(page.modelCostForm, { cacheHit: '', cacheMiss: '', output: '', dirty: true })
+  await page.saveEditor()
+  assert.deepEqual(writes[2].payload, { purchaseReference: { cacheHit: '', cacheMiss: '', output: '' } })
+  const state = { models: [{ ...row, metadata: { other: 'keep' } }], vendors: [], catalogRevision: 4 }
+  let scopes = ['catalog']
+  const api = createCatalogApi({ adminSession: { mode: 'demo', demo: state }, hasPerm: name => scopes.includes(name) }, demo)
+  assert.equal((await api.catalogDetail('models', row.id)).purchaseReference, undefined)
+  assert.equal((await api.listCatalog('models'))[0].purchaseReference, undefined)
+  await assert.rejects(api.saveCatalog('models', row.id, { purchaseReference: { cacheMiss: '' } }), { status: 403 })
+  scopes = ['catalog', 'pricing']
+  await api.saveCatalog('models', row.id, { purchaseReference: { cacheHit: null, output: '' }, metadata: {} })
+  assert.equal((await api.catalogDetail('models', row.id)).metadata, undefined)
+  assert.deepEqual(state.models[0].metadata, { other: 'keep' })
+  assert.deepEqual((await api.catalogDetail('models', row.id)).purchaseReference, { ...reference, output: '' })
+  await assert.rejects(api.saveCatalog('models', row.id, { purchaseReference: { output: '-1' } }))
+})
+
+test('已有、预约和未查明的采购绑定均不能随接入模型写价，首次同步须明确开启并保护版本', async t => {
+  const initial = client.adminSession.permissions
+  t.after(() => { client.adminSession.permissions = initial })
+  client.adminSession.permissions = ['catalog', 'pricing']
+  const { page, data, messages } = await relatedEditor(t, { routing: false })
+  const endpoint = { id: 'first', providerId: 'existing', modelId: model.id, enabled: true, protocols: ['openai-chat'] }
+  const purchase = { endpointId: endpoint.id, purpose: 'PURCHASE', cardId: 'shared' }
+  const api = client.controlApi
+  let bindings = [purchase]
+  let current = 'shared'
+  t.mock.method(api, 'getEndpointCosts', async () => [{ endpointId: endpoint.id, cardId: current }])
+  t.mock.method(api, 'catalogDetail', async () => ({ ...endpoint, catalogRevision: '52' }))
+  const read = t.mock.method(api, 'listPricingHistory', async () => bindings)
+  const post = t.mock.method(api, 'publishPricing', async () => ({ versionId: 'v3' }))
+  for (const state of ['current', 'future', 'failed']) {
+    if (state !== 'current') current = null
+    if (state === 'failed') read.mock.mockImplementationOnce(async () => { throw new Error('offline') })
+    await page.openEdit('endpoints', endpoint)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(page.epCostForm.state, state === 'failed' ? 'failed' : 'bound')
+    assert.equal(page.canCreatePurchase, false)
+    await page.saveEditor()
+    assert.equal(post.mock.callCount(), 0)
+  }
+  bindings = []
+  await page.openCreate('endpoints')
+  data.models[0] = { ...model, purchaseReference: { currency: 'USD', cacheHit: '0', cacheMiss: '2', output: '3' } }
+  page.prefillEndpointCostFromModel(model.id)
+  assert.equal(page.epCostForm.output, '3')
+  page.epCostForm.output = ''
+  page.markEndpointCostEdited()
+  page.selectEndpointModel('second')
+  page.selectEndpointModel(model.id)
+  assert.equal(page.epCostForm.output, '')
+  assert.equal(page.epCostForm.applyOnSave, false)
+  page.epForm.id = endpoint.id
+  await page.checkEndpointCost()
+  page.epCostForm.output = '0.200000000000000002'
+  page.epCostForm.applyOnSave = true
+  bindings = [purchase]
+  await page.saveEditor()
+  assert.equal(post.mock.callCount(), 0, 'another operator bound the endpoint before publication')
+  assert.equal(messages.at(-1)?.[1], 'warn', 'do not replace the partial-save warning with a success toast')
+  bindings = []
+  await page.openEdit('endpoints', endpoint)
+  await new Promise(resolve => setImmediate(resolve))
+  Object.assign(page.epCostForm, { cacheHit: '0', cacheMiss: '2', output: '0.200000000000000002', applyOnSave: true })
+  await page.saveEditor()
+  assert.equal(post.mock.callCount(), 2, page.editorError)
+  const [card, binding] = post.mock.calls.map(call => call.arguments)
+  assert.deepEqual(card[1], { id: 'buy-first', createOnly: true })
+  assert.equal(card[2].rates.output, '0.200000000000000002')
+  assert.deepEqual(binding[1], { id: endpoint.id, purpose: 'PURCHASE', createOnly: true,
+    expectedCatalogRevision: '52', expectedCardVersionId: 'v3' })
+  post.mock.mockImplementationOnce(async () => ({ versionId: 'v4' }))
+  post.mock.mockImplementationOnce(async () => { throw new Error('conflict') })
+  await page.openEdit('endpoints', endpoint)
+  await new Promise(resolve => setImmediate(resolve))
+  Object.assign(page.epCostForm, { cacheHit: '0', cacheMiss: '2', output: '3', applyOnSave: true })
+  await page.saveEditor()
+  assert.equal(messages.at(-1)[1], 'warn')
+  assert.ok(messages.at(-1)[0].includes('conflict'))
 })
 
 test('模型角标与自由标签双向同步，单独勾选只更新标签，取消推荐同时清除别名', async t => {
@@ -783,7 +1374,8 @@ test('模型编辑器和列表呈现全部手动角标，推荐别名不重复�
   for (const text of ['推荐', '上新', '热门']) assert.ok(options.includes(text))
   const recent = { ...model, id: 'recent', tags: [], releaseDate: new Date().toISOString().slice(0, 10) }
   const { html: list } = await render('views/CatalogView', { tab: 'models', paged: [{ ...model, tags }, recent] })
-  const names = list.split('class="model-heading"').slice(1).map(block => block.split('</div>')[0])
+  const cleanList = list.replaceAll('<!--[-->', '').replaceAll('<!--]-->', '')
+  const names = cleanList.split('class="model-heading"').slice(1).map(block => block.split('</div>')[0])
   assert.equal(names.length, 2)
   for (const label of ['推荐', '新', '热门']) {
     assert.equal(names[0].split('>' + label + '</span>').length - 1, 1)
@@ -917,7 +1509,7 @@ test('批量粘贴保留顺序和旧授权，校验斜杠别名，回读生效�
   assert.equal(write.mock.callCount(), 0)
   page.text = ''
   await page.saveModels()
-  assert.deepEqual(write.mock.calls[0].arguments, ['t', ['static', 'alias/2', 'alias/1']])
+  assert.deepEqual(write.mock.calls[0].arguments, ['t', ['static', 'alias/2', 'alias/1'], { expectedModels: ['static'] }])
   assert.deepEqual(team.models, ['static'])
   assert.deepEqual(page.effective, ['not-explicit'])
 })
@@ -926,8 +1518,7 @@ test('用户搜索和关联开户仅回填已确认的 ID，父表单取消不�
   accountScope(t)
   const { page } = await render('views/AccountsView')
   page.selectedTeam = { id: 'choice-team' }
-  page.teamDialog = { open: true }
-  page.newUserDialog = { showModal() {}, close() {} }
+  page.accountDialog = { open: true, isConnected: true, close: assert.fail, showModal: assert.fail }
   page.memberQuery = 'keep search'
   const search = t.mock.method(client.controlApi, 'getAccountPage', async () =>
     ({ items: [{ id: 'existing', login: 'test', displayName: '用户', email: 'unused' }], total: 1 }))
@@ -939,13 +1530,17 @@ test('用户搜索和关联开户仅回填已确认的 ID，父表单取消不�
   t.mock.method(client.controlApi, 'listTeamMembers', async () => ({ items: [], total: 0 }))
   page.addMemberUserId = 'existing'
   page.openNewUser(true)
+  assert.equal(page.newMemberTarget, 'choice-team')
   page.newUser.password = '<placeholder>'
   page.closeNewUser()
+  assert.ok(page.accountDialog.open)
+  assert.equal(page.newMemberTarget, '')
   assert.equal(page.newUser.password, '')
   assert.equal(page.addMemberUserId, 'existing')
   page.openNewUser(true)
   page.newUser.login = 'chosen'
   await page.createUser()
+  assert.ok(page.accountDialog.open)
   assert.equal(page.addMemberUserId, 'new-id')
   assert.equal(page.memberQuery, 'keep search')
   assert.equal(writes.mock.callCount(), 0)
@@ -970,4 +1565,41 @@ test('误贴完整密钥不会发起远程搜索或按公开名查询，也不�
   assert.equal(check.mock.callCount(), 0)
   assert.deepEqual(page.explicit, ['legacy'])
   assert.equal(page.text, 'alias')
+})
+
+test('从接入模型发布时允许加入跨型号公开模型，并展示折叠高级设置概要与型号代码', async t => {
+  const { page } = await relatedEditor(t, { routing: false, contracts: false })
+  const endpoints = [
+    { id: 'first', modelId: model.id, providerId: 'existing', enabled: true, validationStatus: 'passed', approvedProtocols: ['openai-chat'], protocols: ['openai-chat'] },
+    { id: 'other', modelId: 'second', providerId: 'existing', enabled: true, validationStatus: 'passed', approvedProtocols: ['openai-chat'], protocols: ['openai-chat'] },
+  ]
+  const models = [
+    { ...model, modelCode: model.id + '-code' },
+    { id: 'second', displayName: '模型乙', modelCode: 'second-code' },
+  ]
+  t.mock.method(client.controlApi, 'listCatalog', async kind => ({
+    endpoints,
+    models,
+    providers: [{ id: 'existing', name: '已配渠道' }],
+    publications: [
+      { publicModel: 'kimi-k3', modelId: 'second', active: true, guestVisible: false, guestPriceMode: 'NONE', endpoints: [{ endpointId: 'other', publicQuote: true }] },
+      { publicModel: 'same-model', modelId: model.id, active: true, guestVisible: true, guestPriceMode: 'NONE', endpoints: [{ endpointId: 'first', publicQuote: true }] },
+    ],
+  }[kind] || []))
+  await page.openPublishFromEndpoint(endpoints[0])
+  assert.deepEqual(page.compatiblePublications.map(p => p.publicModel), ['same-model', 'kimi-k3'])
+  page.applyPublishMode('existing', 'kimi-k3')
+  assert.equal(page.pubForm.publicModel, 'kimi-k3')
+  assert.equal(page.pubForm.allowMixedModels, true)
+  assert.equal(page.mixed, true)
+  assert.deepEqual(page.publicationRoutes(), { 'openai-chat': ['other', 'first'] })
+  assert.equal(page.pubAdvancedSummary, '游客展示 · 不展示')
+  page.pubForm.guestVisible = true
+  assert.equal(page.pubAdvancedSummary, '游客展示 · 展示 · 不展示价格')
+  page.pubForm.guestPriceMode = 'MIN'
+  assert.equal(page.pubAdvancedSummary, '游客展示 · 展示最低价')
+  await page.openCreate('endpoints')
+  page.selectEndpointModel(model.id)
+  assert.equal(page.endpointModelCode, model.id + '-code')
+  assert.ok(page.modelPickerItems.some(item => item.id === model.id && item.displayName.includes(model.id + '-code')))
 })

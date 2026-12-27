@@ -1,4 +1,20 @@
 import { locale, tr } from '../i18n/index.js'
+import { validModelKey } from '../utils/modelKey.js'
+
+// Use the same origin and credential as the manual Playground call. Only return a status.
+export async function checkModelAccess(key, model, signal) {
+  if (!validModelKey(key) || !model) return 'invalid'
+  const response = await fetch('/gateway/v1/models', {
+    method: 'GET', signal, mode: 'same-origin', redirect: 'error', credentials: 'omit', cache: 'no-store',
+    headers: { Authorization: `Bearer ${key}`, Accept: 'application/json', 'Accept-Language': locale.value },
+  })
+  if (response.status === 401) return 'unauthorized'
+  if (response.status !== 200) return 'unavailable'
+  const list = await response.json()
+  if (!Array.isArray(list?.data)) return 'unavailable'
+  return list.data.some(item => item?.id === model) ? 'authorized' : 'missing'
+}
+
 const paths = {
   'openai-chat': '/v1/chat/completions',
   'openai-responses': '/v1/responses',
@@ -160,6 +176,10 @@ export function createSseStreamParser(protocol = 'openai-chat') {
       return
     }
     const delta = extractSseDelta(parsed, protocol)
+    if (protocol === 'openai-responses') done ||= ['response.completed', 'response.incomplete'].includes(parsed?.type)
+    if (protocol === 'anthropic-messages') done ||= parsed?.type === 'message_stop'
+    if (protocol === 'google-gemini') done ||= !!parsed?.candidates?.[0]?.finishReason
+    if (protocol === 'openai-chat') done ||= !!parsed?.choices?.[0]?.finish_reason
     outputLimitReached ||= reachedOutputLimit(parsed, protocol)
     if (delta.text) content += delta.text
     if (delta.reasoning) reasoning += delta.reasoning
@@ -286,7 +306,7 @@ async function readPreview(base, form, credential, signal, onHeaders, onText) {
     if (tokenLimit != null) body.max_tokens = tokenLimit
   }
   const response = await fetch(base + path, {
-    method: 'POST', headers, body: JSON.stringify(body), signal, redirect: 'error', credentials: 'omit', cache: 'no-store',
+    method: 'POST', headers, body: JSON.stringify(body), signal, mode: 'same-origin', redirect: 'error', credentials: 'omit', cache: 'no-store',
   })
   onHeaders(response.status, response.headers.get('X-Request-Id'))
   if (!response.body) return false

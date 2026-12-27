@@ -204,9 +204,27 @@ class ManagedAccess internal constructor(
     private fun AccessSnapshot.Client.matches(identity: ModelKeyIdentity) =
         keyId() == identity.keyId && teamId() == identity.teamId && userId() == identity.userId
 
-    private fun installed(identity: ModelKeyIdentity): Boolean {
+    private fun installed(identity: ModelKeyIdentity, model: String? = null): Boolean {
         val view = latest ?: return false
-        return snapshotProblem(view) == null && view.access.keys()[identity.digest]?.matches(identity) == true
+        return snapshotProblem(view) == null && view.access.keys()[identity.digest]?.matches(identity) == true &&
+            (model == null || model in view.access.teamModels()[identity.teamId].orEmpty())
+    }
+
+    // A read in progress can predate a new Key or team grant. Join it before starting at most one
+    // fresh read on this Pod. This runs before issuing a ticket, never as a retry of a model POST.
+    private fun refreshMissing(identity: ModelKeyIdentity, model: String? = null): Mono<Void> {
+        val pending = refreshing.get()?.then() ?: Mono.empty<Void>()
+        return pending.then(Mono.defer {
+            if (installed(identity, model)) Mono.empty() else refreshSnapshot().then()
+        }).timeout(timeout)
+    }
+
+    internal fun prepareDiagnostic(identity: ModelKeyIdentity, model: String?): Mono<Void> {
+        if (installed(identity, model)) return Mono.empty()
+        // A genuinely missing grant still goes through the normal authorization check and returns 403.
+        return refreshMissing(identity, model).onErrorMap {
+            GatewayAdmissionFailure.control("operator_diagnostics", "Control diagnostics unavailable", it)
+        }
     }
 
     internal fun playground(session: WebSession, team: UUID, language: String?): Mono<ModelKeyIdentity> {
@@ -219,16 +237,7 @@ class ManagedAccess internal constructor(
             .flatMap { identity ->
                 check(identity.userId == session.userId && identity.teamId == team)
                 if (installed(identity)) return@flatMap Mono.just(identity)
-                // An existing read can predate the committed Key. Join it before starting at most one
-                // fresh read on this Pod. No model request has been sent or charged at this point.
-                val pending = refreshing.get()?.then() ?: Mono.empty<Void>()
-                pending.then(Mono.defer {
-                    if (installed(identity)) Mono.just(identity)
-                    else refreshSnapshot().map {
-                        check(installed(identity))
-                        identity
-                    }
-                }).timeout(timeout)
+                refreshMissing(identity).thenReturn(identity).doOnNext { check(installed(it)) }
             }.onErrorMap { error ->
                 if (error is WebClientResponseException && error.statusCode.value() in setOf(401, 403, 404))
                     ResponseStatusException(error.statusCode)
@@ -252,13 +261,12 @@ class ManagedAccess internal constructor(
         if (path == ModelEndpoints.MODELS && exchange.request.method == HttpMethod.HEAD) {
             addressProbe(exchange)?.let { return it }
         }
-        val gemini = path.startsWith(ChatEndpoints.GEMINI_MODELS)
         return Mono.deferContextual { context ->
             val attempts = context.get<GatewayAttempts>(GatewayAttempts::class.java)
             val auth: Authenticated
             val check: Mono<Void>?
             try {
-                auth = authenticateKey(exchange, gemini)
+                auth = authenticateKey(exchange)
                 // A locally rejected RPM request still belongs to the authenticated Key.
                 attempts.client = auth.client
                 check = rates.requestCheck(auth.client)
@@ -277,21 +285,22 @@ class ManagedAccess internal constructor(
         }
     }
 
-    private fun authenticateKey(exchange: ServerWebExchange, gemini: Boolean): Authenticated {
+    private fun authenticateKey(exchange: ServerWebExchange): Authenticated {
         val dispatch = modelTickets.consume(exchange)
-        val snapshot = latest
-        val credential = snapshot?.credential ?: standardHeaders
-        val hash = dispatch?.identity?.digest ?: credential.digest(exchange.request.headers, gemini)
-        val view = currentSnapshot(snapshot)
-        val client = view.access.keys()[hash] ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
-        val authorized = if (dispatch == null) view else {
-            if (!client.matches(dispatch.identity)) throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
-            // Narrow this ticket only. The ordinary team, pool, wallet and media checks still apply.
-            if (dispatch is DiagnosticDispatch && dispatch.call.protocol in diagnosticMediaApis)
-                view.copy(access = dispatch.mediaPublication(view.access))
-            else view
+        val view = currentSnapshot()
+        val keys = view.access.keys()
+        val client = if (dispatch == null) view.credential.resolve(exchange.request.headers, keys) else {
+            val internal = keys[dispatch.identity.digest]
+            if (internal == null || !internal.matches(dispatch.identity) ||
+                internal.expiresAt()?.isAfter(java.time.Instant.now()) == false) throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
+            internal
         }
-        if (client.expiresAt()?.isAfter(java.time.Instant.now()) == false) throw ResponseStatusException(HttpStatus.UNAUTHORIZED)
+        val authorized = when {
+            dispatch !is DiagnosticDispatch -> view
+            dispatch.trial?.target?.published == false -> view.copy(access = dispatch.privateTrial(view.access))
+            dispatch.call.protocol in diagnosticMediaApis -> view.copy(access = dispatch.mediaPublication(view.access))
+            else -> view
+        }
         val networks = view.networks[client.keyId()]
         if (networks != null && !allowedPeer(exchange.request, trustedProxies, networks))
             throw ResponseStatusException(HttpStatus.FORBIDDEN, "Key source IP is not allowed")

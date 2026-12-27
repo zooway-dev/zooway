@@ -234,9 +234,9 @@ class CatalogHandler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def catalog_environment(module, config, port, *, real_catalog=False, catalog_providers=None):
+def catalog_environment(module, config, *, real_catalog=False, catalog_providers=None):
     if module not in ("gateway", "protocol") or real_catalog or "CONTROL_BASE_URL" in config:
-        yield config
+        yield config, None
         return
     settings = json.loads(config.get("SPRING_APPLICATION_JSON", "{}"))
     if catalog_providers is not None:
@@ -277,11 +277,18 @@ def catalog_environment(module, config, port, *, real_catalog=False, catalog_pro
         address = f"http://127.0.0.1:{server.server_port}"
         thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": .05}, daemon=True)
         thread.start()
-        if module == "protocol":
-            PROTOCOL_CONFIG[port] = config, settings
-            FIXTURE_CREDENTIALS[port] = config.get("PROTOCOL_GATEWAY_TOKEN", DELEGATION_TOKEN)
-        elif not server.accounts:
-            FIXTURE_CREDENTIALS[port] = key
+        # The JVM owns the port before it is usable as a credential lookup key.
+        port = None
+
+        def register(bound_port):
+            nonlocal port
+            port = bound_port
+            if module == "protocol":
+                PROTOCOL_CONFIG[port] = config, settings
+                FIXTURE_CREDENTIALS[port] = config.get("PROTOCOL_GATEWAY_TOKEN", DELEGATION_TOKEN)
+            elif not server.accounts:
+                FIXTURE_CREDENTIALS[port] = key
+
         try:
             controls = ("SMOKE_CATALOG_ENDPOINT_IDS", "SMOKE_TASK_RETRY_RULES", "SMOKE_CHAT_FAILOVER",
                         "SMOKE_CHAT_RETRY", "SMOKE_RETIRED_MODEL")
@@ -289,10 +296,11 @@ def catalog_environment(module, config, port, *, real_catalog=False, catalog_pro
             yield {**process_env, "CONTROL_BASE_URL": address, "GATEWAY_CONTROL_MODE": "remote",
                    "GATEWAY_CONTROL_BASE_URL": address, "CONTROL_CATALOG_SERVICE_TOKEN": server.token,
                    "CONTROL_ACCOUNTS_SERVICE_TOKEN": server.service_token,
-                   "PROTOCOL_GATEWAY_TOKEN": config.get("PROTOCOL_GATEWAY_TOKEN", DELEGATION_TOKEN)}
+                   "PROTOCOL_GATEWAY_TOKEN": config.get("PROTOCOL_GATEWAY_TOKEN", DELEGATION_TOKEN)}, register
         finally:
-            FIXTURE_CREDENTIALS.pop(port, None)
-            if module == "protocol":
-                PROTOCOL_CONFIG.pop(port, None)
+            if port is not None:
+                FIXTURE_CREDENTIALS.pop(port, None)
+                if module == "protocol":
+                    PROTOCOL_CONFIG.pop(port, None)
             server.shutdown()
             thread.join()

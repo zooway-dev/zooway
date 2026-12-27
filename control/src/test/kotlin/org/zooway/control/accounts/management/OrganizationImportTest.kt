@@ -5,6 +5,7 @@ import org.zooway.control.accounts.AccountFixture
 import org.zooway.control.accounts.OperatorIdentity
 import org.zooway.control.accounts.auth.PasswordHashClient
 import org.zooway.control.api.admin.accounts.OrgImportController
+import org.zooway.control.config.SystemConfigRepo
 import org.zooway.control.http.pageFailure
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -88,6 +89,72 @@ internal class OrganizationImportTest {
             api.json(listOf(team(child, "Platform", UUID(0, 0))))
             assertEquals("/$child/", path(leaf))
             assertEquals(1, pg.db.queryForObject("SELECT org_depth FROM account_team WHERE id=?", Int::class.java, leaf))
+        }
+    }
+
+    @Test fun `internal departments require an explicit manual choice and the current internal site on apply`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val api = Imports(pg)
+            val config = SystemConfigRepo(pg.db)
+            val junior = api.actor.copy(permissions = setOf("accounts"))
+            val id = UUID.randomUUID()
+            val ordinary = UUID.randomUUID()
+            val rows = listOf(team(ordinary, "Child", id), team(id, "Engineering") + ("internalUse" to true))
+            status(403) { api.json(rows, operator = junior) }
+            config.patchSite(mapOf("sitePreset" to "internal"))
+            val preview = api.json(rows, dryRun = true, operator = junior)
+            assertEquals(listOf(false, true), preview.items.map { it.internalUse })
+            assertEquals(listOf("PREPAID", "POSTPAID"), preview.items.map { it.billingMode })
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM account_team WHERE id IN (?,?)", Int::class.java, id, ordinary))
+            config.patchSite(mapOf("sitePreset" to "full"))
+            status(403) { api.json(rows, operator = junior) }
+            config.patchSite(mapOf("sitePreset" to "internal"))
+            status(403) { api.json(rows, operator = junior.copy(permissions = setOf("security"))) }
+            status(400) { api.json(listOf(rows.last() + ("billingMode" to "PREPAID")), operator = junior) }
+            status(400) { api.json(listOf(rows.last() + ("creditLimit" to "0")), operator = junior) }
+            status(403) { api.json(listOf(rows.last(), rows.first() + ("billingMode" to "POSTPAID")), operator = junior) }
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM account_team WHERE id=?", Int::class.java, id))
+            assertEquals(preview.items, api.json(rows, operator = junior).items)
+            assertTrue(api.json(rows, operator = junior).items.none { it.changed })
+            assertEquals(1, pg.db.queryForObject("""SELECT count(*) FROM account_team WHERE id=? AND internal_use
+                AND billing_mode='POSTPAID' AND credit_limit=-1 AND credit_currency='' AND cardinality(granted_models)=0""",
+                Int::class.java, id))
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM billing_wallet WHERE team_id=?", Int::class.java, id))
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM account_member WHERE team_id=?", Int::class.java, id))
+            assertEquals("CNY", api.wallets.query.view(ordinary).currency)
+            assertEquals(listOf("true"), pg.db.queryForList("SELECT snapshot->>'internalUse' FROM account_team_version WHERE team_id=?",
+                String::class.java, id))
+            status(409) { api.json(listOf(rows.first() + ("internalUse" to true)), operator = junior) }
+            status(409) { api.json(listOf(rows.last() + ("internalUse" to false)), operator = junior) }
+            config.patchSite(mapOf("sitePreset" to "b2b"))
+            assertFalse(api.json(listOf(rows.last()), operator = junior).items.single().changed)
+            assertEquals(true, api.json(listOf(team(id, "Renamed")), operator = junior).items.single().internalUse)
+            assertEquals(0, pg.db.queryForObject("SELECT count(*) FROM billing_wallet WHERE team_id=?", Int::class.java, id))
+        }
+    }
+
+    @Test fun `CSV internal departments never opt directory groups or unmarked peers into the exemption`() {
+        PostgresFixture.dml().retainingOnFailure { pg ->
+            val api = Imports(pg)
+            SystemConfigRepo(pg.db).patchSite(mapOf("sitePreset" to "internal"))
+            val junior = api.actor.copy(permissions = setOf("accounts"))
+            val csv = """type,externalSourceId,externalDeptId,name,internalUse
+                |team,hr,lab,Lab,true
+                |team,hr,ops,Operations,
+                """.trimMargin().toByteArray()
+            assertEquals(listOf(true, false), api.send("text/csv", csv, true, junior).items.map { it.internalUse })
+            val saved = api.send("text/csv", csv, false, junior)
+            assertEquals(listOf(true, false), saved.items.map { it.internalUse })
+            assertTrue(api.send("text/csv", csv, false, junior).items.none { it.changed })
+            pg.tx.executeWithoutResult {
+                val plan = api.accounts.teamQuery.directoryGroup("corp", "external", "Directory", UUID(0, 0), null, null, true)
+                val department = api.accounts.teamChanges.save(plan)
+                assertEquals(false, department.internalUse)
+                assertEquals("PREPAID", department.billingMode)
+                assertEquals("CNY", api.wallets.query.view(department.id).currency)
+                assertEquals(0, pg.db.queryForObject("SELECT cardinality(granted_models) FROM account_team WHERE id=?",
+                    Int::class.java, department.id))
+            }
         }
     }
 

@@ -1,0 +1,740 @@
+/* Global Apple HIG overrides for Element Plus primitives shared by the admin and tenant apps */
+@import 'element-plus/theme-chalk/base.css';
+@import 'element-plus/theme-chalk/el-icon.css';
+@import 'element-plus/theme-chalk/el-alert.css';
+@import 'element-plus/theme-chalk/el-checkbox.css';
+@import 'element-plus/theme-chalk/el-checkbox-group.css';
+@import 'element-plus/theme-chalk/el-collapse.css';
+@import 'element-plus/theme-chalk/el-collapse-item.css';
+@import 'element-plus/theme-chalk/el-collapse-transition.css';
+@import 'element-plus/theme-chalk/el-dialog.css';
+@import 'element-plus/theme-chalk/el-overlay.css';
+@import 'element-plus/theme-chalk/el-input.css';
+@import 'element-plus/theme-chalk/el-pagination.css';
+@import 'element-plus/theme-chalk/el-popconfirm.css';
+@import 'element-plus/theme-chalk/el-popover.css';
+@import 'element-plus/theme-chalk/el-select.css';
+@import 'element-plus/theme-chalk/el-option.css';
+@import 'element-plus/theme-chalk/el-date-picker-panel.css';
+@import 'element-plus/theme-chalk/el-time-picker.css';
+@import 'element-plus/theme-chalk/el-segmented.css';
+@import 'element-plus/theme-chalk/el-slider.css';
+@import 'element-plus/theme-chalk/el-switch.css';
+@import 'element-plus/theme-chalk/el-table.css';
+@import 'element-plus/theme-chalk/el-table-column.css';
+@import 'element-plus/theme-chalk/el-tag.css';
+@import 'element-plus/theme-chalk/el-scrollbar.css';
+@import 'element-plus/theme-chalk/el-popper.css';
+
+:root {
+  --el-font-family: var(--font-sans);
+  --el-font-size-base: 13px;
+  --el-text-color-primary: var(--text);
+  --el-text-color-regular: var(--text);
+  --el-text-color-secondary: var(--text-muted);
+  --el-text-color-placeholder: var(--text-muted);
+  --el-color-primary: var(--accent);
+  --el-color-primary-light-3: var(--accent-hover);
+  --el-color-primary-light-9: var(--accent-soft);
+  --el-color-primary-dark-2: var(--accent-active);
+  --el-color-success: var(--ok);
+  --el-color-warning: var(--warn);
+  --el-color-danger: var(--danger);
+  --el-border-color: var(--border-strong);
+  --el-border-color-hover: rgba(0, 0, 0, 0.26);
+  --el-border-color-light: var(--border);
+  --el-border-radius-base: var(--radius-sm);
+  --el-fill-color-blank: var(--surface);
+  --el-fill-color-light: var(--surface-subtle);
+  --el-component-size: var(--form-control-height);
+  --el-transition-duration: 0.16s;
+  --el-transition-duration-fast: 0.12s;
+}
+
+.el-input,
+.el-select,
+.el-date-editor.el-input,
+.el-date-editor--datetime {
+  width: 100%;
+  min-width: 0;
+  --el-input-height: var(--form-control-height);
+  --el-date-editor-width: 100%;
+}
+
+.el-input.search-input {
+  padding-left: 0;
+}
+
+.el-date-editor--datetime.el-input {
+  height: var(--form-control-height);
+}
+
+.el-date-editor--datetime .el-input__wrapper {
+  width: 100%;
+  min-height: var(--form-control-height);
+}
+
+.el-picker__popper.el-popper {
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.el-date-picker__time-header .el-input--small {
+  --el-input-height: var(--compact-control-height);
+}
+
+.el-date-picker__time-header .el-input--small .el-input__wrapper {
+  min-height: var(--compact-control-height);
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+.el-picker-panel .el-time-panel {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.el-input__wrapper,
+.el-select__wrapper {
+  min-height: var(--form-control-height);
+  padding: 0 11px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  font-size: 13px;
+  transition: box-shadow var(--dur-fast) var(--ease-apple);
+}
+
+.el-textarea__inner {
+  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  transition: box-shadow var(--dur-fast) var(--ease-apple);
+}
+
+.el-input__wrapper:hover,
+.el-select__wrapper:hover,
+.el-textarea__inner:hover {
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.26) inset;
+}
+
+.el-input__wrapper.is-focus,
+.el-select__wrapper.is-focused,
+.el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px rgba(0, 113, 227, 0.16);
+}
+
+.el-input__inner,
+.el-select__input {
+  font: inherit;
+  color: var(--text);
+  outline: none;
+}
+
+.el-input.mono .el-input__inner,
+.el-textarea.mono .el-textarea__inner,
+.el-select.mono .el-select__selected-item {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+}
+
+.el-input.num .el-input__inner {
+  font-variant-numeric: tabular-nums;
+}
+
+.el-select__placeholder {
+  color: var(--text-muted);
+}
+
+/* Unified Apple HIG Collapse (replaces all native <details>/<summary> across control-fe) */
+.el-collapse.zw-collapse {
+  flex-shrink: 0;
+  --el-collapse-border-color: var(--border);
+  --el-collapse-header-bg-color: var(--surface-subtle);
+  --el-collapse-header-text-color: var(--text);
+  --el-collapse-header-font-size: 13px;
+  --el-collapse-content-bg-color: var(--surface);
+  --el-collapse-content-font-size: 13px;
+  --el-collapse-content-text-color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.el-collapse.zw-collapse .el-collapse-item__header {
+  padding: 10px 14px;
+  height: auto;
+  min-height: 40px;
+  line-height: 1.45;
+  gap: 10px;
+  font-weight: 550;
+  color: var(--text);
+  background: var(--surface-subtle);
+  border-bottom: 1px solid transparent;
+  transition: background-color var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple);
+}
+
+.el-collapse.zw-collapse .el-collapse-item__header:hover {
+  background: var(--surface-hover);
+}
+
+.el-collapse.zw-collapse .el-collapse-item__header.is-active {
+  border-bottom-color: var(--border-subtle);
+}
+
+.el-collapse.zw-collapse .el-collapse-item__title {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  text-align: left;
+  line-height: 1.45;
+}
+
+.el-collapse.zw-collapse .el-collapse-item__arrow {
+  margin-left: auto;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.el-collapse.zw-collapse .el-collapse-item__wrap {
+  border-bottom: 0;
+  background: var(--surface);
+}
+
+.el-collapse.zw-collapse .el-collapse-item__content {
+  padding: 12px 14px 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* Unified Apple HIG Checkbox */
+.el-checkbox {
+  --el-checkbox-font-size: 13px;
+  --el-checkbox-text-color: var(--text);
+  --el-checkbox-checked-text-color: var(--text);
+  --el-checkbox-checked-bg-color: var(--accent);
+  --el-checkbox-checked-input-border-color: var(--accent);
+  --el-checkbox-input-border-color-hover: var(--accent);
+  --el-checkbox-border-radius: 4px;
+  height: auto;
+  min-height: 24px;
+  margin-right: 0;
+  white-space: normal;
+  align-items: center;
+}
+
+.field .el-input + .el-checkbox.inline-check { min-height: var(--form-control-height); }
+
+.el-checkbox__label {
+  padding-left: 8px;
+  font-size: 13px;
+  line-height: 1.45;
+  white-space: normal;
+}
+
+/* Unified Apple HIG Alert */
+.el-alert {
+  border-radius: var(--radius-sm);
+  padding: 9px 13px;
+  align-items: center;
+  line-height: 1.5;
+  font-size: 12.5px;
+  border: 1px solid transparent;
+}
+
+.el-alert--info.is-light {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  border-color: rgba(0, 113, 227, 0.16);
+}
+
+.el-alert--success.is-light {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: rgba(21, 115, 71, 0.18);
+}
+
+.el-alert--warning.is-light {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: rgba(161, 82, 6, 0.2);
+}
+
+.el-alert--error.is-light {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: rgba(198, 40, 40, 0.2);
+}
+
+.el-alert__content {
+  padding: 0 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.el-alert__title {
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.5;
+}
+
+.el-alert__description {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: inherit;
+  overflow-wrap: anywhere;
+}
+
+.el-alert__icon,
+.el-alert .el-alert__icon.is-big {
+  margin-top: 0;
+  flex: none;
+  font-size: 15px;
+  width: 15px;
+  margin-right: 8px;
+}
+
+.el-alert__description .el-button + .el-button,
+.el-alert__description .el-button.btn + .el-button.btn { margin-inline-start: 8px; }
+.el-popover.el-popper { max-width: calc(100vw - 24px); }
+.el-popconfirm__main { gap: 6px; overflow-wrap: anywhere; }
+.el-popconfirm__action { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.el-popconfirm__action .el-button + .el-button { margin-inline-start: 0; }
+
+/* Unified Apple HIG Tag */
+.el-tag {
+  --el-tag-border-radius: 999px;
+  font-weight: 550;
+  border: 1px solid transparent;
+  vertical-align: middle;
+}
+
+.el-tag--small {
+  height: 22px;
+  padding: 0 8px;
+  font-size: 11.5px;
+  line-height: 20px;
+}
+
+.el-tag--info.el-tag--light {
+  background: rgba(118, 118, 128, 0.11);
+  color: var(--text-secondary);
+  border-color: rgba(0, 0, 0, 0.06);
+}
+
+.el-tag--primary.el-tag--light {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  border-color: rgba(0, 113, 227, 0.14);
+}
+
+.el-tag--success.el-tag--light {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: rgba(21, 115, 71, 0.16);
+}
+
+.el-tag--warning.el-tag--light {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: rgba(161, 82, 6, 0.18);
+}
+
+.el-tag--danger.el-tag--light {
+  background: var(--danger-soft);
+  color: var(--danger);
+  border-color: rgba(198, 40, 40, 0.18);
+}
+
+.el-tag.mono {
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+/* Unified Apple HIG Pagination */
+.el-pagination {
+  --el-pagination-bg-color: var(--surface);
+  --el-pagination-button-bg-color: var(--surface);
+  --el-pagination-hover-color: var(--accent);
+  --el-pagination-font-size: 12.5px;
+  --el-pagination-button-width: var(--compact-control-height);
+  --el-pagination-button-height: var(--compact-control-height);
+  gap: 4px;
+}
+
+.el-pagination .el-select {
+  width: 96px;
+}
+
+.el-pagination .el-select__wrapper {
+  min-height: var(--compact-control-height);
+  padding: 0 8px;
+  font-size: 12px;
+}
+
+/* Unified standard-size Segmented Control */
+.el-segmented {
+  --el-segmented-bg-color: var(--segment-bg);
+  --el-segmented-item-selected-color: var(--text);
+  --el-segmented-item-selected-bg-color: var(--surface);
+  --el-segmented-item-hover-bg-color: var(--surface-hover);
+  --el-segmented-item-hover-color: var(--text);
+  --el-border-radius-base: 9px;
+  min-height: var(--form-control-height);
+  padding: 3px;
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.field > .el-segmented:not(.el-segmented--block) {
+  align-self: flex-start;
+  width: fit-content;
+  max-width: 100%;
+}
+
+.el-segmented--small {
+  min-height: var(--compact-control-height);
+  padding: 2px;
+  font-size: 12px;
+  --el-border-radius-base: 8px;
+}
+
+.el-segmented__item {
+  padding: 0 11px;
+  color: var(--text-secondary);
+  border-radius: 6.5px;
+}
+
+.el-segmented__item.is-selected {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.el-segmented__item-selected {
+  border-radius: 6.5px;
+  box-shadow: var(--shadow-segment);
+}
+
+/* Crisp Apple HIG Popover Dropdown */
+.el-popper.zw-select-popper {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: saturate(180%) blur(16px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+}
+
+.el-popper.zw-select-popper .el-select-dropdown__list {
+  padding: 4px;
+}
+
+.el-popper.zw-select-popper .el-select-dropdown__item {
+  height: auto;
+  min-height: var(--form-control-height);
+  padding: 6px 10px;
+  border-radius: 7px;
+  line-height: 1.38;
+  font-size: 13px;
+  color: var(--text);
+}
+
+.el-popper.zw-select-popper .el-select-dropdown__item.is-hovering {
+  background: var(--surface-hover);
+}
+
+.el-popper.zw-select-popper .el-select-dropdown__item.is-selected {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-weight: 600;
+}
+
+.zw-opt-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.zw-opt-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.zw-opt-sub {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Unified Apple HIG Switch */
+.el-switch {
+  --el-switch-on-color: var(--accent);
+  --el-switch-off-color: rgba(120, 120, 128, 0.28);
+  height: 22px;
+  line-height: 20px;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.el-switch__core {
+  min-width: 36px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--el-switch-off-color);
+  transition: background-color var(--dur-fast) var(--ease-apple);
+}
+
+.el-switch.is-checked .el-switch__core {
+  background-color: var(--el-switch-on-color);
+}
+
+.el-switch__core .el-switch__action {
+  width: 16px;
+  height: 16px;
+  left: 2px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.08);
+  transition: left 170ms var(--ease-out-expo), background-color var(--dur-fast) var(--ease-apple);
+}
+
+.el-switch.is-checked .el-switch__core .el-switch__action {
+  left: calc(100% - 18px);
+}
+
+.el-switch__input:focus-visible ~ .el-switch__core {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.el-switch__label {
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+
+.el-switch__label.is-active {
+  color: var(--text);
+}
+
+.el-switch.is-disabled {
+  opacity: 0.48;
+}
+
+.el-switch--small {
+  height: 20px;
+  line-height: 18px;
+}
+
+.el-switch--small .el-switch__core {
+  min-width: 32px;
+  height: 18px;
+  border-radius: 999px;
+}
+
+.el-switch--small .el-switch__core .el-switch__inner {
+  height: 14px;
+  padding: 0 4px 0 16px;
+}
+
+.el-switch--small.is-checked .el-switch__core .el-switch__inner {
+  padding: 0 16px 0 4px;
+}
+
+.el-switch--small .el-switch__core .el-switch__action {
+  width: 14px;
+  height: 14px;
+  left: 2px;
+}
+
+.el-switch--small.is-checked .el-switch__core .el-switch__action {
+  left: calc(100% - 16px);
+}
+
+/* Crisp Apple HIG Tooltip */
+.el-popper.is-dark {
+  background: rgba(29, 29, 31, 0.94);
+  border-color: rgba(29, 29, 31, 0.94);
+  border-radius: 7px;
+  padding: 5px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  max-width: min(320px, 85vw);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+
+/* Keep poppers outside the scrolling body of the owning editor. */
+:is(dialog, .zw-editor) .el-popper {
+  z-index: 2100;
+  max-width: calc(100vw - 24px);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+:is(dialog, .zw-editor) .el-popper.is-light {
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.98);
+  backdrop-filter: saturate(180%) blur(16px);
+}
+
+:is(dialog, .zw-editor) .el-popper.el-picker__popper {
+  border-radius: 12px;
+  background: var(--surface);
+  backdrop-filter: none;
+}
+
+:is(dialog, .zw-editor) .el-popper.is-light > .el-popper__arrow::before {
+  border-color: var(--border);
+  background: var(--surface);
+}
+
+/* Unified Apple HIG Button height parity with inputs and selects */
+.el-button:where(:not(.btn)) {
+  --el-button-size: var(--form-control-height);
+  height: var(--el-button-size);
+}
+.el-button > span {
+  gap: 5px;
+}
+.el-button.btn + .el-button.btn { margin-inline-start: 0; }
+.el-button.btn > span { min-width: 0; gap: inherit; white-space: inherit; }
+.el-button.btn:disabled { pointer-events: auto; }
+.el-button.is-link {
+  height: auto;
+}
+.el-button--small {
+  --el-button-size: var(--compact-control-height);
+  height: var(--el-button-size);
+}
+
+/* Unified Apple HIG Table */
+.el-table {
+  --el-table-header-bg-color: var(--surface-subtle);
+  --el-table-header-text-color: var(--text-secondary);
+  --el-table-border-color: var(--border-subtle);
+  --el-table-row-hover-bg-color: rgba(0, 0, 0, 0.02);
+  --el-table-text-color: var(--text);
+  font-size: 13px;
+}
+.el-table th.el-table__cell {
+  font-weight: 600;
+  font-size: 12px;
+}
+
+:is(.row-actions, .growth-row-actions, .pool-row-actions, .pricing-row-actions) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: nowrap;
+}
+:is(.row-actions, .growth-row-actions, .pool-row-actions, .pricing-row-actions) .el-button + .el-button {
+  margin-left: 0;
+}
+
+/* Element Plus writes the measured empty width inline during ResizeObserver delivery.
+   Size the message to the visible body before that callback, even under a wider header. */
+.el-table__body-wrapper:has(.el-table__empty-block) { container-type: inline-size; }
+.el-table__body-wrapper .el-table__empty-block {
+  width: 100cqi !important;
+  /* Even the reduced-motion duration would delay reflow by a frame. */
+  transition-property: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  /* The global 0.01ms transition can leave the empty table itself at an intermediate width. */
+  .el-table:has(.el-table__empty-block) { transition-property: none; }
+}
+
+/* Auto-layout grids keep their intrinsic column widths and one scroll owner. */
+.zw-table:where(.el-table--layout-auto) :is(th, td).el-table__cell { padding: 11px 13px; }
+.zw-table:where(.el-table--layout-auto) th.el-table__cell {
+  padding-block: 10px;
+  color: var(--text-muted);
+  border-color: var(--border);
+}
+.zw-table:where(.el-table--layout-auto) .cell {
+  padding: 0;
+  line-height: inherit;
+  word-break: normal;
+  overflow: visible;
+}
+.zw-table:where(.el-table--layout-auto) th .cell { white-space: nowrap; }
+.zw-table:where(.el-table--layout-auto) .el-table__empty-text {
+  width: 100%;
+  padding: 42px 16px;
+  line-height: inherit;
+  color: var(--text-muted);
+}
+.zw-table.el-table--layout-auto .el-table__inner-wrapper::before { display: none; }
+.zw-table.el-table--layout-auto tbody tr:last-child td { border-bottom: 0; }
+html:lang(en) :where(.zw-table.el-table--layout-auto) th .cell { white-space: normal; text-wrap: balance; }
+@media (max-width: 1360px) {
+  html:lang(en) .zw-table:where(.el-table--layout-auto) :is(th, td).el-table__cell { padding-inline: 8px; }
+}
+
+.zw-editor-overlay.el-overlay { background: rgba(0, 0, 0, 0.28); backdrop-filter: blur(8px); }
+.zw-editor.el-dialog {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  width: min(640px, calc(100vw - 32px));
+  max-height: min(calc(100dvh - 44px), 860px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-modal);
+  background: var(--surface);
+  color: var(--text);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+.zw-editor.modal-lg { width: min(880px, calc(100vw - 32px)); }
+.zw-editor > .el-dialog__header { display: none; }
+.zw-editor > .el-dialog__body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  font: inherit;
+  color: inherit;
+  word-break: normal;
+}
+
+:is(.card-header, .el-collapse-item__title, .modal-header, .section-head) :is(h2, h3, h4):has(.el-tag),
+.el-collapse-item__title:has(.el-tag) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:is(.card-header, .el-collapse-item__title, .modal-header, .section-head) .el-tag--small {
+  vertical-align: middle;
+  flex-shrink: 0;
+}
+:is(.form-grid, .form-grid-3, .form-stack) .chip-grid:has(.el-checkbox) > :is(.el-checkbox, .el-button) {
+  min-height: var(--form-control-height);
+  height: var(--form-control-height);
+}
+
+/* A compact action that shares a row with a form control uses the row's
+   standard hit area. Standalone compact toolbars and table actions stay 28px. */
+:is(.filter-bar, .form-grid, .form-grid-3, .form-stack, .rule-builder-row, .inline-pair)
+  :is(.el-button.btn, .el-segmented):is(.btn-sm, .el-segmented--small):not(.el-table *) {
+  min-height: var(--form-control-height);
+}
+:is(.inline-pair, .rule-builder-row) > .el-button.btn-icon {
+  width: var(--form-control-height);
+}

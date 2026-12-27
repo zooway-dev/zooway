@@ -66,15 +66,15 @@ internal class PlaygroundLoopbackTest {
     private val finish = Sinks.empty<Void>()
     private val requestId = UuidV7.create().toString()
 
-    private fun setupControl(control: HttpServer, key: AccessSnapshot.Client) {
+    private fun setupControl(control: HttpServer, key: AccessSnapshot.Client, pendingGrant: Boolean = false) {
         control.createContext("/internal/accounts/access") { exchange ->
             val beforeIssue = snapshots.incrementAndGet() == 1
             if (beforeIssue) {
                 oldRead.countDown()
                 check(releaseOldRead.await(10, TimeUnit.SECONDS))
             }
-            val access = AccessSnapshot(if (beforeIssue) emptyMap() else mapOf(identity.digest to key),
-                mapOf(identity.teamId to setOf("chat")))
+            val access = AccessSnapshot(if (beforeIssue && !pendingGrant) emptyMap() else mapOf(identity.digest to key),
+                mapOf(identity.teamId to if (beforeIssue && pendingGrant) emptySet() else setOf("chat")))
             val body = mapper.writeValueAsBytes(access)
             exchange.responseHeaders.add("Content-Type", "application/json")
             exchange.sendResponseHeaders(200, body.size.toLong())
@@ -183,6 +183,36 @@ internal class PlaygroundLoopbackTest {
             context.close()
             control.stop(0)
             workers.close()
+        }
+    }
+
+    @Test fun `diagnostic Key already exists but its team grant was saved during a snapshot read`() {
+        val control = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val pools = HttpClientPools(StandardEnvironment())
+        val context = GenericApplicationContext()
+        val access = access(URI("http://127.0.0.1:${control.address.port}"), pools, context)
+        try {
+            val key = AccessSnapshot.Client(identity.keyId, identity.userId, identity.teamId, true, false, 1L, "")
+            setupControl(control, key, pendingGrant = true)
+            control.start()
+            access.startRefresh()
+            assertTrue(oldRead.await(8, TimeUnit.SECONDS))
+            val firstProbe = access.prepareDiagnostic(identity, "chat").toFuture()
+            releaseOldRead.countDown()
+            firstProbe.get(8, TimeUnit.SECONDS)
+            assertEquals(2, snapshots.get())
+            access.prepareDiagnostic(identity, "chat").block(timeout)
+            assertEquals(2, snapshots.get())
+            access.prepareDiagnostic(identity, "ungranted").block(timeout)
+            assertEquals(3, snapshots.get())
+            assertEquals(0, lookups.get())
+            assertEquals(0, calls.get())
+        } finally {
+            releaseOldRead.countDown()
+            access.stopRefresh()
+            pools.close()
+            context.close()
+            control.stop(0)
         }
     }
 
