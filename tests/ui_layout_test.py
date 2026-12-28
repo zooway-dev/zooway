@@ -18,9 +18,12 @@ def observe_layout(page):
     """Keep measurements separate from the uninterrupted interaction observer."""
     page.set_default_timeout(LAYOUT_TIMEOUT_MS)
     page.add_init_script("""(() => {
-        let pointer, sample
+        let pointer, sample, lastClick
         addEventListener('pointermove', e => { pointer = [e.clientX, e.clientY] }, true)
         const name = el => el && [el.localName, el.id, el.getAttribute('class')].filter(Boolean).join(' ').slice(0, 120)
+        addEventListener('click', e => {
+            if (e.target instanceof Element) lastClick = name(e.target.closest('button,[role=button]') || e.target)
+        }, true)
         const state = el => {
             if (!el) return null
             const r = el.getBoundingClientRect(), css = getComputedStyle(el)
@@ -31,8 +34,11 @@ def observe_layout(page):
         function context() {
             const dialog = [...document.querySelectorAll('dialog[open], .zw-editor[data-editor-open]')].at(-1)
             const inside = document.documentElement.matches(':hover')
-            return { route: location.hash.split('?')[0], focus: name(document.activeElement), lastPointer: pointer,
+            return { route: location.hash.split('?')[0], focus: name(document.activeElement),
+                focusBox: state(document.activeElement), lastPointer: pointer, lastClick,
                 hit: inside && pointer ? name(document.elementFromPoint(...pointer)) : null, dialog: name(dialog),
+                disabled: dialog && [...dialog.querySelectorAll('button:disabled')].map(name),
+                alerts: dialog?.querySelectorAll('[role=alert]').length,
                 control: state((dialog || document).querySelector('[role=combobox][aria-expanded=true]')) }
         }
         function moving(animation, root) {
@@ -44,9 +50,33 @@ def observe_layout(page):
             return effect.getKeyframes().some(key => 'opacity' in key || 'transform' in key ||
                 'translate' in key || 'scale' in key || 'visibility' in key)
         }
-        function ready({root, tips}) {
+        // Vue applies the initial frame before the browser has a CSS transition to report.
+        const starting = ['enter', 'appear', 'leave'].map(phase =>
+            '[class*="-' + phase + '-from"][class*="-' + phase + '-active"]').join(',')
+        function settled(root) {
+            if (root.closest(starting) || root.querySelector(starting)) return false
+            return !document.getAnimations().some(animation => moving(animation, root))
+        }
+        const hoverTips = new Set()
+        function rememberTips(owner) {
+            for (const id of owner.getAttribute?.('aria-describedby')?.split(' ') || []) {
+                if (document.getElementById(id)?.matches('[role=tooltip]')) hoverTips.add(id)
+            }
+        }
+        function neutralScan(root) {
+            if (root !== document.body) return false
+            hoverTips.clear()
+            document.querySelectorAll('[aria-describedby]:hover').forEach(rememberTips)
+            return true
+        }
+        // A delayed tooltip can be attached between the snapshot and Playwright moving off page.
+        // Capture just the actual exit path, never hide or exempt unrelated overlays.
+        addEventListener('mouseout', e => {
+            if (!e.relatedTarget) e.composedPath().forEach(rememberTips)
+        }, true)
+        function ready(root) {
             if (!root.isConnected) return 'detached'
-            if (tips.some(id => document.getElementById(id)?.getClientRects().length)) return false
+            if (root === document.body && [...hoverTips].some(id => document.getElementById(id)?.getClientRects().length)) return false
             // A save notification may still be fading above the list. Never re-run a text assertion.
             const toast = document.querySelector('.toast[role=status]')?.getBoundingClientRect()
             if (toast?.width && toast.height) {
@@ -54,7 +84,7 @@ def observe_layout(page):
                 if (toast.left < box.right && toast.right > box.left &&
                     toast.top < box.bottom && toast.bottom > box.top) return false
             }
-            if (document.getAnimations().some(animation => moving(animation, root))) return false
+            if (!settled(root)) return false
             const surface = root.closest('.el-popper, .zw-editor, dialog[open]')
             if (!surface) return 'ready'
             const r = surface.getBoundingClientRect()
@@ -67,8 +97,8 @@ def observe_layout(page):
             return 'ready'
         }
         window.__layout = {
-            ready,
-            reset() { sample = undefined },
+            ready, settled, neutralScan,
+            reset() { sample = lastClick = undefined },
             record(root, checked, obstruction) {
                 sample = { ...context(), root: state(root), popper: state(root.closest('.el-popper')), checked, obstruction }
             },
@@ -77,32 +107,30 @@ def observe_layout(page):
     })()""")
 
 
-def prepare_measurement(root, *, opening=False):
+def layout_deadline():
+    return monotonic() + LAYOUT_TIMEOUT_MS / 1000
+
+def remaining(deadline):
+    ms = int((deadline - monotonic()) * 1000)
+    assert ms > 0, 'Layout preparation exceeded the original 6000ms budget'
+    return ms
+
+
+def prepare_measurement(root, *, opening=False, deadline=None):
     """One deadline for visibility, replacement and presentation. Never poll an assertion."""
     page = root.page
-    deadline = monotonic() + LAYOUT_TIMEOUT_MS / 1000
-
-    def remaining():
-        ms = int((deadline - monotonic()) * 1000)
-        assert ms > 0, 'Layout preparation exceeded the original 6000ms budget'
-        return ms
+    if deadline is None:
+        deadline = layout_deadline()
 
     # Only whole-page scans are neutral. Never reset the pointer in hover, focus or Esc checks.
-    tips = []
-    if not opening:
-        tips = root.evaluate("""el => el !== document.body ? null :
-            [...document.querySelectorAll('[aria-describedby]:hover')]
-                .flatMap(owner => owner.getAttribute('aria-describedby').split(' '))
-                .filter(id => document.getElementById(id)?.matches('[role=tooltip]'))""", timeout=remaining())
-        if tips is not None:
-            page.mouse.move(-1, -1)
+    if not opening and root.evaluate('el => window.__layout.neutralScan(el)', timeout=remaining(deadline)):
+        page.mouse.move(-1, -1)
     while True:
         if opening:
-            root.wait_for(state='visible', timeout=remaining())
-        target = root.element_handle(timeout=remaining())
+            root.wait_for(state='visible', timeout=remaining(deadline))
+        target = root.element_handle(timeout=remaining(deadline))
         try:
-            status = page.wait_for_function('args => window.__layout.ready(args)',
-                                            arg={'root': target, 'tips': tips or []}, timeout=remaining())
+            status = page.wait_for_function('el => window.__layout.ready(el)', arg=target, timeout=remaining(deadline))
             result = status.json_value()
             status.dispose()
         finally:
@@ -110,6 +138,25 @@ def prepare_measurement(root, *, opening=False):
         if result != 'detached':
             assert result == 'ready', f'Hidden or obstructed layout surface: {result}'
             return
+
+
+def focus_control(control):
+    """Wait before initiating keyboard input, never refocus a lost target."""
+    deadline = layout_deadline()
+    prepare_measurement(control, opening=True, deadline=deadline)
+    control.focus(timeout=remaining(deadline))
+
+
+def wait_for_tip(tip):
+    """Passive hints must paint, but unlike interactive poppers they need not receive pointer events."""
+    deadline = layout_deadline()
+    tip.wait_for(state='visible', timeout=remaining(deadline))
+    target = tip.element_handle(timeout=remaining(deadline))
+    try:
+        tip.page.wait_for_function('el => window.__layout.settled(el)', arg=target, timeout=remaining(deadline))
+        assert target.evaluate('el => el.isConnected && el.checkVisibility({opacityProperty: true, visibilityProperty: true})')
+    finally:
+        target.dispose()
 
 
 def layout_failure(page, error):
@@ -832,6 +879,7 @@ def check_measurement_probes(browser):
     page.route('**/*', lambda r: r.fulfill(content_type='text/html', body="""
         <style>
           #menu, #choices { min-height: 36px }
+          .probe-enter-from { opacity: 0 }
           .el-select-dropdown__item, .badge { display: block; line-height: 32px }
           section { position: relative }
           #tip { display: none; position: absolute; inset: 0 0 auto; height: 32px; background: white }
@@ -842,7 +890,7 @@ def check_measurement_probes(browser):
         <div class="el-popper" id="menu"><div id="choices" role="listbox">
           <div role="option" class="el-select-dropdown__item">Option</div>
         </div></div>
-        <section><span class="badge">Ready</span>
+        <section id="drawer"><span class="badge">Ready</span>
           <button id="trigger" aria-describedby="tip">Show</button><span role="tooltip" id="tip">Hint</span>
         </section>
         <div class="row-actions"><button class="el-button">One</button><button id="peer" class="el-button">Two</button></div>
@@ -852,6 +900,16 @@ def check_measurement_probes(browser):
         page.goto('https://ui.test/measure')
         body = page.locator('body')
         choices = page.locator('#choices')
+        # The parent can already be mounted while getAnimations() is still empty.
+        assert choices.evaluate("""el => {
+            const panel = el.parentElement
+            panel.classList.add('probe-enter-from', 'probe-enter-active')
+            const staged = !panel.getAnimations().length && getComputedStyle(panel).opacity === '0'
+            requestAnimationFrame(() => requestAnimationFrame(() =>
+                panel.classList.remove('probe-enter-from', 'probe-enter-active')))
+            return staged && !window.__layout.settled(el)
+        }""")
+        assert check_text_geometry(choices)['options'] == 1
         # The list has dimensions before its ancestor paints. An unrelated spinner must never block it.
         assert page.locator('#menu').evaluate("""el => {
             el.animate([{opacity:0},{opacity:1}], {duration:40, delay:80, fill:'backwards'})
@@ -872,10 +930,25 @@ def check_measurement_probes(browser):
 
         page.keyboard.press('Tab')
         check_focus(page, '#trigger')
+        check_focus_motion(page, body)
         page.locator('#trigger').hover()
         expect_violation(page.locator('section'), check_text_geometry, 'covered status')
         assert check_text_geometry(body)['status'] == 1
         check_focus(page, '#trigger')
+        # Mimic a delayed tooltip linked only as the pointer exits, before the mouseout handler.
+        trigger = page.locator('#trigger')
+        trigger.hover()
+        trigger.evaluate("""button => {
+            const tip = document.getElementById('tip')
+            button.removeAttribute('aria-describedby')
+            button.addEventListener('pointerout', () => {
+                button.setAttribute('aria-describedby', 'tip')
+                tip.style.display = 'block'
+                tip.animate({}, 150).finished.then(() => { tip.style.display = '' })
+            }, { once: true })
+        }""")
+        assert check_text_geometry(body)['status'] == 1
+        assert trigger.get_attribute('aria-describedby') == 'tip'
         assert_geometry_guard(body, '#tip', 'display:block', check_text_geometry, 'covered status')
         page.locator('#trigger').blur()
         expect_violation(page, lambda p: check_focus(p, '#trigger'), 'Hidden or lost focus')
@@ -893,6 +966,28 @@ def check_measurement_probes(browser):
         check_immediate_click(page)
     finally:
         page.close()
+
+
+def check_focus_motion(page, body):
+    # Focus belongs to the drawer immediately, even while its ancestor is off screen.
+    assert page.locator('#drawer').evaluate("""drawer => {
+        drawer.animate({ transform: ['translateX(110vw)', 'translateX(0)'] },
+            { duration: 80, delay: 60, fill: 'backwards' })
+        return drawer.contains(document.activeElement) && document.activeElement.getBoundingClientRect().left >= innerWidth
+    }""")
+    check_focus(page, '#drawer')
+    for style in ('transform:translateX(110vw)', 'opacity:0'):
+        assert_geometry_guard(body, '#drawer', style, lambda _: check_focus(page, '#drawer'), 'Hidden or lost focus')
+        assert page.locator('#trigger').evaluate('el => el === document.activeElement')
+    # On a fresh opening, the very first focus event must follow the container's entrance.
+    button = page.locator('#trigger')
+    button.evaluate("""el => {
+        el.blur()
+        const motion = el.parentElement.animate({ opacity: [0, 1] }, { duration: 80, delay: 60, fill: 'backwards' })
+        el.addEventListener('focus', () => { el.dataset.onFocus = motion.playState }, { once: true })
+    }""")
+    focus_control(button)
+    assert button.get_attribute('data-on-focus') == 'finished', 'Focused a control during its entrance'
 
 
 def check_immediate_click(page):
@@ -954,7 +1049,8 @@ def check_design_probes(page, lang):
 
 def check_focus_tips(root):
     """Activate each focus hint and check all visible labels, help and controls around it."""
-    result = root.evaluate("""async root => {
+    result = root.evaluate("""async (root, budget) => {
+        const deadline = performance.now() + budget
         const controls = '.el-input__wrapper, .el-select__wrapper, .picker-trigger, .el-textarea__inner, .el-segmented, .el-switch, label, .hint, .sub, .field-focus-tip'
         const previous = document.activeElement
         let count = 0
@@ -964,7 +1060,10 @@ def check_focus_tips(root):
             const input = field?.querySelector('input:not(:disabled):not([type=hidden]),textarea:not(:disabled)')
             if (!input?.getClientRects().length || input.closest('[inert], [aria-hidden="true"]')) continue
             input.focus({ preventScroll: true })
-            await new Promise(resolve => requestAnimationFrame(resolve))
+            do {
+                await new Promise(resolve => requestAnimationFrame(resolve))
+                if (performance.now() >= deadline) throw Error('Focus hint presentation timed out')
+            } while (!window.__layout.settled(tip))
             const a = tip.getBoundingClientRect()
             count++
             if (!tip.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
@@ -980,7 +1079,7 @@ def check_focus_tips(root):
         }
         previous?.focus({ preventScroll: true })
         return { issues, count }
-    }""")
+    }""", LAYOUT_TIMEOUT_MS)
     assert not result['issues'], result['issues']
     return result['count']
 
@@ -1277,7 +1376,7 @@ def check_pricing_preview(page, lang):
     options.wait_for(state='hidden')
     assert team.inner_text().strip() == name and not clipped_labels(team)
     search.press('ArrowDown')
-    options.wait_for()
+    prepare_measurement(options, opening=True)
     selected = options.locator('[aria-selected=true] .zw-opt-sub')
     assert selected.inner_text().strip() == DEMO_TEAM
     search.press('Escape')
@@ -1510,6 +1609,7 @@ def check_issue_in_place(page, drawer):
 
 def check_panel(panel, section):
     assert panel.count() == 1 and panel.is_visible(), section
+    prepare_measurement(panel)
     check_delivery_step(panel, section)
     assert panel.evaluate("""(el, section) => {
         const area = el.closest('.quick-delivery')
@@ -2014,7 +2114,7 @@ def check_row_confirmation(page):
     prompt = page.locator('.el-popconfirm:visible')
     for action in ('Escape', 'cancel', 'confirm'):
         delete.click()
-        prompt.wait_for()
+        prepare_measurement(prompt, opening=True)
         assert name and name in prompt.inner_text()
         assert prompt.locator('button').count() == 2
         handle = delete.element_handle()
@@ -2078,11 +2178,11 @@ def check_catalog(page, lang):
             code = page.locator('.entity-tag .entity-code').filter(has_text='bl-deepseek-v4-pro-0813').first
             assert code.get_attribute('tabindex') == '0'
             tip = page.locator('.el-popper:visible').filter(has_text=code.inner_text())
-            code.focus()
+            focus_control(code)
             page.keyboard.press('Shift+Tab')
             page.keyboard.press('Tab')
             assert code.evaluate('el => el === document.activeElement && el.matches(":focus-visible")')
-            tip.wait_for()
+            wait_for_tip(tip)
             assert tip.inner_text().strip() == code.inner_text().strip()
             page.keyboard.press('Escape')
             tip.wait_for(state='hidden')
@@ -2243,6 +2343,7 @@ def pick(page, trigger, term):
     search = panel.locator('[role="combobox"]:focus')
     search.fill(term)
     panel.get_by_role('option').filter(has_text=term).first.wait_for()
+    prepare_measurement(panel)
     assert panel.evaluate('e => e.getBoundingClientRect().left >= 0 && e.getBoundingClientRect().right <= innerWidth')
     search.press('Enter')
     panel.wait_for(state='hidden')
@@ -2306,10 +2407,14 @@ def check_copy_model(page, lang):
 def open_navigation(page, drawer, workspace):
     trigger = page.locator('header .mobile-only[aria-expanded]:visible').first
     trigger.click()
-    page.wait_for_function("s => document.querySelector(s).contains(document.activeElement)", arg=drawer)
+    deadline = layout_deadline()
+    page.wait_for_function("s => document.querySelector(s).contains(document.activeElement)",
+                           arg=drawer, timeout=remaining(deadline))
     assert page.locator(workspace).evaluate('el => el.inert')
     assert page.locator('.mobile-scrim:visible').count() == 1
     assert not page.locator(':is(dialog[open],.zw-editor[data-editor-open])').count()
+    # Vue hands off focus before the drawer has slid into the viewport.
+    check_focus(page, drawer, deadline=deadline)
     return trigger
 
 
@@ -2319,7 +2424,7 @@ def pick_portal(page, select, term):
     assert search.evaluate('el => el === document.activeElement')
     search.fill(term)
     choice = options.get_by_role('option').filter(has_text=term).first
-    choice.wait_for()
+    prepare_measurement(choice, opening=True)
     assert choice.evaluate("""el => {
         const box = el.closest('.portal-entity-options.el-popper').getBoundingClientRect()
         const r = el.getBoundingClientRect()
@@ -2381,11 +2486,8 @@ def check_playground(page):
 
 
 def check_right_drawer(dialog, width):
-    dialog.wait_for()
-    # Element Plus marks the panel visible before its right-side entrance
-    # finishes. Measure the settled layout with the same 2px tolerance.
-    dialog.page.wait_for_function('el => Math.abs(el.getBoundingClientRect().right - innerWidth) <= 2',
-                                  arg=dialog.element_handle())
+    # Wait for the transition, never for the right edge to pass its assertion.
+    prepare_measurement(dialog, opening=True)
     assert dialog.evaluate("""(el, width) => {
         const r = el.getBoundingClientRect()
         return el.classList.contains('el-drawer') && Math.abs(r.width - Math.min(width, innerWidth)) <= 2
@@ -2643,7 +2745,7 @@ def check_portal_revoke(page, lang):
     confirm = 'Confirm revocation' if lang == 'en' else '确认吊销'
     for action in ('escape', 'cancel', 'confirm'):
         button.click()
-        pop.wait_for()
+        prepare_measurement(pop, opening=True)
         assert 'temporary client' in pop.inner_text() and '401' in pop.inner_text()
         assert pop.evaluate("""(panel, trigger) => {
             const a = panel.getBoundingClientRect(), b = trigger.getBoundingClientRect()
@@ -2737,7 +2839,7 @@ def check_builtin_grants(page, lang):
         name = access.locator('.diagnostic-model code').first.inner_text()
         row = access.locator('.diagnostic-model').filter(has=page.get_by_text(name, exact=True))
         toggle = row.locator('button[aria-expanded]')
-        toggle.focus()
+        focus_control(toggle)
         page.keyboard.press('Enter')
         assert toggle.get_attribute('aria-expanded') == 'true' and toggle.evaluate('el => el === document.activeElement')
         page.keyboard.press('Enter')
@@ -2981,6 +3083,7 @@ def check_concurrency(page):
 
 
 def check_support_columns(page, panel):
+    prepare_measurement(panel)
     width = page.viewport_size['width']
     expected = 1 if width < 600 else 2 if width < 840 else 3
     assert panel.evaluate("""(el, expected) => {
@@ -3052,10 +3155,11 @@ def check_support_crop(page, editor):
         size.wait_for()
         # Four source pixels per PageDown keeps the centre exact, even on fractional track pixels.
         assert size.get_attribute('aria-valuenow') == '1000'
-        size.focus()
+        focus_control(size)
         for _ in range((1000 - 400) // 4):
             page.keyboard.press('PageDown')
         assert size.get_attribute('aria-valuenow') == '400'
+        check_focus(page, '#crop-size')
 
     set_size()
     surface = dialog.locator('.crop-surface')
@@ -3114,7 +3218,7 @@ def check_support_editor(page):
     assert editor.locator('.thumb img').is_visible()
     editor.locator('.summary').click()
     editor.locator('.crop-image').click()
-    page.locator('#crop-size').wait_for()
+    prepare_measurement(page.locator('#crop-size'), opening=True)
     assert page.locator('#crop-size').get_attribute('aria-valuemax') == '768'
     page.keyboard.press('Escape')
     page.locator('.crop-dialog').wait_for(state='hidden')
@@ -3346,10 +3450,10 @@ def check_page(page, scene, lang, is_control=False):
         if size['width'] == 1280:
             # Measure the narrowest four-column layout as well.
             try:
-                page.set_viewport_size(dict(size, width=1151))
+                resize_page(page, 1151, height=size['height'])
                 check_field_text(fields)
             finally:
-                page.set_viewport_size(size)
+                resize_page(page, size['width'], height=size['height'])
     elif scene == 'observability':
         check_field_text(page.locator('.filter-panel input[placeholder]:visible'))
         assert not page.locator('.history-filter button svg.lucide-search').count(), 'Legacy magnifying glass regressed in Observability'
@@ -3441,7 +3545,7 @@ def check_page(page, scene, lang, is_control=False):
         assert not label.get_attribute('title') and label.inner_text()
         label.hover()
         tooltip = page.get_by_role('tooltip').filter(has_text=label.inner_text()).last
-        tooltip.wait_for()
+        wait_for_tip(tooltip)
         assert tooltip.inner_text() == label.inner_text()
         page.mouse.move(0, 0)
         tooltip.wait_for(state='hidden')
@@ -3524,7 +3628,7 @@ PORTAL_WIDTHS = (599, 600, 768, 839, 840, 1199, 1200)
 def check_time_range_resize(page, panel):
     # The old JS threshold left a two-column 600px panel in a one-column box.
     preset = panel.locator('.trp-preset-item').first
-    preset.focus()
+    focus_control(preset)
     for width in (840, 600, 599, 390, 599, 600, 768, 1440):
         resize_page(page, width)
         check_focus(page, '.trp-preset-item')
@@ -3537,21 +3641,36 @@ def check_time_range_resize(page, panel):
         }""", width < 600), (width, 'Time range column count, control width or clipping')
 
 
-def resize_page(page, width):
-    page.set_viewport_size({'width': width, 'height': 900 if width == 1440 else 800})
-    # Let both matchMedia callbacks and Vue layout effects finish.
+def resize_page(page, width, *, height=None):
+    deadline = layout_deadline()
+    page.set_viewport_size({'width': width, 'height': height if height is not None else (900 if width == 1440 else 800)})
+    # matchMedia and Vue can start transitions after the resize event.
     page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+    page.wait_for_function('() => window.__layout.settled(document.documentElement)', timeout=remaining(deadline))
 
 
-def check_focus(page, selector):
-    active = page.evaluate("""selector => {
-        const el = document.activeElement
-        const r = el.getBoundingClientRect()
-        const ok = el !== document.body && el.closest(selector) && !el.closest('[inert],[aria-hidden="true"]')
-            && el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
-            && r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.top < innerHeight && r.bottom > 0
-        return ok ? '' : el.outerHTML.slice(0, 240)
-    }""", selector)
+def check_focus(page, selector, *, deadline=None):
+    """Pin the immediate keyboard target. Only its presentation may still be in flight."""
+    if deadline is None:
+        deadline = layout_deadline()
+    target = page.evaluate_handle('() => document.activeElement')
+    try:
+        result = page.wait_for_function("""([el, selector]) => {
+            const owned = el === document.activeElement && el !== document.body && el.closest(selector)
+                && !el.closest('[inert],[aria-hidden="true"]')
+            if (owned && !window.__layout.settled(el)) return false
+            // Both outcomes terminate the wait, including the first incorrect focus or final bad rectangle.
+            const r = el.getBoundingClientRect()
+            const visible = el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+            const ok = owned && visible && r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth
+                && r.top < innerHeight && r.bottom > 0
+            return { issue: ok ? null : { target: el.outerHTML.slice(0, 240), owned, visible,
+                box: [r.x, r.y, r.width, r.height], viewport: [innerWidth, innerHeight] } }
+        }""", arg=[target, selector], timeout=remaining(deadline))
+        active = result.json_value()['issue']
+        result.dispose()
+    finally:
+        target.dispose()
     assert not active, (page.viewport_size, 'Hidden or lost focus', selector, active)
 
 
@@ -3560,7 +3679,7 @@ def check_navigation_resize(page, drawer, workspace, boundary):
     desktop = '.top-team-select input' if public else 'header .desktop-only[aria-controls]'
     mobile = 'header .mobile-only[aria-expanded]'
     resize_page(page, boundary)
-    page.locator(desktop).first.focus()
+    focus_control(page.locator(desktop).first)
     check_focus(page, desktop)
     resize_page(page, boundary - 1)
     check_focus(page, mobile)
@@ -3704,6 +3823,10 @@ def check_scenes(browser, dist, app, width, lang, failures, scenes):
             print(f'PASS {app} {lang} {width} {scene}')
         except AssertionError as error:
             failures.append(f'{app} {lang} {width} {scene}: {layout_failure(page, error)}')
+        except Exception as error:
+            # A Playwright timeout bypasses the assertion report. Preserve the original exception.
+            print(f'{app} {lang} {width} {scene}: {layout_failure(page, error)}', flush=True)
+            raise
     page.close()
 
 
