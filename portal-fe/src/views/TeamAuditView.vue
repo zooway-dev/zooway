@@ -148,7 +148,7 @@ watch([page, pageSize], load)
     <div class="page-head">
       <div>
         <h1>{{ team.internalUse ? tr('部门操作记录') : tr('团队操作审计') }}</h1>
-        <p>{{ tr('查看') }} <strong style="color: var(--text)">{{ team.name }}</strong> {{ tr('内 API Key 生命周期、协议转换、业务池偏好、成员变更与兑换码核销记录（最长 93 天）。') }}</p>
+        <p>{{ tr('查看') }} <strong class="u-text">{{ team.name }}</strong> {{ tr('内 API Key 生命周期、协议转换、业务池偏好、成员变更与兑换码核销记录（最长 93 天）。') }}</p>
       </div>
       <ElButton v-if="team.teamAdmin" class="btn" :disabled="loading" @click="load">
         <RefreshCw :size="14" :class="{ spin: loading }" />
@@ -156,16 +156,16 @@ watch([page, pageSize], load)
       </ElButton>
     </div>
 
-    <div v-if="!team.teamAdmin" class="card empty-state" style="max-width: 600px; margin: 16px auto">
-      <ShieldCheck :size="28" style="color: var(--text-muted)" />
-      <div style="font-size: 15px; font-weight: 600; color: var(--text)">{{ tr('仅{0}可查阅本组操作记录', [adminRole]) }}</div>
-      <p class="sub" style="margin: 0; max-width: 460px">{{ tr('你是「{0}」的普通成员。如需调整角色，请联系平台管理员。', [team.name]) }}</p>
+    <div v-if="!team.teamAdmin" class="card empty-state u-limit-w-reading u-center-panel">
+      <ShieldCheck :size="28" class="u-muted" />
+      <div class="u-size-14 u-semibold u-text">{{ tr('仅{0}可查阅本组操作记录', [adminRole]) }}</div>
+      <p class="sub u-m-0 u-limit-w-detail">{{ tr('你是「{0}」的普通成员。如需调整角色，请联系平台管理员。', [team.name]) }}</p>
     </div>
 
     <section v-else class="card">
       <div class="card-header">
         <div>
-          <h2><ShieldCheck :size="15" style="color: var(--accent)" /> {{ tr('关键操作流水') }}</h2>
+          <h2><ShieldCheck :size="15" class="u-accent" /> {{ tr('关键操作流水') }}</h2>
           <div class="sub">{{ tr('仅展示本组可见的关键操作。超过 10,000 条时，请缩小时间范围。') }}</div>
         </div>
       </div>
@@ -192,15 +192,15 @@ watch([page, pageSize], load)
       </div>
       <p v-if="invalidUserId" class="sub audit-error" id="audit-actor-error" role="status">{{ tr('请填写操作人的完整用户 UUID。') }}</p>
 
-      <div v-if="errorMsg" class="card-pad" style="padding-bottom: 0">
-        <ElAlert :closable="false" show-icon type="warning" style="margin: 0">{{ errorMsg }}</ElAlert>
+      <div v-if="errorMsg" class="card-pad u-pb-0">
+        <ElAlert :closable="false" show-icon type="warning" class="u-m-0">{{ errorMsg }}</ElAlert>
       </div>
 
       <div class="table-wrap filtered-table">
         <ElTable class="zw-table audit-table" table-layout="auto" :data="items" row-key="id">
           <ElTableColumn :label="tr('时间 / ID')">
             <template #default="{ row }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <div class="num">{{ formatTime(row.createdAt) }}</div>
                 <div class="mono sub">#{{ row.id }}</div>
               </div>
@@ -208,17 +208,17 @@ watch([page, pageSize], load)
           </ElTableColumn>
           <ElTableColumn :label="tr('操作人')">
             <template #default="{ row }">
-              <div style="display: flex; align-items: center; gap: 5px; flex-wrap: nowrap">
+              <div class="u-row u-gap-2 u-no-wrap">
                 <ElTag size="small" :type="actorLabel(row.actorType).cls">{{ actorLabel(row.actorType).label }}</ElTag>
               </div>
-              <ElTooltip v-if="row.actorType === 'portal_user'" :content="row.userId || '—'"><div class="mono sub audit-ell" style="margin-top: 2px">{{ row.userId || '—' }}</div></ElTooltip>
-              <div v-else class="sub" style="margin-top: 2px; white-space: nowrap">{{ tr('平台运营（身份脱敏）') }}</div>
+              <ElTooltip v-if="row.actorType === 'portal_user'" :content="row.userId || '—'"><div class="mono sub audit-ell u-mt-1">{{ row.userId || '—' }}</div></ElTooltip>
+              <div v-else class="sub u-mt-1 u-nowrap">{{ tr('平台运营（身份脱敏）') }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作动作 / 状态')">
             <template #default="{ row }">
               <div class="audit-action-head">
-                <span style="font-weight: 550">{{ formatPortalAuditAction(row.action) }}</span>
+                <span class="u-semibold">{{ formatPortalAuditAction(row.action) }}</span>
                 <ElTag size="small" v-if="row.status != null" :type="auditStatusBadge(row.status).cls">{{ auditStatusBadge(row.status).label }}</ElTag>
               </div>
               <ElTooltip :content="row.action"><div class="mono sub audit-action-code">{{ row.action }}</div></ElTooltip>
@@ -228,13 +228,13 @@ watch([page, pageSize], load)
             <template #default="{ row }">
               <div class="audit-target-row">
                 <ElTag size="small" type="info" v-if="row.targetType">{{ targetLabel(row.targetType) }}</ElTag>
-                <ElTooltip :content="row.targetId || '—'"><span class="mono audit-ell" style="font-size: 11.5px">{{ row.targetId || '—' }}</span></ElTooltip>
+                <ElTooltip :content="row.targetId || '—'"><span class="mono audit-ell u-size-12">{{ row.targetId || '—' }}</span></ElTooltip>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('变更摘要')">
             <template #default="{ row }">
-              <div style="min-width: 170px">
+              <div class="u-min-w-term">
                 <div v-if="summaryPairs(row.summary).length" class="summary-chips">
                   <span v-for="(kv, idx) in summaryPairs(row.summary)" :key="idx" class="summary-chip mono">
                     <template v-if="kv.k"><strong>{{ kv.k }}:</strong> </template>{{ kv.v }}
@@ -255,12 +255,12 @@ watch([page, pageSize], load)
 <style scoped>
 .audit-filters .audit-actions { flex: 1 1 190px; max-width: 300px; }
 .audit-filters .audit-actor { flex: 1 1 220px; max-width: 360px; }
-.audit-error { margin: 0 20px 12px; color: var(--danger); }
-.view-stack { display: flex; flex-direction: column; gap: 16px; }
+.audit-error { margin: 0 var(--space-5) var(--space-4); color: var(--danger); }
+.view-stack { display: flex; flex-direction: column; gap: var(--space-5); }
 .audit-action-head {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   white-space: nowrap;
 }
 .audit-action-code {
@@ -272,7 +272,7 @@ watch([page, pageSize], load)
 .audit-target-row {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   max-width: 244px;
 }
 .audit-target-row .el-tag { flex: none; }
@@ -286,15 +286,15 @@ watch([page, pageSize], load)
 .summary-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-2);
 }
 .summary-chip {
   display: inline-block;
-  padding: 2px 6px;
-  border-radius: 5px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 11px;
+  font-size: var(--font-size-12);
   word-break: break-all;
 }
 </style>

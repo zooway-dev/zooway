@@ -306,15 +306,25 @@ const playgroundPreset = computed(() => ({
   keyId: playgroundIntent.value?.keyId || '',
 }))
 const unreadInbox = ref(0)
-const sidebarCollapsed = ref(localStorage.getItem('portal.sidebarCollapsed') === '1')
+const desktopCollapsed = ref(localStorage.getItem('portal.sidebarCollapsed') === '1')
 const mobileNavOpen = ref(false)
 const mobileNavButton = ref(null)
 const mobileNavClose = ref(null)
-const narrowLayout = window.matchMedia?.('(max-width: 860px)')
+const desktopNavButton = ref(null)
+const narrowLayout = window.matchMedia?.('(width < 1200px)')
 const narrow = ref(!!narrowLayout?.matches)
-function layoutChanged(event) {
+const sidebarCollapsed = computed(() => !narrow.value && desktopCollapsed.value)
+async function layoutChanged(event) {
+  // Keep focus on persistent content. Only hand off controls that disappear.
+  const hiddenMenu = event.matches
+    ? document.activeElement?.closest('.desktop-only, #portal-drawer')
+    : mobileNavOpen.value || document.activeElement?.closest('.mobile-only, #public-drawer')
   narrow.value = event.matches
   if (!event.matches) mobileNavOpen.value = false
+  if (!hiddenMenu) return
+  await nextTick()
+  const trigger = narrow.value ? mobileNavButton : desktopNavButton
+  trigger.value?.ref?.focus({ preventScroll: true })
 }
 watch(mobileNavOpen, async open => {
   await nextTick()
@@ -322,8 +332,8 @@ watch(mobileNavOpen, async open => {
 })
 
 function toggleSidebar() {
-  sidebarCollapsed.value = !sidebarCollapsed.value
-  try { localStorage.setItem('portal.sidebarCollapsed', sidebarCollapsed.value ? '1' : '0') } catch {}
+  desktopCollapsed.value = !desktopCollapsed.value
+  try { localStorage.setItem('portal.sidebarCollapsed', desktopCollapsed.value ? '1' : '0') } catch {}
 }
 
 function rememberPlayground(draft) {
@@ -515,11 +525,11 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
 <template>
   <ElConfigProvider :locale="locale === 'en' ? elEn : elZhCn">
   <!-- 1. Public / Storefront Mode: Clean Cloud Top Navigation (NO Left App Sidebar) -->
-  <div v-if="!isConsole" class="portal-shell">
+  <div v-if="!isConsole" class="portal-shell" :class="{ narrow }">
     <header class="portal-nav" :inert="mobileNavOpen">
       <div class="portal-nav-inner">
         <div class="portal-nav-left">
-          <ElButton link class="brand-btn" @click="navigate('models')">
+          <ElButton link class="brand-btn" :aria-label="siteBrand.siteName" @click="navigate('models')">
             <span class="brand-glyph" aria-hidden="true">
               <img :src="siteLogo" alt="" class="brand-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
             </span>
@@ -527,7 +537,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
           </ElButton>
 
           <nav class="top-links desktop-only" :aria-label="tr('门户导航')">
-            <ElButton link class="top-link" :class="{ active: route === 'models' }" @click="navigate('models')">
+            <ElButton ref="desktopNavButton" link class="top-link" :class="{ active: route === 'models' }" @click="navigate('models')">
               <Compass :size="15" :stroke-width="1.8" />
               <span>{{ tr('模型广场') }}</span>
             </ElButton>
@@ -602,7 +612,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
     <aside id="public-drawer" class="mobile-drawer" :class="{ open: mobileNavOpen }" :aria-label="tr('移动端门户菜单')"
       :inert="!mobileNavOpen" @keydown.esc.capture="dismissDrawer($event) && (mobileNavOpen = false)">
       <div class="drawer-head">
-        <div class="brand-btn" style="cursor: default">
+        <div class="brand-btn u-default-cursor">
           <span class="brand-glyph" aria-hidden="true">
             <img :src="siteLogo" alt="" class="brand-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
           </span>
@@ -630,7 +640,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
           </ElButton>
           <ElButton link v-if="session.user" class="nav-item" @click="enterConsole('inbox')">
             <Bell :size="16" :stroke-width="1.75" />
-            <span style="flex: 1">{{ tr('站内信') }}</span>
+            <span class="u-grow">{{ tr('站内信') }}</span>
             <span v-if="unreadInbox > 0" class="nav-unread num">{{ unreadInbox }}</span>
           </ElButton>
           <ElButton link v-if="session.user" class="nav-item" @click="enterConsole('overview')">
@@ -659,7 +669,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
 
     <main class="portal-main" :inert="mobileNavOpen">
       <Transition name="page-fade" mode="out-in">
-        <ModelsView v-if="route === 'models'" key="models" :team="activeTeam" :model-intent="modelIntent" @resume="modelIntent = null" @remember-model="modelReturn = { hash: currentHash, detail: $event }" @navigate="enterConsole" @open-playground="openPlayground" @toast="showToast" />
+        <ModelsView v-if="route === 'models'" key="models" :team="activeTeam" :narrow="narrow" :model-intent="modelIntent" @resume="modelIntent = null" @remember-model="modelReturn = { hash: currentHash, detail: $event }" @navigate="enterConsole" @open-playground="openPlayground" @toast="showToast" />
         <ChangelogView v-else-if="route === 'changelog'" key="changelog" @navigate="enterConsole" @open-playground="openPlayground" @toast="showToast" />
       </Transition>
     </main>
@@ -678,7 +688,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
   </div>
 
   <!-- 2. Developer Console Mode: Focused Sidebar + Workspace -->
-  <div v-else class="console-shell" :class="{ 'sidebar-collapsed': sidebarCollapsed }">
+  <div v-else class="console-shell" :class="{ narrow, 'sidebar-collapsed': sidebarCollapsed }">
     <Transition name="scrim-fade">
       <div v-if="mobileNavOpen" class="mobile-scrim" @click="mobileNavOpen = false" />
     </Transition>
@@ -688,7 +698,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
         <div class="brand-glyph" aria-hidden="true">
           <img :src="siteLogo" alt="" class="brand-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
         </div>
-        <div v-if="!sidebarCollapsed" style="flex: 1; min-width: 0">
+        <div v-if="!sidebarCollapsed" class="u-grow u-min-w-zero">
           <div class="brand-title">{{ siteBrand.siteName }}</div>
           <div class="brand-sub">{{ siteBrand.siteSubtitle || tr('开发者控制台') }}</div>
         </div>
@@ -712,15 +722,15 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
           <span class="nav-ic-wrap">
             <component :is="item.icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
           </span>
-          <span v-if="!sidebarCollapsed" style="flex: 1">{{ item.label }}</span>
+          <span v-if="!sidebarCollapsed" class="u-grow">{{ item.label }}</span>
         </ElButton>
         <ElButton link v-if="activeTeam" class="nav-item" :aria-expanded="historyOpen" :aria-label="tr('记录与统计')"
           aria-controls="portal-history" @click="historyOpen = !historyOpen">
           <History :size="16" aria-hidden="true" />
-          <span v-if="!sidebarCollapsed" style="flex: 1">{{ tr('记录与统计') }}</span>
+          <span v-if="!sidebarCollapsed" class="u-grow">{{ tr('记录与统计') }}</span>
           <ChevronDown v-if="!sidebarCollapsed" :size="14" :class="{ 'history-open': historyOpen }" aria-hidden="true" />
         </ElButton>
-        <div v-if="activeTeam && historyOpen" id="portal-history" style="display: contents">
+        <div v-if="activeTeam && historyOpen" id="portal-history" class="u-contents">
           <ElButton link v-for="item in historyItems" :key="item.id" class="nav-item history-item"
             :class="{ active: route === item.id }" :aria-label="item.label" @click="navigate(item.id)">
             <component :is="item.icon" :size="16" :stroke-width="1.75" aria-hidden="true" />
@@ -773,7 +783,7 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
     <div class="main-col" :inert="mobileNavOpen">
       <header class="topbar">
         <div class="topbar-status">
-          <ElButton
+          <ElButton ref="desktopNavButton"
             class="btn btn-ghost btn-sm btn-icon desktop-only"
             :aria-label="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')" :aria-expanded="!sidebarCollapsed"
             aria-controls="portal-drawer" @click="toggleSidebar">
@@ -860,8 +870,8 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
 
       <main class="content">
         <div v-if="visibleAnnouncement" class="ann-banner">
-          <Megaphone :size="14" style="color: var(--accent); flex-shrink: 0" />
-          <span style="flex: 1"><strong>{{ tr('{0}：', [visibleAnnouncement.title]) }}</strong> {{ visibleAnnouncement.content }}</span>
+          <Megaphone :size="14" class="u-accent u-fixed" />
+          <span class="u-grow"><strong>{{ tr('{0}：', [visibleAnnouncement.title]) }}</strong> {{ visibleAnnouncement.content }}</span>
           <ElTooltip :content="tr('关闭并记住不再显示此公告')">
             <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('不再显示此公告')"
             @click="dismissAnnouncement(visibleAnnouncement)"><X :size="14" /></ElButton>
@@ -885,10 +895,10 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
           <TeamAuditView v-else-if="route === 'audit' && activeTeam" key="audit" :team="activeTeam" @toast="showToast" />
           <SettingsView v-else-if="route === 'settings' && session.user" :key="`settings-${activeTeam?.id}-${activeTeam?.teamAdmin}`" :user="session.user"
             :return-to-recharge="!!rechargeReview" @return-recharge="navigate('billing')" :team="activeTeam" @navigate="navigate" @toast="showToast" @password-changed="passwordChanged" />
-          <div v-else-if="session.user && !activeTeam" key="no-team" class="card empty-state" style="max-width: 560px; margin: 28px auto">
-            <div style="font-size: 16px; font-weight: 650; color: var(--text); margin-bottom: 6px">{{ tr('当前账号尚未加入任何门户团队') }}</div>
-            <p style="margin: 0 0 16px; line-height: 1.65; color: var(--text-secondary)"> {{ tr('已使用 {0} 登录。请联系管理员加入部门或团队，然后刷新授权。', [session.user.login]) }} </p>
-            <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap">
+          <div v-else-if="session.user && !activeTeam" key="no-team" class="card empty-state u-limit-w-reading u-center-block">
+            <div class="u-size-16 u-semibold u-text u-mb-2">{{ tr('当前账号尚未加入任何门户团队') }}</div>
+            <p class="u-after-heading u-readable u-secondary"> {{ tr('已使用 {0} 登录。请联系管理员加入部门或团队，然后刷新授权。', [session.user.login]) }} </p>
+            <div class="u-flex u-gap-3 u-center u-wrap">
               <ElButton class="btn btn-primary" :disabled="checkingTeams" @click="refreshTeams">{{ checkingTeams ? tr('刷新中…') : tr('刷新团队授权') }}</ElButton>
               <ElButton class="btn" @click="navigate('settings')">{{ tr('个人设置') }}</ElButton>
               <ElButton class="btn" @click="navigate('inbox')">{{ tr('查看站内信') }}</ElButton>
@@ -897,10 +907,10 @@ watch(() => [session.mode, session.token, session.user?.id], async (_, __, onCle
             </div>
           </div>
           <div v-else key="gate" class="card empty-state">
-            <p style="margin: 0 0 14px">
+            <p class="u-after-block">
               {{ demoEnabled ? tr('请登录团队账号访问控制台，或使用本地演示账号预览全部功能。') : tr('请登录团队账号访问开发者控制台。') }}
             </p>
-            <div style="display: flex; gap: 10px; justify-content: center">
+            <div class="u-flex u-gap-3 u-center">
               <ElButton class="btn btn-primary" @click="openLogin('login')">{{ tr('登录账号') }}</ElButton>
               <ElButton class="btn" @click="openLogin('register')">{{ tr('邮箱注册') }}</ElButton>
               <ElButton v-if="demoEnabled" class="btn" @click="authModal?.loginWithDemoAccount()">{{ tr('使用演示账号') }}</ElButton>

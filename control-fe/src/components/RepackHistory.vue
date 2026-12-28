@@ -188,12 +188,12 @@ onBeforeUnmount(closeDetail)
 </template>
 
 <style scoped>
-.filters, .result { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; }
+.filters, .result { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-5); }
 .filters .field { margin: 0; flex: 0 0 auto; }
 .filters :deep(.el-select) { width: 196px; }
 .filters :deep(.el-date-editor--date) { width: 160px; }
 .filters :deep(.el-date-editor--daterange) { width: 256px; }
 .job-id, .job-detail, .result code { white-space: normal; overflow-wrap: anywhere; }
 .zw-table :deep(td:has(.job-detail)) { background: var(--surface-subtle); }
-.result, .repack-commands { margin-top: 10px; }
+.result, .repack-commands { margin-top: var(--space-3); }
 </style>

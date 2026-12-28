@@ -8,6 +8,7 @@ import org.zooway.common.billing.mixedChatOutputLimit
 import org.zooway.common.billing.mq.BillingMqNode
 import org.zooway.common.billing.mq.BillingMqMessage
 import org.zooway.common.catalog.GeminiAction
+import org.zooway.common.catalog.rewrite.REWRITE_REVISION_HEADER
 import org.zooway.common.config.DelegationSettings
 import org.zooway.common.config.LogReportingSettings
 import org.zooway.common.delegation.ALLOW_CONVERSION_HEADER
@@ -73,6 +74,7 @@ import org.springframework.http.HttpStatus
 import org.springframework.http.InvalidMediaTypeException
 import org.springframework.http.MediaType
 import org.springframework.http.codec.ServerCodecConfigurer
+import org.springframework.http.server.reactive.ServerHttpRequest
 import org.springframework.http.server.reactive.ServerHttpRequestDecorator
 import org.springframework.http.server.reactive.ServerHttpResponse
 import org.springframework.stereotype.Component
@@ -119,8 +121,24 @@ internal class ChatGateway(
     class Target(val api: ChatApi, baseUrl: URI) {
         val uri: URI = UriComponentsBuilder.fromUri(baseUrl)
             .pathSegment("internal").path("/${api.path}").build(true).toUri()
-        val forwardedHeaders = if (api == ChatApi.MESSAGES) listOf(HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE, "anthropic-version", "anthropic-beta")
+        private val forwardedHeaders = if (api == ChatApi.MESSAGES) listOf(HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE, "anthropic-version", "anthropic-beta")
             else listOf(HttpHeaders.ACCEPT, HttpHeaders.ACCEPT_LANGUAGE)
+
+        fun request(incoming: ServerHttpRequest, remoteToken: String?): ServerHttpRequest.Builder {
+            // Spring's mutate() copies every header. Keep its URI, context path and native request
+            // handling, but only read the explicitly forwarded headers from the client.
+            val request = object : ServerHttpRequestDecorator(incoming) {
+                override fun getHeaders(): HttpHeaders = HttpHeaders.EMPTY
+            }.mutate()
+            if (remoteToken == null) request.path(uri.rawPath) else request.uri(uri)
+            return request.headers { headers ->
+                if (remoteToken != null) headers.setBearerAuth(remoteToken)
+                headers.contentType = MediaType.APPLICATION_JSON
+                for (name in forwardedHeaders) {
+                    incoming.headers[name]?.let { headers.addAll(name, it) }
+                }
+            }
+        }
     }
 
     private val base = when (gateway.protocolMode.lowercase()) {
@@ -374,8 +392,19 @@ internal class ChatGateway(
             if (System.currentTimeMillis() >= deadline) {
                 return selected.release().then(Mono.error(ResponseStatusException(HttpStatus.GATEWAY_TIMEOUT)))
             }
-            if (customerRequest?.enterExecution() == false) return selected.release()
             val endpoint = order.endpoints[selected.index]
+            val rewrite = if (body.geminiAction == GeminiAction.COUNT || attempts.diagnosticRequestId != null) null
+                else model.rewrite(endpoint, target.api)
+            // A malformed client field must release the selected slots before any execution or dispatch begins.
+            val forwarded = if (rewrite == null) null else try {
+                HttpHeaders().also {
+                    it.set(REWRITE_REVISION_HEADER, model.catalogRevision.toString())
+                    rewrite.headers?.delegateRequest(exchange.request.headers, it)
+                }
+            } catch (_: IllegalArgumentException) {
+                return selected.release().then(Mono.error(ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid request header for forwarding")))
+            }
+            if (customerRequest?.enterExecution() == false) return selected.release()
             val attempt = if (first) attempts.current else attempts.next()
             val cancelUpstream = BillingMode.current == BillingMode.OFF
             val limited = selected.response(!body.nonStreaming && !cancelUpstream, deadline, customerRequest)
@@ -392,14 +421,14 @@ internal class ChatGateway(
             val permit = checkNotNull(selected.channel)
             val progress = if (embedded == null && !body.nonStreaming) attempts else null
             val candidate = when {
-                learn -> CandidateResponse(exchange.response) { reply ->
+                learn -> CandidateResponse(exchange.response, rewrite = rewrite?.headers) { reply ->
                     if (reply.statusCode?.is2xxSuccessful == true && reply.headers.getFirst(ATTEMPT_RESULT_HEADER) == "complete")
                         accounts.remember(access.client, model.name, target.api.profile, endpoint, attempt, access.pool?.source?.businessId())
                 }
-                body.nonStreaming -> CandidateResponse(exchange.response)
+                body.nonStreaming -> CandidateResponse(exchange.response, rewrite = rewrite?.headers)
                 else -> {
                     attempts.streamBodyWritten = false
-                    CandidateResponse(exchange.response, progress, limited?.streaming == true, sseGroupDiagnostics) {
+                    CandidateResponse(exchange.response, progress, limited?.streaming == true, sseGroupDiagnostics, rewrite?.headers) {
                         attempts.streamBodyWritten = true
                     }
                 }
@@ -439,7 +468,7 @@ internal class ChatGateway(
             val send = Mono.defer {
                 if (billingKey != null) mq?.requireReady()
                 if (first && !attempts.beginDispatch()) Mono.empty()
-                else sendAttempt(this, attempt, endpoint, response, mayRetry, statuses, learn, permit, learnStream, billingKey)
+                else sendAttempt(this, attempt, endpoint, response, mayRetry, statuses, learn, permit, learnStream, billingKey, forwarded)
             }
             // A detached limited stream still owns its private read until that read is cancelled.
             val transfer = progress?.trackPrivateResponse(send) ?: send
@@ -486,6 +515,7 @@ internal class ChatGateway(
     private fun sendAttempt(
         requestPlan: Delegation, attempt: AttemptRef, endpoint: String, response: ServerHttpResponse,
         mayRetry: Boolean, statuses: Set<Int>, learn: Boolean, permit: ChannelPermit, learnStream: Boolean, billingKey: String?,
+        forwarded: HttpHeaders?,
     ): Mono<Void> = with(requestPlan) {
         log.debug("gateway_route_selected publicModel={} endpointId={}", model.name, endpoint)
         lifecycle.routeSelected(model.name, endpoint, attempt, target.api.path, attempts, access.pool?.source)
@@ -511,14 +541,9 @@ internal class ChatGateway(
                 response.writeWith(Mono.fromSupplier { response.bufferFactory().wrap(mapper.writeValueAsBytes(result)) })
             }
         }
-        val incoming = exchange.request
-        val request = incoming.mutate().headers { headers ->
-            headers.clear()
-            if (embedded == null) headers.setBearerAuth(protocolToken)
-            headers.contentType = MediaType.APPLICATION_JSON
-            for (name in target.forwardedHeaders) {
-                incoming.headers[name]?.let { headers.addAll(name, it) }
-            }
+        val request = target.request(exchange.request, if (embedded == null) protocolToken else null)
+        val outbound = request.headers { headers ->
+            if (forwarded != null) headers.putAll(forwarded)
             headers.set("X-Request-Id", attempt.requestId())
             headers.set("X-Attempt-Id", attempt.attemptId())
             headers.set(BillingMode.HEADER, BillingMode.current.wire)
@@ -540,9 +565,8 @@ internal class ChatGateway(
             }
             if (learn || permit.probe != null) headers.set(ATTEMPT_RESULT_HEADER, "report")
             if (learnStream) headers.set(STREAM_RESULT_HEADER, "report")
-        }
-        if (embedded != null) request.path(target.uri.rawPath) else request.uri(target.uri)
-        val outbound = request.headers { it.contentLength = body.bytes.size.toLong() }.build()
+            headers.contentLength = body.bytes.size.toLong()
+        }.build()
         val replayable = object : ServerHttpRequestDecorator(outbound) {
             override fun getBody(): Flux<DataBuffer> =
                 Flux.defer { Flux.just(DefaultDataBufferFactory.sharedInstance.wrap(requestPlan.body.bytes)) }

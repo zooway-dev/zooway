@@ -317,13 +317,13 @@ async function saveModels(confirmClear = false) {
 </template>
 
 <style scoped>
-.grant-editor, .paste-models { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-.grant-controls, .grant-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.grant-editor, .paste-models { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.grant-controls, .grant-list { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .grant-controls > :deep(.catalog-picker) { flex: 1 1 162px; min-width: 0; }
 .grant-controls .el-button, .inline-check { flex: none; white-space: nowrap; }
-.grant-list { gap: 6px; max-height: 150px; overflow-y: auto; }
+.grant-list { gap: var(--space-2); max-height: 150px; overflow-y: auto; }
 .grant-list .el-tag { max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.grant-effective { border-top: 1px solid var(--border); padding-top: 10px; font-size: 13px; }
-.grant-effective .el-tag { margin-left: 4px; }
-.grant-effective .sub { margin: 5px 0; }
+.grant-effective { border-top: 1px solid var(--border); padding-top: var(--space-3); font-size: var(--font-size-13); }
+.grant-effective .el-tag { margin-left: var(--space-2); }
+.grant-effective .sub { margin: var(--space-2) 0; }
 </style>

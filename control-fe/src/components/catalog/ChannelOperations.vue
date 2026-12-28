@@ -185,7 +185,7 @@ defineExpose({ loadHealth, healthLoading, loadPrepaidBatchOptions })
   <div v-if="tab === 'health'" class="card">
     <div class="card-header">
       <div>
-        <h3 style="display: inline-flex; align-items: center; gap: 6px">
+        <h3 class="u-inline-row-group">
           <span>{{ tr('渠道熔断与凭据冷却状态') }}</span>
           <ContextTip
             :title="tr('渠道运行状态与恢复说明')"
@@ -206,18 +206,18 @@ defineExpose({ loadHealth, healthLoading, loadPrepaidBatchOptions })
             ]"
           />
         </h3>
-        <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('查看各接入模型的健康状态、连续失败与冷却截止时间；轮换凭据后可一键复位并去调试台验证恢复。') }}</div>
+        <div class="u-caption u-mt-1">{{ tr('查看各接入模型的健康状态、连续失败与冷却截止时间；轮换凭据后可一键复位并去调试台验证恢复。') }}</div>
       </div>
     </div>
     <div class="table-wrap">
       <ElTable class="zw-table" table-layout="auto" :data="healthRows" row-key="endpointId"
         :empty-text="healthLoading ? tr('加载中…') : tr('当前无异常冷却中的渠道。')">
         <ElTableColumn :label="tr('接入点 ID')">
-          <template #default="{ row: h }"><div class="mono" style="font-weight: 600">{{ h.endpointId }}</div></template>
+          <template #default="{ row: h }"><div class="mono u-semibold">{{ h.endpointId }}</div></template>
         </ElTableColumn>
         <ElTableColumn :label="tr('运行状态')">
           <template #default="{ row: h }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <ElTooltip :content="tr('内部状态：{0} · 轮次 {1}', h.state || '—', h.epoch ?? 0)">
                 <ElTag :type="healthStateType(h.state)" effect="light" size="small">
                   {{ healthStateLabel(h.state) }}
@@ -231,20 +231,20 @@ defineExpose({ loadHealth, healthLoading, loadPrepaidBatchOptions })
         </ElTableColumn>
         <ElTableColumn :label="tr('冷却截止')">
           <template #default="{ row: h }">
-            <div class="num" style="white-space: nowrap">{{ h.cooldownUntil ? fmtTime(h.cooldownUntil) : '—' }}</div>
+            <div class="num u-nowrap">{{ h.cooldownUntil ? fmtTime(h.cooldownUntil) : '—' }}</div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('最近错误 / 原因')" class-name="health-reason">
           <template #default="{ row: h }">
-            <div class="mono" style="word-break: break-word">{{ h.lastError || h.reason || '—' }}</div>
+            <div class="mono u-break-word">{{ h.lastError || h.reason || '—' }}</div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('恢复操作')">
           <template #default="{ row: h }">
-            <div style="white-space: nowrap">
-              <ElButton v-if="h.state === 'CREDENTIAL_DISABLED' && hasPerm('catalog')" class="btn btn-sm" style="margin-right: 4px"
+            <div class="u-nowrap">
+              <ElButton v-if="h.state === 'CREDENTIAL_DISABLED' && hasPerm('catalog')" class="btn btn-sm u-mr-2"
                 @click="emit('navigate', 'outbound')">{{ tr('管理出站策略') }}<ArrowUpRight :size="14" /></ElButton>
-              <ElButton v-if="hasPerm('catalog')" class="btn btn-sm" style="margin-right: 4px"
+              <ElButton v-if="hasPerm('catalog')" class="btn btn-sm u-mr-2"
                 @click="emit('navigate', 'playground')">{{ tr('去试调') }}<ArrowUpRight :size="14" /></ElButton>
               <ElButton class="btn btn-sm btn-primary" :disabled="!hasPerm('catalog') || rotating.has(h.endpointId)" @click="markRotated(h)">{{ tr('标记凭据已轮换') }}</ElButton>
             </div>
@@ -262,8 +262,8 @@ defineExpose({ loadHealth, healthLoading, loadPrepaidBatchOptions })
         <div class="sub">{{ tr('仅预付团队使用 Kimi 官方 Batch 渠道时需要额外授权。请按团队、公开模型和接入点分别开通。后付团队沿用原有预算和授信。') }}</div>
       </div>
     </div>
-    <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
-      <div class="form-grid-3" style="--field-label-max: 144px">
+    <div class="card-body u-stack u-gap-4">
+      <div class="form-grid-3">
         <div class="field">
           <label>{{ tr('目标团队') }}</label>
           <CatalogPicker v-if="canSearchTeams()" :model-value="pbForm.teamId" :label="tr('目标团队')"
@@ -283,22 +283,22 @@ defineExpose({ loadHealth, healthLoading, loadPrepaidBatchOptions })
         </div>
       </div>
       <div class="sub">{{ tr('仅列出同一型号的 Kimi 官方原生 Batch 接入点。停用或未关联的渠道也可查询原因。') }}</div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+      <div class="u-flex u-gap-3 u-wrap">
         <ElButton class="btn" :disabled="pbBusy || incomplete" @click="prepaidBatch('check')">{{ tr('查询准入状态') }}</ElButton>
         <ElButton class="btn btn-primary" :disabled="pbBusy || incomplete || !hasPerm('catalog')" @click="prepaidBatch('enable')">{{ tr('启用预付 Batch') }}</ElButton>
         <ElButton class="btn btn-danger" :disabled="pbBusy || incomplete || !hasPerm('catalog')" @click="prepaidBatch('disable')">{{ tr('停用授权') }}</ElButton>
       </div>
       <div v-if="pbResult" class="sub-box">
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-bottom: 8px">
+        <div class="u-actions-group u-mb-3">
           <ElTag :type="pbResult.enabled ? 'success' : 'warning'" effect="light" size="small">{{ pbResult.enabled ? tr('已启用') : tr('未启用') }}</ElTag>
           <ElTag v-if="pbResult.ready !== undefined" :type="pbResult.ready ? 'success' : 'danger'" effect="light" size="small">{{ pbResult.ready ? tr('前置条件就绪') : tr('存在前置缺项') }}</ElTag>
         </div>
-        <ElAlert v-if="(pbResult.missingFields || []).length" type="warning" :closable="false" show-icon style="margin-bottom: 8px">{{ tr('缺项：{0}', pbResult.missingFields.join(tr('、'))) }}</ElAlert>
-        <ElAlert v-for="(detail, field) in pbResult.reasons" :key="field" type="error" :closable="false" show-icon style="margin-bottom: 8px">
+        <ElAlert v-if="(pbResult.missingFields || []).length" type="warning" :closable="false" show-icon class="u-mb-3">{{ tr('缺项：{0}', pbResult.missingFields.join(tr('、'))) }}</ElAlert>
+        <ElAlert v-for="(detail, field) in pbResult.reasons" :key="field" type="error" :closable="false" show-icon class="u-mb-3">
           <code>{{ field }}</code> {{ Object.hasOwn(batchReasons, field) ? batchReasons[field] : detail }}
         </ElAlert>
         <ElDisclosure :title="tr('查看原始准入结果')">
-          <pre class="mono" style="margin: 0; font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere">{{ JSON.stringify(pbResult, null, 2) }}</pre>
+          <pre class="mono u-m-0 u-size-12 u-pre-wrap u-anywhere">{{ JSON.stringify(pbResult, null, 2) }}</pre>
         </ElDisclosure>
       </div>
     </div>

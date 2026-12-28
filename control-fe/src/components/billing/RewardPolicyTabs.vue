@@ -179,18 +179,18 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
 
 <template>
   <!-- 11. B2C Referral Policy & Records Tab (finance) -->
-  <div v-if="tab === 'referrals' && canManageFinance" style="display: flex; flex-direction: column; gap: 16px">
+  <div v-if="tab === 'referrals' && canManageFinance" class="u-stack u-gap-5">
     <form class="card" @submit.prevent="saveReferralPolicy">
       <div class="card-header">
         <div>
-          <h2 style="display: inline-flex; align-items: center; gap: 6px"><Share2 :size="15" style="color: var(--accent)" /><span>{{ tr('邀请返佣全局策略') }}</span></h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('返佣比例与金额上限按十进制字符串存储；勾选「不限」时向后端传') }} <code class="mono">-1</code> {{ tr('哨兵。') }}</div>
+          <h2 class="u-inline-row-group"><Share2 :size="15" class="u-accent" /><span>{{ tr('邀请返佣全局策略') }}</span></h2>
+          <div class="u-caption u-mt-1">{{ tr('返佣比例与金额上限按十进制字符串存储；勾选「不限」时向后端传') }} <code class="mono">-1</code> {{ tr('哨兵。') }}</div>
         </div>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
+      <div class="card-body u-stack u-gap-4">
         <div class="switch-row-inline">
-          <div style="flex: 1">
-            <label :for="`${switchId}-ref-enabled`" style="cursor: pointer"><strong>{{ tr('启用邀请返佣') }}</strong></label>
+          <div class="u-grow">
+            <label :for="`${switchId}-ref-enabled`" class="u-clickable"><strong>{{ tr('启用邀请返佣') }}</strong></label>
             <div class="sub">{{ tr('关闭后新充值订单不再发放邀请返佣') }}</div>
           </div>
           <ElSwitch :id="`${switchId}-ref-enabled`" v-model="referralPolicyForm.enabled" :aria-label="tr('启用邀请返佣')" />
@@ -214,30 +214,28 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
           </div>
           <div class="field">
             <label>{{ tr('单笔返佣上限') }}</label>
-            <div style="display: flex; align-items: center; gap: 10px">
+            <div class="u-row u-gap-3">
               <ElInput
                 v-model="referralPolicyForm.perOrderCap"
-                class="mono num"
-                style="flex: 1"
+                class="mono num u-grow"
                 inputmode="decimal"
                 :disabled="referralPolicyForm.perOrderUnlimited"
                 :placeholder="referralPolicyForm.perOrderUnlimited ? tr('不限') : tr('例如 50.00')"
               />
-              <ElCheckbox v-model="referralPolicyForm.perOrderUnlimited" class="inline-check" style="white-space: nowrap; flex-shrink: 0">{{ tr('不限') }}</ElCheckbox>
+              <ElCheckbox v-model="referralPolicyForm.perOrderUnlimited" class="inline-check u-nowrap u-fixed">{{ tr('不限') }}</ElCheckbox>
             </div>
           </div>
           <div class="field">
             <label>{{ tr('邀请人累计上限') }}</label>
-            <div style="display: flex; align-items: center; gap: 10px">
+            <div class="u-row u-gap-3">
               <ElInput
                 v-model="referralPolicyForm.lifetimeCap"
-                class="mono num"
-                style="flex: 1"
+                class="mono num u-grow"
                 inputmode="decimal"
                 :disabled="referralPolicyForm.lifetimeUnlimited"
                 :placeholder="referralPolicyForm.lifetimeUnlimited ? tr('不限') : tr('例如 1000.00')"
               />
-              <ElCheckbox v-model="referralPolicyForm.lifetimeUnlimited" class="inline-check" style="white-space: nowrap; flex-shrink: 0">{{ tr('不限') }}</ElCheckbox>
+              <ElCheckbox v-model="referralPolicyForm.lifetimeUnlimited" class="inline-check u-nowrap u-fixed">{{ tr('不限') }}</ElCheckbox>
             </div>
             <span class="field-focus-tip">{{ tr('按币种分别累计') }}</span>
           </div>
@@ -251,10 +249,10 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
     </form>
 
     <div class="card">
-      <div class="card-header" style="flex-wrap: wrap; gap: 8px">
+      <div class="card-header u-wrap u-gap-3">
         <h2>{{ tr('邀请返佣发放与跳过明细') }}</h2>
-        <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-          <ElInput v-model="referralInviterFilter" class="mono inviter-filter" style="width: 240px" :aria-label="tr('邀请人 UUID')" :placeholder="tr('邀请人 UUID')" @keydown.enter="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1" />
+        <div class="u-actions-group">
+          <ElInput v-model="referralInviterFilter" class="mono inviter-filter u-w-field" :aria-label="tr('邀请人 UUID')" :placeholder="tr('邀请人 UUID')" @keydown.enter="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1" />
           <ElButton class="btn btn-primary btn-sm" :disabled="referralRecordsLoading" @click="referralPage === 1 ? loadReferralRecordsOnly() : referralPage = 1">{{ tr('检索') }}</ElButton>
         </div>
       </div>
@@ -284,13 +282,13 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
           <ElTableColumn :label="tr('返佣金额')">
             <template #default="{ row: r }">
               <ElTooltip :content="formatExactDecimal(r.amount, r.currency)">
-                <span class="num" style="white-space: nowrap; font-weight: 600">{{ formatChargeMoney(r.amount, r.currency) }}</span>
+                <span class="num u-nowrap u-semibold">{{ formatChargeMoney(r.amount, r.currency) }}</span>
               </ElTooltip>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('状态')">
             <template #default="{ row: r }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <ElTag :type="r.status === 'credited' ? 'success' : 'warning'" effect="light" size="small">{{ r.status === 'credited' ? tr('已入账') : r.status === 'skipped' ? tr('已跳过') : r.status }}</ElTag>
               </div>
             </template>
@@ -298,13 +296,13 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
           <ElTableColumn :label="tr('跳过原因')">
             <template #default="{ row: r }">
               <ElTooltip :content="r.reason || ''" :disabled="!r.reason">
-                <div style="font-size: 12px">{{ r.status === 'skipped' ? formatReferralSkipReason(r.reason) : '—' }}</div>
+                <div class="u-size-12">{{ r.status === 'skipped' ? formatReferralSkipReason(r.reason) : '—' }}</div>
               </ElTooltip>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('时间')">
             <template #default="{ row: r }">
-              <span class="num" style="white-space: nowrap">{{ fmtTime(r.createTime) }}</span>
+              <span class="num u-nowrap">{{ fmtTime(r.createTime) }}</span>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -318,19 +316,19 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
     <form class="card" @submit.prevent="saveCheckinPolicy">
       <div class="card-header">
         <div>
-          <h2 style="display: inline-flex; align-items: center; gap: 6px">
-            <CalendarCheck2 :size="15" style="color: var(--accent)" />
+          <h2 class="u-inline-row-group">
+            <CalendarCheck2 :size="15" class="u-accent" />
             <span>{{ tr('个人钱包每日签到赠金策略') }}</span>
           </h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
+          <div class="u-caption u-mt-1">
             {{ tr('按部署时区自然日防重，赠金直接入账至用户同币种个人预付钱包并写入') }} <code class="mono">checkin_bonus</code> {{ tr('流水；可配合 Turnstile 防刷。') }}
           </div>
         </div>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 14px; max-width: 920px">
+      <div class="card-body u-stack u-gap-4 u-limit-w-editor">
         <div class="switch-row-inline">
-          <div style="flex: 1">
-            <label :for="`${switchId}-checkin-enabled`" style="cursor: pointer"><strong>{{ tr('启用每日签到送赠金') }}</strong></label>
+          <div class="u-grow">
+            <label :for="`${switchId}-checkin-enabled`" class="u-clickable"><strong>{{ tr('启用每日签到送赠金') }}</strong></label>
             <div class="sub">{{ tr('关闭后门户将禁止新的签到领取，历史签到记录保留') }}</div>
           </div>
           <ElSwitch :id="`${switchId}-checkin-enabled`" v-model="checkinPolicyForm.enabled" :aria-label="tr('启用每日签到送赠金')" />
@@ -366,5 +364,5 @@ defineExpose({ loadReferralPolicyAndRecords, loadCheckinPolicy, loading })
 </template>
 
 <style scoped>
-.card-form-footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.card-form-footer { display: flex; justify-content: flex-end; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border-subtle); }
 </style>

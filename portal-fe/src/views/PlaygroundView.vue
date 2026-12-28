@@ -732,7 +732,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
       <!-- Left Config Panel -->
       <aside class="card pg-config">
         <div class="card-header">
-          <h2><Terminal :size="15" style="color: var(--accent)" /> {{ tr('调用参数') }}</h2>
+          <h2><Terminal :size="15" class="u-accent" /> {{ tr('调用参数') }}</h2>
         </div>
         <div class="card-body pg-config-body">
           <div class="field">
@@ -818,7 +818,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
       <!-- Right Interactive Execution Panel -->
       <section class="card pg-chat">
         <div class="card-header">
-          <h2><Sparkles :size="15" style="color: var(--accent)" /> {{ tr('对话与实时观测') }}</h2>
+          <h2><Sparkles :size="15" class="u-accent" /> {{ tr('对话与实时观测') }}</h2>
           <ElTag size="small" v-if="lastMeta" class="mono"
             :type="lastMeta.failed ? 'warning' : statusTagType(lastMeta.httpStatus)"> {{ tr('HTTP {0} · 首响 {1} · 总计 {2}ms', [lastMeta.httpStatus == null || lastMeta.httpStatus < 0 ? tr('未知') : lastMeta.httpStatus, fmtTtft(lastMeta.ttftMs), lastMeta.durationMs ?? '—']) }} </ElTag>
         </div>
@@ -840,7 +840,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
               @click="goTo('settings')">{{ tr('个人与团队设置') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
           </div>
           <div v-else-if="!messages.length" class="pg-empty">
-            <p style="margin: 0 0 10px; font-weight: 600; color: var(--text)">{{ tr('选择快捷测试问题或输入自定义 Prompt') }}</p>
+            <p class="u-after-row u-semibold u-text">{{ tr('选择快捷测试问题或输入自定义 Prompt') }}</p>
             <div class="sample-list">
               <ElButton link v-for="(sp, i) in samplePrompts" :key="i" class="sample-btn" @click="form.userPrompt = sp">
                 {{ sp }}
@@ -851,7 +851,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
           <div v-for="(m, idx) in messages" :key="idx" class="msg-bubble" :class="`msg-${m.role}`">
             <div class="msg-head">
               <strong>{{ m.role === 'user' ? tr('用户') : m.model }}</strong>
-              <span v-if="m.protocol" class="mono" style="font-size: 12px; color: var(--text-muted)">{{ m.protocol }}</span>
+              <span v-if="m.protocol" class="mono u-caption">{{ m.protocol }}</span>
             </div>
             <div v-if="m.reasoning" class="msg-reasoning">
               <ElDisclosure>
@@ -902,16 +902,16 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
           <span class="pg-req-id">
             <strong>{{ tr('请求号') }}</strong>
             <code class="mono">{{ lastMeta.requestId || '—' }}</code>
-            <ElButton v-if="knownRequestId(lastMeta.requestId)" class="btn btn-sm btn-ghost btn-icon"
-              style="width: 24px; height: 24px" :aria-label="tr('复制 Request ID')" @click="copyReqId"><Copy :size="12" /></ElButton>
+            <ElButton v-if="knownRequestId(lastMeta.requestId)" class="btn btn-sm btn-ghost btn-icon u-icon-box"
+              :aria-label="tr('复制 Request ID')" @click="copyReqId"><Copy :size="12" /></ElButton>
             <ElButton
-              v-if="knownRequestId(lastMeta.requestId) && session.user?.showInferenceLogs" class="btn btn-sm btn-ghost"
-              style="height: 24px; padding: 0 7px; font-size: 11.5px; color: var(--accent)" :disabled="running"
+              v-if="knownRequestId(lastMeta.requestId) && session.user?.showInferenceLogs" class="btn btn-sm btn-ghost u-compact-action u-accent"
+              :disabled="running"
               @click="goTo('inference', { requestId: lastMeta.requestId, model: lastMeta.model })">
               {{ tr('查推理详情') }}<ArrowUpRight :size="14" aria-hidden="true" /> </ElButton>
           </span>
           <template v-if="session.mode === 'demo' || lastMeta.output != null">
-            <span style="display: inline-flex; align-items: center; gap: 4px">
+            <span class="u-inline-row-group">
               <span>{{ tr('命中 {0} · 未命中 {1} · 输出 {2}', [lastMeta.cacheHit ?? '—', lastMeta.cacheMiss ?? '—', lastMeta.output ?? '—']) }}</span>
               <ContextTip
                 v-if="!team.internalUse"
@@ -957,7 +957,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
 .pg-layout {
   display: grid;
   grid-template-columns: 336px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--space-5);
   align-items: stretch;
   height: clamp(520px, calc(100dvh - 236px), 740px);
 }
@@ -973,16 +973,16 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
 .pg-config > .card-header,
 .pg-chat > .card-header {
   min-height: 54px;
-  padding: 12px 18px;
+  padding: var(--space-4) var(--space-5);
   flex-shrink: 0;
 }
 .pg-config-body {
   flex: 1;
   min-height: 0;
-  padding: 16px 18px;
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -991,28 +991,24 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
 .pg-config-body .zw-collapse :deep(.el-collapse-item__content) {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  padding-bottom: 16px;
+  gap: var(--space-4);
+  padding-bottom: var(--space-5);
 }
 .pg-select {
   width: 100%;
   min-width: 0;
-  height: var(--form-control-height);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 .pg-switch-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
 }
 .pg-switch-label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--space-3);
+  font-size: var(--font-size-13);
   cursor: pointer;
 }
 .pg-sys-field {
@@ -1026,17 +1022,17 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
   min-height: 78px;
   resize: none;
 }
-.pg-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-.pg-recovery { display: grid; gap: 10px; color: var(--text-secondary); line-height: 1.6; margin-top: 6px; font-size: 13px; }
-.notice { font-size: 13px; color: var(--danger); }
+.pg-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
+.pg-recovery { display: grid; gap: var(--space-3); color: var(--text-secondary); line-height: 1.6; margin-top: var(--space-2); font-size: var(--font-size-13); }
+.notice { font-size: var(--font-size-13); color: var(--danger); }
 .pg-live-note {
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: var(--space-2) var(--space-4);
   flex-shrink: 0;
-  padding: 8px 18px;
-  font-size: 12px;
+  padding: var(--space-3) var(--space-5);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
   background: var(--surface-subtle);
   border-bottom: 1px solid var(--border-subtle);
@@ -1044,10 +1040,10 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
 .pg-messages {
   flex: 1;
   min-height: 0;
-  padding: 16px 18px;
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-4);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
@@ -1056,74 +1052,74 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
   margin: auto;
   width: 100%;
   text-align: center;
-  padding: 20px 12px;
+  padding: var(--space-5) var(--space-4);
 }
-.sample-list { display: flex; flex-direction: column; gap: 8px; max-width: 560px; margin: 0 auto; }
+.sample-list { display: flex; flex-direction: column; gap: var(--space-3); max-width: 560px; margin: 0 auto; }
 .sample-btn {
   text-align: left;
   white-space: normal;
   line-height: 1.5;
   justify-content: flex-start;
   overflow-wrap: anywhere;
-  padding: 9px 12px;
-  border-radius: 9px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-apple), background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
-.sample-btn:hover { border-color: var(--accent); color: var(--text); background: #fff; }
+.sample-btn:hover { border-color: var(--accent); color: var(--text); background: var(--surface); }
 
-.msg-bubble { padding: 12px 14px; border-radius: 11px; border: 1px solid var(--border-subtle); flex-shrink: 0; }
-.msg-user { background: rgba(0, 113, 227, 0.06); border-color: rgba(0, 113, 227, 0.16); }
+.msg-bubble { padding: var(--space-4) var(--space-5); border-radius: var(--radius-md); border: 1px solid var(--border-subtle); flex-shrink: 0; }
+.msg-user { background: var(--accent-soft); border-color: var(--accent-soft); }
 .msg-assistant { background: var(--surface-subtle); }
-.msg-head { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 6px; color: var(--text-secondary); }
-.msg-body { font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
-.msg-reasoning { margin-bottom: 8px; font-size: 12px; color: var(--text-muted); }
-.msg-reasoning-body { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.04); white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
-.raw-sse-details { margin-top: 8px; border-top: 1px dashed var(--border); padding-top: 6px; font-size: 11.5px; color: var(--text-muted); }
-.raw-sse-pre { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: rgba(15, 23, 42, 0.04); max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: 11px; line-height: 1.45; }
+.msg-head { display: flex; justify-content: space-between; font-size: var(--font-size-12); margin-bottom: var(--space-2); color: var(--text-secondary); }
+.msg-body { font-size: var(--font-size-13); line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.msg-reasoning { margin-bottom: var(--space-3); font-size: var(--font-size-12); color: var(--text-muted); }
+.msg-reasoning-body { margin-top: var(--space-2); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-hover); white-space: pre-wrap; word-break: break-word; line-height: 1.55; }
+.raw-sse-details { margin-top: var(--space-3); border-top: 1px dashed var(--border); padding-top: var(--space-2); font-size: var(--font-size-12); color: var(--text-muted); }
+.raw-sse-pre { margin: var(--space-2) 0 0; padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-hover); max-height: 180px; overflow: auto; white-space: pre-wrap; word-break: break-all; font-size: var(--font-size-12); line-height: 1.45; }
 
 .pg-metrics {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  padding: 9px 18px;
+  padding: var(--space-3) var(--space-5);
   background: var(--surface-subtle);
   border-top: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
-.pg-req-id { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: 5px; }
+.pg-req-id { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: var(--space-2); }
 .pg-req-id code, .pg-cost { overflow-wrap: anywhere; }
 .pg-cost { margin-left: auto; color: var(--text); }
 .pg-input-bar {
   flex-shrink: 0;
-  padding: 12px 16px 14px;
+  padding: var(--space-4) var(--space-5) var(--space-5);
   border-top: 1px solid var(--border-subtle);
   background: var(--surface);
 }
 .pg-composer {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 10px 12px 9px;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4) var(--space-3);
   border: 1px solid var(--border-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   transition: border-color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast) var(--ease-apple), background-color var(--dur-fast) var(--ease-apple);
 }
 .pg-composer:hover {
-  border-color: rgba(0, 0, 0, 0.24);
+  border-color: color-mix(in srgb, var(--text) 24%, transparent);
 }
 .pg-composer:focus-within {
   background: var(--surface);
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.14);
+  box-shadow: var(--ring-focus);
 }
 .pg-prompt-input :deep(.el-textarea__inner) {
   width: 100%;
@@ -1133,7 +1129,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
   margin: 0;
   background: transparent;
   color: var(--text);
-  font: 13.5px/1.55 var(--font-sans);
+  font: var(--font-size-13)/1.55 var(--font-sans);
   outline: none;
   resize: none;
   overflow-y: auto;
@@ -1146,26 +1142,26 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding-top: 4px;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
 }
 .pg-composer-hint {
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
   user-select: none;
 }
 .pg-send-btn {
   height: 32px;
-  padding: 0 14px;
-  font-size: 13px;
-  border-radius: 8px;
+  padding: 0 var(--space-5);
+  font-size: var(--font-size-13);
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
 }
-@media (max-width: 1020px) {
+@media (width < 1200px) {
   .pg-layout { grid-template-columns: 1fr; height: auto; }
   .pg-config, .pg-chat { height: auto; }
   .pg-chat { min-height: 520px; }
   .pg-messages { max-height: 460px; }
-  .pg-actions .btn, #playground-debug-key .btn { min-height: 44px; white-space: normal; height: auto; }
+  .pg-actions .btn, #playground-debug-key .btn { min-height: var(--touch-control-height); white-space: normal; height: auto; }
 }
 </style>

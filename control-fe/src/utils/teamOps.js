@@ -64,6 +64,15 @@ function limit(n) {
   return n == null ? tr('待确认') : isUnknownSentinel(n) ? tr('未设上限') : String(n)
 }
 
+export function creditChange(before, after, currency) {
+  function limitText(value) {
+    if (compareDecimalStrings(value, '-1') === 0) return tr('未设上限')
+    if (!(compareDecimalStrings(value, '0') >= 0)) return tr('未记录')
+    return [currency, formatExactDecimal(value)].filter(Boolean).join(' ')
+  }
+  return tr('{0} → {1}', limitText(before), limitText(after))
+}
+
 export function settlement(team, wallet) {
   if (!['PREPAID', 'POSTPAID'].includes(team.billingMode)) return tr('计费信息待确认')
   const prepaid = team.billingMode === 'PREPAID'

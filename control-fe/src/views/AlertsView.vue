@@ -124,6 +124,7 @@ const histPage = ref(1)
 const histSize = ref(10)
 const editingRule = ref(false)
 const addChannel = ref(null)
+const channelChips = ref(null)
 const channelName = ref(null)
 const editorNotice = ref('')
 const savingRule = ref(false)
@@ -383,7 +384,7 @@ onBeforeUnmount(() => { revision++; clearEditor() })
         <h1>{{ pageMeta.title }}</h1>
         <p>{{ pageMeta.subtitle }}</p>
       </div>
-      <div style="display: flex; gap: 8px">
+      <div class="u-flex u-gap-3">
         <ElButton v-if="alertViewTab === 'history'" :loading="loading" @click="load">
           <RefreshCw :size="14" />
           <span>{{ tr('刷新') }}</span>
@@ -395,13 +396,13 @@ onBeforeUnmount(() => { revision++; clearEditor() })
       </div>
     </div>
 
-    <ElAlert v-if="unsupported" type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+    <ElAlert v-if="unsupported" type="warning" :closable="false" show-icon class="u-mb-5">
       <span>{{ tr('当前实时后端尚未开放') }} <code class="mono">/admin/alerts/*</code> {{ tr('告警配置接口，详见 API 差异清单。') }}</span>
     </ElAlert>
 
     <!-- Monitoring Feed (Default: #/alerts) -->
     <template v-if="alertViewTab === 'history'">
-      <section class="kpi-grid" style="margin-bottom: 18px">
+      <section class="kpi-grid u-mb-5">
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('近 24h 触发推送') }}</div>
           <div class="kpi-value num">{{ totalTriggers24h }}</div>
@@ -409,22 +410,22 @@ onBeforeUnmount(() => { revision++; clearEditor() })
         </div>
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('近 24h 高危告警') }}</div>
-          <div class="kpi-value num" :style="{ color: dangerHistoryCount ? '#b91c1c' : 'var(--text)' }">{{ dangerHistoryCount }}</div>
+          <div class="kpi-value num" :style="{ color: dangerHistoryCount ? 'var(--danger)' : 'var(--text)' }">{{ dangerHistoryCount }}</div>
           <div class="kpi-sub">{{ tr('需优先核查处置') }}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('近 24h 投递失败') }}</div>
-          <div class="kpi-value num" :style="{ color: failedDeliveryCount ? '#b91c1c' : 'var(--text)' }">{{ failedDeliveryCount }}</div>
+          <div class="kpi-value num" :style="{ color: failedDeliveryCount ? 'var(--danger)' : 'var(--text)' }">{{ failedDeliveryCount }}</div>
           <div class="kpi-sub">{{ tr('通知触达异常') }}</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('运行中告警规则') }}</div>
-          <div class="kpi-value num">{{ enabledRulesCount }} <span style="font-size: 14px; font-weight: 500; color: var(--text-muted)">/ {{ rules.length }}</span></div>
+          <div class="kpi-value num">{{ enabledRulesCount }} <span class="u-size-14 u-medium u-muted">/ {{ rules.length }}</span></div>
           <div class="kpi-sub">{{ tr('含 {0} 条高危 P0 策略', dangerRulesCount) }}</div>
         </div>
       </section>
 
-      <section class="card" style="overflow: hidden">
+      <section class="card u-clip">
         <div class="section-head-bar">
           <div class="section-head-left">
             <div class="section-head-title">
@@ -437,16 +438,16 @@ onBeforeUnmount(() => { revision++; clearEditor() })
           <span class="section-head-note">{{ tr('按触发时间倒序展示已触发并推送的告警') }}</span>
         </div>
         <div class="table-wrap">
-          <ElTable :data="pagedHistory" class="alerts-history-table" style="width: 100%" :empty-text="tr('所选时间窗口内暂无告警触发记录')">
+          <ElTable :data="pagedHistory" class="alerts-history-table u-width-full" :empty-text="tr('所选时间窗口内暂无告警触发记录')">
             <ElTableColumn :label="tr('时间')" width="155">
               <template #default="{ row: h }">
-                <span class="num" style="white-space: nowrap">{{ fmtTime(h.time) }}</span>
+                <span class="num u-nowrap">{{ fmtTime(h.time) }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('规则')" min-width="195">
               <template #default="{ row: h }">
                 <span class="rule-name-cell">
-                  <span style="font-weight: 600">{{ h.ruleName }}</span>
+                  <span class="u-semibold">{{ h.ruleName }}</span>
                   <ContextTip v-if="ruleExplain(h.ruleId)" :title="h.ruleName" :summary="ruleExplain(h.ruleId)" :width="320" />
                 </span>
               </template>
@@ -502,7 +503,7 @@ onBeforeUnmount(() => { revision++; clearEditor() })
     </template>
 
     <!-- Rules Management (#/alerts?tab=rules) -->
-    <section v-else-if="alertViewTab === 'rules'" class="card" style="overflow: hidden">
+    <section v-else-if="alertViewTab === 'rules'" class="card u-clip">
       <div class="section-head-bar">
         <div class="section-head-left">
           <div class="section-head-title">
@@ -514,11 +515,11 @@ onBeforeUnmount(() => { revision++; clearEditor() })
         <span class="section-head-note">{{ tr('每分钟由 Control 定时巡检评估') }}</span>
       </div>
       <div class="table-wrap">
-        <ElTable :data="filteredRules" class="alerts-rules-table" style="width: 100%" :empty-text="tr('暂无告警规则')">
+        <ElTable :data="filteredRules" class="alerts-rules-table u-width-full" :empty-text="tr('暂无告警规则')">
           <ElTableColumn :label="tr('规则名称')" min-width="210">
             <template #default="{ row: r }">
               <span class="rule-name-cell">
-                <span style="font-weight: 600">{{ r.name }}</span>
+                <span class="u-semibold">{{ r.name }}</span>
                 <ContextTip v-if="ruleExplain(r.id, r)" :title="r.name" :summary="ruleExplain(r.id, r)" :width="320" />
               </span>
             </template>
@@ -538,9 +539,9 @@ onBeforeUnmount(() => { revision++; clearEditor() })
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="tr('推送渠道')" min-width="180">
+          <ElTableColumn :label="tr('推送渠道')" min-width="242">
             <template #default="{ row: r }">
-              <div style="display: flex; gap: 4px; flex-wrap: wrap">
+              <div class="u-flex u-gap-2 u-wrap">
                 <ElTooltip v-for="id in r.channelIds" :key="id" :content="id" :disabled="!id">
                   <ElTag type="info" effect="light" size="small">{{ channelNames.get(id) || id }}</ElTag>
                 </ElTooltip>
@@ -550,7 +551,7 @@ onBeforeUnmount(() => { revision++; clearEditor() })
           </ElTableColumn>
           <ElTableColumn :label="tr('近 24h 触发')" width="110">
             <template #default="{ row: r }">
-              <span class="num" style="font-weight: 600; white-space: nowrap">{{ tr('{0} 次', r.triggered24h ?? 0) }}</span>
+              <span class="num u-semibold u-nowrap">{{ tr('{0} 次', r.triggered24h ?? 0) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('状态')" width="92">
@@ -578,22 +579,22 @@ onBeforeUnmount(() => { revision++; clearEditor() })
     </section>
 
     <!-- Notification Channels (#/alerts?tab=channels, under System Settings) -->
-    <section v-else style="margin-bottom: 18px">
+    <section v-else class="u-mb-5">
       <div v-if="channels.length" class="ch-grid">
         <article v-for="ch in channels" :key="ch.id" class="card ch-card">
-          <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 8px">
+          <div class="u-flex u-align-start u-between u-gap-3">
             <div>
-              <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap">
-                <span style="font-weight: 650; font-size: 14px; color: var(--text)">{{ ch.name }}</span>
+              <div class="u-actions-group">
+                <span class="u-semibold u-size-14 u-text">{{ ch.name }}</span>
                 <ElTag :type="kindMeta[ch.kind]?.tagType || 'info'" effect="light" size="small">{{ kindMeta[ch.kind]?.label || ch.kind }}</ElTag>
               </div>
-              <div class="mono" style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px; word-break: break-all">{{ ch.target }}</div>
+              <div class="mono u-caption u-mt-2 u-break-all">{{ ch.target }}</div>
             </div>
             <ElTag :type="ch.enabled ? 'success' : 'info'" effect="light" size="small">{{ ch.enabled ? tr('已启用') : tr('已停用') }}</ElTag>
           </div>
 
           <div class="ch-foot">
-            <span style="font-size: 11.5px; color: var(--text-muted)">
+            <span class="u-caption">
               {{ tr('最近推送：{0}', ch.lastSentAt ? fmtTime(ch.lastSentAt) : tr('尚未发送')) }}
             </span>
             <div v-if="canManage" class="alert-row-actions">
@@ -609,9 +610,9 @@ onBeforeUnmount(() => { revision++; clearEditor() })
           </div>
         </article>
       </div>
-      <div v-else class="card empty-state" style="padding: 28px 18px">
-        <div style="font-size: 13px">{{ tr('尚未配置飞书 / 企微 / 钉钉 / Webhook 通知渠道，点击右上角「新增通知渠道」即可接入。') }}</div>
-        <ElButton v-if="canManage" type="primary" size="small" style="margin-top: 12px" @click="openChannelModal()">
+      <div v-else class="card empty-state u-empty-section">
+        <div class="u-size-13">{{ tr('尚未配置飞书 / 企微 / 钉钉 / Webhook 通知渠道，点击右上角「新增通知渠道」即可接入。') }}</div>
+        <ElButton v-if="canManage" type="primary" size="small" class="u-mt-4" @click="openChannelModal()">
           <Plus :size="14" />
           <span>{{ tr('新增通知渠道') }}</span>
         </ElButton>
@@ -658,8 +659,9 @@ onBeforeUnmount(() => { revision++; clearEditor() })
                     :disabled="addingToRule || savingRule || ruleModal.channelIds.length >= channelLimit"
                     @click="openChannelModal(null, true)"><Plus :size="14" />{{ tr('新增通知渠道') }}</ElButton>
                 </div>
-                <div class="rule-channel-row">
-                  <ElTooltip v-for="id in ruleModal.channelIds" :key="id" :content="id" :disabled="!id">
+                <div ref="channelChips" class="rule-channel-row u-width-fit">
+                  <ElTooltip v-for="id in ruleModal.channelIds" :key="id" :content="id" :disabled="!id"
+                    :reference-el="channelChips" placement="right" :show-arrow="ruleModal.channelIds.length === 1">
                     <button class="channel-chip" type="button"
                       :disabled="addingToRule || savingRule" :aria-label="tr('移除 {0}', channelNames.get(id) || id)"
                       @click="ruleModal.channelIds = ruleModal.channelIds.filter(item => item !== id)">
@@ -706,7 +708,7 @@ onBeforeUnmount(() => { revision++; clearEditor() })
             <div v-if="!addingToRule" class="field">
               <label>{{ tr('启用状态') }}</label>
               <ElSegmented v-model="channelModal.enabled" :options="channelEnableOptions" :aria-label="tr('启用状态')" />
-              <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px">
+              <div class="u-caption u-mt-2">
                 {{ channelModal.enabled ? tr('开启后，告警规则触发时会向该 Webhook 推送通知。') : tr('暂不接收真实告警推送；可先保存后在列表点击「测试推送」验证连通性，再手动开启。') }}
               </div>
             </div>
@@ -729,29 +731,22 @@ onBeforeUnmount(() => { revision++; clearEditor() })
 </template>
 
 <style scoped>
-.alert-fields { display: flex; flex-direction: column; gap: 14px; }
-.linked-channel { padding: 14px; border-radius: 10px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
+.alert-fields { display: flex; flex-direction: column; gap: var(--space-5); }
+.linked-channel { padding: var(--space-5); border-radius: var(--radius-md); background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
 .linked-channel .sub { margin: 0; }
 .modal-footer { flex-wrap: wrap; }
-.rule-channel-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.rule-channel-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .rule-channel-row .catalog-picker { flex: 1 1 160px; }
-@media (min-width: 721px) {
+@media (min-width: 840px) {
   .alert-fields .el-segmented { width: 100%; }
-  /* Use the same control track as severity and description, even with an add button. */
-  .rule-channel-row:has(> .catalog-picker) {
-    display: grid;
-    grid-template-columns: subgrid;
-    column-gap: 18px;
-  }
   .rule-channel-row .catalog-picker { min-width: 0; width: 100%; }
-  .rule-channel-row > .btn { grid-column: 2 / -1; justify-self: start; }
 }
 .channel-chip {
   padding: 0;
   border: 0;
   background: transparent;
   cursor: pointer;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   max-width: 100%;
   text-align: left;
   color: var(--text-secondary);
@@ -763,65 +758,65 @@ onBeforeUnmount(() => { revision++; clearEditor() })
 .channel-chip:enabled:hover :deep(.el-tag) {
   background: var(--danger-soft);
   color: var(--danger);
-  border-color: rgba(198, 40, 40, 0.18);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
 }
 .channel-chip-tag { max-width: 100%; height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
-.tag-inline { display: inline-flex; align-items: center; gap: 4px; }
+.tag-inline { display: inline-flex; align-items: center; gap: var(--space-2); }
 .channel-chip svg { flex-shrink: 0; }
 .ch-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--space-5);
 }
 .ch-card {
-  padding: 15px 16px;
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-4);
 }
 .ch-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding-top: 10px;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
-@media (max-width: 900px) {
+@media (width < 901px) {
   .ch-grid { grid-template-columns: 1fr; }
 }
 .section-head-bar {
-  padding: 14px 18px;
+  padding: var(--space-5);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 .section-head-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .section-head-title {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-weight: 650;
-  font-size: 14px;
+  gap: var(--space-3);
+  font-weight: var(--weight-semibold);
+  font-size: var(--font-size-14);
 }
 .section-head-note {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .alert-row-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex-wrap: nowrap;
 }
 .alert-row-actions :deep(.el-button + .el-button) {
@@ -830,11 +825,11 @@ onBeforeUnmount(() => { revision++; clearEditor() })
 .rule-name-cell {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .alert-metric {
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   white-space: normal;
   word-break: normal;
   overflow-wrap: anywhere;

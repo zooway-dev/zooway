@@ -1,4 +1,26 @@
 import { tr } from '../i18n/index.js'
+import { formatNativeMetric } from './format.js'
+
+export function missingRateNames(keys) {
+  const labels = { cacheHit: tr('缓存命中'), cacheMiss: tr('输入(未命中)'), output: tr('输出'), videoOutputTokens: tr('视频输出 Token') }
+  return keys.map(key => Object.hasOwn(labels, key) ? labels[key] : formatNativeMetric(key)).join(tr('、'))
+}
+
+// Group protocols only when they share the same model, route and set of missing items.
+export function purchaseGaps(costs, tab, id) {
+  if (tab !== 'endpoints' && tab !== 'models') return []
+  return (costs || []).flatMap(cost => {
+    if (tab === 'endpoints' && id && id !== cost.endpointId) return []
+    const groups = new Map()
+    for (const gap of cost.purchaseGaps || []) {
+      if (tab === 'models' && id && id !== gap.publicModel) continue
+      const key = JSON.stringify([gap.publicModel, gap.missingRates])
+      if (!groups.has(key)) groups.set(key, { cost, model: gap.publicModel, rates: gap.missingRates, protocols: [] })
+      groups.get(key).protocols.push(gap.api)
+    }
+    return [...groups.values()]
+  })
+}
 
 export const quoteModes = {
   get NONE() { return tr('隐藏报价') },

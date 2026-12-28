@@ -7,6 +7,7 @@ import org.zooway.control.catalog.policy.IsolationInput
 import jakarta.servlet.http.HttpServletRequest
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.*
+import tools.jackson.databind.node.ObjectNode
 
 @RestController
 internal class OutboundAdminController(
@@ -28,9 +29,10 @@ internal class OutboundAdminController(
 
     @PutMapping("/admin/outbound/{kind}/{*id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    fun transport(request: HttpServletRequest, @PathVariable kind: String, @PathVariable id: String, @RequestBody value: RuntimeCatalog.Transport) {
+    fun transport(request: HttpServletRequest, @PathVariable kind: String, @PathVariable id: String,
+                  @RequestBody value: ObjectNode, @RequestParam(required = false) expectedRevision: Long?) {
         credentials.admin(request)
-        outbound.transport(kind, id, value)
+        outbound.transport(kind, id, value, expectedRevision)
     }
 
     @PutMapping("/admin/catalog/endpoints/{id}/compat-transform")

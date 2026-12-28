@@ -8,6 +8,7 @@ from pathlib import Path
 ROLES = ("gateway", "protocol", "control")
 TRANSPORTS = ("epoll", "uring")
 MODES = ("all", "errors", "off")
+WORKLOADS = ("chat-json", "messages-chat-json", "chat-sse", "messages-chat-sse")
 
 
 def positive(value):
@@ -60,6 +61,8 @@ def parse(argv=None):
             cmd.add_argument("--topology", required=True, choices=("A", "B", "C"))
             cmd.add_argument("--diagnostics", required=True, choices=MODES)
             cmd.add_argument("--transport", choices=TRANSPORTS, default="epoll")
+            cmd.add_argument("--workload", choices=WORKLOADS, default=argparse.SUPPRESS,
+                             help="compare native Chat and Messages converted to Chat, with --diagnostics off")
         if name != "train":
             cmd.add_argument("--settle-seconds", type=positive, default=900, help="maximum post-load ledger drain")
             cmd.add_argument("--warmup", choices=("ramp80", "fixed65", "short", "none"), default="ramp80")
@@ -88,6 +91,11 @@ def parse(argv=None):
         if isinstance(val, Path):
             setattr(args, key, val.resolve())
     cases = args.spec if args.command == "sweep" else [(args.topology, args.diagnostics, args.transport, 0)]
+    if hasattr(args, "workload"):
+        if args.diagnostics != "off":
+            parser.error("--workload requires --diagnostics off")
+        if getattr(args, "direct_control", False) or getattr(args, "capture_hops", False):
+            parser.error("--direct-control and --capture-hops require the original Chat SSE workload")
     if any(t == "uring" for _, _, t, _ in cases) != bool(args.uring_libs):
         parser.error("provide --uring-libs when using uring")
     if getattr(args, "capture_hops", False) and any(shape != "C" for shape, _, _, _ in cases):

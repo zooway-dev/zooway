@@ -79,16 +79,16 @@ function searchKey(event) {
 </template>
 
 <style scoped>
-.model-allowlist { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 4px; }
-.allowlist-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 12px; }
+.model-allowlist { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); margin-top: var(--space-2); }
+.allowlist-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); }
 .allowlist-tools strong { margin-right: auto; }
 .model-allowlist .el-checkbox { min-height: 30px; margin: 0; height: auto; }
-.allowlist-models :deep(.el-checkbox__label) { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: 6px; white-space: normal; }
-.allowlist-models { max-height: min(200px, 35vh); overflow-y: auto; overscroll-behavior: contain; padding: 4px; border: 1px solid var(--border); border-radius: var(--radius-sm); }
-.allowlist-models .el-checkbox { display: flex; padding: 6px 8px; border-radius: 6px; }
+.allowlist-models :deep(.el-checkbox__label) { display: flex; flex: 1; min-width: 0; align-items: center; flex-wrap: wrap; gap: var(--space-2); white-space: normal; }
+.allowlist-models { max-height: min(200px, 35vh); overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2); border: 1px solid var(--border); border-radius: var(--radius-sm); }
+.allowlist-models .el-checkbox { display: flex; padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); }
 .allowlist-models .el-checkbox:hover { background: var(--surface-hover); }
 .allowlist-models .el-checkbox.active { background: var(--accent-soft); color: var(--accent-soft-text); }
 .allowlist-models .el-checkbox:focus-within { outline: 2px solid var(--accent); outline-offset: -2px; }
 .allowlist-models .mono { flex: 1; overflow-wrap: anywhere; min-width: 0; }
-.allowlist-warning { color: var(--warn); font-size: 12px; }
+.allowlist-warning { color: var(--warn); font-size: var(--font-size-12); }
 </style>

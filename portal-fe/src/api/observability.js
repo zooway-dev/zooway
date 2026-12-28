@@ -1,3 +1,4 @@
+import { CHART_PALETTE } from '../../../common-fe/src/utils/palette.js'
 import { tr } from '../i18n/index.js'
 import { keyPrefix, validModelKey } from '../utils/modelKey.js'
 import { isUuid } from '../utils/supportReport.js'
@@ -22,7 +23,6 @@ function checkHistoryFilter(text, keyId = '') {
 }
 
 export function createObservabilityApi({ session, liveFetch, liveDownload }) {
-  const seriesColors = ['#0071e3', '#34c759', '#ff9500', '#5856d6', '#af52de', '#8e8e93']
 
   function demoRows(teamId, records) {
     if (!session.user?.teams?.some(team => team.id === teamId)) throw Object.assign(new Error('HTTP 404'), { status: 404 })
@@ -399,7 +399,7 @@ export function createObservabilityApi({ session, liveFetch, liveDownload }) {
       try {
         const data = await liveFetch(`/account/teams/${encodeURIComponent(teamId)}/analytics/overview?${q.toString()}`)
         for (const field of ['non200ByModelSeries', 'modelTtftSeries']) {
-          data[field]?.forEach((series, i) => { series.color ??= seriesColors[i % seriesColors.length] })
+          data[field]?.forEach((series, i) => { series.color ??= CHART_PALETTE[i % CHART_PALETTE.length] })
         }
         return { supported: true, ownedKeys, selectedKeyIds, data }
       } catch (err) {

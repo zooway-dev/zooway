@@ -119,14 +119,14 @@ function amountKnown(value, currency) {
 </template>
 
 <style scoped>
-.request-diagnosis { flex: none; font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere; }
-.diagnosis-body { display: grid; gap: 10px; }
-.evidence-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; line-height: 1.55; }
-.attempt { padding: 10px 12px; border-radius: 9px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); display: grid; gap: 7px; }
+.request-diagnosis { flex: none; font-size: var(--font-size-12); line-height: 1.55; overflow-wrap: anywhere; }
+.diagnosis-body { display: grid; gap: var(--space-3); }
+.evidence-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); line-height: 1.55; }
+.attempt { padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--surface-subtle); border: 1px solid var(--border-subtle); display: grid; gap: var(--space-3); }
 .attempt-ep { color: var(--text-secondary); }
-.attempt-facts { gap: 6px 16px; font-size: 12px; color: var(--text); }
-.ev-item { display: inline-flex; align-items: baseline; gap: 5px; }
+.attempt-facts { gap: var(--space-2) var(--space-5); font-size: var(--font-size-12); color: var(--text); }
+.ev-item { display: inline-flex; align-items: baseline; gap: var(--space-2); }
 .ev-k { color: var(--text-muted); }
-.ev-amount { font-weight: 600; color: var(--text); }
+.ev-amount { font-weight: var(--weight-semibold); color: var(--text); }
 .notice { color: var(--warn); }
 </style>

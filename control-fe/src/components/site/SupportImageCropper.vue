@@ -94,7 +94,7 @@ const previewStyle = computed(() => ({
 
 <template>
   <Teleport to="body">
-    <EditorDialog class="modal crop-dialog" ref="dialog" aria-labelledby="crop-title" @cancel="cancel">
+    <EditorDialog class="modal crop-dialog" size="md" ref="dialog" aria-labelledby="crop-title" @cancel="cancel">
       <div class="modal-inner">
         <div class="modal-header">
           <h3 id="crop-title">{{ tr('裁剪渠道图片') }}</h3>
@@ -149,33 +149,34 @@ const previewStyle = computed(() => ({
 </template>
 
 <style scoped>
-:global(.zw-editor.el-dialog.crop-dialog) { width: min(744px, 100vw - 28px); }
-p { margin: 0; color: var(--text-muted); line-height: 1.55; font-size: 13px; }
+p { margin: 0; color: var(--text-muted); line-height: 1.55; font-size: var(--font-size-13); }
 .error, [role="alert"] { color: var(--danger); }
-.crop-workspace { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) 166px; align-items: center; gap: 18px; }
-.stage { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); min-height: 150px; padding: 12px; background: var(--surface-subtle); border: 1px solid var(--border); border-radius: 12px; }
+.crop-workspace { display: grid; flex: none; grid-template-columns: minmax(0, 1fr) 166px; align-items: center; gap: var(--space-5); }
+.stage { display: grid; place-items: center; grid-template-columns: minmax(0, 1fr); min-height: 150px; padding: var(--space-4); background: var(--surface-subtle); border: 1px solid var(--border); border-radius: var(--radius-md); }
 .crop-surface { position: relative; overflow: hidden; cursor: crosshair; touch-action: none; user-select: none; }
 .crop-surface:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .crop-surface img { width: 100%; display: block; pointer-events: none; }
 .selection, .crop-preview img { transition-property: none; }
 .selection {
   position: absolute; cursor: move;
-  box-shadow: inset 0 0 0 2px white, inset 0 0 0 3px var(--accent), 0 0 0 100vmax rgba(11, 23, 42, .54);
+  outline: 100vmax solid var(--scrim);
+  border: 2px solid var(--surface);
+  box-shadow: var(--ring-selected);
 }
 .selection span { position: absolute; width: min(24px, 34%); height: min(24px, 34%); cursor: nwse-resize; }
-.selection span::after { content: ''; display: block; width: min(12px, 100%); height: min(12px, 100%); border-radius: 3px; border: 2px solid white; background: var(--accent); }
+.selection span::after { content: ''; display: block; width: min(12px, 100%); height: min(12px, 100%); border-radius: var(--radius-xs); border: 2px solid var(--surface); background: var(--accent); }
 [data-corner="nw"] { top: 0; left: 0; }
 .selection [data-corner="ne"] { top: 0; right: 0; transform: rotate(90deg); cursor: nesw-resize; }
 .selection [data-corner="sw"] { bottom: 0; left: 0; transform: rotate(-90deg); cursor: nesw-resize; }
 [data-corner="se"] { bottom: 0; right: 0; transform: rotate(180deg); }
-.crop-controls, .size-controls { display: grid; gap: 12px; }
-.crop-preview { position: relative; overflow: hidden; aspect-ratio: 1; background: white; box-shadow: 0 0 0 1px var(--border); border-radius: 6px; }
+.crop-controls, .size-controls { display: grid; gap: var(--space-4); }
+.crop-preview { position: relative; overflow: hidden; aspect-ratio: 1; background: var(--surface); box-shadow: var(--ring-border); border-radius: var(--radius-sm); }
 .crop-preview img { position: absolute; max-width: none; }
-.size-controls { gap: 4px; font-size: 13px; min-width: 0; }
-.num { font-size: 12px; color: var(--text-muted); }
-@media (max-width: 600px) {
-  .crop-workspace { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.size-controls { gap: var(--space-2); font-size: var(--font-size-13); min-width: 0; }
+.num { font-size: var(--font-size-12); color: var(--text-muted); }
+@media (width < 600px) {
+  .crop-workspace { grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
   .crop-controls { grid-template-columns: minmax(60px, 28%) minmax(0, 1fr); align-items: center; }
-  .modal-body { padding: 12px; }
+  .modal-body { padding: var(--space-4); }
 }
 </style>

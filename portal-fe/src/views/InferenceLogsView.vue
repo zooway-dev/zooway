@@ -550,9 +550,9 @@ onMounted(() => {
         <h1>{{ tr('推理记录与原件归档') }}</h1>
         <p>{{ tr('查看本人名下 Key 在当前团队产生的推理调用事件、SSE 组装回答及媒体/文件归档原件（时区：{0}）。', [tz]) }}</p>
       </div>
-      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+      <div class="u-actions-group">
         <div class="vis-switch">
-          <span style="font-size: 12.5px; color: var(--text-secondary)">{{ tr('显示个人推理记录') }}</span>
+          <span class="u-size-12 u-secondary">{{ tr('显示个人推理记录') }}</span>
           <ContextTip
             :title="tr('个人推理记录开关说明')"
             :summary="tr('控制您本人是否可在门户查询推理正文与下载原件归档；关闭仅隐藏门户展示，不影响模型正常调用、账务计费及平台合规审计。')"
@@ -561,7 +561,7 @@ onMounted(() => {
             :aria-label="tr('显示个人推理记录')" :model-value="visibilityOn" :disabled="visibilityBusy"
             @change="toggleVisibility($event)" />
         </div>
-        <div class="tabs" style="margin: 0" role="tablist">
+        <div class="tabs u-m-0" role="tablist">
           <ElButton link class="tab-btn" role="tab" :aria-selected="tab === 'logs'" :class="{ active: tab === 'logs' }"
             @click="tab = 'logs'"> {{ tr('推理日志') }} </ElButton>
           <ElButton link class="tab-btn" role="tab" :aria-selected="tab === 'archives'"
@@ -571,7 +571,7 @@ onMounted(() => {
     </div>
 
     <ElAlert :closable="false" show-icon type="warning" v-if="!visibilityOn"
-      class="action-alert" style="margin-bottom: 16px">
+      class="action-alert u-mb-5">
       <span>{{ tr('个人推理记录已关闭。您仍可查看本人在当前团队的归档清单。开启后可查看推理明细和下载原件。运营审计不受影响。') }}</span>
       <ElButton class="btn btn-sm btn-primary" :disabled="visibilityBusy" @click="toggleVisibility(true)">
         {{ visibilityBusy ? tr('开启中…') : tr('立即开启查看') }}
@@ -579,7 +579,7 @@ onMounted(() => {
     </ElAlert>
 
     <!-- Shared Time Range & Filter Toolbar -->
-    <div class="card card-pad" style="margin-bottom: 16px">
+    <div class="card card-pad u-mb-5">
       <div class="filter-bar">
         <TimeRangePicker
           v-model="timeRange"
@@ -591,16 +591,16 @@ onMounted(() => {
 
         <template v-if="tab === 'logs'">
           <form class="direct-lookup" @submit.prevent="openDetail(filters.directRequestId)">
-            <ElInput v-model="filters.directRequestId" class="mono" :placeholder="tr('按 Request ID 直查详情…')"
-              style="width: 220px" />
+            <ElInput v-model="filters.directRequestId" class="mono u-w-value" :placeholder="tr('按 Request ID 直查详情…')"
+              />
             <ElButton native-type="submit" class="btn" :disabled="!filters.directRequestId.trim() || !visibilityOn">
               <Search :size="14" /> {{ tr('直查') }} </ElButton>
           </form>
         </template>
 
         <template v-else>
-          <ElInput v-model="filters.archiveRequestId" class="mono" :placeholder="tr('按 Request ID 过滤（可选）')"
-            style="width: 230px" />
+          <ElInput v-model="filters.archiveRequestId" class="mono u-w-field" :placeholder="tr('按 Request ID 过滤（可选）')"
+            />
           <PortalEntitySelect id="archive-key-picker" :items="archiveKeyOptions" :model-value="archiveKeyId"
             :label="tr('选择归档 Key')" :hint="tr('搜索名称、ID、标签或密钥前缀')" :placeholder="tr('按历史 ID 查询')"
             @update:model-value="filters.archiveKeyId = $event" />
@@ -678,16 +678,16 @@ onMounted(() => {
       <div class="table-wrap">
         <ElTable class="zw-table" table-layout="auto" :data="logsItems" row-key="requestId">
           <ElTableColumn :label="tr('时间')">
-            <template #default="{ row }"><div class="num" style="white-space: nowrap">{{ formatTime(row.timestamp) }}</div></template>
+            <template #default="{ row }"><div class="num u-nowrap">{{ formatTime(row.timestamp) }}</div></template>
           </ElTableColumn>
           <ElTableColumn label="Request ID">
-            <template #default="{ row }"><div class="mono" style="font-size: 12px">{{ row.requestId }}</div></template>
+            <template #default="{ row }"><div class="mono u-size-12">{{ row.requestId }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('协议 API')">
-            <template #default="{ row }"><div class="mono" style="font-size: 12px">{{ row.api || tr('接口未记录') }}</div></template>
+            <template #default="{ row }"><div class="mono u-size-12">{{ row.api || tr('接口未记录') }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('公开模型 / 请求操作')">
-            <template #default="{ row }"><div class="mono" style="overflow-wrap: anywhere">{{ requestOperation(row).title }}</div></template>
+            <template #default="{ row }"><div class="mono u-anywhere">{{ requestOperation(row).title }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('状态码')">
             <template #default="{ row }">
@@ -710,7 +710,7 @@ onMounted(() => {
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')">
             <template #default="{ row }">
-              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <div class="u-flex u-gap-2 u-wrap">
                 <ElButton class="btn btn-sm" @click="openDetail(row.requestId)">
                   <Eye :size="13" /> {{ tr('查看详情') }} </ElButton>
                 <ElTooltip v-if="row.httpStatus == null || row.httpStatus < 0 || row.httpStatus >= 400" :content="tr('只复制排障字段，不含对话和密钥')">
@@ -722,7 +722,7 @@ onMounted(() => {
             </template>
           </ElTableColumn>
           <template #empty>
-            <span v-if="!logsLoading"><FileText :size="20" style="opacity: 0.4; margin-bottom: 6px" />
+            <span v-if="!logsLoading"><FileText :size="20" class="u-disabled u-mb-2" />
             <div v-if="!visibilityOn">{{ tr('已关闭个人推理记录展示') }}</div>
             <div v-else-if="!logsError">{{ logsQueried ? tr('所选条件下暂无推理日志记录') : tr('筛选已更改，点击查询查看记录。') }}</div></span>
           </template>
@@ -731,7 +731,7 @@ onMounted(() => {
 
       <div v-if="logsTotal > logsPageSize" class="pager">
         <span class="sub">{{ tr('第 {0} / {1} 页', [logsPage, totalLogPages]) }}</span>
-        <div style="display: flex; gap: 6px">
+        <div class="u-flex u-gap-2">
           <ElButton class="btn btn-sm" :disabled="logsPage <= 1 || logsLoading" @click="logsPage--; loadLogs()">{{ tr('上一页') }}</ElButton>
           <ElButton class="btn btn-sm" :disabled="logsPage >= totalLogPages || logsLoading"
             @click="logsPage++; loadLogs()">{{ tr('下一页') }}</ElButton>
@@ -757,11 +757,11 @@ onMounted(() => {
       <div class="table-wrap">
         <ElTable class="zw-table" table-layout="auto" :data="archivesItems" row-key="id">
           <ElTableColumn :label="tr('归档时间')">
-            <template #default="{ row: item }"><div class="num" style="white-space: nowrap">{{ formatTime(item.archivedAt || item.createdAt) }}</div></template>
+            <template #default="{ row: item }"><div class="num u-nowrap">{{ formatTime(item.archivedAt || item.createdAt) }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('请求号 / Key ID')">
             <template #default="{ row: item }">
-              <div class="mono" style="font-size: 12px">
+              <div class="mono u-size-12">
                 {{ item.requestId || '—' }}
                 <div v-if="isUuid(item.keyId)" class="sub">{{ item.keyId }}</div>
               </div>
@@ -771,7 +771,7 @@ onMounted(() => {
             <template #default="{ row: item }"><ElTooltip :content="item.kind || ''"><ElTag size="small" type="info">{{ formatArchiveKind(item.kind) }}</ElTag></ElTooltip></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('媒体类型')">
-            <template #default="{ row: item }"><div class="mono" style="font-size: 12px">{{ item.contentType || item.mediaType || 'application/octet-stream' }}</div></template>
+            <template #default="{ row: item }"><div class="mono u-size-12">{{ item.contentType || item.mediaType || 'application/octet-stream' }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('大小')">
             <template #default="{ row: item }">
@@ -783,8 +783,8 @@ onMounted(() => {
           </ElTableColumn>
           <ElTableColumn :label="tr('文件名 / SHA-256')">
             <template #default="{ row: item }">
-              <div class="mono" style="font-size: 12px">{{ item.filename || item.id }}</div>
-              <div v-if="item.sha256" class="mono" style="font-size: 11px; color: var(--text-muted)">{{ item.sha256.slice(0, 16) }}…</div>
+              <div class="mono u-size-12">{{ item.filename || item.id }}</div>
+              <div v-if="item.sha256" class="mono u-caption">{{ item.sha256.slice(0, 16) }}…</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')">
@@ -797,7 +797,7 @@ onMounted(() => {
             </template>
           </ElTableColumn>
           <template #empty>
-            <span v-if="!archivesError"><FileArchive :size="20" style="opacity: 0.4; margin-bottom: 6px" />
+            <span v-if="!archivesError"><FileArchive :size="20" class="u-disabled u-mb-2" />
             <div role="status">{{ archivesLoading ? tr('读取中…') : archivesQueried ? tr('当前筛选条件下暂无归档原件') : tr('调整筛选后，点击查询查看归档。') }}</div></span>
           </template>
         </ElTable>
@@ -816,12 +816,12 @@ onMounted(() => {
         <div class="modal-header">
           <div>
             <h3>{{ tr('推理详情 ·') }} <span class="mono">{{ detailState.requestId }}</span></h3>
-            <div v-if="detailState.operation" style="margin-top: 6px; overflow-wrap: anywhere">
+            <div v-if="detailState.operation" class="u-mt-2 u-anywhere">
               <strong>{{ tr('API / 路径') }}</strong> <span class="mono">{{ requestOperation(detailState.operation).detail }}</span>
             </div>
-            <div v-if="detailState.capture" class="sub" style="margin-top: 2px"> {{ tr('采集级别：') }} <span class="mono">{{ detailState.capture }}</span> {{ tr('· 已加载 {0} 条事件', [detailState.events.length]) }} </div>
+            <div v-if="detailState.capture" class="sub u-mt-1"> {{ tr('采集级别：') }} <span class="mono">{{ detailState.capture }}</span> {{ tr('· 已加载 {0} 条事件', [detailState.events.length]) }} </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <div class="u-actions-group">
             <ElButton v-if="!detailLoading" class="btn btn-sm" @click="copyDetailReport">
               <Copy :size="13" /> {{ tr('复制报障信息') }} </ElButton>
             <ElButton class="btn btn-sm" @click="detailRawMode = !detailRawMode">
@@ -834,7 +834,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="modal-body" style="max-height: 70vh; overflow-y: auto">
+        <div class="modal-body u-scroll-panel">
           <div v-if="detailLoading" class="empty-state">{{ tr('正在加载推理事件流…') }}</div>
           <ElAlert :closable="false" show-icon type="error" v-else-if="detailError">
             {{ detailError }}
@@ -912,7 +912,7 @@ onMounted(() => {
               <div v-if="!assembledAttempts.length" class="empty-state">{{ tr('暂无可展示的推理事件') }}</div>
               <div v-for="att in assembledAttempts" :key="att.attemptId" class="attempt-card">
                 <div class="attempt-head">
-                  <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+                  <div class="u-actions u-gap-2">
                     <ElTag size="small" type="info" class="mono">{{ tr('尝试 {0}', [att.attemptId]) }}</ElTag>
                     <ElTag size="small" type="info">{{ att.mode }}</ElTag>
                     <ElTag size="small" type="info" v-if="att.ttftMs != null" class="num">TTFT {{ formatDurationMs(att.ttftMs) }}</ElTag>
@@ -921,13 +921,13 @@ onMounted(() => {
                     <ElTag size="small" type="warning" v-if="att.projectionIncomplete">{{ tr('内容截断') }}</ElTag>
                     <ElTag size="small" type="warning" v-if="att.invalidEvents">{{ tr('异常帧 {0}', [att.invalidEvents]) }}</ElTag>
                   </div>
-                  <div v-if="Object.keys(att.finishReasons || {}).length" class="mono" style="font-size: 11.5px; color: var(--text-muted)">
+                  <div v-if="Object.keys(att.finishReasons || {}).length" class="mono u-caption">
                     finish: {{ Object.entries(att.finishReasons).map(([k, v]) => `#${k}=${v}`).join(', ') }}
                   </div>
                 </div>
 
                 <ElAlert :closable="false" show-icon type="warning" v-if="att.reason || att.lastIssue"
-                  style="margin: 8px 0">
+                  class="u-my-3">
                   <strong v-if="att.reason">{{ tr('{0}：', [att.reason]) }}</strong> {{ att.lastIssue || tr('上游未正常结束流') }}
                 </ElAlert>
 
@@ -937,7 +937,7 @@ onMounted(() => {
                     <div v-for="(part, idx) in cand.parts" :key="idx" class="part-block" :class="`part-${part.type}`">
                       <div class="part-label">
                         <span>{{ partTypeLabel(part.type) }}</span>
-                        <span v-if="part.at" class="mono" style="font-size: 11px; color: var(--text-muted)">{{ part.at }}</span>
+                        <span v-if="part.at" class="mono u-caption">{{ part.at }}</span>
                       </div>
                       <pre class="part-content">{{ part.value }}</pre>
                     </div>
@@ -954,9 +954,9 @@ onMounted(() => {
                   <pre class="part-content">{{ JSON.stringify(att.events.map(e => ({ event: e.event, payload: e.payload })), null, 2) }}</pre>
                 </div>
 
-                <div v-if="att.unfinishedEvent || att.unfinishedBytes != null" class="sub" style="margin-top: 8px"> {{ tr('未完成尾部缓冲：{0}（{1}）', [att.unfinishedEvent || tr('无名称'), formatBytes(att.unfinishedBytes)]) }} </div>
-                <div v-if="att.usage" class="usage-strip num" style="display: flex; flex-wrap: wrap; gap: 10px; align-items: center">
-                  <strong style="color: var(--text)">{{ tr('用量：') }}</strong>
+                <div v-if="att.unfinishedEvent || att.unfinishedBytes != null" class="sub u-mt-3"> {{ tr('未完成尾部缓冲：{0}（{1}）', [att.unfinishedEvent || tr('无名称'), formatBytes(att.unfinishedBytes)]) }} </div>
+                <div v-if="att.usage" class="usage-strip num u-actions-group">
+                  <strong class="u-text">{{ tr('用量：') }}</strong>
                   <span v-if="att.usage.promptTokens != null">{{ tr('输入') }} <strong>{{ formatCount(att.usage.promptTokens, tr('未知')) }}</strong></span>
                   <span v-if="att.usage.cacheHitTokens != null || att.usage.cachedTokens != null">{{ tr('缓存命中') }} <strong>{{ formatCount(att.usage.cacheHitTokens ?? att.usage.cachedTokens, tr('未知')) }}</strong></span>
                   <span v-if="att.usage.completionTokens != null || att.usage.outputTokens != null">{{ tr('输出') }} <strong>{{ formatCount(att.usage.completionTokens ?? att.usage.outputTokens, tr('未知')) }}</strong></span>
@@ -968,7 +968,7 @@ onMounted(() => {
 
             <pre v-else class="raw-json">{{ JSON.stringify(detailState.events, null, 2) }}</pre>
 
-            <div v-if="detailState.nextCursor" style="display: flex; justify-content: center; margin-top: 12px">
+            <div v-if="detailState.nextCursor" class="u-flex u-center u-mt-4">
               <ElButton class="btn btn-sm" :disabled="detailBusyMore" @click="loadMoreEvents">
                 {{ detailBusyMore ? tr('加载中…') : tr('加载更多事件（nextCursor）') }}
               </ElButton>
@@ -981,47 +981,46 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.filter-feedback { margin: 12px 16px 0; width: auto; }
+.filter-feedback { margin: var(--space-4) var(--space-5) 0; width: auto; }
 .inference-detail .modal-header { flex-wrap: wrap; overflow-wrap: anywhere; }
 .inference-detail .modal-body > * { flex-shrink: 0; }
-.related-panel { padding: 14px; border-radius: var(--radius-md); background: var(--surface-subtle); font-size: 13px; overflow-wrap: anywhere; }
-.related-panel .filter-bar { margin: 0 0 10px; }
-.archive-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-@media (max-width: 560px) {
-  .inference-detail .modal-header, .inference-detail .modal-body { padding: 12px; }
+.related-panel { padding: var(--space-5); border-radius: var(--radius-md); background: var(--surface-subtle); font-size: var(--font-size-13); overflow-wrap: anywhere; }
+.related-panel .filter-bar { margin: 0 0 var(--space-3); }
+.archive-file { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: var(--space-4); }
+@media (width < 600px) {
+  .inference-detail .modal-header, .inference-detail .modal-body { padding: var(--space-4); }
   .inference-detail .btn-sm { height: auto; min-height: 40px; white-space: normal; }
 }
 :deep(#archive-key-picker) { width: min(240px, 100%); }
 #archive-key-id { flex: 1 1 260px; max-width: 360px; }
 #archive-key-hint { width: 100%; }
-.vis-switch { display: inline-flex; align-items: center; gap: 8px; padding: 4px 10px; border-radius: 9px; background: var(--surface); border: 1px solid var(--border); }
-.field-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); }
-.direct-lookup { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
-.log-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; margin-top: 12px; }
+.vis-switch { display: inline-flex; align-items: center; gap: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--surface); border: 1px solid var(--border); }
+.field-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-secondary); }
+.direct-lookup { display: inline-flex; align-items: center; gap: var(--space-2); margin-left: auto; }
+.log-filters { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); margin-top: var(--space-4); }
 .log-filters .field { min-width: 0; flex: 1 1 202px; }
 .log-filters .log-outcome { flex-basis: 136px; }
 .log-filters .historical-key { flex-basis: 305px; }
-#log-key-id { font-size: 12px; }
+#log-key-id { font-size: var(--font-size-12); }
 .log-filters .field > :is(input, select, button) { width: 100%; }
 #log-filter-hint { width: 100%; }
 #log-filter-hint:empty { display: none; }
-@media (max-width: 560px) {
+@media (width < 600px) {
   .direct-lookup { width: 100%; }
   .direct-lookup .el-input { flex: 1; min-width: 0; }
   .log-filters .field:not(.log-outcome) { flex-basis: 100%; }
 }
-.pager { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; border-top: 1px solid var(--border-subtle); }
-:global(.zw-editor.el-dialog.modal.inference-detail) { width: min(860px, 94vw); }
-.attempt-card { border: 1px solid var(--border-subtle); border-radius: 12px; padding: 12px 14px; background: var(--surface-subtle); margin-bottom: 12px; }
-.attempt-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
-.cand-list { display: flex; flex-direction: column; gap: 10px; }
-.cand-title { font-size: 12px; font-weight: 600; color: var(--text-muted); margin-bottom: 4px; }
-.part-block { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: 9px; padding: 9px 11px; margin-bottom: 6px; }
-.part-reasoning { background: rgba(118, 118, 128, 0.05); border-style: dashed; }
-.part-tool_call { background: rgba(0, 113, 227, 0.04); border-color: rgba(0, 113, 227, 0.18); }
-.part-label { display: flex; justify-content: space-between; align-items: center; font-size: 11.5px; font-weight: 600; color: var(--text-secondary); margin-bottom: 5px; }
-.part-content { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: 12.5px; line-height: 1.55; font-family: inherit; }
-.part-tool_call .part-content { font-family: var(--font-mono); font-size: 12px; }
-.usage-strip { margin-top: 8px; padding: 6px 9px; border-radius: 7px; background: rgba(0, 0, 0, 0.03); font-size: 11.5px; color: var(--text-secondary); overflow-x: auto; }
-.raw-json { margin: 0; padding: 12px; border-radius: 10px; background: var(--code-bg, #1c1c1e); color: #f5f5f7; font-size: 12px; line-height: 1.5; overflow: auto; }
+.pager { display: flex; justify-content: space-between; align-items: center; padding: var(--space-4) var(--space-5); border-top: 1px solid var(--border-subtle); }
+.attempt-card { border: 1px solid var(--border-subtle); border-radius: var(--radius-md); padding: var(--space-4) var(--space-5); background: var(--surface-subtle); margin-bottom: var(--space-4); }
+.attempt-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.cand-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.cand-title { font-size: var(--font-size-12); font-weight: var(--weight-semibold); color: var(--text-muted); margin-bottom: var(--space-2); }
+.part-block { background: var(--surface); border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-2); }
+.part-reasoning { background: var(--segment-bg); border-style: dashed; }
+.part-tool_call { background: color-mix(in srgb, var(--accent) 4%, transparent); border-color: color-mix(in srgb, var(--accent) 24%, transparent); }
+.part-label { display: flex; justify-content: space-between; align-items: center; font-size: var(--font-size-12); font-weight: var(--weight-semibold); color: var(--text-secondary); margin-bottom: var(--space-2); }
+.part-content { margin: 0; white-space: pre-wrap; word-break: break-word; font-size: var(--font-size-12); line-height: 1.55; font-family: inherit; }
+.part-tool_call .part-content { font-family: var(--font-mono); font-size: var(--font-size-12); }
+.usage-strip { margin-top: var(--space-3); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); background: var(--surface-hover); font-size: var(--font-size-12); color: var(--text-secondary); overflow-x: auto; }
+.raw-json { margin: 0; padding: var(--space-4); border-radius: var(--radius-md); background: var(--text); color: var(--bg); font-size: var(--font-size-12); line-height: 1.5; overflow: auto; }
 </style>

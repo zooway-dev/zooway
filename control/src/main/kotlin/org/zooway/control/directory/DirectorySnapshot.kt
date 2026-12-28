@@ -33,4 +33,7 @@ internal data class DirectoryObject(val type: String, val externalId: String, va
     val awaitingDisableReview get() = payload.path("awaitingDisableReview").asBoolean(false)
 }
 
-internal data class DirectoryOwnerState(val active: Boolean, val authorization: String)
+internal data class DirectoryOwnerState(val id: UUID, val active: Boolean, val operator: Boolean, val authorization: String)
+internal data class DirectoryTeamState(val id: UUID, val name: String, val parent: UUID)
+internal data class DirectoryGrantState(val user: UUID, val team: UUID, val department: String,
+    val admin: Boolean, val sources: List<String>)

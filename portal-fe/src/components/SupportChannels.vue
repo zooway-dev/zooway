@@ -37,7 +37,8 @@ function position() {
   if (!opened.value || !panel.value) return
   const button = trigger.value.ref.getBoundingClientRect()
   const width = document.documentElement.clientWidth
-  capacity.value = width < 448 ? 1 : width < 654 ? 2 : 3
+  capacity.value = window.matchMedia('(width < 600px)').matches ? 1
+    : window.matchMedia('(width < 840px)').matches ? 2 : 3
   const ideal = columns.value === 1 && cards.value.length > 1 ? 302 : 222 + 202 * (columns.value - 1)
   const size = Math.min(ideal, width - 24)
   const left = Math.max(12, Math.min(button.left + (button.width - size) / 2, width - size - 12))
@@ -147,41 +148,42 @@ onBeforeUnmount(closed)
 
 <style scoped>
 .support { flex: none; display: flex; }
-.support-trigger { gap: 5px; padding-inline: 7px; white-space: nowrap; }
+.support-trigger { gap: var(--space-2); padding-inline: var(--space-3); white-space: nowrap; }
 .support-trigger[aria-expanded="true"] { color: var(--accent-soft-text); background: var(--accent-soft); }
 .support-panel {
-  position: fixed; inset: auto; padding: 10px 0 0; margin: 0; border: 0;
+  position: fixed; inset: auto; padding: var(--space-3) 0 0; margin: 0; border: 0;
   background: transparent; color: var(--text); overflow: visible;
 }
 .support-content {
-  padding: 10px 14px 14px; background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+  padding: var(--space-3) var(--space-5) var(--space-5); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal); max-height: calc(100dvh - 80px); overflow-y: auto;
 }
-.support-title, .state { display: flex; align-items: center; gap: 4px; }
-.support-title { margin: 0 -4px 8px 0; }
-.support-title strong { flex: 1; font-size: 13px; white-space: nowrap; }
-.count, .state, .unavailable, .support-note { color: var(--text-muted); font-size: 12px; line-height: 1.5; }
-.state { justify-content: center; min-height: 64px; gap: 8px; }
+.support-title, .state { display: flex; align-items: center; gap: var(--space-2); }
+.support-title { margin: 0 calc(-1 * var(--space-2)) var(--space-3) 0; }
+.support-title strong { flex: 1; font-size: var(--font-size-13); white-space: nowrap; }
+.count, .state, .unavailable, .support-note { color: var(--text-muted); font-size: var(--font-size-12); line-height: 1.5; }
+.state { justify-content: center; min-height: 64px; gap: var(--space-3); }
 .support-strip {
-  display: grid; grid-auto-flow: column; gap: 10px; overflow-x: auto; overscroll-behavior-x: contain;
-  grid-auto-columns: calc((100% + 10px) / var(--columns) - 10px); scroll-snap-type: x mandatory; scrollbar-width: none;
+  display: grid; grid-auto-flow: column; gap: var(--space-3); overflow-x: auto; overscroll-behavior-x: contain;
+  grid-auto-columns: calc((100% + var(--space-3)) / var(--columns) - var(--space-3));
+  scroll-snap-type: x mandatory; scrollbar-width: none;
 }
 .support-card {
-  scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; gap: 6px;
-  border: 1px solid var(--border); background: var(--surface-subtle); padding: 12px;
-  border-radius: 12px; color: var(--text); text-align: center; overflow-wrap: anywhere; white-space: normal;
+  scroll-snap-align: start; display: flex; flex-direction: column; align-items: center; gap: var(--space-2);
+  border: 1px solid var(--border); background: var(--surface-subtle); padding: var(--space-4);
+  border-radius: var(--radius-md); color: var(--text); text-align: center; overflow-wrap: anywhere; white-space: normal;
 }
 a.support-card { text-decoration: none; }
 a.support-card:hover, a.support-card:focus-visible { border-color: var(--accent); background: var(--accent-soft); }
 a.support-card:focus-visible { outline-offset: -3px; }
-.support-card strong { font-size: 13px; line-height: 1.45; }
-.support-card strong svg { vertical-align: -2px; color: var(--accent); }
-.support-card img, .unavailable { width: 100%; aspect-ratio: 1; object-fit: contain; background: white; }
+.support-card strong { font-size: var(--font-size-13); line-height: 1.45; }
+.support-card strong svg { vertical-align: -2px; color: var(--accent-soft-text); }
+.support-card img, .unavailable { width: 100%; aspect-ratio: 1; object-fit: contain; background: var(--surface); }
 .unavailable { display: grid; place-items: center; }
-.contact-icon { margin-block: 10px; color: var(--accent); }
+.contact-icon { margin-block: var(--space-3); color: var(--accent-soft-text); }
 @media (prefers-reduced-motion: no-preference) { .support-strip { scroll-behavior: smooth; } }
-@media (max-width: 1159px) {
-  .support-trigger { padding-inline: 4px; width: 30px; }
+@media (width < 1200px) {
+  .support-trigger { padding-inline: var(--space-2); width: 30px; }
   .support-trigger span { display: none; }
 }
 @media (pointer: coarse) {

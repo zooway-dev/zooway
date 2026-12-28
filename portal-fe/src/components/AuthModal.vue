@@ -462,14 +462,14 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
           <X :size="16" :stroke-width="1.8" />
         </ElButton>
       </div>
-      <div style="padding: 12px 20px 0">
-        <div class="tabs" style="width: 100%; display: flex" role="tablist">
-          <ElButton link class="tab-btn" role="tab" style="flex: 1; justify-content: center"
+      <div class="u-inset-title">
+        <div class="tabs u-flex u-width-full" role="tablist">
+          <ElButton link class="tab-btn u-grow u-center" role="tab"
             :aria-selected="authTab === 'login'" :class="{ active: authTab === 'login' }" @click="authTab = 'login'"> {{ tr('账号登录') }} </ElButton>
-          <ElButton link class="tab-btn" role="tab" style="flex: 1; justify-content: center"
+          <ElButton link class="tab-btn u-grow u-center" role="tab"
             :aria-selected="authTab === 'register'" :class="{ active: authTab === 'register' }"
             @click="authTab = 'register'"> {{ tr('邮箱注册') }} </ElButton>
-          <ElButton link class="tab-btn" role="tab" style="flex: 1; justify-content: center"
+          <ElButton link class="tab-btn u-grow u-center" role="tab"
             :aria-selected="authTab === 'reset'" :class="{ active: authTab === 'reset' }" @click="authTab = 'reset'"> {{ tr('忘记密码') }} </ElButton>
         </div>
       </div>
@@ -482,8 +482,8 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
               <ElTooltip v-for="p in enterpriseSsoProviders" :key="p.id" :content="`${p.name} (${formatIdentityPreset(p.kind, p.preset)})`">
                 <ElButton class="btn sso-btn" :disabled="loginBusy"
                   @click="startPortalExternalLogin(p)">
-                  <QrCode v-if="p.kind === 'oauth2'" :size="14" style="flex-shrink: 0" />
-                  <KeyRound v-else :size="14" style="flex-shrink: 0" />
+                  <QrCode v-if="p.kind === 'oauth2'" :size="14" class="u-fixed" />
+                  <KeyRound v-else :size="14" class="u-fixed" />
                   <span class="sso-btn-label">{{ externalLoginLabel(p) }}</span>
                   <ArrowUpRight :size="15" aria-hidden="true" />
                 </ElButton>
@@ -491,7 +491,7 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
             </div>
             <div v-if="ldapProviders.length" class="ldap-box">
               <ElButton
-                class="btn btn-ghost btn-sm" style="width: 100%; justify-content: center" :aria-expanded="showLdapForm"
+                class="btn btn-ghost btn-sm u-width-full u-center" :aria-expanded="showLdapForm"
                 aria-controls="ldap-fields" @click="showLdapForm = !showLdapForm">
                 {{ showLdapForm ? tr('收起 LDAP 域账号登录') : tr('使用公司 LDAP / AD 域账号登录') }}
               </ElButton>
@@ -524,15 +524,15 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
               required />
           </div>
           <div class="field">
-            <div style="display: flex; align-items: center; justify-content: space-between">
+            <div class="u-row u-between">
               <label for="login-pwd">{{ tr('密码') }}</label>
-              <ElButton link class="link-btn" style="font-size: 12px"
+              <ElButton link class="link-btn u-size-12"
                 @click="authTab = 'reset'; resetForm.email = loginForm.login.includes('@') ? loginForm.login.trim() : resetForm.email"> {{ tr('忘记密码？') }} </ElButton>
             </div>
             <ElInput id="login-pwd" v-model="loginForm.password" type="password" autocomplete="current-password"
               required />
           </div>
-          <ElAlert :closable="false" show-icon type="error" v-if="loginError" role="alert" style="margin: 0">{{ loginError }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="loginError" role="alert" class="u-m-0">{{ loginError }}</ElAlert>
 
           <template v-if="socialProviders.length">
             <div class="sso-divider"><span>{{ tr('社交账号一键登录 / 注册') }}</span></div>
@@ -541,8 +541,8 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
                 <ElButton class="btn sso-btn social-btn"
                   :class="`social-btn-${p.preset}`"
                 :disabled="loginBusy" @click="startPortalExternalLogin(p)">
-                  <Github v-if="p.preset === 'github'" :size="15" style="flex-shrink: 0" />
-                  <Globe v-else :size="15" style="flex-shrink: 0" />
+                  <Github v-if="p.preset === 'github'" :size="15" class="u-fixed" />
+                  <Globe v-else :size="15" class="u-fixed" />
                   <span class="sso-btn-label">{{ externalLoginLabel(p) }}</span>
                   <ArrowUpRight :size="15" aria-hidden="true" />
                 </ElButton>
@@ -561,7 +561,7 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
         </div>
         <div class="modal-footer" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
           <ElButton v-if="demoEnabled" class="btn btn-ghost" @click="loginWithDemoAccount">{{ tr('使用演示账号登录') }}</ElButton>
-          <div style="display: flex; gap: 8px">
+          <div class="u-flex u-gap-3">
             <ElButton class="btn" @click="closeLogin()">{{ tr('取消') }}</ElButton>
             <ElButton class="btn btn-primary" native-type="submit" :disabled="loginBusy">{{ loginBusy ? tr('登录中…') : tr('登录') }}</ElButton>
           </div>
@@ -570,13 +570,13 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
 
       <form v-else-if="authTab === 'register'" class="modal-form" @submit.prevent="submitRegister">
         <div class="modal-body">
-          <ElAlert :closable="false" show-icon type="info" style="margin: 0"> {{ tr('邮箱验证码 10 分钟内有效。注册成功后自动创建个人团队并登录。') }} </ElAlert>
+          <ElAlert :closable="false" show-icon type="info" class="u-m-0"> {{ tr('邮箱验证码 10 分钟内有效。注册成功后自动创建个人团队并登录。') }} </ElAlert>
           <div class="field">
             <label for="reg-email">{{ tr('邮箱地址') }}</label>
-            <div style="display: flex; gap: 8px">
+            <div class="u-flex u-gap-3">
               <ElInput id="reg-email" v-model="regForm.email" type="email" autocomplete="email"
                 :placeholder="tr('如：{0}', ['you@company.com'])" required />
-              <ElButton class="btn" style="white-space: nowrap" :disabled="regSending || regCooldown > 0"
+              <ElButton class="btn u-nowrap" :disabled="regSending || regCooldown > 0"
                 @click="sendRegCode">
                 {{ regSending ? tr('发送中…') : regCooldown > 0 ? tr('{0}s 后重发', [regCooldown]) : tr('发送验证码') }}
               </ElButton>
@@ -613,12 +613,12 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
               aria-describedby="reg-invite-tip" />
             <small id="reg-invite-tip" class="hint">{{ tr('仅开户时绑定，可修改或清空。') }}</small>
           </ElDisclosure>
-          <ElAlert :closable="false" show-icon type="info" v-if="regNotice" style="margin: 0">{{ regNotice }}</ElAlert>
-          <ElAlert :closable="false" show-icon type="error" v-if="regError" role="alert" style="margin: 0">{{ regError }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="info" v-if="regNotice" class="u-m-0">{{ regNotice }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="regError" role="alert" class="u-m-0">{{ regError }}</ElAlert>
         </div>
-        <div class="modal-footer" style="justify-content: space-between">
+        <div class="modal-footer u-between">
           <ElButton class="btn btn-ghost" @click="authTab = 'login'">{{ tr('已有账号？去登录') }}</ElButton>
-          <div style="display: flex; gap: 8px">
+          <div class="u-flex u-gap-3">
             <ElButton class="btn" @click="closeLogin()">{{ tr('取消') }}</ElButton>
             <ElButton class="btn btn-primary" native-type="submit" :disabled="regBusy">{{ regBusy ? tr('注册中…') : tr('确认注册并登录') }}</ElButton>
           </div>
@@ -627,13 +627,13 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
 
       <form v-else class="modal-form" @submit.prevent="submitPasswordReset">
         <div class="modal-body">
-          <ElAlert :closable="false" show-icon type="info" style="margin: 0"> {{ tr('仅支持已启用本地密码的活跃门户账号通过登记邮箱找回；重置成功后所有旧门户会话将立即失效（关联运营密码独立）。') }} </ElAlert>
+          <ElAlert :closable="false" show-icon type="info" class="u-m-0"> {{ tr('仅支持已启用本地密码的活跃门户账号通过登记邮箱找回；重置成功后所有旧门户会话将立即失效（关联运营密码独立）。') }} </ElAlert>
           <div class="field">
             <label for="reset-email">{{ tr('已登记邮箱地址') }}</label>
-            <div style="display: flex; gap: 8px">
+            <div class="u-flex u-gap-3">
               <ElInput id="reset-email" v-model="resetForm.email" type="email" autocomplete="email"
                 :placeholder="tr('如：{0}', ['you@company.com'])" required />
-              <ElButton class="btn" style="white-space: nowrap" :disabled="resetSending || resetCooldown > 0"
+              <ElButton class="btn u-nowrap" :disabled="resetSending || resetCooldown > 0"
                 @click="sendResetCode">
                 {{ resetSending ? tr('发送中…') : resetCooldown > 0 ? tr('{0}s 后重发', [resetCooldown]) : tr('发送验证码') }}
               </ElButton>
@@ -663,12 +663,12 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
             <ElInput id="reset-pwd2" v-model="resetForm.confirmPassword" type="password" autocomplete="new-password"
               minlength="12" required />
           </div>
-          <ElAlert :closable="false" show-icon type="info" v-if="resetNotice" style="margin: 0">{{ resetNotice }}</ElAlert>
-          <ElAlert :closable="false" show-icon type="error" v-if="resetError" role="alert" style="margin: 0">{{ resetError }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="info" v-if="resetNotice" class="u-m-0">{{ resetNotice }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="resetError" role="alert" class="u-m-0">{{ resetError }}</ElAlert>
         </div>
-        <div class="modal-footer" style="justify-content: space-between">
+        <div class="modal-footer u-between">
           <ElButton class="btn btn-ghost" @click="authTab = 'login'">{{ tr('返回账号登录') }}</ElButton>
-          <div style="display: flex; gap: 8px">
+          <div class="u-flex u-gap-3">
             <ElButton class="btn" @click="closeLogin()">{{ tr('取消') }}</ElButton>
             <ElButton class="btn btn-primary" native-type="submit" :disabled="resetBusy">{{ resetBusy ? tr('重置中…') : tr('确认重置密码') }}</ElButton>
           </div>
@@ -680,14 +680,14 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
 
 <style scoped>
 .embedded-login { display: contents; }
-.optional-invite :deep(.el-collapse-item__content) { display: grid; gap: 6px; }
+.optional-invite :deep(.el-collapse-item__content) { display: grid; gap: var(--space-2); }
 .sso-divider {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
-  margin-top: 2px;
+  margin-top: var(--space-1);
 }
 .sso-divider::before,
 .sso-divider::after {
@@ -706,7 +706,7 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
 .sso-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-3);
 }
 .sso-grid-single {
   grid-template-columns: 1fr;
@@ -715,33 +715,33 @@ defineExpose({ openLogin, closeLogin, loginWithDemoAccount, syncInviteFromUrl, h
   width: 100%;
   justify-content: center;
   min-width: 0;
-  padding: 0 10px;
+  padding: 0 var(--space-3);
 }
-.sso-btn { height: auto; min-height: 36px; padding-block: 7px; white-space: normal; }
+.sso-btn { height: auto; min-height: 36px; padding-block: var(--space-3); white-space: normal; }
 .sso-btn svg { flex-shrink: 0; }
 .sso-btn-label { overflow-wrap: anywhere; }
 .social-btn-github {
-  border-color: rgba(29, 29, 31, 0.24);
-  font-weight: 550;
+  border-color: var(--border-strong);
+  font-weight: var(--weight-semibold);
 }
 .social-btn-linuxdo {
-  border-color: rgba(0, 113, 227, 0.3);
-  color: var(--accent);
-  font-weight: 550;
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-semibold);
 }
-@media (max-width: 480px) {
+@media (width < 600px) {
   .sso-grid { grid-template-columns: 1fr; }
 }
 .ldap-box {
   border-top: 1px solid var(--border-subtle);
-  padding-top: 6px;
+  padding-top: var(--space-2);
 }
 .ldap-fields {
-  margin-top: 8px;
+  margin-top: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--space-3);
+  padding: var(--space-4);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border);

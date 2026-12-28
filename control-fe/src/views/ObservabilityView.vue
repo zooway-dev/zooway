@@ -45,6 +45,7 @@ import { adminSession, controlApi, fmtTime, hasPerm } from '../api/client.js'
 import { assembleInferenceAttempts, createRelativeRange, formatBytes, formatCount, formatDurationMs, requestOperation, resolveTimeRange } from '../utils/format.js'
 import { contextRange } from '../utils/routeContext.js'
 import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import EntityTag from '../../../common-fe/src/components/EntityTag.vue'
 import { ElAlert, ElButton, ElInput, ElSegmented, ElTable, ElTableColumn, ElTag, ElTooltip } from '../utils/ui.js'
 
 const props = defineProps({
@@ -999,12 +1000,12 @@ watch(() => adminSession.mode, () => {
 
 <template>
   <div class="trace-page">
-    <div class="page-head" style="margin-bottom: 2px">
+    <div class="page-head u-mb-1">
       <div>
         <h1>{{ tr('全链路诊断与归档') }}</h1>
         <p>{{ tr('按请求 ID 查看每次尝试、上游响应与计费凭证，也可按团队、模型或关键词筛选。') }}</p>
       </div>
-      <div class="tabs" style="margin: 0">
+      <div class="tabs u-m-0">
         <button type="button" class="tab-btn" :class="{ active: mainTab === 'requests' }" @click="mainTab = 'requests'">{{ tr('请求全链路诊断') }}</button>
         <button type="button" class="tab-btn" :class="{ active: mainTab === 'events' }" @click="mainTab = 'events'">{{ tr('系统事件') }}</button>
         <button type="button" class="tab-btn" :class="{ active: mainTab === 'archives' }" @click="mainTab = 'archives'">{{ tr('归档原件') }}</button>
@@ -1013,89 +1014,81 @@ watch(() => adminSession.mode, () => {
 
     <template v-if="mainTab === 'requests'">
     <ElAlert v-if="readError" type="warning" :closable="false" show-icon role="alert">{{ readError }}</ElAlert>
-    <!-- Compact 2-Row Search Bar + Collapsible Secondary Row -->
-    <form class="card filter-panel" @submit.prevent="searchTraces()">
-      <div class="fp-row">
-        <div class="fp-field fp-fixed">
-          <label>{{ tr('时间范围') }}</label>
-          <TimeRangePicker
-            v-model="traceRange"
-            align="left"
-            :presets="tracePresets"
-            :time-zone="adminSession.timeZone"
-            :max-days="filter.keyword.trim() ? 7 : 31"
-          />
-        </div>
-        <EntityFilterGroup
-          inline
-          field-class="fp-field"
-          :model="filter"
-          :fields="['team', 'model', 'key']"
-          :field-keys="{ key: 'authKey' }"
-          :overrides="tracePrimaryOverrides"
-          :items="{ team: requestTeams, key: requestKeys }"
-          @select="onEntitySelect"
-          @submit="searchTraces()"
+    <form class="card filter-panel filter-grid" @submit.prevent="searchTraces()">
+      <div class="field">
+        <label>{{ tr('时间范围') }}</label>
+        <TimeRangePicker
+          v-model="traceRange"
+          align="left"
+          :presets="tracePresets"
+          :time-zone="adminSession.timeZone"
+          :max-days="filter.keyword.trim() ? 7 : 31"
         />
       </div>
+      <EntityFilterGroup
+        inline
+        :model="filter"
+        :fields="['team', 'model', 'key']"
+        :field-keys="{ key: 'authKey' }"
+        :overrides="tracePrimaryOverrides"
+        :items="{ team: requestTeams, key: requestKeys }"
+        @select="onEntitySelect"
+        @submit="searchTraces()"
+      />
+      <div class="field">
+        <label>{{ tr('是否流式') }}</label>
+        <ElSegmented v-model="filter.stream" :options="streamOptions" :aria-label="tr('是否流式')" />
+      </div>
+      <div class="field">
+        <label>{{ tr('是否报错') }}</label>
+        <ElSegmented v-model="filter.outcome" :options="outcomeOptions" :aria-label="tr('是否报错')" />
+      </div>
+      <div class="field filter-query">
+        <label>{{ tr('日志内容') }}</label>
+        <ElInput
+          v-model="filter.keyword" class="u-w-field"
+          :placeholder="tr('搜索请求、响应或 SSE')"
+        />
+        <span class="field-focus-tip">{{ tr('ES 底层使用短语全文检索 (match_phrase)，PG 兜底按子串匹配；填写关键词时时间跨度上限自动收紧至 7 天') }}</span>
+      </div>
+      <ElButton class="btn filter-more" :aria-expanded="moreFiltersOpen || secondaryFilterCount > 0" aria-controls="trace-more-filters" @click="moreFiltersOpen = !moreFiltersOpen">
+        <span>{{ tr('更多筛选') }}</span>
+        <ElTag v-if="secondaryFilterCount" type="primary" effect="light" size="small" class="u-ml-1">{{ secondaryFilterCount }}</ElTag>
+        <ChevronUp v-if="moreFiltersOpen || secondaryFilterCount > 0" :size="13" />
+        <ChevronDown v-else :size="13" />
+      </ElButton>
 
-      <div class="fp-tail" :class="{ expanded: moreFiltersOpen || secondaryFilterCount > 0 }">
-        <div class="fp-field fp-fixed">
-          <label>{{ tr('是否流式') }}</label>
-          <ElSegmented v-model="filter.stream" size="small" :options="streamOptions" :aria-label="tr('是否流式')" />
-        </div>
-        <div class="fp-field fp-fixed">
-          <label>{{ tr('是否报错') }}</label>
-          <ElSegmented v-model="filter.outcome" size="small" :options="outcomeOptions" :aria-label="tr('是否报错')" />
-        </div>
-        <div class="field fp-field fp-keyword">
-          <label>{{ tr('日志内容') }}</label>
-          <ElInput
-            v-model="filter.keyword"
-            :placeholder="tr('搜索请求、响应或 SSE')"
-          />
-          <span class="field-focus-tip">{{ tr('ES 底层使用短语全文检索 (match_phrase)，PG 兜底按子串匹配；填写关键词时时间跨度上限自动收紧至 7 天') }}</span>
-        </div>
-        <ElButton class="btn btn-sm fp-more-btn" :aria-expanded="moreFiltersOpen || secondaryFilterCount > 0" aria-controls="trace-more-filters" @click="moreFiltersOpen = !moreFiltersOpen">
-          <span>{{ tr('更多筛选') }}</span>
-          <ElTag v-if="secondaryFilterCount" type="primary" effect="light" size="small" style="margin-left: 2px">{{ secondaryFilterCount }}</ElTag>
-          <ChevronUp v-if="moreFiltersOpen || secondaryFilterCount > 0" :size="13" />
-          <ChevronDown v-else :size="13" />
-        </ElButton>
-
-        <div id="trace-more-filters" v-show="moreFiltersOpen || secondaryFilterCount > 0" class="fp-secondary">
-          <EntityFilterGroup
-            inline
-            field-class="fp-field"
-            :model="filter"
-            :fields="['request', 'endpoint', 'business']"
-            :overrides="traceSecondaryOverrides"
-            @submit="searchTraces()"
-          />
-          <div class="field fp-field fp-fixed">
-            <label>{{ tr('耗时范围') }}</label>
-            <div style="display: flex; align-items: center; gap: 6px">
-              <ElInput v-model="filter.durationMin" class="num" type="number" :placeholder="tr('最小')" style="width: 78px" />
-              <span style="color: var(--text-muted)">-</span>
-              <ElInput v-model="filter.durationMax" class="num" type="number" :placeholder="tr('最大')" style="width: 78px" />
-            </div>
-            <span class="field-focus-tip">{{ tr('单位：毫秒 (ms)') }}</span>
+      <div id="trace-more-filters" v-show="moreFiltersOpen || secondaryFilterCount > 0" class="filter-extra">
+        <EntityFilterGroup
+          inline
+          :model="filter"
+          :fields="['request', 'endpoint', 'business']"
+          :overrides="traceSecondaryOverrides"
+          @submit="searchTraces()"
+        />
+        <div class="field form-wide">
+          <label>{{ tr('耗时范围') }}</label>
+          <div class="u-row u-gap-2">
+            <ElInput v-model="filter.durationMin" class="num u-w-count" type="number" :placeholder="tr('最小')" />
+            <span class="u-muted">-</span>
+            <ElInput v-model="filter.durationMax" class="num u-w-count" type="number" :placeholder="tr('最大')" />
           </div>
-        </div>
-
-        <div class="fp-actions">
-          <ElTooltip v-if="filtersDirty" :content="tr('筛选条件已变更，点击「开始查询」后生效')">
-            <span class="dirty-hint">{{ tr('条件待查询') }}</span>
-          </ElTooltip>
-          <ElButton class="btn btn-primary" native-type="submit" :disabled="loading">
-            <Search :size="14" /> {{ tr('开始查询') }}
-          </ElButton>
-          <ElButton class="btn btn-ghost" @click="resetFilters" :aria-label="tr('重置条件并刷新')">
-            <RotateCcw :size="14" />
-          </ElButton>
+          <span class="field-focus-tip">{{ tr('单位：毫秒 (ms)') }}</span>
         </div>
       </div>
-      <div v-if="filter.requestId.trim()" class="hint">{{ tr('指定请求 ID 时仅按该 ID 查询，清除后再应用其余筛选。') }}</div>
+
+      <div class="filter-submit">
+        <ElTooltip v-if="filtersDirty" :content="tr('筛选条件已变更，点击「开始查询」后生效')">
+          <span class="dirty-hint">{{ tr('条件待查询') }}</span>
+        </ElTooltip>
+        <ElButton class="btn btn-primary" native-type="submit" :disabled="loading">
+          <Search :size="14" /> {{ tr('开始查询') }}
+        </ElButton>
+        <ElButton class="btn btn-ghost" @click="resetFilters" :aria-label="tr('重置条件并刷新')">
+          <RotateCcw :size="14" />
+        </ElButton>
+      </div>
+      <div v-if="filter.requestId.trim()" class="hint form-wide">{{ tr('指定请求 ID 时仅按该 ID 查询，清除后再应用其余筛选。') }}</div>
     </form>
 
     <!-- Main Split Workbench -->
@@ -1106,7 +1099,7 @@ watch(() => adminSession.mode, () => {
           <ElSegmented v-model="sortMode" size="small" :options="sortOptions" :aria-label="tr('排序方式')" />
           <div class="rs-pager">
             <ElButton :aria-label="tr('上一页')" class="btn btn-ghost btn-sm btn-icon" :disabled="listPage <= 1" @click="changeListPage(listPage - 1)"><ChevronLeft :size="14" /></ElButton>
-            <span class="num" style="font-size: 11.5px">{{ listPage }}/{{ totalListPages }}</span>
+            <span class="num u-size-12">{{ listPage }}/{{ totalListPages }}</span>
             <ElButton :aria-label="tr('下一页')" class="btn btn-ghost btn-sm btn-icon" :disabled="listPage >= totalListPages" @click="changeListPage(listPage + 1)"><ChevronRight :size="14" /></ElButton>
           </div>
           <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('收起请求列表')" @click="listVisible = false">
@@ -1142,7 +1135,7 @@ watch(() => adminSession.mode, () => {
               <span v-if="s.detached" class="st-warn"> {{ tr('· 断连续计') }}</span>
             </div>
           </button>
-          <div v-if="!pagedSummaries.length" class="empty-state" style="padding: 32px 12px">{{ tr('暂无匹配请求') }}</div>
+          <div v-if="!pagedSummaries.length" class="empty-state u-empty-card">{{ tr('暂无匹配请求') }}</div>
         </div>
       </aside>
 
@@ -1154,7 +1147,7 @@ watch(() => adminSession.mode, () => {
             class="trace-banner"
             :class="activeSummary.httpStatus >= 400 ? 'banner-err' : activeSummary.detached || activeSummary.httpStatus < 100 ? 'banner-warn' : 'banner-ok'"
           >
-            <ElButton v-if="!listVisible" class="btn btn-sm" style="margin-right: 4px" @click="listVisible = true">
+            <ElButton v-if="!listVisible" class="btn btn-sm u-mr-2" @click="listVisible = true">
               <PanelLeftOpen :size="14" /> {{ tr('列表') }}
             </ElButton>
             <div class="tb-info mono">
@@ -1169,7 +1162,7 @@ watch(() => adminSession.mode, () => {
                 <strong>Tokens</strong> {{ tr('命中 {0} / 未命中 {1} / 输出 {2}', activeSummary.reconciliation.cacheHitTokens ?? activeSummary.reconciliation.cacheHit ?? '—', activeSummary.reconciliation.cacheMissTokens ?? activeSummary.reconciliation.cacheMiss ?? '—', activeSummary.reconciliation.outputTokens ?? activeSummary.reconciliation.output ?? '—') }}
               </span>
             </div>
-            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+            <div class="u-actions u-gap-2">
               <ElButton class="btn btn-sm" @click="copyReqId(activeSummary.requestId)">
                 <Check v-if="copiedId" :size="13" />
                 <Copy v-else :size="13" />
@@ -1230,7 +1223,7 @@ watch(() => adminSession.mode, () => {
 
             <span class="hint-tip">{{ tr('右键任意日志内容可剥离') }} <code class="mono">data:</code> {{ tr('前缀并以 JSON / Markdown 渲染查看') }}</span>
 
-            <div style="display: flex; gap: 8px; align-items: center; margin-left: auto; flex-wrap: wrap">
+            <div class="u-actions-group u-push-right">
               <ElButton
                 v-if="sseChunkEvents.length"
                 class="btn btn-sm"
@@ -1248,14 +1241,14 @@ watch(() => adminSession.mode, () => {
           </div>
 
           <!-- Capture Mode / Errors-Only / Disabled Notice & Outbound / Archives Strips -->
-          <ElAlert v-if="selectedMeta.code === 'INFERENCE_ERRORS_ONLY' || selectedMeta.code === 'INFERENCE_CAPTURE_DISABLED' || selectedMeta.detail" type="info" :closable="false" show-icon style="margin: 10px 16px 0; width: auto">
+          <ElAlert v-if="selectedMeta.code === 'INFERENCE_ERRORS_ONLY' || selectedMeta.code === 'INFERENCE_CAPTURE_DISABLED' || selectedMeta.detail" type="info" :closable="false" show-icon class="u-inset-notice u-width-auto">
             <strong>{{ tr('采集策略提示（{0}）：', selectedMeta.code || selectedMeta.capture) }}</strong>
             <span v-if="selectedMeta.code === 'INFERENCE_ERRORS_ONLY'">{{ tr('当前仅留存异常正文，此请求在保留期内没有可展示的异常正文。') }}</span>
             <span v-else-if="selectedMeta.code === 'INFERENCE_CAPTURE_DISABLED'">{{ tr('推理正文留存已关闭。') }}</span>
             <span v-else>{{ selectedMeta.detail }}</span>
           </ElAlert>
 
-          <div v-if="outboundInspection.length" style="padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px">
+          <div v-if="outboundInspection.length" class="u-actions-group u-panel-row u-bottom-divider u-subtle u-size-12">
             <strong>{{ tr('出站请求') }}</strong>
             <ElTag v-for="(ob, idx) in outboundInspection" :key="idx" type="info" effect="light" size="small" class="mono outbound-tag">
               {{ ob.attemptId }} ({{ ob.endpointId === '—' ? tr('接入点未记录') : ob.endpointId }})
@@ -1265,9 +1258,9 @@ watch(() => adminSession.mode, () => {
             </ElTag>
           </div>
 
-          <ElAlert v-if="requestArchivesError" type="warning" :closable="false" show-icon role="status" style="margin: 8px 16px 0; width: auto">{{ requestArchivesError }}</ElAlert>
-          <div v-if="requestArchives.length" style="padding: 8px 16px; border-bottom: 1px solid var(--border-subtle); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12px">
-            <strong><FileArchive :size="13" style="vertical-align: -2px; margin-right: 4px" />{{ tr('关联归档原件：') }}</strong>
+          <ElAlert v-if="requestArchivesError" type="warning" :closable="false" show-icon role="status" class="u-inset-notice u-width-auto">{{ requestArchivesError }}</ElAlert>
+          <div v-if="requestArchives.length" class="u-actions-group u-panel-row u-bottom-divider u-size-12">
+            <strong><FileArchive :size="13" class="u-align-icon u-mr-2" />{{ tr('关联归档原件：') }}</strong>
             <ElButton
               v-for="arch in requestArchives"
               :key="arch.id"
@@ -1285,14 +1278,14 @@ watch(() => adminSession.mode, () => {
           <div id="sse-preview" v-if="showAssembledSse && sseChunkEvents.length" class="assembled-box" @contextmenu.prevent="openContextMenu($event, null, true)">
             <div class="ab-head">
               <strong>{{ tr('SSE 回复还原') }}</strong>
-              <div style="display: flex; gap: 6px">
+              <div class="u-flex u-gap-2">
                 <ElButton class="btn btn-sm btn-ghost" @click="openViewer(null, 'markdown')"><BookOpen :size="12" /> {{ tr('Markdown 渲染') }}</ElButton>
                 <ElButton class="btn btn-sm btn-ghost" @click="copyText(assembledSseText, tr('完整回复文本'))"><Copy :size="12" /> {{ tr('复制全文') }}</ElButton>
               </div>
             </div>
-            <div v-if="assembledAttempts.some(a => a.mode === 'sse_answer')" style="padding: 10px 12px; display: flex; flex-direction: column; gap: 10px">
-              <div v-for="att in assembledAttempts.filter(a => a.mode === 'sse_answer')" :key="att.attemptId" style="display: flex; flex-direction: column; gap: 6px">
-                <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; font-size: 11.5px">
+            <div v-if="assembledAttempts.some(a => a.mode === 'sse_answer')" class="u-stack u-inset-row u-gap-3">
+              <div v-for="att in assembledAttempts.filter(a => a.mode === 'sse_answer')" :key="att.attemptId" class="u-stack u-gap-2">
+                <div class="u-actions u-gap-2 u-size-12">
                   <ElTag type="info" effect="light" size="small" class="mono">{{ att.attemptId }}</ElTag>
                   <ElTag type="info" effect="light" size="small">{{ tr('{0} 段 sse_answer', att.answerSegments) }}</ElTag>
                   <ElTag v-if="att.ttftMs != null" type="info" effect="light" size="small" class="num">TTFT {{ att.ttftMs }}ms</ElTag>
@@ -1301,11 +1294,11 @@ watch(() => adminSession.mode, () => {
                   <ElTag v-if="att.projectionIncomplete" type="warning" effect="light" size="small">{{ tr('投影不完整') }}</ElTag>
                   <ElTag v-if="Object.keys(att.finishReasons).length" type="info" effect="light" size="small" class="mono">finish: {{ JSON.stringify(att.finishReasons) }}</ElTag>
                 </div>
-                <div v-for="cand in att.candidates" :key="cand.index" style="border: 1px solid var(--border-subtle); border-radius: 8px; background: #fff; padding: 8px 10px">
-                  <div v-if="att.candidates.length > 1" class="mono" style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px">{{ tr('候选 #{0}', cand.index) }}</div>
-                  <div v-for="(part, pIdx) in cand.parts" :key="pIdx" style="margin-bottom: 6px">
-                    <ElTag type="info" effect="light" size="small" class="mono" style="margin-bottom: 3px">{{ part.type }}<template v-if="part.at"> · {{ part.at }}</template></ElTag>
-                    <pre class="ab-text" style="padding: 4px 0">{{ part.value }}</pre>
+                <div v-for="cand in att.candidates" :key="cand.index" class="u-framed u-surface u-p-3">
+                  <div v-if="att.candidates.length > 1" class="mono u-caption u-mb-2">{{ tr('候选 #{0}', cand.index) }}</div>
+                  <div v-for="(part, pIdx) in cand.parts" :key="pIdx" class="u-mb-2">
+                    <ElTag type="info" effect="light" size="small" class="mono u-mb-1">{{ part.type }}<template v-if="part.at"> · {{ part.at }}</template></ElTag>
+                    <pre class="ab-text u-py-2">{{ part.value }}</pre>
                   </div>
                 </div>
               </div>
@@ -1358,9 +1351,7 @@ watch(() => adminSession.mode, () => {
                     <div class="stage-name">{{ row.stageLabel }}</div>
                     <div class="stage-tags">
                       <ElTag :type="row.ev.service === 'gateway' ? 'primary' : 'info'" effect="light" size="small">{{ row.ev.service === 'gateway' ? tr('网关') : tr('协议') }}</ElTag>
-                      <ElTooltip v-if="row.ev.attemptId" :content="row.ev.attemptId">
-                        <ElTag type="info" effect="light" size="small" class="mono attempt-id">{{ row.ev.attemptId }}</ElTag>
-                      </ElTooltip>
+                      <EntityTag v-if="row.ev.attemptId" mono :text="row.ev.attemptId" />
                       <ElTag v-if="row.ev.httpStatus != null" :type="row.ev.httpStatus >= 400 ? 'danger' : 'success'" effect="light" size="small" class="mono">{{ row.ev.httpStatus }}</ElTag>
                     </div>
                   </div>
@@ -1370,7 +1361,7 @@ watch(() => adminSession.mode, () => {
           </div>
         </template>
 
-        <div v-else class="empty-state" style="padding: 80px 24px">
+        <div v-else class="empty-state u-empty-page">
           {{ detailLoading ? tr('正在加载链路详情…') : tr('请在左侧选择一条请求查看完整毫秒级日志与逐帧 SSE 片段') }}
         </div>
       </section>
@@ -1379,9 +1370,9 @@ watch(() => adminSession.mode, () => {
 
     <!-- System Observability Events Tab -->
     <section v-else-if="mainTab === 'events'" class="card">
-      <div class="card-header" style="flex-wrap: wrap; gap: 8px">
+      <div class="card-header u-wrap u-gap-3">
         <h3>{{ tr('系统事件') }}</h3>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+        <div class="u-actions-group">
           <TimeRangePicker
             v-model="evRange"
             align="left"
@@ -1390,7 +1381,7 @@ watch(() => adminSession.mode, () => {
             :max-days="31"
           />
           <HistoryFilter kind="request" v-model="evFilter.requestId" :placeholder="tr('Request ID（可选）')" @submit="loadSysEvents" />
-          <ElInput v-model="evFilter.event" class="mono" style="width: 180px" :placeholder="tr('事件名（如 failover）')" @keydown.enter="loadSysEvents" />
+          <ElInput v-model="evFilter.event" class="mono u-w-term" :placeholder="tr('事件名（如 failover）')" @keydown.enter="loadSysEvents" />
           <ElButton class="btn btn-primary btn-sm" :disabled="sysEventsLoading" @click="loadSysEvents">{{ tr('查询事件') }}</ElButton>
         </div>
       </div>
@@ -1399,13 +1390,13 @@ watch(() => adminSession.mode, () => {
           :empty-text="sysEventsLoading ? tr('加载中…') : tr('该时间段内无观测事件。')">
           <ElTableColumn :label="tr('时间')">
             <template #default="{ row: ev }">
-              <span class="mono" style="white-space: nowrap">{{ fmtShortMs(ev.timestamp) }}</span>
+              <span class="mono u-nowrap">{{ fmtShortMs(ev.timestamp) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('服务 / 事件')">
             <template #default="{ row: ev }">
               <ElTag :type="ev.service === 'gateway' ? 'primary' : 'info'" effect="light" size="small">{{ ev.service || 'sys' }}</ElTag>
-              <span class="mono" style="margin-left: 5px; font-weight: 600">{{ ev.event }}</span>
+              <span class="mono u-ml-2 u-semibold">{{ ev.event }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn label="Request ID">
@@ -1419,13 +1410,13 @@ watch(() => adminSession.mode, () => {
           <ElTableColumn :label="tr('模型 / 接入点')">
             <template #default="{ row: ev }">
               <div class="mono">
-                {{ ev.publicModel || '—' }} <span style="color: var(--text-muted)">{{ ev.endpointId || '' }}</span>
+                {{ ev.publicModel || '—' }} <span class="u-muted">{{ ev.endpointId || '' }}</span>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('内容摘要')">
             <template #default="{ row: ev }">
-              <span class="mono" style="font-size: 11.5px; display: block; max-width: 420px">{{ ev.logText || buildFallbackLogText(ev) }}</span>
+              <span class="mono u-size-12 u-block u-limit-w-detail">{{ ev.logText || buildFallbackLogText(ev) }}</span>
             </template>
           </ElTableColumn>
         </ElTable>
@@ -1434,12 +1425,12 @@ watch(() => adminSession.mode, () => {
 
     <!-- Admin Archives Tab -->
     <section v-else class="card">
-      <div class="card-header" style="flex-wrap: wrap; gap: 8px">
+      <div class="card-header u-wrap u-gap-3">
         <div>
           <h3>{{ tr('归档原件') }}</h3>
           <div class="sub">{{ tr('查询已归档的媒体、文件和音频。下载需要审计权限。') }}</div>
         </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+        <div class="u-actions-group">
           <TimeRangePicker
             v-model="archRange"
             align="left"
@@ -1465,14 +1456,14 @@ watch(() => adminSession.mode, () => {
           :empty-text="archiveLoading ? tr('加载中…') : tr('该筛选条件下无归档原件。')">
           <ElTableColumn :label="tr('归档 ID / 文件名')">
             <template #default="{ row: a }">
-              <div class="mono" style="font-weight: 600">{{ a.filename || a.id }}</div>
-              <div class="mono" style="font-size: 11px; color: var(--text-muted)">{{ a.id }}</div>
+              <div class="mono u-semibold">{{ a.filename || a.id }}</div>
+              <div class="mono u-caption">{{ a.id }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('Request ID / 团队')">
             <template #default="{ row: a }">
               <div class="mono">{{ a.requestId || '—' }}</div>
-              <div style="font-size: 11.5px; color: var(--text-muted)">{{ teamName(a.teamId) }}
+              <div class="u-caption">{{ teamName(a.teamId) }}
                 <ElTag v-if="isBuiltInTeam(a.teamId)" type="info" effect="light" size="small">{{ tr('内置') }}</ElTag>
               </div>
             </template>
@@ -1480,7 +1471,7 @@ watch(() => adminSession.mode, () => {
           <ElTableColumn :label="tr('类型 / 大小')">
             <template #default="{ row: a }">
               <ElTag type="info" effect="light" size="small" class="mono">{{ a.contentType || a.mediaType || 'binary' }}</ElTag>
-              <span class="num" style="margin-left: 6px; font-size: 12px">{{ archiveSize(a) }}</span>
+              <span class="num u-ml-2 u-size-12">{{ archiveSize(a) }}</span>
               <ElTag v-if="a.complete === false" type="warning" effect="light" size="small">{{ tr('未收齐') }}</ElTag>
             </template>
           </ElTableColumn>
@@ -1502,7 +1493,7 @@ watch(() => adminSession.mode, () => {
           </ElTableColumn>
         </ElTable>
       </div>
-      <div v-if="archiveNextCursor" style="padding: 12px 16px; display: flex; justify-content: center; border-top: 1px solid var(--border-subtle)">
+      <div v-if="archiveNextCursor" class="u-flex u-section-footer u-center">
         <ElButton class="btn btn-sm" :disabled="archiveLoading" @click="loadArchives(true)">{{ tr('加载更多归档') }}</ElButton>
       </div>
     </section>
@@ -1515,24 +1506,24 @@ watch(() => adminSession.mode, () => {
       @click.stop
     >
       <button type="button" class="ctx-item" @click="openViewer(ctxMenu.assembledMode ? null : ctxMenu.targetRow, 'json')">
-        <FileJson :size="14" style="color: var(--accent)" />
+        <FileJson :size="14" class="u-accent" />
         <span>{{ tr('查看格式化 JSON（自动剥离 data:）') }}</span>
       </button>
       <button type="button" class="ctx-item" @click="openViewer(ctxMenu.assembledMode ? null : ctxMenu.targetRow, 'markdown')">
-        <BookOpen :size="14" style="color: var(--ok)" />
+        <BookOpen :size="14" class="u-ok" />
         <span>{{ tr('Markdown 渲染预览') }}</span>
       </button>
       <button type="button" class="ctx-item" @click="openViewer(ctxMenu.assembledMode ? null : ctxMenu.targetRow, 'raw')">
-        <Code2 :size="14" style="color: var(--text-secondary)" />
+        <Code2 :size="14" class="u-secondary" />
         <span>{{ tr('查看纯文本原文') }}</span>
       </button>
       <div class="ctx-sep" />
       <button type="button" class="ctx-item" @click="copyFromContext(true)">
-        <Copy :size="14" style="color: var(--text-secondary)" />
+        <Copy :size="14" class="u-secondary" />
         <span>{{ tr('复制剥离前缀后的 JSON / 文本') }}</span>
       </button>
       <button type="button" class="ctx-item" @click="copyFromContext(false)">
-        <Copy :size="14" style="color: var(--text-muted)" />
+        <Copy :size="14" class="u-muted" />
         <span>{{ tr('复制整行原始日志') }}</span>
       </button>
     </div>
@@ -1542,12 +1533,12 @@ watch(() => adminSession.mode, () => {
       <div v-if="viewerData" class="modal-inner">
         <div class="modal-header">
           <div>
-            <h3 style="margin: 0; font-size: 15.5px">{{ viewerData.title }}</h3>
-            <div v-if="viewerData.strippedPrefix" style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px">
+            <h3 class="u-m-0 u-size-16">{{ viewerData.title }}</h3>
+            <div v-if="viewerData.strippedPrefix" class="u-caption u-mt-1">
               {{ tr('已自动剥离前缀：') }}<code class="mono">{{ viewerData.strippedPrefix }}</code>
             </div>
           </div>
-          <div style="display: flex; align-items: center; gap: 10px">
+          <div class="u-row u-gap-3">
             <div class="tabs fp-tabs">
               <button v-if="viewerData.hasJson" type="button" class="tab-btn" :class="{ active: viewerTab === 'json' }" @click="viewerTab = 'json'">{{ tr('JSON 格式化') }}</button>
               <button type="button" class="tab-btn" :class="{ active: viewerTab === 'markdown' }" @click="viewerTab = 'markdown'">{{ tr('Markdown 渲染') }}</button>
@@ -1559,7 +1550,7 @@ watch(() => adminSession.mode, () => {
           </div>
         </div>
 
-        <div class="modal-body" style="max-height: 66vh; overflow-y: auto">
+        <div class="modal-body u-scroll-panel">
           <!-- Tab 1: Pretty JSON -->
           <pre v-if="viewerTab === 'json'" class="code-block viewer-pre">{{ viewerData.prettyJson || viewerData.cleanedText }}</pre>
 
@@ -1610,49 +1601,22 @@ watch(() => adminSession.mode, () => {
 </template>
 
 <style scoped>
-.trace-page { display: flex; flex-direction: column; gap: 14px; }
+.trace-page { display: flex; flex-direction: column; gap: var(--space-5); }
 
-.filter-panel { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
-.fp-row, .fp-tail { display: flex; align-items: center; gap: 10px 12px; flex-wrap: wrap; }
-.fp-field { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
-.fp-field.fp-fixed { flex: 0 0 auto; }
-.fp-field.fp-keyword :deep(.el-input) { width: 240px; }
-.fp-field label { font-size: 12px; font-weight: 550; color: var(--text-secondary); white-space: nowrap; flex-shrink: 0; }
-.fp-field .input, .fp-field .select { height: 34px; font-size: 12.5px; }
-.fp-more-btn { flex-shrink: 0; }
-.fp-secondary {
-  flex: 1 0 100%;
-  display: flex;
-  align-items: center;
-  gap: 10px 12px;
-  flex-wrap: wrap;
-  padding-top: 8px;
-  border-top: 1px dashed var(--border-subtle);
-}
-.fp-tail.expanded .fp-actions {
-  flex: 1 0 100%;
-  justify-content: flex-end;
-  padding-top: 4px;
-}
-@media (max-width: 760px) {
-  .fp-row, .fp-tail, .fp-secondary { align-items: flex-end; }
-  .fp-field { flex-direction: column; align-items: stretch; gap: 4px; }
-  .fp-field label { text-align: left; }
-}
+.filter-panel { padding: var(--space-5); }
 .fp-tabs { margin: 0; overflow: visible; flex-shrink: 0; }
-.fp-tabs .tab-btn { padding: 0 10px; }
-.fp-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; flex-shrink: 0; }
+.fp-tabs .tab-btn { padding: 0 var(--space-3); }
 .dirty-hint {
-  font-size: 11.5px;
-  font-weight: 550;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--warn);
   background: var(--warn-soft);
-  padding: 3px 8px;
-  border-radius: 999px;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
   white-space: nowrap;
 }
 
-.trace-split { display: grid; grid-template-columns: 286px minmax(0, 1fr); gap: 14px; align-items: stretch; }
+.trace-split { display: grid; grid-template-columns: 286px minmax(0, 1fr); gap: var(--space-5); align-items: stretch; }
 .trace-split.collapsed { grid-template-columns: 1fr; }
 
 .req-sidebar {
@@ -1661,32 +1625,32 @@ watch(() => adminSession.mode, () => {
   height: clamp(580px, calc(100vh - 280px), 860px);
   overflow: hidden;
 }
-.rs-head { display: flex; align-items: center; gap: 6px; padding: 10px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); flex-shrink: 0; }
-.rs-pager { display: inline-flex; align-items: center; gap: 2px; flex-shrink: 0; }
-.rs-list { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 8px; }
+.rs-head { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); flex-shrink: 0; }
+.rs-pager { display: inline-flex; align-items: center; gap: var(--space-1); flex-shrink: 0; }
+.rs-list { flex: 1; min-height: 0; overflow-y: auto; padding: var(--space-3); display: flex; flex-direction: column; gap: var(--space-3); }
 
 .req-card {
   width: 100%;
   text-align: left;
-  padding: 10px 12px;
-  border-radius: 9px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
-  background: #fff;
+  background: var(--surface);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  gap: var(--space-1);
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 .req-card:hover { border-color: var(--border-strong); background: var(--surface-subtle); }
-.req-card.active { border-color: var(--accent); background: rgba(0, 113, 227, 0.06); box-shadow: inset 3px 0 0 var(--accent); }
+.req-card.active { border-color: var(--accent); background: var(--accent-soft); border-inline-start: 3px solid var(--accent); }
 .req-card.err:not(.active) { border-left: 3px solid var(--danger); }
-.rc-model { font-size: 13px; font-weight: 650; color: var(--accent); overflow-wrap: anywhere; }
-.rc-meta, .rc-path, .rc-key { font-size: 11.5px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rc-status { font-size: 12px; margin-top: 2px; color: var(--text-secondary); }
-.st-ok { color: var(--ok); font-weight: 600; }
-.st-err { color: var(--danger); font-weight: 600; }
-.st-warn { color: var(--warn); font-weight: 600; }
+.rc-model { font-size: var(--font-size-13); font-weight: var(--weight-semibold); color: var(--accent-soft-text); overflow-wrap: anywhere; }
+.rc-meta, .rc-path, .rc-key { font-size: var(--font-size-12); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rc-status { font-size: var(--font-size-12); margin-top: var(--space-1); color: var(--text-secondary); }
+.st-ok { color: var(--ok); font-weight: var(--weight-semibold); }
+.st-err { color: var(--danger); font-weight: var(--weight-semibold); }
+.st-warn { color: var(--warn); font-weight: var(--weight-semibold); }
 
 .log-workspace {
   display: flex;
@@ -1697,146 +1661,144 @@ watch(() => adminSession.mode, () => {
   overflow-y: auto;
 }
 .log-workspace > * { flex-shrink: 0; }
-@media (max-width: 1080px) {
+@media (width < 1200px) {
   .trace-split { grid-template-columns: 1fr; }
   .req-sidebar, .log-workspace { height: auto; max-height: 620px; }
 }
 
-.trace-banner { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
-.banner-ok { background: rgba(52, 199, 89, 0.12); color: #125826; }
-.banner-err { background: rgba(255, 59, 48, 0.1); color: #9c1c15; }
-.banner-warn { background: rgba(255, 149, 0, 0.12); color: #8c4a00; }
-.tb-info { flex: 1 1 330px; min-width: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; line-height: 1.5; }
-.tb-kv { display: inline-flex; align-items: baseline; gap: 5px; overflow-wrap: anywhere; }
+.trace-banner { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--border-subtle); flex-wrap: wrap; }
+.banner-ok { background: var(--ok-soft); color: var(--ok); }
+.banner-err { background: var(--danger-soft); color: var(--danger); }
+.banner-warn { background: var(--warn-soft); color: var(--warn); }
+.tb-info { flex: 1 1 330px; min-width: 0; display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font-size: var(--font-size-12); line-height: 1.5; }
+.tb-kv { display: inline-flex; align-items: baseline; gap: var(--space-2); overflow-wrap: anywhere; }
 .tb-route { white-space: normal; overflow-wrap: anywhere; }
 .tb-route strong { white-space: nowrap; }
-.tb-kv strong { opacity: 0.78; font-weight: 600; }
+.tb-kv strong { opacity: 0.78; font-weight: var(--weight-semibold); }
 
 /* Restored Interactive Steps Overview Strip */
 .steps-strip {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 16px;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5);
   border-bottom: 1px solid var(--border-subtle);
-  background: #fff;
+  background: var(--surface);
   flex-wrap: wrap;
 }
 .step-pill {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 5px 9px;
-  border-radius: 8px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--surface-subtle);
   cursor: pointer;
-  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
-.step-pill:hover { border-color: var(--border-strong); background: #fff; }
-.step-pill.active { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.14); background: #fff; }
-.step-icon { width: 20px; height: 20px; border-radius: 999px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
-.step-ok .step-icon { background: rgba(52, 199, 89, 0.15); color: var(--ok); }
-.step-info .step-icon { background: rgba(0, 113, 227, 0.14); color: var(--accent); }
-.step-warn .step-icon { background: rgba(255, 149, 0, 0.16); color: var(--warn); }
-.step-danger .step-icon { background: rgba(255, 59, 48, 0.15); color: var(--danger); }
+.step-pill:hover { border-color: var(--border-strong); background: var(--surface); }
+.step-pill.active { border-color: var(--accent); box-shadow: var(--ring-highlight); background: var(--surface); }
+.step-icon { width: 20px; height: 20px; border-radius: var(--radius-full); display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.step-ok .step-icon { background: var(--ok-soft); color: var(--ok); }
+.step-info .step-icon { background: var(--accent-soft); color: var(--accent-soft-text); }
+.step-warn .step-icon { background: var(--warn-soft); color: var(--warn); }
+.step-danger .step-icon { background: var(--danger-soft); color: var(--danger); }
 .step-text { display: flex; flex-direction: column; align-items: flex-start; line-height: 1.25; }
-.step-text strong { font-size: 12px; color: var(--text); font-weight: 600; }
-.step-text span { font-size: 11px; color: var(--text-muted); }
-.step-arrow { color: var(--text-muted); font-size: 11px; opacity: 0.6; }
+.step-text strong { font-size: var(--font-size-12); color: var(--text); font-weight: var(--weight-semibold); }
+.step-text span { font-size: var(--font-size-12); color: var(--text-muted); }
+.step-arrow { color: var(--text-muted); font-size: var(--font-size-12); opacity: 0.6; }
 
-.log-toolbar { display: flex; align-items: center; gap: 10px; padding: 9px 16px; border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); flex-wrap: wrap; }
-.hint-tip { font-size: 12px; color: var(--text-muted); }
+.log-toolbar { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-5); border-bottom: 1px solid var(--border-subtle); background: var(--surface-subtle); flex-wrap: wrap; }
+.hint-tip { font-size: var(--font-size-12); color: var(--text-muted); }
 
-.assembled-box { margin: 12px 16px 4px; border: 1px solid rgba(0, 113, 227, 0.25); border-radius: 10px; background: #f6f9ff; overflow: hidden; }
-.ab-head { display: flex; justify-content: space-between; align-items: center; padding: 7px 12px; font-size: 12px; color: var(--text-secondary); border-bottom: 1px solid rgba(0, 113, 227, 0.12); flex-wrap: wrap; gap: 8px; }
-.ab-text { margin: 0; padding: 10px 12px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; color: var(--text); font-family: inherit; }
+.assembled-box { margin: var(--space-4) var(--space-5) var(--space-2); border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent); border-radius: var(--radius-md); background: var(--accent-soft); overflow: hidden; }
+.ab-head { display: flex; justify-content: space-between; align-items: center; padding: var(--space-3) var(--space-4); font-size: var(--font-size-12); color: var(--text-secondary); border-bottom: 1px solid var(--accent-soft); flex-wrap: wrap; gap: var(--space-3); }
+.ab-text { margin: 0; padding: var(--space-3) var(--space-4); font-size: var(--font-size-13); line-height: 1.65; white-space: pre-wrap; word-break: break-word; color: var(--text); font-family: inherit; }
 
 .log-table-wrap { width: 100%; flex: 1; min-height: 220px; overflow-x: hidden; overflow-y: auto; }
 .log-table { width: 100%; min-width: 0; }
-.log-table :deep(td.el-table__cell) { vertical-align: top; padding: 10px 12px; }
-.log-table :deep(th.el-table__cell) { padding: 10px 13px; color: var(--text-muted); border-color: var(--border); }
+.log-table :deep(td.el-table__cell) { vertical-align: top; padding: var(--space-3) var(--space-4); }
+.log-table :deep(th.el-table__cell) { padding: var(--space-3) var(--space-4); color: var(--text-muted); border-color: var(--border); }
 .log-table :deep(.cell) { padding: 0; line-height: inherit; word-break: normal; }
 .log-table :deep(tbody tr:last-child td) { border-bottom: 0; }
 .log-table :deep(.el-table__inner-wrapper::before) { display: none; }
-@media (max-width: 1360px) {
-  html:lang(en) .log-table :deep(:is(th, td).el-table__cell) { padding-inline: 8px; }
+@media (width < 1440px) {
+  html:lang(en) .log-table :deep(:is(th, td).el-table__cell) { padding-inline: var(--space-3); }
 }
-.fp-secondary { padding-top: 8px; border-top: 1px dashed var(--border-subtle); }
 
-.log-table :deep(.row-sse td) { background: rgba(0, 113, 227, 0.018); }
-.log-table :deep(.row-err td) { background: rgba(255, 59, 48, 0.045); }
-.log-table :deep(.row-detach td) { background: rgba(255, 149, 0, 0.06); }
-.log-table :deep(.row-highlight td) { background: rgba(0, 113, 227, 0.09) !important; }
+.log-table :deep(.row-sse td) { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+.log-table :deep(.row-err td) { background: color-mix(in srgb, var(--danger) 4%, transparent); }
+.log-table :deep(.row-detach td) { background: var(--warn-soft); }
+.log-table :deep(.row-highlight td) { background: var(--accent-soft) !important; }
 
-.col-time { font-size: 12px; color: var(--text-secondary); white-space: normal; }
-.time-delta { font-size: 11px; color: var(--text-muted); margin-top: 3px; }
+.col-time { font-size: var(--font-size-12); color: var(--text-secondary); white-space: normal; }
+.time-delta { font-size: var(--font-size-12); color: var(--text-muted); margin-top: var(--space-1); }
 
 .col-content { min-width: 0; cursor: context-menu; }
-.sse-delta-pill { display: inline-flex; align-items: baseline; gap: 6px; margin-bottom: 5px; padding: 3px 8px; border-radius: 6px; background: rgba(0, 113, 227, 0.09); color: var(--text); font-size: 12px; line-height: 1.45; max-width: 100%; word-break: break-word; }
-.sse-tag { font-size: 10.5px; font-weight: 700; color: var(--accent); flex-shrink: 0; }
+.sse-delta-pill { display: inline-flex; align-items: baseline; gap: var(--space-2); margin-bottom: var(--space-2); padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--text); font-size: var(--font-size-12); line-height: 1.45; max-width: 100%; word-break: break-word; }
+.sse-tag { font-size: var(--font-size-12); font-weight: var(--weight-bold); color: var(--accent-soft-text); flex-shrink: 0; }
 
-.log-body-row { display: flex; align-items: flex-start; gap: 8px; }
-.log-body-row.expanded { margin-bottom: 6px; }
-.log-clamped { flex: 1; min-width: 0; font-size: 12px; line-height: 1.55; color: var(--text); word-break: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.log-expanded { width: 100%; box-sizing: border-box; flex: 1; min-width: 0; margin: 0; padding: 10px 12px; border-radius: 8px; background: #f6f7f9; border: 1px solid var(--border-subtle); font-size: 11.5px; line-height: 1.55; color: var(--text); white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
-.log-row-actions { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; }
-.link-btn { display: inline-flex; align-items: center; gap: 2px; border: 0; background: transparent; color: var(--accent); font-size: 12px; font-weight: 600; cursor: pointer; padding: 2px 4px; white-space: nowrap; }
+.log-body-row { display: flex; align-items: flex-start; gap: var(--space-3); }
+.log-body-row.expanded { margin-bottom: var(--space-2); }
+.log-clamped { flex: 1; min-width: 0; font-size: var(--font-size-12); line-height: 1.55; color: var(--text); word-break: normal; overflow-wrap: break-word; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.log-expanded { width: 100%; box-sizing: border-box; flex: 1; min-width: 0; margin: 0; padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--bg); border: 1px solid var(--border-subtle); font-size: var(--font-size-12); line-height: 1.55; color: var(--text); white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
+.log-row-actions { display: inline-flex; align-items: center; gap: var(--space-2); flex-shrink: 0; }
+.link-btn { display: inline-flex; align-items: center; gap: var(--space-1); border: 0; background: transparent; color: var(--accent-soft-text); font-size: var(--font-size-12); font-weight: var(--weight-semibold); cursor: pointer; padding: var(--space-1) var(--space-2); white-space: nowrap; }
 .link-btn:hover { text-decoration: underline; }
-.copy-mini { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: 3px; border-radius: 5px; }
-.copy-mini:hover { color: var(--text); background: rgba(0, 0, 0, 0.05); }
+.copy-mini { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; padding: var(--space-1); border-radius: var(--radius-xs); }
+.copy-mini:hover { color: var(--text); background: var(--border-subtle); }
 
 .col-stage { vertical-align: top; overflow-wrap: anywhere; }
-.stage-name { font-size: 12.5px; font-weight: 600; color: var(--text); margin-bottom: 5px; }
+.stage-name { font-size: var(--font-size-12); font-weight: var(--weight-semibold); color: var(--text); margin-bottom: var(--space-2); }
 .outbound-tag { height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
-.stage-tags { display: flex; gap: 4px; flex-wrap: wrap; }
-.stage-tags :deep(.el-tag) { max-width: 100%; height: auto; min-height: 22px; padding-block: 2px; }
+.stage-tags { display: flex; gap: var(--space-2); flex-wrap: wrap; }
+.stage-tags :deep(.el-tag) { max-width: 100%; height: auto; min-height: 22px; padding-block: var(--space-1); }
 .stage-tags :deep(.el-tag__content) { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; text-wrap: balance; }
-.stage-tags .attempt-id :deep(.el-tag__content) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 /* Custom Context Menu */
 .ctx-menu {
   position: fixed;
-  z-index: 999;
+  z-index: var(--z-overlay);
   width: 248px;
-  padding: 5px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.97);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--surface);
   backdrop-filter: blur(16px);
   border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  box-shadow: var(--shadow-popover);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 .ctx-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   width: 100%;
-  padding: 7px 10px;
+  padding: var(--space-3);
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   cursor: pointer;
   text-align: left;
 }
-.ctx-item:hover { background: rgba(0, 113, 227, 0.09); color: var(--accent); }
-.ctx-sep { height: 1px; background: var(--border-subtle); margin: 3px 6px; }
+.ctx-item:hover { background: var(--accent-soft); color: var(--accent-soft-text); }
+.ctx-sep { height: 1px; background: var(--border-subtle); margin: var(--space-1) var(--space-2); }
 
 /* Rich Content Viewer Modal */
 .viewer-pre { white-space: pre-wrap; word-break: break-word; }
-.md-preview { display: flex; flex-direction: column; gap: 12px; font-size: 13.5px; line-height: 1.65; color: var(--text); }
-.md-msg-card { padding: 12px 14px; border-radius: 10px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
-.md-role { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--accent); margin-bottom: 6px; }
-.md-blocks h1 { font-size: 18px; margin: 4px 0 8px; }
-.md-blocks h2 { font-size: 16px; margin: 4px 0 6px; }
-.md-blocks h3 { font-size: 14.5px; margin: 4px 0 6px; }
-.md-blocks p { margin: 0 0 8px; }
+.md-preview { display: flex; flex-direction: column; gap: var(--space-4); font-size: var(--font-size-13); line-height: 1.65; color: var(--text); }
+.md-msg-card { padding: var(--space-4) var(--space-5); border-radius: var(--radius-md); background: var(--surface-subtle); border: 1px solid var(--border-subtle); }
+.md-role { font-size: var(--font-size-12); font-weight: var(--weight-bold); text-transform: uppercase; color: var(--accent-soft-text); margin-bottom: var(--space-2); }
+.md-blocks h1 { font-size: var(--font-size-18); margin: var(--space-2) 0 var(--space-3); }
+.md-blocks h2 { font-size: var(--font-size-16); margin: var(--space-2) 0 var(--space-2); }
+.md-blocks h3 { font-size: var(--font-size-14); margin: var(--space-2) 0 var(--space-2); }
+.md-blocks p { margin: 0 0 var(--space-3); }
 .md-blocks p:last-child { margin-bottom: 0; }
-.md-blocks ul, .md-blocks ol { margin: 4px 0 8px; padding-left: 20px; }
-.md-blocks li { margin-bottom: 4px; }
-.md-code { font-family: var(--font-mono); font-size: 12px; padding: 1px 5px; border-radius: 4px; background: rgba(0, 0, 0, 0.06); }
+.md-blocks ul, .md-blocks ol { margin: var(--space-2) 0 var(--space-3); padding-left: var(--space-5); }
+.md-blocks li { margin-bottom: var(--space-2); }
+.md-code { font-family: var(--font-mono); font-size: var(--font-size-12); padding: var(--space-hairline) var(--space-2); border-radius: var(--radius-xs); background: var(--border-subtle); }
 </style>

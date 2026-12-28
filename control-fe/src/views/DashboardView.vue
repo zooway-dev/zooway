@@ -1,4 +1,5 @@
 <script setup>
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
 import TeamName from '../components/TeamName.vue'
 import { locale, tr } from '../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
@@ -16,6 +17,7 @@ import {
   Wallet,
 } from 'lucide-vue-next'
 import StorefrontReadiness from '../components/StorefrontReadiness.vue'
+import RetailExceptions from '../components/RetailExceptions.vue'
 import MultiSeriesChart from '../../../common-fe/src/components/MultiSeriesChart.vue'
 import { sitePresetLabel, sitePresets } from '../utils/navigation.js'
 import { alertContext } from '../utils/routeContext.js'
@@ -25,7 +27,7 @@ import { formatBillingStatus, formatExactDecimal, formatPctRatio, formatSummaryM
 import { ElAlert, ElButton, ElTable, ElTableColumn, ElTag, ElTooltip } from '../utils/ui.js'
 
 const emit = defineEmits(['navigate', 'inspect-trace', 'toast', 'trial'])
-defineProps({ publicModel: String, canContinueSetup: Boolean })
+defineProps({ publicModel: String, canContinueSetup: Boolean, initialFilter: Object })
 
 const loading = ref(false)
 const summary = ref({ supported: true, data: null })
@@ -34,6 +36,7 @@ const alerts = ref(null)
 const pending = ref(null)
 const users = ref(null)
 const orders = ref(null)
+const retailReview = ref(null)
 const paid = ref(null)
 const severe = ref(null)
 const alertHistory = ref([])
@@ -65,11 +68,11 @@ const trafficSeries = computed(() => {
   const pts = analytics.value?.timeSeries || []
   if (!pts.length) return []
   const list = [
-    { key: 'total', label: tr('总调用量'), color: '#0071e3', values: pts.map(p => Number(p.total || 0)) },
+    { key: 'total', label: tr('总调用量'), color: CHART_COLORS.blue, values: pts.map(p => Number(p.total || 0)) },
   ]
   const errs = pts.map(p => Number(p.s4xx || 0) + Number(p.s5xx || 0))
   if (errs.some(v => v > 0)) {
-    list.push({ key: 'errors', label: tr('异常请求'), color: '#ff3b30', values: errs })
+    list.push({ key: 'errors', label: tr('异常请求'), color: CHART_COLORS.red, values: errs })
   }
   return list
 })
@@ -171,7 +174,7 @@ watch([audience, locale], load)
         <ElButton v-if="dailyAction && !canContinueSetup" class="btn btn-primary"
           @click="emit('navigate', dailyAction.route, dailyAction.tab ? { tab: dailyAction.tab } : undefined)">{{ dailyAction.label }}</ElButton>
         <ElButton v-if="hasPerm('catalog')" text class="btn btn-ghost" @click="emit('trial')">{{ tr('初始化引导') }}</ElButton>
-        <ElButton v-if="hasMetrics" class="btn" @click="load" :disabled="loading" :aria-busy="loading">
+        <ElButton v-if="hasMetrics" class="btn" @click="load(); retailReview?.load()" :disabled="loading" :aria-busy="loading">
           <RefreshCw :size="14" />
           <span>{{ loading ? tr('刷新中…') : tr('刷新态势') }}</span>
         </ElButton>
@@ -210,7 +213,7 @@ watch([audience, locale], load)
       <div v-if="hasPerm('audit')" class="kpi-card traffic">
         <div class="kpi-label">
           <span>{{ tr('24h 请求量') }}</span>
-          <Activity :size="15" style="color: var(--accent)" />
+          <Activity :size="15" class="u-accent" />
         </div>
         <div class="kpi-value num">
           <template v-if="summary.data">{{ Number(totals?.totalRequests ?? summary.data.requests24h).toLocaleString(locale) }}</template>
@@ -240,7 +243,7 @@ watch([audience, locale], load)
       <div v-else-if="hasPerm('audit')" class="kpi-card money">
         <div class="kpi-label">
           <span>{{ tr('24h 营收 / 采购') }}</span>
-          <TrendingUp :size="15" style="color: var(--ok)" />
+          <TrendingUp :size="15" class="u-ok" />
         </div>
         <template v-if="totals">
           <template v-if="summary.data.amounts?.length">
@@ -316,6 +319,8 @@ watch([audience, locale], load)
       </div>
     </div>
 
+    <RetailExceptions v-if="retail && hasPerm('finance')" ref="retailReview" :key="audience" :initial-filter="initialFilter"
+      @navigate="(...args) => emit('navigate', ...args)" />
     <div v-if="hasPerm('audit') && analytics" class="dash-grid dash-reports">
       <section class="card">
         <div class="card-header">
@@ -342,7 +347,7 @@ watch([audience, locale], load)
           <ElButton size="small" @click="emit('navigate', 'cost', reportWindow)">{{ tr('查看成本分析') }}</ElButton>
         </div>
         <div class="dash-table-wrap">
-          <ElTable :data="topModels" size="small" style="width: 100%" :empty-text="tr('近 24h 暂无模型调用记录。')">
+          <ElTable :data="topModels" size="small" class="u-width-full" :empty-text="tr('近 24h 暂无模型调用记录。')">
             <ElTableColumn :label="tr('模型')" min-width="150" show-overflow-tooltip>
               <template #default="{ row }">
                 <button
@@ -379,11 +384,11 @@ watch([audience, locale], load)
       </section>
     </div>
 
-    <div v-if="showOperations" class="dash-grid" style="margin-top: 16px">
+    <div v-if="showOperations" class="dash-grid u-mt-5">
       <section class="card">
         <div class="card-header">
-          <h2 style="display: inline-flex; align-items: center; gap: 6px">
-            <AlertTriangle :size="15" style="color: var(--warn)" />
+          <h2 class="u-inline-row-group">
+            <AlertTriangle :size="15" class="u-warn" />
             <span>{{ tr('超时预扣冻结团队') }}</span>
             <ContextTip
               tone="warn"
@@ -398,10 +403,10 @@ watch([audience, locale], load)
             :empty-text="!alerts ? tr('加载中…') : tr('当前无超时冻结告警。')">
             <ElTableColumn :label="tr('团队')">
               <template #default="{ row: t }">
-                <div style="white-space: nowrap">
-                  <div style="font-weight: 600"><TeamName :name="t.teamName" :diagnostic="t.diagnosticTeam" /></div>
+                <div class="u-nowrap">
+                  <div class="u-semibold"><TeamName :name="t.teamName" :diagnostic="t.diagnosticTeam" /></div>
                   <ElTooltip :content="t.teamId" :disabled="!t.teamId">
-                    <button type="button" class="link-btn mono" style="color: var(--text-muted); font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; padding: 0" :aria-label="tr('复制团队 ID')" @click="copyTeamId(t.teamId)">
+                    <button type="button" class="link-btn mono u-inline-row-group u-caption u-p-0" :aria-label="tr('复制团队 ID')" @click="copyTeamId(t.teamId)">
                       <span>{{ t.teamId.slice(0, 8) }}…{{ t.teamId.slice(-4) }}</span>
                       <Copy :size="11" aria-hidden="true" />
                     </button>
@@ -411,11 +416,11 @@ watch([audience, locale], load)
             </ElTableColumn>
             <ElTableColumn :label="tr('超时金额 / 笔数')">
               <template #default="{ row: t }">
-                <div class="num" style="white-space: nowrap">
+                <div class="num u-nowrap">
                   <ElTooltip :content="exactTip(t.overdueAmount, t.currency)" :disabled="!exactTip(t.overdueAmount, t.currency)">
                     <strong>{{ formatSummaryMoney(t.overdueAmount, t.currency) }}</strong>
                   </ElTooltip>
-                  <ElTag type="warning" effect="light" size="small" style="margin-left: 6px">{{ tr('{0} 笔', t.requestCount) }}</ElTag>
+                  <ElTag type="warning" effect="light" size="small" class="u-ml-2">{{ tr('{0} 笔', t.requestCount) }}</ElTag>
                 </div>
               </template>
             </ElTableColumn>
@@ -431,11 +436,10 @@ watch([audience, locale], load)
                   </button>
                 </ElTooltip>
                 <span v-else>{{ t.oldestRequestId || '—' }}</span>
-                <div style="font-size: 12px; color: var(--text-muted); white-space: nowrap; margin-top: 2px">
+                <div class="u-caption u-nowrap u-mt-1">
                   <ElTooltip v-if="t.oldestGatewayInstance && hasPerm('audit')" :content="tr('查看该节点的集群监控与负载')">
                     <button
-                      class="link-btn mono"
-                      style="font-size: 11.5px"
+                      class="link-btn mono u-size-12"
                       type="button"
                       @click="emit('navigate', 'cluster')"
                     >
@@ -449,7 +453,7 @@ watch([audience, locale], load)
             </ElTableColumn>
             <ElTableColumn :label="tr('等待时长')">
               <template #default="{ row: t }">
-                <div class="num" style="white-space: nowrap">{{ tr('{0} 分钟', Math.round((t.oldestAgeSeconds || 0) / 60)) }}</div>
+                <div class="num u-nowrap">{{ tr('{0} 分钟', Math.round((t.oldestAgeSeconds || 0) / 60)) }}</div>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -458,8 +462,8 @@ watch([audience, locale], load)
 
       <section class="card">
         <div class="card-header">
-          <h2 style="display: inline-flex; align-items: center; gap: 6px">
-            <ServerCrash :size="15" style="color: var(--danger)" />
+          <h2 class="u-inline-row-group">
+            <ServerCrash :size="15" class="u-danger" />
             <span>{{ tr('账务日志上报停滞节点') }}</span>
             <ContextTip
               tone="warn"
@@ -467,7 +471,7 @@ watch([audience, locale], load)
               :summary="tr('Gateway 与 Protocol 先落盘 JSONL 再异步直传 Control 账务。节点积压持续增长说明到 Control 的连接异常或该 Pod 负载过高，应立即查看节点监控与告警流水。')"
             />
           </h2>
-          <div style="display: flex; align-items: center; gap: 6px">
+          <div class="u-row u-gap-2">
             <ElTag type="info" effect="light" size="small">{{ tr('阈值 {0}s', alerts?.reportStallAfterSeconds ?? '—') }}</ElTag>
             <ElButton v-if="canReadAlerts" class="btn btn-sm" @click="emit('navigate', 'alerts')">{{ tr('看告警') }}</ElButton>
           </div>
@@ -477,10 +481,10 @@ watch([audience, locale], load)
             :empty-text="!alerts ? tr('加载中…') : tr('所有 Gateway / Protocol 节点账务上报正常。')">
             <ElTableColumn :label="tr('服务角色 / 实例')">
               <template #default="{ row: s }">
-                <div style="white-space: nowrap">
+                <div class="u-nowrap">
                   <ElTag type="primary" effect="light" size="small">{{ s.role }}</ElTag>
                   <ElTooltip v-if="hasPerm('audit')" :content="tr('前往节点与 JVM 监控查看该实例')">
-                    <button class="link-btn mono" style="margin-left: 6px" type="button" @click="emit('navigate', 'cluster')">
+                    <button class="link-btn mono u-ml-2" type="button" @click="emit('navigate', 'cluster')">
                       {{ s.instance }}
                     </button>
                   </ElTooltip>
@@ -490,17 +494,17 @@ watch([audience, locale], load)
             </ElTableColumn>
             <ElTableColumn :label="tr('积压字节')">
               <template #default="{ row: s }">
-                <div class="num" style="white-space: nowrap">{{ Number(s.knownPendingBytes || 0).toLocaleString(locale) }} B</div>
+                <div class="num u-nowrap">{{ Number(s.knownPendingBytes || 0).toLocaleString(locale) }} B</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('文件段')">
               <template #default="{ row: s }">
-                <div class="num" style="white-space: nowrap">{{ s.stalledSegments }}</div>
+                <div class="num u-nowrap">{{ s.stalledSegments }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('停滞时长')">
               <template #default="{ row: s }">
-                <div class="num" style="color: var(--danger); font-weight: 600; white-space: nowrap">{{ tr('{0} 分钟', Math.round((s.stalledSeconds || 0) / 60)) }}</div>
+                <div class="num u-danger u-semibold u-nowrap">{{ tr('{0} 分钟', Math.round((s.stalledSeconds || 0) / 60)) }}</div>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -508,13 +512,13 @@ watch([audience, locale], load)
       </section>
     </div>
 
-    <section v-if="canReadAlerts && !showOperations" class="card" style="margin-top: 16px">
+    <section v-if="canReadAlerts && !showOperations" class="card u-mt-5">
       <div class="card-header">
         <h2>{{ tr('近期告警记录') }}</h2>
         <ElButton size="small" @click="emit('navigate', 'alerts', { tab: 'rules' })">{{ tr('管理告警规则') }}</ElButton>
       </div>
       <div class="dash-table-wrap">
-        <ElTable :data="alertHistory" size="small" style="width: 100%" :empty-text="tr('近期无告警记录，系统运行正常。')">
+        <ElTable :data="alertHistory" size="small" class="u-width-full" :empty-text="tr('近期无告警记录，系统运行正常。')">
           <ElTableColumn :label="tr('时间')" width="150">
             <template #default="{ row }">
               <span class="num">{{ fmtTime(row.time) }}</span>
@@ -545,7 +549,7 @@ watch([audience, locale], load)
       </div>
     </section>
 
-    <section v-if="showOperations" class="card" style="margin-top: 16px">
+    <section v-if="showOperations" class="card u-mt-5">
       <div class="card-header">
         <h2>{{ tr('待核账单快照（最近 {0} 条）', pending?.items.length ?? '—') }}</h2>
         <ElButton class="btn btn-sm btn-primary" @click="emit('navigate', 'billing')">{{ tr('打开账务工作台') }}</ElButton>
@@ -555,7 +559,7 @@ watch([audience, locale], load)
           :empty-text="!pending ? tr('加载中…') : tr('无待核账单。')">
           <ElTableColumn label="Request ID">
             <template #default="{ row: p }">
-              <div class="mono" style="font-weight: 500">
+              <div class="mono u-medium">
                 <ElTooltip v-if="hasPerm('audit')" :content="tr('跳转至全链路诊断查看请求明细')">
                   <button class="link-btn mono" type="button" @click="emit('inspect-trace', p.requestId, alertContext({ ...p, time: p.eventTime }))">{{ p.requestId }}</button>
                 </ElTooltip>
@@ -592,26 +596,26 @@ watch([audience, locale], load)
 .b2b .money { order: -1; }
 .kpi-grid.internal, .kpi-grid.solo { grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); }
 .b2c .traffic, .b2c .pending { order: 1; }
-.dash-alert { margin-bottom: 14px; }
-.dash-alert-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.dash-alert { margin-bottom: var(--space-5); }
+.dash-alert-inline { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .kpi-card { min-width: 0; overflow-wrap: anywhere; }
-.kpi-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 10px; margin-top: 8px; }
-@media (min-width: 1121px) { .kpi-grid.b2c { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.kpi-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2) var(--space-3); margin-top: var(--space-3); }
+@media (min-width: 1200px) { .kpi-grid.b2c { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .dash-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--space-5);
 }
 .dash-reports {
-  margin-top: 16px;
+  margin-top: var(--space-5);
 }
 .dash-table-wrap {
-  padding: 0 4px 4px;
+  padding: 0 var(--space-2) var(--space-2);
 }
 .dash-table-wrap :deep(.el-button.is-text) {
   padding-inline: 0;
 }
-@media (max-width: 960px) {
+@media (width < 901px) {
   .dash-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

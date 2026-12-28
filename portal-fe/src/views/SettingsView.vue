@@ -335,7 +335,7 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
                 <ElInput id="u-email" v-model="form.email" aria-describedby="email-note" type="email"
                   :placeholder="tr('如：{0}', ['name@company.com'])" />
                 <ElButton
-                  v-if="needsEmailVerification" class="btn" style="white-space: nowrap"
+                  v-if="needsEmailVerification" class="btn u-nowrap"
                   :disabled="emailCodeSending || emailCodeCooldown > 0" @click="sendContactEmailCode">
                   <MailCheck :size="14" :stroke-width="1.8" />
                   <span>{{ emailCodeSending ? tr('发送中…') : emailCodeCooldown > 0 ? tr('{0}s 后重发', [emailCodeCooldown]) : tr('发送验证码') }}</span>
@@ -350,7 +350,7 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
               <label for="u-email-code">{{ tr('新邮箱验证码') }}</label>
               <ElInput id="u-email-code" v-model="form.emailCode" class="mono" autocomplete="one-time-code"
                 :placeholder="tr('输入发往新邮箱的验证码')" required />
-              <span v-if="emailCodeNotice" class="hint" style="color: var(--accent)">{{ emailCodeNotice }}</span>
+              <span v-if="emailCodeNotice" class="hint u-accent">{{ emailCodeNotice }}</span>
             </div>
             <div class="field">
               <label for="u-phone">{{ tr('手机号') }}</label>
@@ -376,7 +376,7 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
     <div class="settings-grid">
       <section class="card settings-contact-card">
         <div class="card-header">
-          <h2 style="display: inline-flex; align-items: center; gap: 6px"><User :size="15" :stroke-width="1.8" /><span>{{ tr('账号安全') }}</span></h2>
+          <h2 class="u-inline-row-group"><User :size="15" :stroke-width="1.8" /><span>{{ tr('账号安全') }}</span></h2>
           <ElButton v-if="team?.teamAdmin" class="btn btn-sm" @click="emit('navigate', 'audit')">
             {{ team.internalUse ? tr('部门操作记录') : tr('团队操作审计') }}<ArrowUpRight :size="14" aria-hidden="true" />
           </ElButton>
@@ -400,10 +400,10 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
           <Eye :size="15" :stroke-width="1.8" />
           {{ team?.teamAdmin ? tr('个人推理记录与团队开关') : tr('个人推理记录') }}
         </h2></header>
-        <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
+        <div class="card-body u-stack u-gap-4">
           <div class="toggle-row">
             <div>
-              <div style="font-weight: 600; font-size: 13.5px">{{ tr('显示个人推理记录与归档原件') }}</div>
+              <div class="u-semibold u-size-13">{{ tr('显示个人推理记录与归档原件') }}</div>
               <div class="hint">{{ tr('关闭后门户将隐藏您的推理日志并禁止下载原件归档（平台运营审计不受影响）。') }}</div>
             </div>
             <ElSwitch
@@ -411,10 +411,10 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
               @change="toggleInferenceVisibility($event)" />
           </div>
 
-          <div v-if="team?.teamAdmin" class="toggle-row" style="padding-top: 12px; border-top: 1px solid var(--border-subtle)">
+          <div v-if="team?.teamAdmin" class="toggle-row u-pt-4 u-top-divider">
             <div>
-              <div style="font-weight: 600; font-size: 13.5px; display: inline-flex; align-items: center; gap: 6px">
-                <Shuffle :size="14" style="color: var(--accent)" />
+              <div class="u-inline-row-group u-semibold u-size-13">
+                <Shuffle :size="14" class="u-accent" />
                 <span>{{ team.internalUse ? tr('部门允许协议转换') : tr('团队允许协议转换') }}</span>
               </div>
               <div class="hint">{{ tr('本组允许协议转换后，仍需 Key 持有人为对应 Key 开启转换。') }}</div>
@@ -433,12 +433,12 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
         <span class="disclosure-heading"><Gauge :size="15" :stroke-width="1.8" /> {{ tr('团队并发配额') }}</span>
       </template>
       <div class="card-body">
-        <div style="display: flex; flex-direction: column; gap: 10px">
+        <div class="u-stack u-gap-3">
           <div v-for="(c, idx) in concurrency.items" :key="idx" class="quota-item">
             <div>
               <ElTooltip :content="c.scope"><ElTag size="small" type="primary">{{ scopeLabelMap[c.scope] || c.scope }}</ElTag></ElTooltip>
-              <span class="mono" style="margin-left: 8px">{{ c.target || team.name }}</span>
-              <div v-if="c.sampledAt" style="font-size: 11px; color: var(--text-muted); margin-top: 2px"> {{ tr('采样时间：{0}', [formatTime(c.sampledAt)]) }}
+              <span class="mono u-ml-3">{{ c.target || team.name }}</span>
+              <div v-if="c.sampledAt" class="u-caption u-mt-1"> {{ tr('采样时间：{0}', [formatTime(c.sampledAt)]) }}
               </div>
             </div>
             <div class="num">
@@ -450,9 +450,9 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
 
     <section v-if="team" class="card team-models">
       <div class="card-header">
-        <h2 style="display: inline-flex; align-items: center; gap: 6px"><Layers :size="15" :stroke-width="1.8" /><span>{{ tr('团队已授权公开模型（{0}）', [(team.models || []).length]) }}</span></h2>
+        <h2 class="u-inline-row-group"><Layers :size="15" :stroke-width="1.8" /><span>{{ tr('团队已授权公开模型（{0}）', [(team.models || []).length]) }}</span></h2>
       </div>
-      <div class="card-body" style="display: flex; flex-wrap: wrap; gap: 8px">
+      <div class="card-body u-flex u-wrap u-gap-3">
         <ElTag size="small" type="primary" v-for="m in team.models || []" :key="m" class="mono">{{ m }}</ElTag>
         <span v-if="!(team.models || []).length" class="hint">{{ tr('暂无授权模型，请联系平台管理员在运营后台分配。') }}</span>
       </div>
@@ -483,17 +483,17 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
       <div class="card-body pool-list">
         <div v-for="pool in pools" :key="pool.id" class="pool-card">
           <div class="pool-head">
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+            <div class="u-actions-group">
               <ElTooltip :content="pool.id">
                 <strong :class="{ mono: pool.businessId }" tabindex="0">{{ pool.businessId || tr('默认路由池') }}</strong>
               </ElTooltip>
               <ElTag size="small" type="info" class="mono">{{ pool.publicModel }}</ElTag>
               <ElTag size="small" type="info" class="mono">{{ pool.api }}</ElTag>
               <ElTag size="small" type="warning" v-if="pool.cacheAffinityRisk"
-                style="display: inline-flex; align-items: center; gap: 4px">
+                class="u-inline-row-group">
                 <AlertTriangle :size="11" /> {{ tr('缓存亲和风险（多端点切换可能降低 Prompt 缓存命中）') }} </ElTag>
             </div>
-            <div style="display: flex; gap: 6px">
+            <div class="u-flex u-gap-2">
               <ElButton class="btn btn-sm" :disabled="poolSavingId === pool.id" @click="resetPoolMembers(pool)">
                 <RotateCcw :size="12" /> {{ tr('恢复默认') }} </ElButton>
               <ElButton class="btn btn-sm btn-primary" :disabled="poolSavingId === pool.id"
@@ -502,7 +502,7 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
               </ElButton>
             </div>
           </div>
-          <div v-if="(poolDrafts[pool.id] || []).length" class="table-wrap" style="margin-top: 10px">
+          <div v-if="(poolDrafts[pool.id] || []).length" class="table-wrap u-mt-3">
             <ElTable class="zw-table" table-layout="auto" :data="poolDrafts[pool.id]" row-key="endpointId">
               <ElTableColumn :label="tr('候选接入模型')">
                 <template #default="{ row }"><div class="mono">{{ row.endpointId }}</div></template>
@@ -519,7 +519,7 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
               </ElTableColumn>
             </ElTable>
           </div>
-          <div v-else class="hint" style="margin-top: 8px">{{ tr('当前采用平台默认选路顺序与权重。') }}</div>
+          <div v-else class="hint u-mt-3">{{ tr('当前采用平台默认选路顺序与权重。') }}</div>
         </div>
       </div>
     </section>
@@ -530,7 +530,7 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
 .settings-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--space-5);
   align-items: stretch;
 }
 .settings-contact-card {
@@ -540,9 +540,9 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
 .account-identity {
   display: grid;
   grid-template-columns: max-content minmax(0, 1fr);
-  gap: 8px 12px;
+  gap: var(--space-3) var(--space-4);
   margin: 0;
-  padding: 16px 18px;
+  padding: var(--space-5);
 }
 .account-identity dt { color: var(--text-secondary); }
 .account-identity dd { margin: 0; overflow-wrap: anywhere; }
@@ -550,22 +550,22 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-3);
   margin-top: auto;
-  padding: 0 18px 16px;
+  padding: 0 var(--space-5) var(--space-5);
 }
-.team-quotas, .team-models, .pool-options { margin-top: 16px; }
-.pool-list { display: flex; flex-direction: column; gap: 14px; }
+.team-quotas, .team-models, .pool-options { margin-top: var(--space-5); }
+.pool-list { display: flex; flex-direction: column; gap: var(--space-5); }
 .team-options.zw-collapse .card-body { padding: 0; }
 .settings-contact-foot {
   margin-top: auto;
-  padding-top: 14px;
+  padding-top: var(--space-5);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: var(--space-4);
 }
 .settings-contact-foot .hint { flex: 1 1 160px; }
 .settings-contact-foot > .btn { flex: none; }
@@ -573,13 +573,13 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-5);
 }
 .quota-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
@@ -587,19 +587,19 @@ watch(() => [props.team?.id, props.team?.teamAdmin, session.mode], () => {
 .pool-card {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 12px 14px;
+  padding: var(--space-4) var(--space-5);
   background: var(--surface-subtle);
 }
 .pool-head {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .pool-head > div { min-width: 0; flex-wrap: wrap; }
 .pool-head .el-tag { white-space: normal; overflow-wrap: anywhere; }
-@media (max-width: 820px) {
+@media (width < 840px) {
   .settings-grid { grid-template-columns: 1fr; }
 }
 </style>

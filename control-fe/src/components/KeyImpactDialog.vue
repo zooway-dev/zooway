@@ -158,14 +158,14 @@ async function confirm() {
 </template>
 
 <style scoped>
-.sources { display: flex; flex-wrap: wrap; gap: 6px; }
+.sources { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .impact { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.member-impact { background: var(--surface-subtle); border-radius: 10px; }
+.member-impact { background: var(--surface-subtle); border-radius: var(--radius-md); }
 .member-impact .modal-body { max-height: 46dvh; }
 .member-impact .modal-body > * { flex-shrink: 0; }
-.member-impact .modal-header { gap: 8px; }
+.member-impact .modal-header { gap: var(--space-3); }
 .member-impact .modal-header h3 { min-width: 0; }
-.impact .el-tag { height: auto; white-space: normal; line-height: 1.45; padding-block: 2px; }
+.impact .el-tag { height: auto; white-space: normal; line-height: 1.45; padding-block: var(--space-1); }
 .impact .modal-body { min-width: 0; }
 .impact .modal-body[aria-busy="true"] > :not(.loading-note) { opacity: 0.65; }
 .impact .table-wrap { overflow-x: auto; flex-shrink: 0; max-width: 100%; }

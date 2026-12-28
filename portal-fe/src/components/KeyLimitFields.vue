@@ -31,16 +31,18 @@ const id = useId()
       </div>
       <small :id="id + '-budget-help'" class="hint">{{ editing ? tr('留空清除为无限制') : tr('留空表示无限制') }}</small>
     </div>
-    <div class="grid-2">
-      <div class="field">
-        <label :for="id + '-rpm'">{{ tr('每分钟请求数') }}</label>
-        <ElInput :id="id + '-rpm'" v-model="rpm" class="num" type="text" inputmode="numeric"
-          :aria-describedby="id + '-rate-help'" :placeholder="tr('如：{0}', ['120'])" />
-      </div>
-      <div class="field">
-        <label :for="id + '-tpm'">{{ tr('每分钟 Token 数') }}</label>
-        <ElInput :id="id + '-tpm'" v-model="tpm" class="num" type="text" inputmode="numeric"
-          :aria-describedby="id + '-rate-help'" :placeholder="tr('如：{0}', ['240000'])" />
+    <div class="u-stack u-gap-2">
+      <div class="grid-2">
+        <div class="field">
+          <label :for="id + '-rpm'">{{ tr('每分钟请求数') }}</label>
+          <ElInput :id="id + '-rpm'" v-model="rpm" class="num" type="text" inputmode="numeric"
+            :aria-describedby="id + '-rate-help'" :placeholder="tr('如：{0}', ['120'])" />
+        </div>
+        <div class="field">
+          <label :for="id + '-tpm'">{{ tr('每分钟 Token 数') }}</label>
+          <ElInput :id="id + '-tpm'" v-model="tpm" class="num" type="text" inputmode="numeric"
+            :aria-describedby="id + '-rate-help'" :placeholder="tr('如：{0}', ['240000'])" />
+        </div>
       </div>
       <small :id="id + '-rate-help'" class="hint">{{ editing ? tr('留空将清除对应的 RPM 或 TPM 限制。') : tr('RPM 和 TPM 留空表示不限速。') }}</small>
     </div>
@@ -54,11 +56,10 @@ const id = useId()
 </template>
 
 <style scoped>
-.key-limit-fields { display: grid; gap: 12px; }
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; }
-.grid-2 small { grid-column: 1 / -1; }
-.budget-inputs { display: grid; grid-template-columns: 104px 88px minmax(0, 1fr); gap: 6px; }
-@media (max-width: 720px) {
+.key-limit-fields { display: grid; gap: var(--space-5); }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+.budget-inputs { display: grid; grid-template-columns: 104px 88px minmax(0, 1fr); gap: var(--space-2); }
+@media (width < 840px) {
   .grid-2 { grid-template-columns: minmax(0, 1fr); }
   .budget-inputs .el-input { grid-column: 1 / -1; }
   .budget-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); }

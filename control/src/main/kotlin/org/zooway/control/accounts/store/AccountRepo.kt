@@ -30,6 +30,14 @@ internal class AccountRepo(private val db: JdbcTemplate) {
         db.queryForList("SELECT status FROM account_user WHERE id=? AND NOT deleted FOR UPDATE", String::class.java, id)
             .singleOrNull() ?: missing()
 
+    // Confirmations only, after the source, operator state and provider. Manual grant and role
+    // edits take SHARE on this same owner. Take the existing write locks in ID order before
+    // reading their grants, so removing a last source cannot race a reviewed "access retained".
+    fun lockDirectoryMembershipOwners(users: Set<UUID>) {
+        if (users.isNotEmpty()) db.queryForList("""SELECT id FROM account_user
+            WHERE id=ANY(?::uuid[]) AND NOT deleted ORDER BY id FOR UPDATE""", UUID::class.java, users.toTypedArray())
+    }
+
     fun updateDirectoryProfile(user: UUID, email: String?, display: String?) {
         db.update("""UPDATE account_user SET email=coalesce(?,email),display_name=coalesce(?,display_name),last_update_time=clock_timestamp()
             WHERE id=? AND (email,display_name) IS DISTINCT FROM (coalesce(?,email),coalesce(?,display_name))""",email,display,user,email,display)

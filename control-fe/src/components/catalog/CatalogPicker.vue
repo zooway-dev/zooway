@@ -24,6 +24,7 @@ const emit = defineEmits(['update:modelValue', 'select', 'create'])
 
 const id = useId()
 const trigger = ref(null)
+const captionTip = ref(null)
 function bindTrigger(button) {
   trigger.value = button?.$el
 }
@@ -212,6 +213,8 @@ function create(event) {
 function close() {
   panel.value.hidePopover()
   trigger.value.focus({ preventScroll: true })
+  // Cancel the queued focus tooltip so the next Escape reaches the parent editor.
+  captionTip.value?.onClose()
 }
 function choose(item) {
   if (!item || props.disabled || loading.value) return
@@ -254,7 +257,8 @@ function onKey(event) {
 
 <template>
   <div class="catalog-picker">
-    <ElTooltip :content="caption" :disabled="append || searchOnly || !caption" popper-style="pointer-events: none">
+    <ElTooltip ref="captionTip" :content="caption" :disabled="open || append || searchOnly || !caption" popper-class="zw-passive-tip"
+      :trigger="['hover', 'focus']" :trigger-keys="[]">
       <ElButton :ref="bindTrigger" :popovertarget="id" :disabled="disabled"
         :class="searchOnly ? 'btn btn-icon' : append ? 'btn btn-sm' : 'select mono picker-trigger'" :aria-label="label"
         :aria-expanded="open" aria-haspopup="listbox" :aria-describedby="append || searchOnly ? undefined : id + '-value'"
@@ -322,7 +326,7 @@ function onKey(event) {
 </template>
 
 <style scoped>
-.catalog-picker { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.catalog-picker { display: flex; align-items: center; gap: var(--space-2); min-width: 0; }
 .catalog-picker .el-button + .el-button { margin-inline-start: 0; }
 .picker-trigger {
   flex: 1;
@@ -330,33 +334,33 @@ function onKey(event) {
   display: flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 6px;
+  gap: var(--space-2);
   height: var(--form-control-height);
   min-height: var(--form-control-height);
-  padding: 0 32px 0 11px;
+  padding: 0 var(--space-7) 0 var(--space-4);
   border: 0;
   border-radius: var(--radius-sm);
   background-color: var(--surface);
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
+  box-shadow: var(--ring-control);
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   line-height: 1.35;
   text-align: left;
   transition: box-shadow var(--dur-fast) var(--ease-apple), background-color var(--dur-fast) var(--ease-apple);
 }
 .picker-trigger:hover:not(:disabled) {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.26) inset;
+  box-shadow: var(--ring-hover);
 }
 .picker-trigger:focus,
 .picker-trigger:focus-visible,
 .picker-trigger[aria-expanded="true"] {
   outline: none;
-  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px rgba(0, 113, 227, 0.16);
+  box-shadow: var(--ring-focus);
 }
 .picker-trigger:disabled {
   background-color: var(--surface-subtle);
   color: var(--text-muted);
-  box-shadow: 0 0 0 1px var(--border) inset;
+  box-shadow: var(--ring-border);
   cursor: not-allowed;
 }
 .picker-trigger .el-tag { flex: none; }
@@ -372,33 +376,33 @@ function onKey(event) {
 .picker-trigger .is-placeholder {
   color: var(--text-muted);
   font-family: var(--font-sans);
-  font-size: 13px;
+  font-size: var(--font-size-13);
 }
-.picker-create { flex: 0 0 var(--form-control-height); width: var(--form-control-height); height: var(--form-control-height); border-radius: var(--radius-sm); color: var(--accent); }
+.picker-create { flex: 0 0 var(--form-control-height); width: var(--form-control-height); height: var(--form-control-height); border-radius: var(--radius-sm); color: var(--accent-soft-text); }
 .picker-panel {
   position: fixed;
   margin: 0;
   padding: 0;
-  background: rgba(255, 255, 255, 0.98);
+  background: var(--surface);
   backdrop-filter: saturate(180%) blur(16px);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
   overflow: hidden;
 }
 .picker-panel:popover-open { display: flex; flex-direction: column; }
 .picker-search {
-  padding: 6px 6px 4px;
+  padding: var(--space-2) var(--space-2) var(--space-2);
 }
 .picker-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   justify-content: space-between;
-  gap: 6px;
-  padding: 6px 8px;
-  font-size: 12px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-12);
   border-top: 1px solid var(--border-subtle);
 }
 .picker-search + .picker-actions {
@@ -409,10 +413,10 @@ function onKey(event) {
 .picker-options {
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px;
+  padding: var(--space-2);
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-hairline);
 }
 .picker-options[inert] { opacity: 0.55; }
 .picker-overlay { position: absolute; top: 50%; align-self: center; background: var(--surface); border-radius: var(--radius-sm); pointer-events: none; }
@@ -420,30 +424,30 @@ function onKey(event) {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-3);
   min-height: 34px;
-  padding: 6px 10px;
-  border-radius: 7px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   line-height: 1.38;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text);
   cursor: pointer;
   overflow-wrap: anywhere;
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
 .picker-options [role="option"]:hover { background: var(--surface-hover); }
-.picker-options [data-active] { background: rgba(0, 0, 0, 0.05); }
+.picker-options [data-active] { background: var(--border-subtle); }
 .picker-options [aria-selected="true"] {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .picker-options [aria-selected="true"]:hover,
 .picker-options [aria-selected="true"][data-active] {
-  background: rgba(0, 113, 227, 0.14);
+  background: var(--accent-soft);
 }
-.picker-options [aria-selected="true"] svg { color: var(--accent); }
+.picker-options [aria-selected="true"] svg { color: var(--accent-soft-text); }
 .picker-options svg { flex-shrink: 0; }
-.picker-detail { font-size: 11.5px; font-weight: 400; color: var(--text-muted); }
-.picker-empty { padding: 10px 12px 18px; text-align: center; color: var(--text-muted); font-size: 12.5px; }
+.picker-detail { font-size: var(--font-size-12); font-weight: var(--weight-regular); color: var(--text-muted); }
+.picker-empty { padding: var(--space-3) var(--space-4) var(--space-5); text-align: center; color: var(--text-muted); font-size: var(--font-size-12); }
 </style>

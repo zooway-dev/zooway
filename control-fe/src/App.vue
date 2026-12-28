@@ -176,7 +176,9 @@ function finishTrial(target, verified) {
   trialRequested.value = false
   preferences.value.later = true
 }
-const sidebarCollapsed = computed(() => preferences.value.collapsed)
+const desktop = window.matchMedia?.('(min-width: 901px)')
+const narrow = ref(desktop?.matches === false)
+const sidebarCollapsed = computed(() => !narrow.value && preferences.value.collapsed)
 const showGuide = ref(false)
 const guideTarget = ref(readGuideTarget(preferenceKey.value))
 const selectedUpstream = computed(() => hasPerm('catalog') && guideTarget.value.providerId && guideTarget.value.upstreamModel)
@@ -228,13 +230,13 @@ watch([preferenceKey, siteNavKey, () => adminSession.signedIn], ([key]) => {
 }, { flush: 'sync' })
 const mobileRailOpen = ref(false)
 const railClose = ref(null)
-const railOpen = ref(null)
+const railToggle = ref(null)
 function closeRail() {
   mobileRailOpen.value = false
 }
 watch(mobileRailOpen, async open => {
   await nextTick()
-  if (open === mobileRailOpen.value) (open ? railClose : railOpen).value?.$el?.focus({ preventScroll: true })
+  if (narrow.value && open === mobileRailOpen.value) (open ? railClose : railToggle).value?.ref?.focus({ preventScroll: true })
 })
 const siteBrand = computed(() => sanitizeSiteSettings(adminSession.siteSettings))
 const defaultSiteIcon = import.meta.env.BASE_URL + 'favicon.svg'
@@ -1180,11 +1182,17 @@ function onHashChange() {
   currentHash.value = window.location.hash
 }
 
-const desktop = window.matchMedia?.('(min-width: 901px)')
-const narrow = ref(desktop?.matches === false)
-function leaveMobile(event) {
+async function leaveMobile(event) {
+  // The topbar toggle stays mounted at both widths. Only restore focus if
+  // the focused drawer or the separate desktop search trigger disappears.
+  const hiddenMenu = event.matches
+    ? mobileRailOpen.value
+    : document.activeElement?.closest('.feature-entry, #ops-rail')
   narrow.value = !event.matches
   if (event.matches) closeRail()
+  if (!hiddenMenu) return
+  await nextTick()
+  railToggle.value?.ref?.focus({ preventScroll: true })
 }
 
 onMounted(async () => {
@@ -1221,21 +1229,21 @@ onUnmounted(() => {
   <ElConfigProvider :locale="elLocale">
   <div v-if="!adminSession.signedIn" class="gate-screen">
     <div class="card gate-card">
-      <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px">
+      <div class="u-row u-gap-4 u-mb-5">
         <div class="rail-logo">
           <img :src="siteLogo" alt="" class="rail-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
         </div>
         <div>
-          <h1 style="margin: 0; font-size: 19px; font-weight: 650; letter-spacing: -0.02em">{{ siteBrand.siteName }} Control</h1>
-          <div style="font-size: 12.5px; color: var(--text-muted)">{{ siteBrand.siteSubtitle || tr('运营后台') }}</div>
+          <h1 class="u-m-0 u-size-18 u-semibold u-tight">{{ siteBrand.siteName }} Control</h1>
+          <div class="u-caption">{{ siteBrand.siteSubtitle || tr('运营后台') }}</div>
         </div>
         <LanguageSwitch class="gate-language" />
       </div>
 
-      <div class="tabs" style="margin-bottom: 14px; width: 100%">
-        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'login' }" :disabled="authBusy" @click="selectGateTab('login')">{{ tr('账号登录') }}</button>
-        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'bootstrap' }" :disabled="authBusy" @click="selectGateTab('bootstrap')">{{ tr('首次初始化') }}</button>
-        <button type="button" class="tab-btn" style="flex: 1" :class="{ active: gateTab === 'token' }" :disabled="authBusy" @click="selectGateTab('token')">{{ tr('会话令牌') }}</button>
+      <div class="tabs u-mb-4 u-width-full">
+        <button type="button" class="tab-btn u-grow" :class="{ active: gateTab === 'login' }" :disabled="authBusy" @click="selectGateTab('login')">{{ tr('账号登录') }}</button>
+        <button type="button" class="tab-btn u-grow" :class="{ active: gateTab === 'bootstrap' }" :disabled="authBusy" @click="selectGateTab('bootstrap')">{{ tr('首次初始化') }}</button>
+        <button type="button" class="tab-btn u-grow" :class="{ active: gateTab === 'token' }" :disabled="authBusy" @click="selectGateTab('token')">{{ tr('会话令牌') }}</button>
       </div>
 
       <!-- Tab 1: Named Operator Login + Forced Password Change -->
@@ -1253,7 +1261,7 @@ onUnmounted(() => {
           <ElInput id="op-pwd" v-model="loginForm.password" type="password" show-password autocomplete="current-password" :readonly="authBusy" required />
         </div>
         <ElAlert v-if="authError" type="error" :closable="false" show-icon role="alert">{{ authError }}</ElAlert>
-        <div style="display: flex; gap: 8px; margin-top: 4px" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
+        <div class="u-flex u-gap-3 u-mt-2" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
           <ElButton v-if="demoEnabled" class="btn" native-type="button" :disabled="authBusy" @click="switchMode('demo')">{{ tr('进入本地演示') }}</ElButton>
           <ElButton type="primary" class="btn btn-primary" native-type="submit" :disabled="authBusy">{{ authBusy ? tr('登录中…') : tr('登录控制台') }}</ElButton>
         </div>
@@ -1279,8 +1287,7 @@ onUnmounted(() => {
           <div v-if="ldapProviders.length" class="ldap-panel">
             <ElButton size="small" text
               native-type="button"
-              class="btn btn-ghost btn-sm"
-              style="width: 100%; justify-content: center"
+              class="btn btn-ghost btn-sm u-width-full u-center"
               :aria-expanded="showLdapForm" aria-controls="ldap-fields" @click="showLdapForm = !showLdapForm"
             >
               {{ showLdapForm ? tr('收起 LDAP 域账号登录') : tr('使用 LDAP / AD 域账号登录') }}
@@ -1326,7 +1333,7 @@ onUnmounted(() => {
           <span id="confirm-issue" class="password-issue" aria-live="polite">{{ changePwdForm.confirmPassword && confirmationIssue }}</span>
         </div>
         <ElAlert v-if="authError" type="error" :closable="false" show-icon role="alert">{{ authError }}</ElAlert>
-        <div style="display: flex; justify-content: space-between; gap: 8px">
+        <div class="u-flex u-between u-gap-3">
           <ElButton class="btn" native-type="button" :disabled="authBusy" @click="clearGateSecrets">{{ tr('返回登录') }}</ElButton>
           <ElButton type="primary" class="btn btn-primary" native-type="submit" :disabled="authBusy || !!newIssue || !!confirmationIssue">{{ authBusy ? tr('提交中…') : tr('修改密码并登录') }}</ElButton>
         </div>
@@ -1354,7 +1361,7 @@ onUnmounted(() => {
           <span id="admin-issue" class="password-issue" aria-live="polite">{{ bootstrapForm.password && adminIssue }}</span>
         </div>
         <ElAlert v-if="authError" type="error" :closable="false" show-icon role="alert">{{ authError }}</ElAlert>
-        <div style="display: flex; gap: 8px" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
+        <div class="u-flex u-gap-3" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
           <ElButton v-if="demoEnabled" class="btn" native-type="button" :disabled="authBusy" @click="switchMode('demo')">{{ tr('进入本地演示') }}</ElButton>
           <ElButton type="primary" class="btn btn-primary" native-type="submit" :disabled="authBusy || !!adminIssue">{{ authBusy ? tr('引导中…') : tr('完成初始化') }}</ElButton>
         </div>
@@ -1375,7 +1382,7 @@ onUnmounted(() => {
           <span class="field-focus-tip">{{ tr('可选，留空则自动复用上方会话令牌') }}</span>
         </div>
         <ElAlert v-if="authError" type="error" :closable="false" show-icon role="alert">{{ authError }}</ElAlert>
-        <div style="display: flex; gap: 8px" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
+        <div class="u-flex u-gap-3" :style="{ justifyContent: demoEnabled ? 'space-between' : 'flex-end' }">
           <ElButton v-if="demoEnabled" class="btn" native-type="button" :disabled="authBusy" @click="switchMode('demo')">{{ tr('进入本地演示') }}</ElButton>
           <ElButton type="primary" class="btn btn-primary" native-type="submit" :disabled="authBusy">{{ authBusy ? tr('校验中…') : tr('接入控制台') }}</ElButton>
         </div>
@@ -1393,7 +1400,7 @@ onUnmounted(() => {
         <div class="rail-logo" aria-hidden="true">
           <img :src="siteLogo" alt="" class="rail-logo-img" :class="{ custom: siteLogo !== defaultSiteIcon }" @error="logoLoadFailed = true" />
         </div>
-        <div v-if="!sidebarCollapsed" style="flex: 1; min-width: 0">
+        <div v-if="!sidebarCollapsed" class="u-grow u-min-w-zero">
           <div class="rail-title">{{ siteBrand.siteName }}</div>
           <div class="rail-sub">{{ siteBrand.siteSubtitle || tr('运营后台') }}</div>
         </div>
@@ -1474,27 +1481,21 @@ onUnmounted(() => {
             <span class="topbar-brand-name">{{ siteBrand.siteName }}</span>
           </div>
           <template v-else>
-            <ElButton size="small" text
+            <ElButton size="small" text ref="railToggle"
               native-type="button"
-              class="btn btn-ghost btn-sm btn-icon desktop-only"
-              :aria-label="sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')"
-              :aria-expanded="!sidebarCollapsed" aria-controls="ops-rail" @click="toggleSidebar"
+              class="btn btn-ghost btn-sm btn-icon rail-toggle"
+              :class="narrow ? 'mobile-only' : 'desktop-only'"
+              :aria-label="narrow ? tr('打开导航菜单') : sidebarCollapsed ? tr('展开左侧导航栏') : tr('收起左侧导航栏')"
+              :aria-expanded="narrow ? mobileRailOpen : !sidebarCollapsed" aria-controls="ops-rail"
+              @click="narrow ? mobileRailOpen = true : toggleSidebar()"
             >
-              <PanelLeftOpen v-if="sidebarCollapsed" :size="16" :stroke-width="1.8" />
+              <Menu v-if="narrow" :size="17" :stroke-width="1.8" />
+              <PanelLeftOpen v-else-if="sidebarCollapsed" :size="16" :stroke-width="1.8" />
               <PanelLeftClose v-else :size="16" :stroke-width="1.8" />
             </ElButton>
             <ElButton v-if="!trying" class="desktop-only feature-entry" size="small" aria-haspopup="dialog"
               aria-keyshortcuts="Control+K Meta+K" :aria-label="tr('全部功能')" @click="openFeatures">
               <Search :size="14" aria-hidden="true" /><span>{{ tr('全部功能') }}</span><kbd>{{ shortcutHint }}</kbd>
-            </ElButton>
-            <ElButton size="small" text ref="railOpen"
-              native-type="button"
-              class="btn btn-ghost btn-sm btn-icon mobile-only"
-              :aria-label="tr('打开导航菜单')"
-              :aria-expanded="mobileRailOpen" aria-controls="ops-rail"
-              @click="mobileRailOpen = true"
-            >
-              <Menu :size="17" :stroke-width="1.8" />
             </ElButton>
           </template>
           <template v-if="demoEnabled">
@@ -1580,7 +1581,7 @@ onUnmounted(() => {
         </div>
         <Transition :key="`${adminSession.mode}:${adminSession.userId}:${route}`" name="page-fade" mode="out-in" @after-enter="focusDestination">
           <FirstConnection v-if="trying" key="first-model" @choosing="trialRequested = true" @finish="finishTrial" @toast="showToast" />
-          <DashboardView v-else-if="route === 'dashboard'" key="dashboard" @inspect-trace="inspectTrace" @navigate="navigate" @toast="showToast"
+          <DashboardView v-else-if="route === 'dashboard'" key="dashboard" :initial-filter="routeContext" @inspect-trace="inspectTrace" @navigate="navigate" @toast="showToast"
             :public-model="selectedUpstream ? guideTarget.publicModel : ''"
             :can-continue-setup="canContinueSetup"
             @trial="trialRequested = true">
@@ -1662,36 +1663,36 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.trace-return { margin-bottom: 10px; }
+.trace-return { margin-bottom: var(--space-3); }
 .topbar-status .el-button + .el-button, .gate-card .el-button + .el-button { margin-left: 0; }
 .feature-entry { color: var(--text-secondary); border-color: var(--border); }
-.feature-entry kbd { font: 11px var(--font-sans); color: var(--text-muted); margin-left: 4px; }
-@media (min-width: 901px) and (max-width: 1130px) {
+.feature-entry kbd { font: var(--font-size-12) var(--font-sans); color: var(--text-muted); margin-left: var(--space-2); }
+@media (min-width: 901px) and (width < 1200px) {
   .feature-entry :deep(span > span) { display: none; }
 }
 .gate-screen {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  padding: 24px;
-  background: radial-gradient(circle at 20% 10%, rgba(0, 113, 227, 0.08), transparent 45%), var(--bg);
+  padding: var(--space-6);
+  background: radial-gradient(circle at 20% 10%, var(--accent-soft), transparent 45%), var(--bg);
 }
 .gate-card {
   width: min(510px, 100%);
   min-width: 0;
   overflow-wrap: anywhere;
-  padding: 28px;
+  padding: var(--space-6);
 }
 .gate-card :deep(.gate-language) { margin-inline-start: auto; }
-.password-issue { font-size: 12.5px; color: var(--danger); }
+.password-issue { font-size: var(--font-size-12); color: var(--danger); }
 .password-issue:empty { display: none; }
 .sso-divider {
   display: flex;
   align-items: center;
-  gap: 10px;
-  font-size: 11.5px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
-  margin-top: 4px;
+  margin-top: var(--space-2);
 }
 .sso-divider::before,
 .sso-divider::after {
@@ -1703,7 +1704,7 @@ onUnmounted(() => {
 .sso-btn-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .sso-btn {
   width: 100%;
@@ -1711,14 +1712,14 @@ onUnmounted(() => {
 }
 .ldap-panel {
   border-top: 1px solid var(--border-subtle);
-  padding-top: 8px;
+  padding-top: var(--space-3);
 }
 .ldap-fields {
-  margin-top: 10px;
+  margin-top: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
+  gap: var(--space-3);
+  padding: var(--space-4);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
@@ -1728,53 +1729,53 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 7px 28px;
-  font-size: 12.5px;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-6);
+  font-size: var(--font-size-12);
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: wrap;
 }
 .mq-banner-info {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  border-bottom-color: rgba(0, 113, 227, 0.2);
+  border-bottom-color: color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .mq-banner-warn {
   background: var(--warn-soft);
   color: var(--warn);
-  border-bottom-color: rgba(255, 149, 0, 0.28);
+  border-bottom-color: color-mix(in srgb, var(--warn) 24%, transparent);
 }
 .mq-banner-danger {
   background: var(--danger-soft);
   color: var(--danger);
-  border-bottom-color: rgba(255, 59, 48, 0.3);
+  border-bottom-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 .mq-banner-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   min-width: 0;
   flex-wrap: wrap;
 }
 .mq-banner-icon { flex-shrink: 0; }
-.mq-banner-title { font-weight: 600; white-space: nowrap; }
+.mq-banner-title { font-weight: var(--weight-semibold); white-space: nowrap; }
 .mq-banner-detail { opacity: 0.92; }
 .mq-banner-actions {
   display: inline-flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   flex-shrink: 0;
 }
 .mq-banner-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
   padding: 0;
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   text-decoration: underline;
   text-underline-offset: 2px;
   cursor: pointer;
@@ -1785,21 +1786,21 @@ onUnmounted(() => {
   min-height: 100vh;
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
-  transition: grid-template-columns 160ms var(--ease-out-expo);
+  transition: grid-template-columns var(--dur-fast) var(--ease-out-expo);
 }
 .ops-shell.rail-collapsed {
   grid-template-columns: 64px minmax(0, 1fr);
 }
 .ops-shell.onboarding-shell {
   grid-template-columns: minmax(0, 1fr);
-  background: radial-gradient(circle at 50% 0%, rgba(0, 113, 227, 0.065), transparent 52%), var(--bg);
+  background: radial-gradient(circle at 50% 0%, var(--accent-soft), transparent 52%), var(--bg);
 }
 .topbar-brand {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding-right: 10px;
-  margin-right: 4px;
+  gap: var(--space-3);
+  padding-right: var(--space-3);
+  margin-right: var(--space-2);
   border-right: 1px solid var(--border);
 }
 .topbar-brand-logo {
@@ -1809,12 +1810,12 @@ onUnmounted(() => {
   display: block;
 }
 .topbar-brand-logo.custom {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
 }
 .topbar-brand-name {
-  font-size: 14px;
-  font-weight: 650;
+  font-size: var(--font-size-14);
+  font-weight: var(--weight-semibold);
   letter-spacing: -0.015em;
   color: var(--text);
 }
@@ -1822,18 +1823,18 @@ onUnmounted(() => {
   display: inline-grid;
   grid-template-columns: 1fr 1fr;
   background: var(--segment-bg);
-  border-radius: 7px;
-  padding: 2px;
-  margin-left: 6px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1);
+  margin-left: var(--space-2);
 }
 .topbar-mode button {
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  padding: 3px 9px;
-  font-size: 11.5px;
-  font-weight: 500;
-  border-radius: 5px;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-xs);
   cursor: pointer;
   white-space: nowrap;
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast) var(--ease-apple);
@@ -1841,42 +1842,42 @@ onUnmounted(() => {
 .topbar-mode button.active {
   background: var(--surface);
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   box-shadow: var(--shadow-segment);
 }
 .ops-content-onboarding {
   max-width: 100%;
-  padding-top: 28px;
-  padding-bottom: 56px;
+  padding-top: var(--space-6);
+  padding-bottom: var(--space-8);
 }
 .rail-collapsed .rail {
-  padding: 18px 8px 14px;
+  padding: var(--space-5) var(--space-3) var(--space-5);
   align-items: center;
 }
 .rail-collapsed .rail-head {
-  padding: 2px 0;
+  padding: var(--space-1) 0;
   justify-content: center;
 }
 .rail-collapsed .rail-nav {
   width: 100%;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .rail-collapsed .rail-item {
   justify-content: center;
-  padding: 9px 0;
+  padding: var(--space-3) 0;
   width: 100%;
 }
 .rail-group-sep {
   height: 1px;
   background: var(--border-subtle);
-  margin: 4px 6px 6px;
+  margin: var(--space-2) var(--space-2) var(--space-2);
 }
 .rail-group:first-child .rail-group-sep { display: none; }
 .rail-mode-mini {
   width: 100%;
   padding: 0;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   background: var(--segment-bg);
 }
 
@@ -1884,10 +1885,10 @@ onUnmounted(() => {
   background: var(--rail-glass);
   backdrop-filter: saturate(180%) blur(24px);
   border-right: 1px solid var(--border);
-  padding: 14px 12px 12px;
+  padding: var(--space-5) var(--space-4) var(--space-4);
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-4);
   position: sticky;
   top: 0;
   height: 100dvh;
@@ -1897,8 +1898,8 @@ onUnmounted(() => {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 2px 8px;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3);
 }
 .rail-logo {
   width: 30px;
@@ -1912,166 +1913,166 @@ onUnmounted(() => {
   display: block;
 }
 .rail-logo-img.custom {
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   object-fit: cover;
-  background: linear-gradient(180deg, #1d1d1f 0%, #3a3a3c 100%);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.14);
+  background: linear-gradient(180deg, var(--text) 0%, var(--text-secondary) 100%);
+  box-shadow: var(--shadow-segment);
 }
-.rail-title { color: var(--text); font-weight: 650; font-size: 14.5px; letter-spacing: -0.015em; line-height: 1.2; }
-.rail-sub { color: var(--text-muted); font-size: 11px; }
+.rail-title { color: var(--text); font-weight: var(--weight-semibold); font-size: var(--font-size-14); letter-spacing: -0.015em; line-height: 1.2; }
+.rail-sub { color: var(--text-muted); font-size: var(--font-size-12); }
 .rail-title, .rail-sub, .toast { overflow-wrap: anywhere; }
 
 .rail-nav {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-right: 2px;
+  padding-right: var(--space-1);
 }
-.rail-group, .rail-group-items { display: flex; flex-direction: column; gap: 2px; }
+.rail-group, .rail-group-items { display: flex; flex-direction: column; gap: var(--space-1); }
 .rail-group-title {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
+  gap: var(--space-2);
   text-align: left;
   border: 0;
   background: transparent;
   cursor: pointer;
-  font-size: 11px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--text-muted);
   letter-spacing: 0.02em;
-  padding: 0 10px 4px;
+  padding: 0 var(--space-3) var(--space-2);
 }
 .rail-group-title svg { transition: transform var(--dur-fast) var(--ease-apple); }
 .rail-group-title .folded { transform: rotate(-90deg); }
-.rail-group-title:hover { color: var(--accent); }
-.next-step { display: flex; align-items: center; gap: 10px; padding: 7px 12px; margin-bottom: 12px; border-radius: 9px; background: var(--accent-soft); font-size: 13px; }
+.rail-group-title:hover { color: var(--accent-soft-text); }
+.next-step { display: flex; align-items: center; gap: var(--space-3); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); border-radius: var(--radius-sm); background: var(--accent-soft); font-size: var(--font-size-13); }
 .next-step span { flex: 1; }
 .rail-item {
   display: flex;
   align-items: center;
-  gap: 9px;
+  gap: var(--space-3);
   text-align: left;
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-3);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   overflow: hidden;
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
-.rail-item:hover { background: rgba(0, 0, 0, 0.045); color: var(--text); }
+.rail-item:hover { background: var(--border-subtle); color: var(--text); }
 .rail-item span { white-space: normal; line-height: 1.35; }
 .rail-item svg { flex-shrink: 0; }
 .rail-item.active {
   background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-semibold);
 }
 
 .rail-foot {
   flex-shrink: 0;
   border-top: 1px solid var(--border);
-  padding-top: 10px;
+  padding-top: var(--space-3);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .rail-mode {
   display: grid;
   grid-template-columns: 1fr 1fr;
   background: var(--segment-bg);
-  border-radius: 8px;
-  padding: 2.5px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-1);
 }
 .rail-mode button {
   border: 0;
   background: transparent;
   color: var(--text-secondary);
-  padding: 5px;
-  font-size: 12px;
-  font-weight: 500;
-  border-radius: 6px;
+  padding: var(--space-2);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-medium);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast) var(--ease-apple);
 }
 .rail-mode button.active {
   background: var(--surface);
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   box-shadow: var(--shadow-segment);
 }
 
 .workspace { display: flex; flex-direction: column; min-width: 0; }
-.recent-trial { margin-bottom: 16px; padding: 16px; display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.recent-trial span { margin-right: auto; overflow-wrap: anywhere; font-weight: 600; }
+.recent-trial { margin-bottom: var(--space-5); padding: var(--space-5); display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-4); }
+.recent-trial span { margin-right: auto; overflow-wrap: anywhere; font-weight: var(--weight-semibold); }
 .ops-topbar {
   position: sticky;
   top: 0;
-  z-index: 20;
+  z-index: var(--z-header);
   height: 48px;
-  padding: 0 28px;
+  padding: 0 var(--space-6);
   background: var(--topbar-glass);
   backdrop-filter: saturate(180%) blur(20px);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-4);
 }
-.topbar-status { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.status-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
-.dot-green { background: #34c759; box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.16); }
-.dot-amber { background: #ff9500; box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.16); }
-.status-label { font-size: 12.5px; font-weight: 500; color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.topbar-status { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
+.status-dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex-shrink: 0; }
+.dot-green { background: var(--ok); outline: 3px solid var(--ok-soft); }
+.dot-amber { background: var(--warn); outline: 3px solid var(--warn-soft); }
+.status-label { font-size: var(--font-size-12); font-weight: var(--weight-medium); color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rail-preset-select { width: 100%; }
-.site-preset-note { max-width: 210px; white-space: normal; font-size: 12px; line-height: 1.55; color: var(--text-secondary); }
+.site-preset-note { max-width: 210px; white-space: normal; font-size: var(--font-size-12); line-height: 1.55; color: var(--text-secondary); }
 .rail-preset-select :deep(.el-select__wrapper) {
-  min-height: 28px;
-  padding: 0 9px;
-  font-size: 12px;
-  border-radius: 7px;
+  min-height: var(--compact-control-height);
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-12);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
-  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  box-shadow: var(--ring-border);
 }
 .rail-preset-select :deep(.el-select__wrapper:hover) {
-  box-shadow: inset 0 0 0 1px var(--border);
+  box-shadow: var(--ring-border);
 }
 .rail-preset-select :deep(.el-select__wrapper.is-focused) {
   background: var(--surface);
-  box-shadow: inset 0 0 0 1px var(--accent);
+  box-shadow: var(--ring-selected);
 }
-.topbar-right { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
-.topbar-env { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.topbar-right { display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
+.topbar-env { font-size: var(--font-size-12); color: var(--text-muted); white-space: nowrap; }
 .topbar-user {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .topbar-avatar {
   width: 22px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   display: grid;
   place-items: center;
 }
 .topbar-login {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--text);
   max-width: 110px;
   overflow: hidden;
@@ -2079,27 +2080,27 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
-.mobile-only { display: none; }
+.mobile-only:where(:not(.rail-toggle)) { display: none; }
 .mobile-scrim {
   display: none;
   position: fixed;
   inset: 0;
-  z-index: 55;
-  background: rgba(0, 0, 0, 0.28);
+  z-index: var(--z-overlay);
+  background: var(--scrim);
   backdrop-filter: blur(4px);
 }
-.scrim-fade-enter-active, .scrim-fade-leave-active { transition: opacity 180ms var(--ease-out-expo); }
+.scrim-fade-enter-active, .scrim-fade-leave-active { transition: opacity var(--dur-mid) var(--ease-out-expo); }
 .scrim-fade-enter-from, .scrim-fade-leave-to { opacity: 0; }
 
 .ops-content {
-  padding: 22px 28px 40px;
+  padding: var(--space-6) var(--space-6) var(--space-7);
   width: 100%;
   max-width: 1680px;
   margin: 0 auto;
 }
 .ops-content-fluid {
   max-width: none;
-  padding: 16px 24px 24px;
+  padding: var(--space-5) var(--space-6) var(--space-6);
 }
 
 .toast {
@@ -2107,21 +2108,21 @@ onUnmounted(() => {
   left: 50%;
   transform: translateX(-50%);
   bottom: 24px;
-  padding: 10px 18px;
-  border-radius: 999px;
-  background: rgba(29, 29, 31, 0.92);
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-full);
+  background: var(--text);
   backdrop-filter: blur(12px);
-  color: #ffffff;
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.2);
-  font-size: 13px;
-  font-weight: 500;
-  z-index: 999;
+  color: var(--surface);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-medium);
+  z-index: var(--z-overlay);
 }
-.toast-danger { background: rgba(198, 40, 40, 0.94); }
-.toast-warn { background: rgba(161, 82, 6, 0.94); }
+.toast-danger { background: var(--danger); }
+.toast-warn { background: var(--warn); }
 
-@media (max-width: 900px) {
-  .desktop-only { display: none !important; }
+@media (width < 901px) {
+  .desktop-only:not(.rail-toggle) { display: none !important; }
   .mobile-only { display: inline-flex; }
   .mobile-scrim { display: block; }
   .ops-shell, .ops-shell.rail-collapsed { grid-template-columns: 1fr; }
@@ -2130,21 +2131,21 @@ onUnmounted(() => {
     inset: 0 auto 0 0;
     width: min(272px, 84vw);
     height: 100dvh;
-    z-index: 60;
+    z-index: var(--z-overlay);
     background: var(--surface);
     overflow-y: auto;
     transform: translateX(-100%);
-    transition: transform 220ms var(--ease-out-expo);
+    transition: transform var(--dur-mid) var(--ease-out-expo);
   }
   .rail.drawer-open { transform: translateX(0); box-shadow: var(--shadow-modal); }
-  .ops-topbar, .ops-content, .ops-content-fluid { padding-left: 16px; padding-right: 16px; }
+  .ops-topbar, .ops-content, .ops-content-fluid { padding-left: var(--space-5); padding-right: var(--space-5); }
 }
-@media (max-width: 420px) {
-  .topbar-right, .topbar-user { gap: 4px; }
+@media (width < 600px) {
+  .topbar-right, .topbar-user { gap: var(--space-2); }
   .topbar-avatar { display: none; }
   .topbar-login { max-width: 74px; }
-  .gate-screen { padding: 12px; }
-  .gate-card { padding: 16px; }
-  .gate-card .tab-btn { padding-inline: 4px; }
+  .gate-screen { padding: var(--space-4); }
+  .gate-card { padding: var(--space-5); }
+  .gate-card .tab-btn { padding-inline: var(--space-2); }
 }
 </style>

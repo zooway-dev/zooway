@@ -18,6 +18,22 @@ private fun pixels(size: String): Long? {
     return parts.first().toLong() * parts.last().toLong()
 }
 
+// Procurement coverage and the prepaid upper bound must select the same physical units.
+private val qwenOutputs = listOf("imageOutput.qima_output_1k", "imageOutput.qima_output_2k")
+internal val qwenImageInputs = listOf("imageInput.qima_input_1k", "imageInput.qima_input_2k")
+internal fun qwenImageOutputs(model: String, size: String?): List<String>? {
+    if (!model.substringAfterLast('/').startsWith("qwen-image-3.")) return null
+    if (size == null) return qwenOutputs
+    return listOf(if (pixels(size)!! <= 2_250_000L) qwenOutputs.first() else qwenOutputs.last())
+}
+
+internal fun dashScopeSecondKey(resolution: String?, units: Set<String>): String {
+    val tier = resolution?.let { "videoSecond.$it" }
+    return if (tier != null && tier in units) tier else "videoSecond"
+}
+
+internal fun chargesVideoImages(model: String) = model.removePrefix("bailian/").equals("MiniMax/MiniMax-H3", true)
+
 internal fun validateMediaLimits(api: String, limits: MediaPrepaidLimits) {
     if (limits.target() != null || limits.inference() != null) badInput("Control assigns the prepaid target and request grant")
     if (api in InferenceApi.IDS) {
@@ -69,11 +85,11 @@ internal fun prepaidMediaAmount(api: String, model: String, limits: MediaPrepaid
         }
         "openai-images", "dashscope-image-sync", "dashscope-image-async" -> {
             val size = limits.imageSize()
-            if (model.substringAfterLast('/').startsWith("qwen-image-3.")) {
-                val tiers = if (size == null) listOf("1k", "2k") else listOf(if (pixels(size)!! <= 2_250_000L) "1k" else "2k")
-                val outRate = tiers.maxOf { rate("imageOutput.qima_output_$it") }
+            val outputs = qwenImageOutputs(model, size)
+            if (outputs != null) {
+                val outRate = outputs.maxOf { rate(it) }
                 // Resellers can meter reference images independently. Cover both input buckets even for a fixed output size.
-                val inRate = if (input.signum() > 0) maxOf(rate("imageInput.qima_input_1k"), rate("imageInput.qima_input_2k")) else BigDecimal.ZERO
+                val inRate = if (input.signum() > 0) qwenImageInputs.maxOf { rate(it) } else BigDecimal.ZERO
                 output * outRate + input * inRate
             } else {
                 if (size == null) unavailablePrepaidPrice("A fixed prepaid imageSize is required for pixel-based pricing")
@@ -93,8 +109,8 @@ internal fun prepaidMediaAmount(api: String, model: String, limits: MediaPrepaid
                 unavailablePrepaidPrice("Prepaid Kling endpoints support the 720p and 1080p modes")
             val second = if (requested == null) {
                 rates.filterKeys { it.startsWith("videoSecond.") }.values.fold(rate("videoSecond"), BigDecimal::max)
-            } else rates["videoSecond.$requested"] ?: rate("videoSecond")
-            val inRate = if (input.signum() > 0 && model.removePrefix("bailian/").equals("MiniMax/MiniMax-H3", true))
+            } else rate(dashScopeSecondKey(requested, rates.keys))
+            val inRate = if (input.signum() > 0 && chargesVideoImages(model))
                 rate("videoInputImage") else BigDecimal.ZERO
             second * limits.maxVideoSeconds().toBigDecimal() + input * inRate
         }

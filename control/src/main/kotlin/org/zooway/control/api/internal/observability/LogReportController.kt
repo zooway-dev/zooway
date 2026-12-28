@@ -69,12 +69,24 @@ internal class LogReportController(receiver: ReportReceiverSettings, private val
                 val value = request.getHeaders(OFFSET).asSequence().singleOrNull()
                 offset = value?.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.toLongOrNull()
                     ?: return ResponseEntity.badRequest().build()
-                if (request.contentLengthLong > MAX_BATCH) return ResponseEntity.status(413).build()
-                val body = request.inputStream.readNBytes(MAX_BATCH + 1)
-                if (body.size > MAX_BATCH) return ResponseEntity.status(413).build()
-                if (request.contentLengthLong >= 0 && request.contentLengthLong != body.size.toLong()) {
-                    return ResponseEntity.badRequest().build()
+                val length = request.contentLengthLong
+                if (length > MAX_BATCH) return ResponseEntity.status(413).build()
+                val input = request.inputStream
+                val body = if (length < 0) {
+                    input.readNBytes(MAX_BATCH + 1)
+                } else {
+                    // Reporters send Content-Length. Read directly into the array used for hashing and decoding.
+                    val batch = ByteArray(length.toInt())
+                    if (input.readNBytes(batch, 0, batch.size) != batch.size) return ResponseEntity.badRequest().build()
+                    if (input.read() != -1) {
+                        // A longer stream is malformed. Keep the 413 precedence if it exceeds the batch limit.
+                        val remaining = MAX_BATCH - batch.size
+                        return if (input.readNBytes(remaining).size == remaining) ResponseEntity.status(413).build()
+                            else ResponseEntity.badRequest().build()
+                    }
+                    batch
                 }
+                if (body.size > MAX_BATCH) return ResponseEntity.status(413).build()
                 if (offset > Long.MAX_VALUE - body.size) return ResponseEntity.badRequest().build()
                 if (observed != null && observed < offset + body.size) return ResponseEntity.badRequest().build()
                 body

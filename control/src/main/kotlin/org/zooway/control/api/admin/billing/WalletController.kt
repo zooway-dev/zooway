@@ -77,7 +77,7 @@ internal class WalletController(
     @GetMapping("/admin/billing/wallets/{team}")
     fun adminWallet(request: HttpServletRequest, @PathVariable team: UUID): WalletView {
         credentials.admin(request)
-        return wallets.view(team).forDisplay()
+        return history.adminWallet(team)
     }
 
     @GetMapping("/admin/billing/wallets/{team}/entries")

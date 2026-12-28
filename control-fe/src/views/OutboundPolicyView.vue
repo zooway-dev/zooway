@@ -1,7 +1,9 @@
 <script setup>
 import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import RewriteEditor from '../components/outbound/RewriteEditor.vue'
+import { effectiveRewriteCount, managedReservedHeaders, rewriteChanged, rewriteDraft, rewritePatch } from '../components/outbound/rewrite.js'
 import { locale, tr } from '../i18n/index.js'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import {
   Check,
   Clock,
@@ -34,11 +36,11 @@ watch(() => props.initialFilter?.tab, next => { tab.value = resolveOutboundTab(n
 const outboundPageMeta = computed(() => ({
   endpoints: {
     title: tr('接入点出站配置'),
-    subtitle: tr('查看并覆写各接入点生效的出站代理、自定义请求头、动态时间戳与用量解析格式。'),
+    subtitle: tr('查看与覆盖供应商默认的对话改写、代理及请求头，核对用量格式。'),
   },
   providers: {
     title: tr('供应商出站默认'),
-    subtitle: tr('为每个供应商配置默认的出站代理、请求头模板与安全策略，下属接入点未覆写时自动沿用。'),
+    subtitle: tr('设置对话改写、代理及请求头。未单独配置的接入模型将沿用供应商默认值。'),
   },
   isolation: {
     title: tr('双向信息隔离策略'),
@@ -46,7 +48,7 @@ const outboundPageMeta = computed(() => ({
   },
   export: {
     title: tr('出站配置导出'),
-    subtitle: tr('导出当前生效的供应商、接入点出站参数与双向信息隔离策略 JSON 供审计或离线备份。'),
+    subtitle: tr('导出供应商和接入模型的静态出站配置片段，供离线核对。'),
   },
 }[tab.value]))
 const loading = ref(false)
@@ -60,16 +62,6 @@ const provPageSize = ref(10)
 const securitySupported = ref(true)
 const copiedExport = ref(false)
 
-// Matches protocol/src/main/kotlin/org/zooway/protocol/provider/base/OutboundHeaders.kt
-const managedReservedHeaders = [
-  'host', 'content-length', 'transfer-encoding', 'connection', 'keep-alive', 'upgrade', 'http2-settings',
-  'te', 'trailer', 'expect', 'proxy-connection', 'proxy-authorization', 'proxy-authenticate',
-  'content-type', 'content-encoding', 'accept', 'accept-encoding', 'authorization', 'x-api-key', 'x-goog-api-key',
-  'x-request-id', 'request-id', 'x-attempt-id', 'x-request-deadline-ms', 'x-ds-trace-id',
-  'x-gateway-attempt-result', 'x-gateway-public-model', 'x-gateway-endpoint-id', 'x-gateway-failover',
-  'x-gateway-request-profile', 'x-gateway-task-error', 'x-gateway-prepaid-max-output-tokens',
-  'x-gateway-media-prepaid-limits', 'x-gateway-protocol-conversion', 'x-gateway-system-prompt-prefix',
-]
 const managedSet = new Set(managedReservedHeaders)
 
 const usageFormatOptions = [
@@ -114,6 +106,15 @@ const editorTargetId = ref('')
 const editorProviderId = ref('')
 const editorError = ref('')
 const saving = ref(false)
+const opening = ref(false)
+const discard = ref(false)
+const keepEditing = ref(null)
+const rewriteEditor = ref(null)
+const draft = ref(null)
+const checkRules = ref(false)
+const editorProvider = ref(null)
+let revision
+let editorVersion = 0
 
 const editorForm = reactive({
   proxyMode: 'inherit', // 'inherit' | 'direct' | 'http' | 'socks5'
@@ -125,6 +126,9 @@ const editorForm = reactive({
   headerRows: [], // { name, kind: 'fixed' | 'env' | 'generator', value }
   forbiddenRules: [], // { cause, code, messagePrefix }
 })
+const initialForm = ref({})
+const dirty = computed(() => rewriteChanged(draft.value) || JSON.stringify(initialForm.value) !== JSON.stringify(editorForm))
+const changed = key => JSON.stringify(initialForm.value[key]) !== JSON.stringify(editorForm[key])
 
 const providerById = computed(() => {
   const map = new Map()
@@ -213,7 +217,33 @@ function mapToHeaderRows(fixedMap, genMap) {
   return rows
 }
 
-function openEditor(kind, item) {
+async function openEditor(kind, row) {
+  const version = ++editorVersion
+  opening.value = true
+  try {
+    // Preview and save the same snapshot. List rows do not carry a revision.
+    const [item, provider] = await Promise.all([
+      controlApi.catalogDetail(kind, row.id),
+      kind === 'endpoints' ? controlApi.catalogDetail('providers', row.providerId) : null,
+    ])
+    if (version !== editorVersion) return
+    if (!item || kind === 'endpoints' && (!provider || item.providerId !== provider.id || item.catalogRevision !== provider.catalogRevision)) {
+      emit('toast', tr('配置已变化，请刷新后重新确认。'), 'warn')
+      return
+    }
+    revision = item.catalogRevision
+    editorProvider.value = provider ?? item
+    draft.value = rewriteDraft(item, provider)
+    discard.value = checkRules.value = false
+    fillEditor(kind, item)
+  } catch (error) {
+    if (version === editorVersion) emit('toast', error.message, 'warn')
+  } finally {
+    if (version === editorVersion) opening.value = false
+  }
+}
+
+function fillEditor(kind, item) {
   editorKind.value = kind
   editorTargetId.value = item.id
   editorProviderId.value = kind === 'endpoints' ? item.providerId : item.id
@@ -249,12 +279,22 @@ function openEditor(kind, item) {
     code: r.code || '',
     messagePrefix: r.messagePrefix || '',
   }))
+  initialForm.value = JSON.parse(JSON.stringify(editorForm))
   editorDialog.value?.showModal()
+}
+
+function closeEditor() {
+  if (saving.value) return
+  if (discard.value) discard.value = false
+  else if (dirty.value) {
+    discard.value = true
+    nextTick(() => keepEditing.value?.$el?.focus())
+  } else editorDialog.value?.close()
 }
 
 const inheritedHeadersForEditor = computed(() => {
   if (editorKind.value !== 'endpoints') return []
-  const prov = providerById.value.get(editorProviderId.value)
+  const prov = editorProvider.value
   return prov ? headersListForProvider(prov) : []
 })
 
@@ -288,10 +328,18 @@ function extraBlockedSet() {
   )
 }
 
+const rewriteResult = computed(() => {
+  const blocked = extraBlockedSet()
+  for (const header of liveEffectiveHeadersPreview.value) blocked.add(header.name.toLowerCase())
+  const auth = editorProvider.value?.providerAuth?.header
+  if (auth) blocked.add(auth.toLowerCase())
+  return rewritePatch(draft.value, blocked)
+})
+
 function headerValidationError(name) {
   const clean = name.trim().toLowerCase()
   if (!clean) return ''
-  if (managedSet.has(clean)) return tr('受协议引擎托管的保留头，禁止手工覆盖')
+  if (managedSet.has(clean) || clean.startsWith('x-gateway-rewrite-')) return tr('受协议引擎托管的保留头，禁止手工覆盖')
   if (extraBlockedSet().has(clean)) return tr('已命中企业出站禁止头黑名单')
   if (editorProviderId.value === 'volcengine-ark-beijing' && clean === 'ark-beta-systemone-api') {
     return tr('方舟系统保留头，由协议适配器自动注入')
@@ -300,12 +348,20 @@ function headerValidationError(name) {
 }
 
 async function saveOutboundEdit() {
+  if (saving.value || discard.value || !dirty.value) return
   editorError.value = ''
+  checkRules.value = true
+  if (rewriteResult.value.issue) {
+    await nextTick()
+    rewriteEditor.value?.focusIssue()
+    return
+  }
+  const patch = { ...rewriteResult.value }
   const upstreamHeaders = {}
   const upstreamHeaderGenerators = {}
   const seen = new Set()
 
-  for (const row of editorForm.headerRows) {
+  for (const row of changed('headerRows') ? editorForm.headerRows : []) {
     const name = row.name.trim()
     const val = row.value.trim()
     if (!name && !val) continue
@@ -322,17 +378,17 @@ async function saveOutboundEdit() {
     else upstreamHeaders[name] = val
   }
 
-  let proxy = null
-  if (editorKind.value === 'providers' || editorForm.proxyMode !== 'inherit') {
-    const mode = editorForm.proxyMode === 'inherit' ? 'direct' : editorForm.proxyMode
-    if (mode === 'direct') {
-      proxy = { type: 'direct', host: '', port: null, usernameEnv: '', passwordEnv: '' }
+  if (changed('headerRows')) Object.assign(patch, { upstreamHeaders, upstreamHeaderGenerators })
+  if (['proxyMode', 'proxyHost', 'proxyPort', 'proxyUsernameEnv', 'proxyPasswordEnv'].some(changed)) {
+    const mode = editorForm.proxyMode
+    if (mode === 'direct' || mode === 'inherit') {
+      patch.proxy = { type: mode }
     } else {
       if (!editorForm.proxyHost.trim() || !Number(editorForm.proxyPort)) {
         editorError.value = tr('启用 HTTP / SOCKS5 代理时须填写有效主机与端口')
         return
       }
-      proxy = {
+      patch.proxy = {
         type: mode,
         host: editorForm.proxyHost.trim(),
         port: Number(editorForm.proxyPort),
@@ -342,7 +398,7 @@ async function saveOutboundEdit() {
     }
   }
 
-  const forbiddenRules = editorForm.forbiddenRules
+  if (changed('forbiddenRules')) patch.forbiddenRules = editorForm.forbiddenRules
     .filter(r => r && r.cause)
     .map(r => {
       const rule = { cause: r.cause }
@@ -351,17 +407,18 @@ async function saveOutboundEdit() {
       return rule
     })
 
-  const patch = editorKind.value === 'providers'
-    ? { proxy, upstreamHeaders, upstreamHeaderGenerators, forbiddenRules }
-    : { proxy, upstreamHeaders, upstreamHeaderGenerators, usageFormat: editorForm.usageFormat.trim(), forbiddenRules }
+  if (changed('usageFormat')) patch.usageFormat = editorForm.usageFormat.trim()
 
   saving.value = true
   try {
-    const res = await controlApi.saveOutboundTarget(editorKind.value, editorTargetId.value, patch)
+    const res = await controlApi.saveOutboundTarget(editorKind.value, editorTargetId.value, patch, revision)
+    if (!res.supported) {
+      editorError.value = tr('未找到此配置或当前服务不支持保存，修改仍保留。')
+      return
+    }
     editorDialog.value?.close()
     await loadAll()
-    if (res.supported) emit('toast', tr('出站配置已保存'))
-    else emit('toast', tr('当前实时后端尚未开放出站动态接口，请切至「导出配置片段」粘贴至 Protocol'), 'warn')
+    emit('toast', tr('出站配置已保存'))
   } catch (e) {
     editorError.value = e.message
   } finally {
@@ -496,6 +553,11 @@ async function loadAll() {
 
 onMounted(loadAll)
 watch(() => adminSession.mode, loadAll)
+watch([tab, () => adminSession.mode, () => adminSession.userId], () => {
+  editorVersion++
+  opening.value = false
+  editorDialog.value?.close()
+})
 // Language changes must not replace unsaved security settings.
 watch(locale, loadProviders)
 </script>
@@ -507,7 +569,7 @@ watch(locale, loadProviders)
         <h1>{{ outboundPageMeta.title }}</h1>
         <p>{{ outboundPageMeta.subtitle }}</p>
       </div>
-      <div style="display: flex; gap: 8px">
+      <div class="u-flex u-gap-3">
         <ElButton class="btn" @click="loadAll" :disabled="loading">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
           <span>{{ tr('刷新') }}</span>
@@ -530,61 +592,64 @@ watch(locale, loadProviders)
           :empty-text="tr('暂无接入模型记录。')">
           <ElTableColumn :label="tr('接入点 / 供应商')">
             <template #default="{ row: ep }">
-              <div style="white-space: nowrap">
-                <div class="mono" style="font-weight: 600">{{ ep.id }}</div>
-                <div class="mono" style="font-size: 12px; color: var(--text-muted)">{{ ep.providerId }}</div>
+              <div class="u-nowrap">
+                <div class="mono u-semibold">{{ ep.id }}</div>
+                <div class="mono u-caption">{{ ep.providerId }}</div>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('最终出站代理')">
             <template #default="{ row: ep }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <template v-if="effectiveProxyForEndpoint(ep).type && effectiveProxyForEndpoint(ep).type !== 'direct'">
-                  <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap">
+                  <div class="u-actions u-gap-2">
                     <ElTag type="primary" effect="light" size="small" class="mono">{{ effectiveProxyForEndpoint(ep).type.toUpperCase() }}</ElTag>
                     <ElTag v-if="effectiveProxyForEndpoint(ep).source === 'override'" type="primary" effect="light" size="small">{{ tr('覆写') }}</ElTag>
                     <ElTag v-else-if="effectiveProxyForEndpoint(ep).source === 'inherited'" type="info" effect="light" size="small">{{ tr('继承') }}</ElTag>
                     <ElTag v-if="effectiveProxyForEndpoint(ep).usernameEnv" type="info" effect="light" size="small">{{ tr('鉴权') }}</ElTag>
                   </div>
-                  <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 3px">
+                  <div class="mono u-caption u-mt-1">
                     {{ effectiveProxyForEndpoint(ep).host }}:{{ effectiveProxyForEndpoint(ep).port }}
                   </div>
                 </template>
-                <div v-else style="display: inline-flex; align-items: center; gap: 5px; color: var(--text-secondary)">
-                  <Globe :size="13" style="color: var(--text-muted)" />
+                <div v-else class="u-inline-row-group u-secondary">
+                  <Globe :size="13" class="u-muted" />
                   <span class="mono">{{ tr('直连') }}</span>
                   <ElTag v-if="effectiveProxyForEndpoint(ep).source === 'override'" type="primary" effect="light" size="small">{{ tr('覆写') }}</ElTag>
                 </div>
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="tr('生效出站头 / 时间生成器')">
+          <ElTableColumn :label="tr('生效出站头与改写')">
             <template #default="{ row: ep }">
               <div v-if="effectiveHeadersForEndpoint(ep).length" class="hdr-list">
                 <ElTooltip v-for="h in effectiveHeadersForEndpoint(ep)" :key="h.name" :content="`${h.name}: ${h.display}`">
                   <span class="hdr-chip mono" :class="h.source === 'override' ? 'hdr-override' : ''">
-                    <Clock v-if="h.kind === 'generator'" :size="11" style="flex-shrink: 0" />
-                    <KeyRound v-else-if="h.kind === 'env'" :size="11" style="flex-shrink: 0" />
-                    <span style="max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"><strong>{{ h.name }}</strong>: {{ h.display }}</span>
+                    <Clock v-if="h.kind === 'generator'" :size="11" class="u-fixed" />
+                    <KeyRound v-else-if="h.kind === 'env'" :size="11" class="u-fixed" />
+                    <span class="u-ellipsis u-limit-w-field"><strong>{{ h.name }}</strong>: {{ h.display }}</span>
                     <span class="hdr-src">{{ h.source === 'override' ? tr('覆写') : tr('继承') }}</span>
                   </span>
                 </ElTooltip>
               </div>
-              <span v-else style="color: var(--text-muted); font-size: 12.5px">{{ tr('仅协议标准头') }}</span>
+              <span v-if="effectiveRewriteCount(ep, providerById.get(ep.providerId))" class="u-caption u-accent">
+                {{ tr('{0} 条改写', effectiveRewriteCount(ep, providerById.get(ep.providerId))) }}
+              </span>
+              <span v-else-if="!effectiveHeadersForEndpoint(ep).length" class="u-caption">{{ tr('仅协议标准头') }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('凭据 / 格式')">
             <template #default="{ row: ep }">
               <ElTooltip :content="ep.apiKeyEnv || tr('继承 provider')">
-                <div class="mono" style="font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">{{ ep.apiKeyEnv || tr('继承 provider') }}</div>
+                <div class="mono u-ellipsis u-size-12">{{ ep.apiKeyEnv || tr('继承 provider') }}</div>
               </ElTooltip>
-              <div v-if="ep.usageFormat" style="font-size: 11.5px; color: var(--text-muted); white-space: nowrap"><span class="mono">{{ ep.usageFormat }}</span></div>
+              <div v-if="ep.usageFormat" class="u-caption u-nowrap"><span class="mono">{{ ep.usageFormat }}</span></div>
             </template>
           </ElTableColumn>
           <ElTableColumn class-name="col-act" :label="tr('操作')">
             <template #default="{ row: ep }">
               <ElTooltip :content="tr('配置出站策略')">
-                <ElButton class="btn btn-sm" @click="openEditor('endpoints', ep)">
+                <ElButton class="btn btn-sm" :disabled="opening" @click="openEditor('endpoints', ep)">
                   <Pencil :size="13" :stroke-width="1.8" />
                   <span>{{ tr('配置') }}</span>
                 </ElButton>
@@ -605,18 +670,18 @@ watch(locale, loadProviders)
         <ElTable class="zw-table outbound-table" table-layout="auto" :data="pagedProviders" row-key="id">
           <ElTableColumn :label="tr('供应商')">
             <template #default="{ row: p }">
-              <div style="white-space: nowrap">
-                <div style="font-weight: 600">{{ p.localized?.name ?? p.name }}</div>
-                <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ p.id }}</div>
+              <div class="u-nowrap">
+                <div class="u-semibold">{{ p.localized?.name ?? p.name }}</div>
+                <div class="mono u-caption">{{ p.id }}</div>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('默认出口代理')">
             <template #default="{ row: p }">
-              <div class="mono" style="white-space: nowrap">{{ proxyLabel(p.proxy) }}</div>
+              <div class="mono u-nowrap">{{ proxyLabel(p.proxy) }}</div>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="tr('默认出站头 / 时间生成器')">
+          <ElTableColumn :label="tr('默认出站头与改写')">
             <template #default="{ row: p }">
               <div v-if="headersListForProvider(p).length" class="hdr-list">
                 <span v-for="h in headersListForProvider(p)" :key="h.name" class="hdr-chip mono">
@@ -625,12 +690,13 @@ watch(locale, loadProviders)
                   <strong>{{ h.name }}</strong>: {{ h.display }}
                 </span>
               </div>
-              <span v-else style="color: var(--text-muted); font-size: 12.5px">{{ tr('无自定义头') }}</span>
+              <span v-if="effectiveRewriteCount(p)" class="u-caption u-accent">{{ tr('{0} 条改写', effectiveRewriteCount(p)) }}</span>
+              <span v-else-if="!headersListForProvider(p).length" class="u-caption">{{ tr('无自定义头') }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn class-name="col-act" :label="tr('操作')">
             <template #default="{ row: p }">
-              <ElButton class="btn btn-sm" @click="openEditor('providers', p)">
+              <ElButton class="btn btn-sm" :disabled="opening" @click="openEditor('providers', p)">
                 <Pencil :size="13" :stroke-width="1.8" />
                 <span>{{ tr('编辑默认模板') }}</span>
               </ElButton>
@@ -645,9 +711,9 @@ watch(locale, loadProviders)
     <div v-else-if="tab === 'isolation'" class="iso-grid">
       <form class="card" @submit.prevent="saveSecurityPolicy">
         <div class="card-header">
-          <div><h2><ShieldCheck :size="15" style="color: var(--accent)" /> {{ tr('上游请求隔离') }}</h2><div class="sub">{{ tr('移除内部标识，避免把客户端指纹传给上游。') }}</div></div>
+          <div><h2><ShieldCheck :size="15" class="u-accent" /> {{ tr('上游请求隔离') }}</h2><div class="sub">{{ tr('移除内部标识，避免把客户端指纹传给上游。') }}</div></div>
         </div>
-        <div class="card-body form-stack" style="row-gap: 14px">
+        <div class="card-body form-stack u-row-gap-4">
           <div class="field">
             <label>{{ tr('默认脱敏 User-Agent') }}</label>
             <ElInput v-model="security.defaultUserAgent" class="mono" :placeholder="tr('如：{0}', 'ai-gateway-enterprise/1.0')" />
@@ -657,7 +723,7 @@ watch(locale, loadProviders)
           <ElCheckbox v-model="security.rebuildCleanHeaders" class="policy-toggle" disabled>
             <div class="policy-toggle-copy">
               <strong>{{ tr('重新构建上游 POST 请求头（始终启用）') }}</strong>
-              <div class="hint">{{ tr('绝不透传调用方原始请求头、Cookie、代理头及客户端 IP，消除企业内网特征意外暴露。') }}</div>
+              <div class="hint">{{ tr('仅透传协议允许或按名称、受控前缀指定的请求头，拦截 Cookie、代理头与客户端 IP。') }}</div>
             </div>
           </ElCheckbox>
 
@@ -690,12 +756,12 @@ watch(locale, loadProviders)
         </div>
       </form>
 
-      <div style="display: flex; flex-direction: column; gap: 16px">
+      <div class="u-stack u-gap-5">
         <section class="card">
           <div class="card-header">
-            <div><h2><Lock :size="15" style="color: var(--ok)" /> {{ tr('客户响应隔离') }}</h2><div class="sub">{{ tr('隐藏上游渠道和账号信息。') }}</div></div>
+            <div><h2><Lock :size="15" class="u-ok" /> {{ tr('客户响应隔离') }}</h2><div class="sub">{{ tr('隐藏上游渠道和账号信息。') }}</div></div>
           </div>
-          <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+          <div class="card-body u-stack u-gap-4">
             <ElCheckbox v-model="security.rewriteResponseModelToPublic" class="policy-toggle" disabled>
               <div class="policy-toggle-copy">
                 <strong>{{ tr('在 JSON 和 SSE 响应中还原公开模型名（始终启用）') }}</strong>
@@ -715,11 +781,11 @@ watch(locale, loadProviders)
         <ElDisclosure class="reserved-details">
           <template #title>
             <span class="reserved-title">
-              <ShieldAlert :size="15" style="color: var(--warn)" />
+              <ShieldAlert :size="15" class="u-warn" />
               <span>{{ tr('系统保留的请求头（{0}）', managedReservedHeaders.length) }}</span>
             </span>
           </template>
-          <p style="margin: 0 0 10px; font-size: 12.5px; color: var(--text-secondary)">
+          <p class="u-after-row u-size-12 u-secondary">
             {{ tr('以下请求头由 Protocol 传输层与鉴权层独占维护，任何供应商或接入模型的自定义头若尝试覆盖将在配置校验与启动时直接拒绝：') }}
           </p>
           <div class="reserved-grid">
@@ -741,28 +807,29 @@ watch(locale, loadProviders)
           <span>{{ copiedExport ? tr('已复制') : tr('一键复制配置') }}</span>
         </ElButton>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+      <div class="card-body u-stack u-gap-4">
         <ElAlert type="info" :closable="false" show-icon>
-          {{ tr('出站代理、自定义头、时间生成器与 403 分类规则已支持通过 Control 动态持久化并热同步至 Protocol；下方静态') }} <code class="mono">protocol.properties</code> {{ tr('片段可供离线审计或 IaC 归档。') }}
+          {{ tr('下方静态配置仅含代理、自定义请求头、时间生成器与用量格式。对话改写在出站编辑器中管理，不随此片段导出。') }}
         </ElAlert>
         <pre class="code-block"><code>{{ exportedProperties }}</code></pre>
       </div>
     </div>
 
-    <!-- Structured Outbound Editor Modal -->
-    <EditorDialog ref="editorDialog" class="modal modal-lg">
+    <EditorDialog ref="editorDialog" class="modal" drawer size="lg" aria-labelledby="outbound-editor-title"
+      @cancel="closeEditor" @close="draft = null">
       <form class="modal-inner" @submit.prevent="saveOutboundEdit">
         <div class="modal-header">
           <div>
-            <h3>{{ tr('配置 {0} 出站策略', editorKind === 'providers' ? tr('供应商默认') : tr('接入模型覆盖')) }}</h3>
-            <div class="mono" style="color: var(--text-muted); margin-top: 2px">{{ editorTargetId }}</div>
+            <h3 id="outbound-editor-title">{{ tr('配置 {0} 出站策略', editorKind === 'providers' ? tr('供应商默认') : tr('接入模型覆盖')) }}</h3>
+            <div class="mono u-muted u-mt-1">{{ editorTargetId }}</div>
           </div>
-          <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="editorDialog?.close()">
+          <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" :disabled="saving" @click="closeEditor">
             <X :size="16" :stroke-width="1.8" />
           </ElButton>
         </div>
 
-        <div class="modal-body">
+        <div class="modal-body" :inert="saving || discard">
+          <RewriteEditor v-if="draft" ref="rewriteEditor" :draft="draft" :issue="checkRules ? rewriteResult.issue : null" />
           <!-- Proxy Section -->
           <div class="sub-box">
             <div class="sub-box-title">{{ tr('出站代理') }}</div>
@@ -797,7 +864,7 @@ watch(locale, loadProviders)
                 <span class="field-focus-tip">{{ tr('可选，留空时跟随协议名解析用量') }}</span>
               </div>
             </div>
-            <div v-if="editorForm.proxyMode === 'http' || editorForm.proxyMode === 'socks5'" class="form-grid" style="margin-top: 12px">
+            <div v-if="editorForm.proxyMode === 'http' || editorForm.proxyMode === 'socks5'" class="form-grid u-mt-4">
               <div class="field"><label>{{ tr('代理主机') }}</label><ElInput v-model="editorForm.proxyHost" class="mono" required :placeholder="tr('如：{0}', 'egress-proxy.corp.internal')" /></div>
               <div class="field"><label>{{ tr('代理端口') }}</label><ElInput v-model="editorForm.proxyPort" class="num" type="number" min="1" max="65535" required :placeholder="tr('如：{0}', tr('3128 或 1080'))" /></div>
               <div class="field"><label>{{ tr('账号环境变量名') }}</label><ElInput v-model="editorForm.proxyUsernameEnv" class="mono" :placeholder="tr('如：{0}', tr('PROXY_USER'))" /><span class="field-focus-tip">{{ tr('可选，仅存环境变量名，不落明文凭据') }}</span></div>
@@ -807,14 +874,14 @@ watch(locale, loadProviders)
 
           <!-- 403 Forbidden Classification Rules -->
           <div class="sub-box">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
-              <div class="sub-box-title" style="margin: 0">{{ tr('上游 HTTP 403 分类规则') }}</div>
+            <div class="u-row u-between u-mb-3">
+              <div class="sub-box-title u-m-0">{{ tr('上游 HTTP 403 分类规则') }}</div>
               <ElButton class="btn btn-sm" @click="editorForm.forbiddenRules.push({ cause: 'CREDENTIAL', code: '', messagePrefix: '' })">
                 <Plus :size="13" :stroke-width="2" />
                 <span>{{ tr('添加 403 规则') }}</span>
               </ElButton>
             </div>
-            <div v-for="(rule, rIdx) in editorForm.forbiddenRules" :key="rIdx" class="hdr-editor-row" style="margin-bottom: 8px">
+            <div v-for="(rule, rIdx) in editorForm.forbiddenRules" :key="rIdx" class="hdr-editor-row u-mb-3">
               <ElSelect
                 v-model="rule.cause"
                 class="mono"
@@ -835,8 +902,8 @@ watch(locale, loadProviders)
 
           <!-- Custom Outbound Headers & Generators -->
           <div class="sub-box">
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px">
-              <div class="sub-box-title" style="margin: 0">{{ tr('自定义出站请求头与动态时间生成器') }}</div>
+            <div class="u-row u-between u-mb-3">
+              <div class="sub-box-title u-m-0">{{ tr('自定义出站请求头与动态时间生成器') }}</div>
               <ElButton class="btn btn-sm" @click="editorForm.headerRows.push({ name: '', kind: 'fixed', value: '' })">
                 <Plus :size="13" :stroke-width="2" />
                 <span>{{ tr('添加请求头') }}</span>
@@ -885,8 +952,8 @@ watch(locale, loadProviders)
           </div>
 
           <!-- Effective Merged Preview -->
-          <div class="sub-box" style="background: #ffffff">
-            <div class="sub-box-title">{{ tr('生效请求头预览') }}</div>
+          <div class="sub-box u-surface">
+            <div class="sub-box-title">{{ tr('自定义头与时间生成器预览') }}</div>
             <div class="sub">{{ tr('预览合并了供应商默认值与当前编辑内容，尚未保存。') }}</div>
             <div v-if="liveEffectiveHeadersPreview.length" class="hdr-list">
               <span
@@ -899,16 +966,22 @@ watch(locale, loadProviders)
                 <span class="hdr-src">{{ h.source === 'override' ? tr('当前覆写') : h.source === 'inherited' ? tr('继承') : tr('默认') }}</span>
               </span>
             </div>
-            <div v-else class="hint">{{ tr('实际发往上游时仅携带协议必需头（Authorization / Content-Type / Accept），不额外暴露任何自定义头。') }}</div>
+            <div v-else class="hint">{{ tr('无自定义头') }}</div>
           </div>
 
-          <ElAlert v-if="editorError" type="error" :closable="false" show-icon>{{ editorError }}</ElAlert>
         </div>
 
-        <div class="modal-footer">
-          <div class="sub">{{ tr('保存将替换该对象的全部 HTTP 403 分类规则，留空会清除现有规则。') }}</div>
-          <ElButton class="btn" @click="editorDialog?.close()">{{ tr('取消') }}</ElButton>
-          <ElButton class="btn btn-primary" native-type="submit" :disabled="saving">{{ saving ? tr('保存中…') : tr('保存出站配置') }}</ElButton>
+        <div v-if="discard" class="modal-footer" role="alert">
+          <span class="sub u-grow">{{ tr('离开后会丢弃本次未保存的出站配置。') }}</span>
+          <ElButton ref="keepEditing" class="btn" @click="discard = false">{{ tr('继续编辑') }}</ElButton>
+          <ElButton class="btn btn-danger" @click="editorDialog?.close()">{{ tr('放弃并离开') }}</ElButton>
+        </div>
+        <div v-else class="modal-footer">
+          <span v-if="editorError" role="alert" class="u-danger u-anywhere u-grow">{{ editorError }}</span>
+          <div v-else-if="rewriteChanged(draft)" class="sub u-grow">{{ tr('目录同步后，所有使用该配置的新对话请求都会应用本次改写。') }}</div>
+          <div v-else-if="changed('forbiddenRules')" class="sub u-grow">{{ tr('保存将替换该对象的全部 HTTP 403 分类规则，留空会清除现有规则。') }}</div>
+          <ElButton class="btn" :disabled="saving" @click="closeEditor">{{ tr('取消') }}</ElButton>
+          <ElButton class="btn btn-primary" native-type="submit" :disabled="saving || !dirty">{{ saving ? tr('保存中…') : tr('保存出站配置') }}</ElButton>
         </div>
       </form>
     </EditorDialog>
@@ -916,34 +989,34 @@ watch(locale, loadProviders)
 </template>
 
 <style scoped>
-.hdr-list { display: flex; flex-wrap: wrap; gap: 5px; }
+.hdr-list { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .hdr-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 6.5px;
-  border-radius: 6px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border);
-  font-size: 11px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
   max-width: 100%;
   white-space: normal;
   line-height: 1.4;
 }
 .reserved-details { width: 100%; }
-.reserved-title { display: inline-flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 600; color: var(--text); }
+.reserved-title { display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-14); font-weight: var(--weight-semibold); color: var(--text); }
 .hdr-override {
   background: var(--accent-soft);
-  border-color: rgba(0, 113, 227, 0.25);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
   color: var(--accent-soft-text);
 }
 .hdr-src {
   font-family: var(--font-sans);
-  font-size: 10px;
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.06);
+  font-size: var(--font-size-12);
+  padding: var(--space-hairline) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--border-subtle);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -951,22 +1024,22 @@ watch(locale, loadProviders)
 .iso-grid {
   display: grid;
   grid-template-columns: 1.15fr 1fr;
-  gap: 16px;
+  gap: var(--space-5);
   align-items: start;
 }
 .policy-toggle {
   width: 100%;
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 10px;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   cursor: pointer;
 }
 .policy-toggle :deep(.el-checkbox__input) {
-  margin-top: 3px;
+  margin-top: var(--space-1);
   flex-shrink: 0;
 }
 .policy-toggle :deep(.el-checkbox__label) {
@@ -974,45 +1047,45 @@ watch(locale, loadProviders)
   min-width: 0;
   padding-left: 0;
 }
-.policy-toggle-copy strong { display: block; font-size: 13px; color: var(--text); font-weight: 600; }
-.policy-toggle-copy .hint { margin-top: 3px; font-size: 12px; color: var(--text-muted); line-height: 1.5; font-weight: 400; }
+.policy-toggle-copy strong { display: block; font-size: var(--font-size-13); color: var(--text); font-weight: var(--weight-semibold); }
+.policy-toggle-copy .hint { margin-top: var(--space-1); font-size: var(--font-size-12); color: var(--text-muted); line-height: 1.5; font-weight: var(--weight-regular); }
 
-.reserved-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.reserved-grid { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 
 .sub-box {
-  padding: 14px;
-  border-radius: 10px;
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 .sub-box-title {
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--text-secondary);
-  margin-bottom: 10px;
+  margin-bottom: var(--space-3);
 }
-.hdr-editor-block { margin-bottom: 8px; }
+.hdr-editor-block { margin-bottom: var(--space-3); }
 .hdr-editor-row {
   display: grid;
   grid-template-columns: 1.1fr 185px 1.2fr auto;
-  gap: 8px;
+  gap: var(--space-3);
   align-items: center;
 }
 .hdr-err {
-  margin-top: 4px;
-  font-size: 11.5px;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-12);
   color: var(--danger);
 }
 
 .outbound-table :deep(:is(th, td).el-table__cell) {
-  padding: 9px 12px;
+  padding: var(--space-3) var(--space-4);
 }
 .outbound-table :deep(.col-act) {
   width: 1%;
   white-space: nowrap;
   text-align: left;
 }
-@media (max-width: 960px) {
+@media (width < 901px) {
   .iso-grid { grid-template-columns: 1fr; }
   .hdr-editor-row { grid-template-columns: 1fr; }
 }

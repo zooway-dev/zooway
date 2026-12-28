@@ -8,8 +8,12 @@ Use this guide once a model is available to your team. You'll need the portal ad
 ## 1. Choose your team and model
 
 1. Sign in to the portal (locally `http://127.0.0.1:8080/portal/`) and open **Dashboard → Overview**. Use the team switcher if you belong to several teams. If you have no team, ask the operator to add you, then select **Refresh team access**.
-2. In **Quick start**, select an authorized chat model and protocol. In **Model catalog**, open [model details](../assets/portal-model-detail-en.png) and check **Endpoint aliases**. For example, `kimi-k3` and `bailian/kimi-k3` may have different routes, protocols, rates and grants. Copy the complete public name, including any slash.
+2. In **Quick start**, select an authorized chat model and protocol. In **Model catalog**, open the model details and check **Endpoint aliases**. For example, `kimi-k3` and `bailian/kimi-k3` may have different routes, protocols, rates and grants. Copy the complete public name, including any slash.
 3. **Internal department** requests count toward department usage. Employees aren't charged. For a **personal or contract team**, confirm the applicable price, currency and available funds or credit before sending. Check [retention settings](deployment.md#branding-and-config) before entering sensitive data.
+
+![Public model name and endpoint aliases in the model catalog](../assets/portal-model-detail-en.png)
+
+[View full-size model details](../assets/portal-model-detail-en.png)
 
 **Signing in as the first admin?** Browser setup creates an admin password only. From the admin workspace header, choose **Go to portal**, verify your current admin password and set a different portal password when prompted. The linked account still needs membership in the target department or team.
 
@@ -25,8 +29,8 @@ Choose **Try in Playground** with a native protocol. No personal key is required
 <a id="personal-key"></a>
 ### Connect an app with a personal API key
 
-1. Select **Set up my client** to [preview the settings](#client-setup). If you have a matching key and its secret, reuse it. **Create key for this model** starts with that name on the allowlist. **API Keys → Create API key** without a selected model starts with all models granted to the team.
-2. Name the key and open **Advanced settings**. For a trial, choose **1 hour** or **1 day** (24 hours from submission). Check the model list, source IPs and rate limits. Commercial teams can also set a key budget.
+1. Select **Set up my client** to [preview the settings](#client-setup) in the right-hand drawer. If you have a matching key and its secret, reuse it. **Create key for this model** starts with that name on the allowlist. **API Keys → Create API key** without a selected model starts with all models granted to the team.
+2. Name the key and open **Advanced settings**. For a trial, choose **1 hour** or **1 day** (24 hours from submission). For **Specific date and time**, use the displayed time zone. Press `Esc` once to dismiss the date picker first. Check the model list, source IPs and rate limits. Commercial teams can also set a key budget.
 3. Select **Issue API key** and save the full secret securely before leaving the result. You can only see it here. If issuance is uncertain, check your own keys before retrying. Revoke a lost or exposed key and issue a replacement.
 
 <a id="routing"></a>
@@ -35,6 +39,8 @@ Choose **Try in Playground** with a native protocol. No personal key is required
 - The portal enables **Ordered failover** and **Endpoint affinity** by default for new keys. Affinity prefers an eligible route that previously succeeded for the same key, public name, protocol and business ID. It requires failover. You can turn off affinity in **Advanced settings**. Existing keys keep their settings. The key creation API defaults both options off when omitted.
 - **Protocol conversion** is enabled by default on new teams and ordinary keys. It requires a published conversion route and permission on both the team and the key. For a conversion-only protocol, use a compatible personal key or choose a native protocol for Playground.
 - **`X-Business-Id` is optional.** The examples use the default route. Only add a header such as `-H 'X-Business-Id: support'` to the model list and inference calls if your operator assigned that pool. Use the exact case. An unknown or unauthorized pool can hide the model or cause a `404`. The key's business tag does not select a pool.
+
+**Your operator manages route settings in v0.0.4.** On failover, the gateway applies the new route’s [outbound policy](configuration.md#outbound-policy) to the original request. If your SDK needs extra headers, tell your operator their names. Keep keys out of custom headers and parameters.
 
 <a id="check-access"></a>
 ## 2. Check key access for free
@@ -169,6 +175,8 @@ Run `unset ZOOWAY_API_KEY` when you finish testing.
 
 Return to **Overview → Quick start** in the same team. Use the link for your last Playground request if shown. For a client call, paste only the value of the inference response's `X-Request-Id` header into **Your request ID**. A model list or billing lookup has its own ID.
 
+Upstream rate limit headers such as §x-ratelimit-*§ describe the successful route. Check the portal for team limits and charges. Even if you also see §X-Upstream-Request-Id§, use the gateway’s §X-Request-Id§ for billing.
+
 | Account | Where to look | What to check |
 | --- | --- | --- |
 | Internal department | **Review usage** or **Usage details** | Check delivery and usage. A completed department request shows **No charge**. |
@@ -193,6 +201,7 @@ When the guide shows **Mark as checked**, use it after confirming the receipt is
 | Prepaid `503` with a reservation pricing error | Ask the operator to [check rates and model limits](deployment.md#publish-and-deliver), including context window and maximum output. |
 | Timeout, disconnect or pending receipt | Keep the ID and select **Refresh usage** or **Refresh charge**. Refreshing never resends the request. Without an ID, search by time or contact your operator before retrying. |
 | Empty reply | If inference details are available, check `finish_reason` and usage. Reasoning can consume the output limit before visible text appears. |
+| Early cutoff or missing response header | Check your client’s output limit. Ask the operator to use the original request ID to check the route’s output cap and header rules. The provider may also have omitted the header. |
 
 <a id="support"></a>
 ## 5. Report a problem privately
@@ -204,6 +213,6 @@ Use **Copy issue report** when available. Review it and share only the details y
 - Expected and observed usage, charge, currency and hold status, where applicable
 
 > [!CAUTION]
-> Leave out API keys, passwords, session tokens, request bodies, replies and personal data. Site staff can [trace the original request](deployment.md#operator-bill).
+> Avoid sharing complete request or response headers. Leave out API keys, passwords, session tokens, request bodies, replies and personal data. Site staff can [trace the original request](deployment.md#operator-bill).
 
 [Documentation](README.md) · [Deploy & first setup](deployment.md) · [Environment variables](configuration.md) · [Security](../SECURITY.md)

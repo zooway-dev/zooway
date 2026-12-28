@@ -40,7 +40,7 @@ const emit = defineEmits(['refresh', 'inspect'])
 </template>
 
 <style scoped>
-.media-result { margin-top: 12px; font-size: 13px; }
-.line { display: flex; gap: 6px 14px; margin-bottom: 10px; align-items: center; flex-wrap: wrap; }
+.media-result { margin-top: var(--space-4); font-size: var(--font-size-13); }
+.line { display: flex; gap: var(--space-2) var(--space-5); margin-bottom: var(--space-3); align-items: center; flex-wrap: wrap; }
 .line > * { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 </style>

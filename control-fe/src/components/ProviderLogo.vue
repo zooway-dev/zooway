@@ -57,21 +57,14 @@ const kind = computed(() => {
   return 'generic'
 })
 
-const radius = computed(() => Math.max(6, Math.round(props.size * 0.26)))
-const pad = computed(() => Math.max(3, Math.round(props.size * 0.14)))
 const iconSize = computed(() => Math.max(13, Math.round(props.size * 0.56)))
 </script>
 
 <template>
   <span
-    class="provider-logo"
-    :class="'provider-logo--' + kind"
-    :style="{
-      width: size + 'px',
-      height: size + 'px',
-      borderRadius: radius + 'px',
-      padding: kind === 'svg' ? pad + 'px' : '0px',
-    }"
+    class="provider-logo logo-tile"
+    :class="['provider-logo--' + kind, { 'is-small': size <= 20, 'is-large': size >= 44 }]"
+    :style="{ width: size + 'px', height: size + 'px' }"
     aria-hidden="true"
   >
     <img v-if="kind === 'svg'" :src="svgSrc" alt="" class="provider-logo-img" />
@@ -82,27 +75,10 @@ const iconSize = computed(() => Math.max(13, Math.round(props.size * 0.56)))
 </template>
 
 <style scoped>
-.provider-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.085);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  overflow: hidden;
-  user-select: none;
-}
-.provider-logo-img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
 .provider-logo--openrouter {
-  background: rgba(99, 102, 241, 0.1);
-  border-color: rgba(99, 102, 241, 0.22);
-  color: #4f46e5;
+  background: var(--info-soft);
+  border-color: color-mix(in srgb, var(--info) 24%, transparent);
+  color: var(--info);
 }
 .provider-logo--generic {
   background: var(--surface-subtle);

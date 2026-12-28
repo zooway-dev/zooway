@@ -3,7 +3,6 @@ import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
 import { locale, tr } from '../i18n/index.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
-  AlertTriangle,
   ChevronLeft,
   Copy,
   History,
@@ -14,10 +13,12 @@ import {
   ShieldAlert,
   SlidersHorizontal,
   TestTube2,
+  X,
 } from 'lucide-vue-next'
 import { adminSession, controlApi, fmtTime, hasPerm } from '../api/client.js'
 import { useControlPage } from '../api/useControlPage.js'
 import PaginationBar from '../../../common-fe/src/components/PaginationBar.vue'
+import DirectoryPreview from '../components/DirectoryPreview.vue'
 import CatalogPicker from '../components/catalog/CatalogPicker.vue'
 import HistoryFilter from '../components/catalog/HistoryFilter.vue'
 import { teamPage } from '../components/catalog/routingChoices.js'
@@ -27,7 +28,7 @@ import {
   formatIdentityPreset,
   isSocialOAuthPreset,
 } from '../utils/format.js'
-import { ElTable, ElTableColumn, ElButton, ElAlert, ElCheckbox, ElInput, ElOption, ElSelect, ElSwitch, ElTag } from '../utils/ui.js'
+import { ElTable, ElTableColumn, ElButton, ElAlert, ElCheckbox, ElDisclosure, ElInput, ElOption, ElSelect, ElSwitch, ElTag } from '../utils/ui.js'
 
 const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['toast'])
@@ -174,6 +175,7 @@ const srcForm = reactive({
 const runDetail = ref(null)
 const runDetailLoading = ref(false)
 const confirmChecked = ref(false)
+const includePending = ref(false)
 const confirmBusy = ref(false)
 
 const activeSource = computed(() => sources.value.find(s => s.id === activeSourceId.value) || null)
@@ -187,8 +189,14 @@ function scimUrlFor(sourceId) {
 }
 
 const confirmEval = computed(() => evaluateRunForceConfirm(runDetail.value))
-const canForceConfirm = computed(() => confirmEval.value.canConfirm)
-const needsPreviewBeforeConfirm = computed(() => confirmEval.value.needsPreviewFirst)
+const changes = computed(() => runDetail.value?.details?.changes)
+const canApply = computed(() => confirmEval.value.canConfirm && Array.isArray(changes.value))
+const needsPreviewBeforeConfirm = computed(() => confirmEval.value.needsPreviewFirst
+  || (confirmEval.value.canConfirm && !canApply.value))
+const guarded = computed(() => runDetail.value?.status === 'tripped_guardrail')
+const hasPending = computed(() => changes.value?.some(row => row.review)
+  || runDetail.value?.details?.unowned_disable_candidates?.length)
+const force = computed(() => guarded.value || (hasPending.value && includePending.value))
 const previewFromDetailBusy = ref(false)
 
 const saving = computed(() => metaSaving.value || cfgSaving.value || srcSaving.value || confirmBusy.value)
@@ -199,6 +207,7 @@ function showPanel(name, focus = true) {
   issue.value = ''
   cfgForm.clientSecret = ''
   confirmChecked.value = false
+  includePending.value = false
   if (!editor.value?.open) editor.value?.showModal()
   if (focus) nextTick(() => {
     if (request !== editRevision) return
@@ -700,15 +709,17 @@ function beginRun() {
   return showPanel('run')
 }
 
-async function triggerSync(source, dryRun) {
-  if (!hasPerm('security') || runActionBusy.value) return
+async function triggerSync(source) {
+  if (!hasPerm('security') || runActionBusy.value || source.kind === 'scim' || source.enabled === false) return
   const request = beginRun()
-  runActionBusy.value = `${source.id}:${dryRun ? 'dry' : 'apply'}`
+  runActionBusy.value = source.id
   try {
-    const res = await controlApi.triggerDirectoryRun(source.id, { dryRun })
+    const res = await controlApi.triggerDirectoryRun(source.id, { dryRun: true })
     if (request !== editRevision) return
     if (!res?.runId || res.sourceId !== source.id) throw new Error(tr('读取运行明细失败'))
-    await Promise.all([loadRuns(source.id), readRun(source.id, res.runId, request)])
+    runDetail.value = res
+    runDetailLoading.value = false
+    await loadRuns(source.id)
   } catch (e) {
     if (request === editRevision) issue.value = e.message || tr('触发目录同步失败')
   } finally {
@@ -742,6 +753,8 @@ async function runPreviewFromDetail() {
   const current = editRevision
   issue.value = ''
   previewFromDetailBusy.value = true
+  confirmChecked.value = false
+  includePending.value = false
   try {
     const preview = await controlApi.triggerDirectoryRun(r.sourceId, { dryRun: true })
     if (current !== editRevision || r !== runDetail.value) return
@@ -756,16 +769,16 @@ async function runPreviewFromDetail() {
   }
 }
 
-async function submitForceConfirm() {
+async function submitPreview() {
   const r = runDetail.value
-  if (!hasPerm('security') || !r || !confirmChecked.value || !canForceConfirm.value || confirmBusy.value) return
+  if (!hasPerm('security') || !r || !confirmChecked.value || !canApply.value || confirmBusy.value || previewFromDetailBusy.value) return
   const current = editRevision
   issue.value = ''
   confirmBusy.value = true
   try {
     const next = await controlApi.triggerDirectoryRun(r.sourceId, {
       dryRun: false,
-      forceConfirm: {
+      [force.value ? 'forceConfirm' : 'expectedPreview']: {
         runId: r.runId,
         configVersion: r.configVersion,
         diffDigest: r.diffDigest,
@@ -775,6 +788,7 @@ async function submitForceConfirm() {
     if (!next?.runId || next.sourceId !== r.sourceId) throw new Error(tr('读取运行明细失败'))
     runDetail.value = next
     confirmChecked.value = false
+    includePending.value = false
     await loadRuns(r.sourceId)
   } catch (e) {
     if (current === editRevision) {
@@ -813,7 +827,7 @@ function summarizeStats(stats) {
   if (!stats) return '—'
   const parts = []
   if (stats.usersCreated || stats.usersChanged) parts.push(tr('人员 +{0}/改{1}', stats.usersCreated || 0, stats.usersChanged || 0))
-  if (stats.explicitDisabled) parts.push(tr('停用 {0}', stats.explicitDisabled))
+  if (stats.explicitDisabled) parts.push(tr('目录标记停用 {0}', stats.explicitDisabled))
   if (stats.missingCandidates) parts.push(tr('缺席 {0}', stats.missingCandidates))
   if (stats.membershipCandidates) parts.push(tr('关系待核 {0}', stats.membershipCandidates))
   if (stats.missingScopes || stats.removedGrants) parts.push(tr('范围收缩 {0}', (stats.missingScopes || 0) + (stats.removedGrants || 0)))
@@ -894,14 +908,14 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           :empty-text="providerLoading ? tr('加载中…') : providerQuery ? tr('没有匹配项') : tr('暂无身份源，点击右上角「登记身份源」接入 OIDC、LDAP 或飞书/钉钉/企业微信扫码。')">
           <ElTableColumn :label="tr('来源 ID / 名称')">
             <template #default="{ row: p }">
-              <div style="font-weight: 600">{{ p.name }}</div>
+              <div class="u-semibold">{{ p.name }}</div>
               <div class="mono sub">{{ p.id }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('协议与预设')">
             <template #default="{ row: p }">
               <ElTag type="primary" effect="light" size="small">{{ formatIdentityPreset(p.kind, p.preset) }}</ElTag>
-              <span class="mono sub" style="margin-left: 6px">{{ p.kind }}{{ p.preset ? `/${p.preset}` : '' }}</span>
+              <span class="mono sub u-ml-2">{{ p.kind }}{{ p.preset ? `/${p.preset}` : '' }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('启用状态')">
@@ -911,7 +925,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           </ElTableColumn>
           <ElTableColumn :label="tr('适用受众')">
             <template #default="{ row: p }">
-              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <div class="u-flex u-gap-2 u-wrap">
                 <ElTag v-if="p.portalEnabled" type="primary" effect="light" size="small">{{ tr('门户可用') }}</ElTag>
                 <ElTag v-if="p.adminEnabled" type="warning" effect="light" size="small">{{ tr('后台可用') }}</ElTag>
                 <span v-if="!p.portalEnabled && !p.adminEnabled" class="sub">{{ tr('未开放受众') }}</span>
@@ -920,8 +934,8 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')">
             <template #default="{ row: p }">
-              <div style="white-space: nowrap">
-                <div style="display: inline-flex; gap: 6px">
+              <div class="u-nowrap">
+                <div class="u-inline-flex u-gap-2">
                   <ElButton class="btn btn-sm" @click="openEditProviderMeta(p)">
                     <Settings2 :size="13" /> {{ tr('元数据') }}
                   </ElButton>
@@ -947,7 +961,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           <div>
             <h2>{{ tr('目录同步源与 SCIM 2.0 接入') }}</h2>
             <p class="sub">
-              {{ tr('飞书 / 钉钉 / 企业微信 / LDAP 支持差异预览（') }}<code class="mono">dryRun</code>{{ tr('）、熔断与授权范围收缩护栏（') }}<code class="mono">forceConfirm</code>{{ tr('）；SCIM 源通过机器凭据实时推送，每源上限 20,000 对象。') }}
+              {{ tr('飞书、钉钉、企业微信和 LDAP 手动同步前先预览。SCIM 使用机器凭据实时推送，每源上限 20,000 对象。') }}
             </p>
           </div>
         </div>
@@ -956,7 +970,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
             :empty-text="tr('暂无目录同步源，点击右上角「新建同步源」配置通讯录同步或 SCIM 2.0。')">
             <ElTableColumn :label="tr('同步源 ID / 名称')">
               <template #default="{ row: s }">
-                <div style="font-weight: 600">{{ s.name }}</div>
+                <div class="u-semibold">{{ s.name }}</div>
                 <div class="mono sub">{{ s.id }} · v{{ s.configVersion || 1 }}</div>
               </template>
             </ElTableColumn>
@@ -970,7 +984,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
             </ElTableColumn>
             <ElTableColumn :label="tr('运行策略')">
               <template #default="{ row: s }">
-                <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <div class="u-flex u-gap-2 u-wrap">
                   <ElTag :type="s.enabled ? 'success' : 'info'" effect="light" size="small">{{ s.enabled ? tr('已启用') : tr('未启用') }}</ElTag>
                   <ElTag v-if="s.authoritativeForDisable" type="warning" effect="light" size="small">{{ tr('权威停用') }}</ElTag>
                   <ElTag v-else type="info" effect="light" size="small">{{ tr('仅待核停用') }}</ElTag>
@@ -979,8 +993,8 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
             </ElTableColumn>
             <ElTableColumn :label="tr('操作')">
               <template #default="{ row: s }">
-                <div style="white-space: nowrap">
-                  <div style="display: inline-flex; gap: 6px">
+                <div class="u-nowrap">
+                  <div class="u-inline-flex u-gap-2">
                     <ElButton class="btn btn-sm" @click="openEditSource(s)">
                       <SlidersHorizontal :size="13" /> {{ tr('配置') }}
                     </ElButton>
@@ -997,18 +1011,10 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
                       <ElButton
                         class="btn btn-sm btn-soft"
 
-                        :disabled="!!runActionBusy"
-                        @click="triggerSync(s, true)"
+                        :disabled="!!runActionBusy || !s.enabled"
+                        @click="triggerSync(s)"
                       >
-                        <Play :size="13" /> {{ runActionBusy === `${s.id}:dry` ? tr('预览中…') : tr('预览差异') }}
-                      </ElButton>
-                      <ElButton
-                        class="btn btn-sm"
-
-                        :disabled="!!runActionBusy"
-                        @click="triggerSync(s, false)"
-                      >
-                        {{ runActionBusy === `${s.id}:apply` ? tr('执行中…') : tr('立即同步') }}
+                        <Play :size="13" /> {{ runActionBusy === s.id ? tr('预览中…') : tr('预览差异') }}
                       </ElButton>
                     </template>
                     <ElButton class="btn btn-sm btn-ghost" @click="loadRuns(s.id, false)">
@@ -1030,7 +1036,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
               <History :size="15" /> {{ tr('运行历史 · {0}', activeSource.name) }}
               <span class="mono sub">({{ activeSource.id }})</span>
             </h2>
-            <p class="sub">{{ tr('运行明细保留 12 个 UTC 自然月；触发护栏或预览发现缺席/范围收缩时，点击「详情与确认」核对后执行') }} <code class="mono">forceConfirm</code>{{ tr('。') }}</p>
+            <p class="sub">{{ tr('运行明细保留 12 个 UTC 自然月。待核变动须在预览中确认。') }}</p>
           </div>
           <ElButton class="btn btn-sm" :aria-busy="runsLoading" :disabled="runsLoading" @click="loadRuns(activeSource.id, false)">
             <RefreshCw :size="13" /> {{ tr('刷新记录') }}
@@ -1056,13 +1062,13 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
             <ElTableColumn :label="tr('状态')">
               <template #default="{ row: r }">
                 <ElTag :type="runStatusMeta(r.status).tagType" effect="light" size="small">{{ runStatusMeta(r.status).label }}</ElTag>
-                <ElTag v-if="r.details?.confirmedBy" type="success" effect="light" size="small" style="margin-left: 4px">{{ tr('已确认应用') }}</ElTag>
+                <ElTag v-if="r.details?.confirmedBy" type="success" effect="light" size="small" class="u-ml-2">{{ tr('已确认应用') }}</ElTag>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('变更与待核摘要')">
               <template #default="{ row: r }">
                 <div>{{ summarizeStats(r.stats) }}</div>
-                <div v-if="r.errorSummary" class="sub" style="color: var(--danger)">{{ r.errorSummary }}</div>
+                <div v-if="r.errorSummary" class="sub u-danger">{{ r.errorSummary }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('操作')">
@@ -1074,7 +1080,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
             </ElTableColumn>
           </ElTable>
         </div>
-        <div v-if="runsHasMore" class="card-pad" style="border-top: 1px solid var(--border-subtle); text-align: center">
+        <div v-if="runsHasMore" class="card-pad u-top-divider u-text-center">
           <ElButton class="btn btn-sm" :disabled="runsLoading" @click="loadRuns(activeSource.id, true)">
             {{ tr('加载更早记录') }}
           </ElButton>
@@ -1196,9 +1202,9 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           </ElAlert>
 
           <div v-if="cfgProvider.kind !== 'ldap'" class="sub-box">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px">
-              <div style="font-size: 12.5px; font-weight: 600; color: var(--text-secondary)">{{ tr('应用密钥（托管加密密钥或环境变量）') }}</div>
-              <div style="display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap">
+            <div class="u-actions-group u-between u-mb-3">
+              <div class="u-size-12 u-semibold u-secondary">{{ tr('应用密钥（托管加密密钥或环境变量）') }}</div>
+              <div class="u-inline-row-group u-wrap">
                 <ElTag :type="cfgForm.currentCredentialMode === 'managed' ? 'success' : cfgForm.currentCredentialMode === 'environment' ? 'primary' : 'info'" effect="light" size="small">
                   {{ cfgForm.currentCredentialMode === 'managed' ? tr('托管加密密钥') : cfgForm.currentCredentialMode === 'environment' ? tr('环境变量') : tr('未配置密钥') }}
                 </ElTag>
@@ -1249,7 +1255,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
                 <ElInput v-model="cfgForm.secretEnv" class="mono" :placeholder="tr('如：{0}', 'ZOOWAY_IDP_SECRET_GITHUB')" required />
                 <span class="field-focus-tip">{{ tr('须以 ZOOWAY_IDP_SECRET_ 开头') }}</span>
               </div>
-              <div v-else-if="cfgForm.credAction === 'clear'" class="field" style="justify-content: center">
+              <div v-else-if="cfgForm.credAction === 'clear'" class="field u-center">
                 <div class="sub">
                   {{ cfgForm.currentCredentialMode === 'managed'
                     ? tr('保存后将提交 clearClientSecret: true 清除数据库托管密文。')
@@ -1282,10 +1288,12 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
                   <ElOption value="" :label="tr('不分配默认团队')" />
                   <ElOption v-if="cfgForm.originalDefaultTeamId" :value="cfgForm.originalDefaultTeamId" :label="cfgForm.originalDefaultTeamId" />
                 </ElSelect>
-                <div class="sub">{{ tr('更换默认团队需要账号管理权限。') }}</div>
               </template>
-              <span class="field-focus-tip">{{ tr('可选，留空表示不分配默认团队') }}</span>
-              <div class="sub" style="margin-top: 4px">{{ tr('开启') }} <code class="mono">jitProvision</code> {{ tr('且留空默认团队时，首次社交登录自动创建个人预付团队与个人钱包。') }}</div>
+              <div class="field-feedback">
+                <div v-if="!hasPerm('accounts')" class="sub">{{ tr('更换默认团队需要账号管理权限。') }}</div>
+                <span class="field-focus-tip">{{ tr('可选，留空表示不分配默认团队') }}</span>
+                <div class="sub">{{ tr('开启') }} <code class="mono">jitProvision</code> {{ tr('且留空默认团队时，首次社交登录自动创建个人预付团队与个人钱包。') }}</div>
+              </div>
             </div>
           </div>
 
@@ -1382,7 +1390,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           <!-- Redirect URIs for OIDC & OAuth2 -->
           <div v-if="cfgProvider.kind === 'oidc' || cfgProvider.kind === 'oauth2'" class="form-grid">
             <div class="field" :style="{ gridColumn: isCfgSocial ? '1 / -1' : 'auto' }">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+              <div class="u-row u-between u-gap-3">
                 <label>{{ tr('门户回调 URI 白名单') }}</label>
                 <ElButton class="btn btn-sm btn-ghost" @click="appendCurrentPortalRedirect">{{ tr('填入当前回调') }}</ElButton>
               </div>
@@ -1390,7 +1398,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
               <span class="field-focus-tip">{{ tr('每行一条精确 HTTPS URI，最多 8 条') }}</span>
             </div>
             <div v-if="!isCfgSocial" class="field">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px">
+              <div class="u-row u-between u-gap-3">
                 <label>{{ tr('运营后台回调 URI 白名单') }}</label>
                 <ElButton class="btn btn-sm btn-ghost" @click="appendCurrentAdminRedirect">{{ tr('填入当前后台页') }}</ElButton>
               </div>
@@ -1410,7 +1418,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
                 <label>{{ tr('服务账号 Bind DN') }}</label>
                 <ElInput v-model="cfgForm.bindDn" class="mono" :placeholder="tr('如：{0}', 'cn=svc-llmgw,dc=corp,dc=local')" required />
               </div>
-              <div class="field" style="grid-column: 1 / -1">
+              <div class="field form-wide">
                 <label>{{ tr('用户检索 Base DN') }}</label>
                 <ElInput v-model="cfgForm.baseDn" class="mono" :placeholder="tr('如：{0}', 'ou=people,dc=corp,dc=local')" required />
                 <span class="field-focus-tip">{{ tr('AD 建议收窄至用户 OU 或使用 3269 全局编录') }}</span>
@@ -1510,7 +1518,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           </div>
 
           <ElAlert v-if="srcForm.kind === 'scim'" type="info" :closable="false" show-icon>
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
+            <div class="u-actions-group u-between">
               <div>
                 <strong>{{ tr('SCIM 2.0 机器接口基址：') }}</strong>
                 <code class="mono">{{ scimEndpointUrl }}</code>
@@ -1579,7 +1587,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
                   <label>{{ tr('自建应用 AgentId') }}</label>
                   <ElInput v-model="srcForm.agentId" class="mono" required />
                 </div>
-                <div class="field" style="grid-column: 1 / -1">
+                <div class="field form-wide">
                   <label>{{ tr('根部门 ID') }}</label>
                   <ElInput v-model="srcForm.rootDepartmentId" class="mono" :placeholder="tr('如：{0}', '1')" />
                   <span class="field-focus-tip">{{ tr('须填写正整数字符串，如 1') }}</span>
@@ -1608,10 +1616,9 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
               <ElInput
                 v-if="srcForm.mappedMode === 'custom'"
                 v-model="srcForm.mappedDepartmentIdsText"
-                class="mono"
+                class="mono u-mt-3"
                 type="textarea"
                 :rows="3"
-                style="margin-top: 8px"
                 :placeholder="tr('每行或逗号分隔实际部门 ID / OU UUID')"
               />
             </div>
@@ -1625,19 +1632,22 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
       </form>
       <div v-else-if="panel === 'run'" class="modal-inner">
         <div class="modal-header">
-          <h3>{{ tr('同步运行详情与护栏确认') }}</h3>
-          <ElButton class="btn btn-ghost btn-sm" :disabled="confirmBusy" @click="leaveStep">{{ tr('关闭') }}</ElButton>
+          <h3>{{ canApply ? tr('预览同步变动 · {0}', runDetail.sourceId) : tr('同步运行详情与护栏确认') }}</h3>
+          <ElButton class="btn btn-ghost btn-icon" :aria-label="tr('关闭')" :disabled="confirmBusy" @click="leaveStep"><X :size="16" /></ElButton>
         </div>
-        <div v-if="runDetailLoading" class="modal-body" style="text-align: center; padding: 32px; color: var(--text-muted)">
+        <div v-if="runDetailLoading" class="modal-body u-text-center u-p-7 u-muted">
           {{ tr('正在加载运行详情…') }}
         </div>
         <div v-else-if="runDetail" class="modal-body">
+          <DirectoryPreview v-if="canApply" :key="runDetail.runId" :changes="changes" :guarded="guarded" />
+          <ElDisclosure :key="'evidence-' + runDetail.runId" :title="tr('查看运行依据与待核名单')" :open="!canApply">
+          <div class="u-stack u-gap-3">
           <div class="run-meta-grid">
             <div><span class="sub">{{ tr('运行 ID') }}</span><div class="mono">{{ runDetail.runId }}</div></div>
             <div><span class="sub">{{ tr('时间') }}</span><div class="mono">{{ fmtTime(runDetail.createTime) }}</div></div>
             <div>
               <span class="sub">{{ tr('模式 / 状态') }}</span>
-              <div style="display: flex; gap: 6px; margin-top: 2px">
+              <div class="u-flex u-gap-2 u-mt-1">
                 <ElTag type="info" effect="light" size="small">{{ runModeLabel(runDetail.mode) }}</ElTag>
                 <ElTag :type="runStatusMeta(runDetail.status).tagType" effect="light" size="small">{{ runStatusMeta(runDetail.status).label }}</ElTag>
               </div>
@@ -1659,7 +1669,7 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
           <div v-if="runDetail.stats" class="kpi-mini-grid">
             <div class="kpi-mini"><span>{{ tr('基线在职') }}</span><strong class="num">{{ runDetail.stats.previousActive ?? 0 }}</strong></div>
             <div class="kpi-mini"><span>{{ tr('新增 / 变更人员') }}</span><strong class="num">{{ runDetail.stats.usersCreated ?? 0 }} / {{ runDetail.stats.usersChanged ?? 0 }}</strong></div>
-            <div class="kpi-mini"><span>{{ tr('明确停用撤权') }}</span><strong class="num">{{ runDetail.stats.explicitDisabled ?? 0 }}</strong></div>
+            <div class="kpi-mini"><span>{{ tr('目录标记停用') }}</span><strong class="num">{{ runDetail.stats.explicitDisabled ?? 0 }}</strong></div>
             <div class="kpi-mini"><span>{{ tr('未激活保留') }}</span><strong class="num">{{ runDetail.stats.unactivated ?? 0 }}</strong></div>
             <div class="kpi-mini"><span>{{ tr('快照缺席待核') }}</span><strong class="num">{{ runDetail.stats.missingCandidates ?? 0 }}</strong></div>
             <div class="kpi-mini"><span>{{ tr('关系待核') }}</span><strong class="num">{{ runDetail.stats.membershipCandidates ?? 0 }}</strong></div>
@@ -1713,46 +1723,39 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
             </div>
           </div>
 
-          <!-- Guidance for non-dry_run guardrail/review runs -->
-          <div v-if="needsPreviewBeforeConfirm" class="confirm-box">
-            <div style="display: flex; align-items: flex-start; gap: 8px">
-              <AlertTriangle :size="16" style="color: var(--warn); flex-shrink: 0; margin-top: 2px" />
-              <div style="font-size: 12.5px">
-                <strong>{{ tr('需先生成差异预览后再确认') }}</strong>{{ tr('：当前记录属于') }} <code class="mono">{{ tr('{0}（{1}）', runModeLabel(runDetail.mode), runDetail.mode) }}</code>{{ tr('，服务端仅允许确认模式为') }} <code class="mono">dry_run</code> {{ tr('的最新预览快照（直接确认非预览运行会返回 409）。请点击下方「运行差异预览」生成最新预览，再勾选核对并提交') }} <code class="mono">forceConfirm</code>{{ tr('。') }}
-              </div>
-            </div>
           </div>
+          </ElDisclosure>
 
-          <!-- forceConfirm confirmation checkbox (strictly dry_run) -->
-          <div v-if="canForceConfirm" class="confirm-box">
-            <div style="display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px">
-              <AlertTriangle :size="16" style="color: var(--warn); flex-shrink: 0; margin-top: 2px" />
-              <div style="font-size: 12.5px">
-                <strong>{{ tr('二次确认应用（forceConfirm）') }}</strong>{{ tr('：后端将重读实时目录并核对') }} <code class="mono">runId + configVersion + diffDigest</code>{{ tr('，一并应用本预览中的成员关系、部门范围与授权变更；同一预览只能成功确认一次。') }}
-              </div>
-            </div>
-            <ElCheckbox v-model="confirmChecked">
-              {{ tr('我已逐项核对上述变更与范围收缩清单，确认按此快照提交变更') }}
+          <ElAlert v-if="needsPreviewBeforeConfirm" type="info" :closable="false" show-icon>
+            {{ tr('需先生成差异预览后再确认') }}
+          </ElAlert>
+          <div v-if="canApply" class="u-stack u-gap-2">
+            <ElCheckbox v-if="!guarded && hasPending" v-model="includePending" :disabled="confirmBusy || previewFromDetailBusy"
+              @change="confirmChecked = false">
+              {{ tr('一并处理待核变动，包括撤权和停用') }}
+            </ElCheckbox>
+            <ElCheckbox v-model="confirmChecked" :disabled="confirmBusy || previewFromDetailBusy">
+              {{ force ? tr('我已核对整批影响，确认包含全部待核变动') : tr('我已核对影响，确认只同步已核实的变动') }}
             </ElCheckbox>
           </div>
         </div>
         <div class="modal-footer">
           <ElButton class="btn" :disabled="confirmBusy" @click="leaveStep">{{ tr('关闭') }}</ElButton>
           <ElButton
-            v-if="needsPreviewBeforeConfirm"
-            class="btn btn-primary"
-            :disabled="previewFromDetailBusy"
+            v-if="needsPreviewBeforeConfirm || canApply"
+            class="btn"
+            :disabled="previewFromDetailBusy || confirmBusy"
             @click="runPreviewFromDetail"
           >
-            <Play :size="13" /> {{ previewFromDetailBusy ? tr('生成预览中…') : tr('运行差异预览') }}
+            <Play :size="13" /> {{ previewFromDetailBusy ? tr('生成预览中…') : canApply ? tr('重新预览') : tr('运行差异预览') }}
           </ElButton>
           <ElButton
-            v-if="canForceConfirm"
+            v-if="canApply"
             class="btn btn-primary"
-            :disabled="!confirmChecked || confirmBusy"
-            @click="submitForceConfirm"
+            :disabled="!confirmChecked || confirmBusy || previewFromDetailBusy"
+            @click="submitPreview"
           >
-            {{ confirmBusy ? tr('重读核对并应用中…') : tr('确认应用此预览（forceConfirm）') }}
+            {{ confirmBusy ? tr('重读核对并应用中…') : force ? tr('同步整批变动') : tr('同步已核实变动') }}
           </ElButton>
         </div>
       </div>
@@ -1762,33 +1765,33 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
 
 <style scoped>
 .identity-editor .modal-footer { flex-wrap: wrap; }
-.identity-editor > .editor-issue { margin: 12px 14px 0; width: auto; overflow-wrap: anywhere; }
-.provider-choices { display: flex; gap: 6px; }
+.identity-editor > .editor-issue { margin: var(--space-4) var(--space-5) 0; width: auto; overflow-wrap: anywhere; }
+.provider-choices { display: flex; gap: var(--space-2); }
 .provider-choices .catalog-picker { flex: 1; min-width: 0; }
-.provider-search { display: flex; gap: 6px; align-items: center; min-width: 0; }
+.provider-search { display: flex; gap: var(--space-2); align-items: center; min-width: 0; }
 .form-grid > .field { min-width: 0; }
-.view-stack { display: flex; flex-direction: column; gap: 16px; }
-.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-.page-head h1 { margin: 0; font-size: 20px; font-weight: 650; letter-spacing: -0.02em; }
+.view-stack { display: flex; flex-direction: column; gap: var(--space-5); }
+.page-head { display: flex; justify-content: space-between; align-items: flex-start; gap: var(--space-5); flex-wrap: wrap; }
+.page-head h1 { margin: 0; font-size: var(--font-size-20); font-weight: var(--weight-semibold); letter-spacing: -0.02em; }
 .zw-table :deep(.row-selected td) { background: var(--accent-soft); }
 
 .sub-box {
-  padding: 12px 14px;
+  padding: var(--space-4) var(--space-5);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
 }
-.switch-list { display: flex; flex-direction: column; gap: 8px; }
+.switch-list { display: flex; flex-direction: column; gap: var(--space-3); }
 .switch-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
 }
 .switch-row-label {
   flex: 1;
@@ -1799,8 +1802,8 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
 .run-meta-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px 16px;
-  padding: 12px;
+  gap: var(--space-3) var(--space-5);
+  padding: var(--space-4);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
@@ -1808,50 +1811,43 @@ onBeforeUnmount(() => { runListRevision++; closeEditor() })
 .kpi-mini-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-3);
 }
 .kpi-mini {
-  padding: 8px 10px;
+  padding: var(--space-3);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--surface);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
-.kpi-mini span { font-size: 11px; color: var(--text-muted); }
-.kpi-mini strong { font-size: 14px; font-weight: 650; }
+.kpi-mini span { font-size: var(--font-size-12); color: var(--text-muted); }
+.kpi-mini strong { font-size: var(--font-size-14); font-weight: var(--weight-semibold); }
 
-.cand-stack { display: flex; flex-direction: column; gap: 10px; }
+.cand-stack { display: flex; flex-direction: column; gap: var(--space-3); }
 .cand-box {
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
 }
 .cand-warn {
-  border-color: rgba(255, 149, 0, 0.35);
-  background: rgba(255, 149, 0, 0.06);
+  border-color: color-mix(in srgb, var(--warn) 40%, transparent);
+  background: var(--warn-soft);
 }
 .cand-box h4 {
-  margin: 0 0 8px;
-  font-size: 12.5px;
-  font-weight: 600;
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
-.chip-list { display: flex; flex-wrap: wrap; gap: 6px; }
-.cand-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+.chip-list { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.cand-list { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-2); font-size: var(--font-size-12); }
 
-.confirm-box {
-  padding: 12px 14px;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 149, 0, 0.4);
-  background: rgba(255, 149, 0, 0.07);
-}
-
-@media (max-width: 720px) {
+@media (width < 840px) {
   .run-meta-grid { grid-template-columns: 1fr; }
   .kpi-mini-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

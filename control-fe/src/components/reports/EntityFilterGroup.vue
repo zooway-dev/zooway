@@ -132,11 +132,11 @@ function onSubmit(entry) {
 </template>
 
 <style scoped>
-.entity-filter-group:not(.form-grid-3) {
+.entity-filter-group:not(.filter-grid) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 10px 18px;
+  gap: var(--space-3) var(--space-5);
 }
 .entity-filter-group.efg-inline {
   display: contents;
@@ -146,7 +146,7 @@ function onSubmit(entry) {
   min-width: 0;
   margin: 0;
 }
-@media (max-width: 720px) {
+@media (width < 840px) {
   .entity-filter-group > .field {
     flex: 1 1 100%;
   }

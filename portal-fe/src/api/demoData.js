@@ -1,3 +1,4 @@
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
 import { tr } from '../i18n/index.js'
 export function createDemoState() {
   const redemptionExamples = { welcome: 'LGW-WELCOME-100', vip: 'LGW-VIP-500' }
@@ -521,14 +522,14 @@ export function createDemoState() {
           { label: '21:00', total: 600, tokensM: 2.6, s4xx: 1, s5xx: 1 },
         ],
         non200ByModel: [
-          { key: 'ds429', label: 'deepseek-v4-pro · 429', color: '#ff9500', values: [1, 2, 5, 7, 2, 3, 7, 8, 5, 3, 2, 1, 2, 1] },
-          { key: 'ds5xx', label: 'deepseek-v4-pro · 5xx', color: '#ff3b30', values: [0, 1, 2, 3, 1, 1, 4, 5, 2, 2, 1, 1, 1, 0] },
-          { key: 'qw400', label: 'qwen4-max · 400', color: '#0071e3', values: [1, 1, 2, 2, 1, 1, 3, 3, 2, 1, 1, 1, 0, 1] },
+          { key: 'ds429', label: 'deepseek-v4-pro · 429', color: CHART_COLORS.orange, values: [1, 2, 5, 7, 2, 3, 7, 8, 5, 3, 2, 1, 2, 1] },
+          { key: 'ds5xx', label: 'deepseek-v4-pro · 5xx', color: CHART_COLORS.red, values: [0, 1, 2, 3, 1, 1, 4, 5, 2, 2, 1, 1, 1, 0] },
+          { key: 'qw400', label: 'qwen4-max · 400', color: CHART_COLORS.blue, values: [1, 1, 2, 2, 1, 1, 3, 3, 2, 1, 1, 1, 0, 1] },
         ],
         modelTtft: [
-          { key: 'dsPro', label: 'deepseek-v4-pro', color: '#0071e3', values: [290, 310, 360, 395, 305, 320, 420, 435, 370, 330, 310, 295, 305, 285] },
-          { key: 'dsFlash', label: 'deepseek-flash', color: '#ff9500', values: [150, 162, 185, 202, 158, 170, 212, 220, 188, 174, 160, 154, 160, 148] },
-          { key: 'qwen', label: 'qwen4-max', color: '#34c759', values: [260, 275, 310, 335, 275, 290, 350, 365, 315, 290, 270, 255, 270, 252] },
+          { key: 'dsPro', label: 'deepseek-v4-pro', color: CHART_COLORS.blue, values: [290, 310, 360, 395, 305, 320, 420, 435, 370, 330, 310, 295, 305, 285] },
+          { key: 'dsFlash', label: 'deepseek-flash', color: CHART_COLORS.orange, values: [150, 162, 185, 202, 158, 170, 212, 220, 188, 174, 160, 154, 160, 148] },
+          { key: 'qwen', label: 'qwen4-max', color: CHART_COLORS.green, values: [260, 275, 310, 335, 275, 290, 350, 365, 315, 290, 270, 255, 270, 252] },
         ],
         byModel: [
           { publicModel: 'deepseek-v4-pro', requests: 8940, s4xx: 42, s5xx: 19, tokens: 38200000, p95Ms: 3840, ttftMs: 342, cost: 162.40 },
@@ -569,12 +570,12 @@ export function createDemoState() {
           { label: '21:00', total: 36, tokensM: 0.14, s4xx: 0, s5xx: 0 },
         ],
         non200ByModel: [
-          { key: 'img400', label: 'qwen-image-3.0-pro · 400', color: '#0071e3', values: [0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0] },
-          { key: 'vid5xx', label: 'wan3.0-video · 5xx', color: '#ff3b30', values: [0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0] },
+          { key: 'img400', label: 'qwen-image-3.0-pro · 400', color: CHART_COLORS.blue, values: [0, 1, 1, 1, 0, 1, 1, 0, 1, 0, 0, 0, 0, 0] },
+          { key: 'vid5xx', label: 'wan3.0-video · 5xx', color: CHART_COLORS.red, values: [0, 0, 1, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0] },
         ],
         modelTtft: [
-          { key: 'qwenImg', label: 'qwen-image-3.0-pro', color: '#af52de', values: [4200, 4450, 4900, 5200, 4300, 4500, 5600, 5820, 4950, 4600, 4350, 4200, 4300, 4150] },
-          { key: 'dsPro', label: 'deepseek-v4-pro', color: '#0071e3', values: [305, 320, 370, 405, 315, 330, 430, 445, 380, 340, 318, 302, 312, 295] },
+          { key: 'qwenImg', label: 'qwen-image-3.0-pro', color: CHART_COLORS.purple, values: [4200, 4450, 4900, 5200, 4300, 4500, 5600, 5820, 4950, 4600, 4350, 4200, 4300, 4150] },
+          { key: 'dsPro', label: 'deepseek-v4-pro', color: CHART_COLORS.blue, values: [305, 320, 370, 405, 315, 330, 430, 445, 380, 340, 318, 302, 312, 295] },
         ],
         byModel: [
           { publicModel: 'qwen-image-3.0-pro', requests: 640, s4xx: 6, s5xx: 2, tokens: 0, p95Ms: 6380, ttftMs: 6380, cost: 42.40 },
@@ -614,12 +615,12 @@ export function createDemoState() {
           { label: '21:00', total: 420, tokensM: 1.8, s4xx: 1, s5xx: 0 },
         ],
         non200ByModel: [
-          { key: 'km503', label: 'kimi-k3.1-pro · 503', color: '#ff3b30', values: [1, 1, 3, 4, 1, 2, 5, 5, 3, 2, 1, 1, 1, 0] },
-          { key: 'km429', label: 'kimi-k3.1-pro · 429', color: '#ff9500', values: [1, 2, 3, 4, 2, 2, 5, 6, 4, 3, 1, 1, 1, 1] },
+          { key: 'km503', label: 'kimi-k3.1-pro · 503', color: CHART_COLORS.red, values: [1, 1, 3, 4, 1, 2, 5, 5, 3, 2, 1, 1, 1, 0] },
+          { key: 'km429', label: 'kimi-k3.1-pro · 429', color: CHART_COLORS.orange, values: [1, 2, 3, 4, 2, 2, 5, 6, 4, 3, 1, 1, 1, 1] },
         ],
         modelTtft: [
-          { key: 'kimi', label: 'kimi-k3.1-pro', color: '#5856d6', values: [355, 385, 435, 480, 375, 400, 505, 530, 445, 405, 380, 365, 380, 360] },
-          { key: 'dsPro', label: 'deepseek-v4-pro', color: '#0071e3', values: [300, 325, 380, 410, 315, 332, 440, 455, 385, 345, 322, 308, 318, 298] },
+          { key: 'kimi', label: 'kimi-k3.1-pro', color: CHART_COLORS.geekblue, values: [355, 385, 435, 480, 375, 400, 505, 530, 445, 405, 380, 365, 380, 360] },
+          { key: 'dsPro', label: 'deepseek-v4-pro', color: CHART_COLORS.blue, values: [300, 325, 380, 410, 315, 332, 440, 455, 385, 345, 322, 308, 318, 298] },
         ],
         byModel: [
           { publicModel: 'kimi-k3.1-pro', requests: 6900, s4xx: 38, s5xx: 19, tokens: 31200000, p95Ms: 4920, ttftMs: 432, cost: 428.60 },
@@ -1622,7 +1623,7 @@ export function createDemoState() {
           sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
           filename: 'qwen-image-output-01.svg',
           createdAt: hoursAgo(2.8),
-          demoContent: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="#0071e3"/><text x="50%" y="52%" fill="#ffffff" font-family="sans-serif" font-size="18" text-anchor="middle">Qwen Image 3.0 Pro Demo</text></svg>',
+          demoContent: `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="${CHART_COLORS.blue}"/><text x="50%" y="52%" fill="${CHART_COLORS.paper}" font-family="sans-serif" font-size="18" text-anchor="middle">Qwen Image 3.0 Pro Demo</text></svg>`,
         },
         {
           id: 'arc_01jdf8a290b1_02',

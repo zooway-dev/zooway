@@ -13,6 +13,11 @@ internal const val CONFIGURED_PERSONAL_MODELS = """(
     SELECT ARRAY(SELECT jsonb_array_elements_text(value->'defaultPersonalModels')) AS default_personal_models
     FROM system_config WHERE config_key='site' AND NOT deleted)"""
 
+// Outbound policy checks must see the active API-key aliases in the catalog write transaction.
+internal const val MODEL_KEY_HEADER_NAMES = """SELECT ARRAY(
+    SELECT jsonb_array_elements_text(value->'additionalKeyHeaders')) AS key_headers
+    FROM system_config WHERE config_key='site' AND NOT deleted"""
+
 // The catalog must check the exact versions referenced by providers and endpoints in one snapshot.
 internal const val CREDENTIAL_KEY_CHECKS = """(
     SELECT k.version,k.entry->>'keyCheck' AS key_check
@@ -115,9 +120,7 @@ internal class SystemConfigRepo(private val db: JdbcTemplate) {
     fun baseUrl(): String = db.queryForObject("""SELECT value->>'baseUrl' FROM system_config
         WHERE config_key='site' AND NOT deleted""", String::class.java)!!
 
-    fun additionalKeyHeaders(): List<String> = db.queryForObject("""SELECT ARRAY(
-        SELECT jsonb_array_elements_text(value->'additionalKeyHeaders')) FROM system_config
-        WHERE config_key='site' AND NOT deleted""") { row, _ ->
+    fun additionalKeyHeaders(): List<String> = db.queryForObject(MODEL_KEY_HEADER_NAMES) { row, _ ->
         val headers = row.getArray(1)
         try { (headers.array as Array<*>).filterIsInstance<String>() } finally { headers.free() }
     }

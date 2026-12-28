@@ -275,19 +275,20 @@ internal class TeamRepo(private val db: JdbcTemplate) {
     }
 
     fun lockBillingTerms(team: UUID) =
-        db.queryForList("SELECT internal_use,billing_mode,nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
+        db.queryForList("SELECT internal_use,billing_mode,credit_limit,nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
 
     fun lockReceiptCurrency(team: UUID) =
         db.queryForList("SELECT internal_use,nullif(credit_currency,'') AS credit_currency FROM account_team WHERE id=? AND NOT deleted FOR NO KEY UPDATE",team).singleOrNull()
 
     fun applyBillingTerms(team: UUID, billingMode: String, creditLimit: BigDecimal?, creditCurrency: String?,
-                          prepaidReserveMode: String?, recordVersion: Boolean) {
-        db.update("""UPDATE account_team SET last_update_time=clock_timestamp(), billing_mode=?,credit_limit=coalesce(?,credit_limit),
-            credit_currency=coalesce(?,credit_currency),prepaid_reserve_mode=coalesce(?,prepaid_reserve_mode) WHERE id=?""",
-            billingMode,creditLimit,creditCurrency,prepaidReserveMode,team)
+                          prepaidReserveMode: String?, recordVersion: Boolean): Instant {
+        val changed = db.queryForObject("""UPDATE account_team SET last_update_time=clock_timestamp(), billing_mode=?,credit_limit=coalesce(?,credit_limit),
+            credit_currency=coalesce(?,credit_currency),prepaid_reserve_mode=coalesce(?,prepaid_reserve_mode) WHERE id=? RETURNING last_update_time""",
+            Timestamp::class.java,billingMode,creditLimit,creditCurrency,prepaidReserveMode,team)!!
         // Admin and organization/directory creation finalize the initial billing mode here.
         // A new postpaid team must never get an intermediate version with the DDL default.
         if (recordVersion) db.recordTeamVersions(listOf(team))
+        return changed.toInstant()
     }
 
     fun lockCreditForAdjustment(requestId: String) {

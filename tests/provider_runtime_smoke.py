@@ -15,6 +15,7 @@ from local_mode_smoke import wait_for
 from chat_chain_smoke import HOST, ROOT, gateway_pair, jsonl_rows, start_node
 from runtime_catalog_fixture import control_connection
 from provider_proxy_smoke import model_proxy
+from provider_rewrite import check_rewrites
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -26,6 +27,12 @@ class Upstream(BaseHTTPRequestHandler):
         self.send_header("Content-Type", media)
         self.send_header("Content-Length", str(len(content)))
         self.send_header("X-Request-Id", "synthetic-provider-id")
+        if self.headers.get("X-Stainless-Sdk-Version") == "client-sdk-v2":
+            self.send_header("X-Ratelimit-Remaining-New-Units", "8")
+            self.send_header("Anthropic-Ratelimit-Output-Tokens", "23")
+            self.send_header("X-Ratelimit-Private", "hop-only")
+            self.send_header("Connection", "X-Ratelimit-Private")
+            self.send_header("X-Not-Listed", "upstream-only")
         self.end_headers()
         self.wfile.write(content)
 
@@ -488,6 +495,121 @@ class ProviderRuntime(unittest.TestCase):
                 self.assertTrue(all(tunnels[previous:]))
             call(self.remote, "PUT", "/admin/outbound/providers/fixture", self.admin, {"proxy":{"type":"direct"}}, expect=204)
 
+    def test_rewrite_failover_rebuilds_from_the_original_and_debits_once(self):
+        from chat_chain_smoke import post
+
+        def admin(method, path, body=None):
+            status = {"GET": 200, "PUT": 204, "DELETE": 204, "POST": 201}[method]
+            return call(self.control, method, "/admin/" + path, self.admin, body, expect=status)
+
+        def create(path, value):
+            admin("PUT", "catalog/" + path, value)
+            self.addCleanup(admin, "DELETE", "catalog/" + path)
+
+        model, first, backup = "rw-retry", "rw-retry-a", "rw-retry-b"
+        create("models/" + model, {"vendorId": "vendor", "displayName": model, "category": "chat",
+                                   "contextWindow": 8192, "maxOutputTokens": 128})
+        admin("POST", "pricing/cards?id=" + model, {"currency": "CNY",
+              "rates": {"cacheHit": "100000", "cacheMiss": "200000", "output": "300000"}})
+        trace = "${request_id}.${attempt_id}.${uuid_v4}.${unix_millis}"
+        for endpoint, upstream, cap in ((first, "deepseek-flash", 4), (backup, "deepseek-v4.1-flash", 12)):
+            create("providers/" + endpoint, {"name": endpoint, "baseUrl": f"http://{HOST}:{self.vendor.server_port}",
+                                              "apiKeyEnv": "FIXTURE_VENDOR_KEY"})
+            edits = [{"op": "set", "path": "user", "template": trace},
+                     {"op": "capOutput", "path": "max_tokens", "value": cap}]
+            if endpoint == first:
+                edits.append({"op": "set", "path": "temperature", "value": 0})
+            rules = {"body": {"openai-chat": edits},
+                     "requestHeaders": [{"name": "X-Rw-Client", "from": "X-Client-Trace"},
+                                        {"name": "X-Rw-Trace", "template": trace},
+                                        {"name": "X-" + endpoint, "value": "active"}],
+                     "responseHeaders": [{"name": "X-" + endpoint, "from": "X-Request-Id"},
+                                         {"name": "X-Rw-Winner", "generator": "uuid-v4"}]}
+            admin("PUT", "outbound/providers/" + endpoint, {"rewrite": rules})
+            create("endpoints/" + endpoint, {"modelId": model, "providerId": endpoint, "upstreamModel": upstream,
+                                             "protocols": ["openai-chat"]})
+            admin("POST", "pricing/endpoints?id=" + endpoint + "&purpose=PURCHASE", {"mode": "CARD", "cardId": model})
+        create("publications/" + model, {"modelId": model, "endpoints": [{"endpointId": first}, {"endpointId": backup}]})
+        admin("POST", "pricing/models?id=" + model,
+              {"rules": [{"id": "rw-retry-sale", "mode": "FIXED_LIST", "cardId": "diagnostics"}]})
+        policy = admin("GET", "catalog/chat-failover")
+        self.addCleanup(admin, "PUT", "catalog/chat-failover", policy)
+        admin("PUT", "catalog/chat-failover", dict(policy, endpointStatuses={**policy["endpointStatuses"], first: [429]}))
+        for endpoint in (first, backup):
+            wait_for(lambda: admin("GET", "catalog/endpoints/" + endpoint),
+                     lambda row: row["validationStatus"] == "passed", "approved " + endpoint)
+        self.sync_catalog()
+
+        password = secrets.token_urlsafe(24)
+        user = admin("POST", "accounts/users", {"login": model, "password": password})["id"]
+        team = admin("POST", "accounts/teams", {"name": model, "billingMode": "PREPAID", "currency": "CNY"})["id"]
+        admin("PUT", f"accounts/teams/{team}/members/{user}")
+        admin("PUT", f"accounts/teams/{team}/models", {"models": [model]})
+        wallet = "billing/wallets/" + team
+        # Exactly one 16-token reservation fits. A second hold or an unreleased rejection would prevent delivery.
+        admin("PUT", f"{wallet}/entries/{uuid.uuid4()}", {"amount": "16", "currency": "CNY", "reason": model})
+        session = call(self.control, "POST", "/portal/v1/api/account/login",
+                       body={"login": model, "password": password})["sessionToken"]
+        key = call(self.control, "POST", "/portal/v1/api/account/keys", session,
+                   {"teamId": team, "name": model, "retryEnabled": True, "affinityEnabled": False}, expect=201)["apiKey"]
+        wait_for_model_key(self.remote, key, [model])
+        path = "/gateway/v1/chat/completions"
+        body = {"model": model, "max_tokens": 16, "temperature": 0.5,
+                "messages": [{"role": "user", "content": "retry at alternate"}]}
+        client = {"Authorization": "Bearer " + key, "X-Client-Trace": "original", "X-Unlisted": "skip",
+                  "X-Gateway-Rewrite-In-0": "forged"}
+        with post(self.remote, path, body, {**client, "X-Client-Trace": "a" * 2049}) as response:
+            self.assertEqual(400, response.status)
+            self.assertEqual("Invalid request header for forwarding", json.load(response)["error"]["message"])
+            rejected = response.headers["X-Request-Id"]
+        self.assertTrue(self.vendor.calls.empty())
+        self.assertEqual([(rejected, "released")], [(row["request_id"], row["state"])
+                         for row in admin("GET", history_url(wallet + "/reservations"))])
+        with post(self.remote, path, body, client) as response:
+            self.assertEqual(200, response.status)
+            self.assertEqual(6, json.load(response)["usage"]["total_tokens"])
+            request = response.headers["X-Request-Id"]
+            self.assertNotIn("X-" + first, response.headers)
+            self.assertEqual("synthetic-provider-id", response.headers["X-" + backup])
+            self.assertFalse(any(name.lower().startswith("x-gateway-rewrite-") for name in response.headers))
+            winner = response.headers["X-Rw-Winner"]
+        attempts, nonces = {}, []
+        for endpoint, other, cap, temperature in ((first, backup, 4, 0), (backup, first, 12, 0.5)):
+            _, sent, headers = self.vendor.calls.get(timeout=2)
+            self.assertEqual((cap, temperature), (sent["max_tokens"], sent["temperature"]))
+            self.assertEqual(sent["user"], headers["x-rw-trace"])
+            rid, attempt, nonce, sampled = sent["user"].split(".")
+            self.assertEqual(request, rid)
+            self.assertEqual(4, uuid.UUID(nonce).version)
+            self.assertTrue(sampled.isdecimal())
+            attempts[endpoint] = attempt
+            nonces.append(nonce)
+            self.assertEqual(("active", "original"), (headers["x-" + endpoint], headers["x-rw-client"]))
+            self.assertNotIn("x-" + other, headers)
+            self.assertNotIn("x-unlisted", headers)
+            self.assertFalse(any(name.startswith("x-gateway-") for name in headers))
+        self.assertTrue(self.vendor.calls.empty())
+        self.assertNotEqual(attempts[first], attempts[backup])
+        self.assertNotEqual(*nonces)
+        self.assertEqual(nonces[1], winner)
+
+        bill = wait_for(lambda: admin("GET", "billing/requests/" + request),
+                        lambda row: row["hold_state"] == "settled" and len(row["attempts"]) == 2 and
+                        all(a["purchase_status"] == "priced" for a in row["attempts"]), "one settled retry")
+        self.assertEqual((attempts[backup], "priced", Decimal("2")),
+                         (bill["delivered_attempt_id"], bill["sale_status"], Decimal(bill["sale_amount"])))
+        self.assertEqual(attempts, {a["endpoint_id"]: a["attempt_id"] for a in bill["attempts"]})
+        bought = {a["endpoint_id"]: a for a in bill["attempts"]}
+        self.assertEqual(0, Decimal(bought[first]["purchase_amount"]))
+        self.assertEqual((1, 3, 2, Decimal("1.3")), (int(bought[backup]["cache_hit"]), int(bought[backup]["cache_miss"]),
+                         int(bought[backup]["output_tokens"]), Decimal(bought[backup]["purchase_amount"])))
+        settled = admin("GET", history_url(wallet + "/reservations?state=settled"))
+        self.assertEqual([(request, Decimal("16"))], [(row["request_id"], Decimal(row["amount"])) for row in settled])
+        entries = admin("GET", history_url(wallet + "/entries"))
+        self.assertEqual([(request, Decimal("-2"))], [(e["request_id"], Decimal(e["amount"])) for e in entries if e["kind"] == "sale"])
+        funds = admin("GET", wallet)
+        self.assertEqual((14, 0), (Decimal(funds["balance"]), Decimal(funds["reserved"])))
+
     def test_runtime_policy_and_operator_calls(self):
         def configure(path, value):
             call(self.remote, "PUT", path, self.admin, value, expect=204)
@@ -565,6 +687,9 @@ class ProviderRuntime(unittest.TestCase):
             time.sleep(.15)
         else:
             self.fail("Control did not receive the charged diagnostic, original call and original provider error")
+
+    def test_rewrites_across_all_four_wire_protocols(self):
+        check_rewrites(self)
 
     def wait_configured(self):
         for gateway in (self.embedded,self.remote):

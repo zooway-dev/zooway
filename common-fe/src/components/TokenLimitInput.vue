@@ -48,7 +48,7 @@ function changeUnit(next) {
 </template>
 
 <style scoped>
-.token-limit { display: grid; grid-template-columns: minmax(0, 1fr) 94px; gap: 4px; align-items: center; min-width: 0; }
+.token-limit { display: grid; grid-template-columns: minmax(0, 1fr) 94px; gap: var(--space-2); align-items: center; min-width: 0; }
 .token-limit :deep(.el-input), .token-limit :deep(.el-select) { min-width: 0; width: 100%; }
-.token-error { grid-column: 1 / -1; font-size: 12px; color: var(--danger); }
+.token-error { grid-column: 1 / -1; font-size: var(--font-size-12); color: var(--danger); }
 </style>

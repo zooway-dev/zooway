@@ -148,29 +148,29 @@ async function setImage(row, source, area = null) {
 </template>
 
 <style scoped>
-.support-editor { border: 0; border-top: 1px solid var(--border); padding: 18px 0 0; margin: 0; min-width: 0; }
-.support-heading, .support-heading h3, .contact-head, .actions, .image-row { display: flex; align-items: center; gap: 8px; }
+.support-editor { border: 0; border-top: 1px solid var(--border); padding: var(--space-5) 0 0; margin: 0; min-width: 0; }
+.support-heading, .support-heading h3, .contact-head, .actions, .image-row { display: flex; align-items: center; gap: var(--space-3); }
 .support-heading { justify-content: space-between; flex-wrap: wrap; }
-.support-heading h3 { font-size: 14px; margin: 0; }
-small, .hint, .issue { font-size: 12px; color: var(--text-muted); font-weight: 400; line-height: 1.5; }
-.hint { margin: 4px 0; }
-.contact { border: 1px solid var(--border); border-radius: 12px; margin-top: 10px; }
+.support-heading h3 { font-size: var(--font-size-14); margin: 0; }
+small, .hint, .issue { font-size: var(--font-size-12); color: var(--text-muted); font-weight: var(--weight-regular); line-height: 1.5; }
+.hint { margin: var(--space-2) 0; }
+.contact { border: 1px solid var(--border); border-radius: var(--radius-md); margin-top: var(--space-3); }
 .contact.expanded { border-color: var(--border-strong); }
-.contact-head { padding: 8px 10px; flex-wrap: wrap; }
-.summary { flex: 1 1 140px; min-width: 0; height: auto; padding: 2px 4px; justify-content: flex-start; color: var(--text); }
-.summary span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.summary[aria-expanded="true"] > svg { transform: rotate(180deg); }
-.visibility { --el-checkbox-font-size: 12px; }
-.actions { gap: 2px; margin-left: auto; }
+.contact-head { padding: var(--space-3); flex-wrap: wrap; }
+.summary { flex: 1 1 140px; min-width: 0; height: auto; padding: var(--space-1) var(--space-2); justify-content: flex-start; color: var(--text); }
+.summary span { overflow-wrap: anywhere; white-space: normal; line-height: 1.5; }
+.summary[aria-expanded="true"] svg { transform: rotate(180deg); }
+.visibility { --el-checkbox-font-size: var(--font-size-12); }
+.actions { gap: var(--space-1); margin-left: auto; }
 .delete:hover, .issue { color: var(--danger); }
-.contact-fields { padding: 14px; border-top: 1px solid var(--border-subtle); }
+.contact-fields { padding: var(--space-5); border-top: 1px solid var(--border-subtle); }
 .image-row { flex-wrap: wrap; }
 .image-row .el-input { flex: 1 1 180px; width: auto; min-width: 0; }
 .image-row label { cursor: pointer; }
 .file { width: 1px; height: 1px; position: absolute; clip-path: inset(50%); }
 .file:focus-visible + label { outline: 2px solid var(--accent); outline-offset: 2px; }
 .schemes { overflow-wrap: anywhere; }
-@media (max-width: 680px) {
+@media (width < 600px) {
   .summary { flex-basis: 100%; }
 }
 </style>

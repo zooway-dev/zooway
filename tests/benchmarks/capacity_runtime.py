@@ -37,6 +37,8 @@ def cache_identity(args):
                   billingShards=args.billing_shards, jdk25=digest(args.jdk25 / "release"),
                   artifacts={r: digest(application_jar(args.artifacts, r)) for r in roles},
                   environment={r: fingerprint(role_env(args.env, r)) for r in roles})
+    if getattr(args, "workload", None):
+        inputs["workload"] = args.workload
     if args.transport == "uring":
         inputs["native"] = {p.name: digest(p) for p in sorted(args.uring_libs.glob("netty-transport-*-io_uring-*.jar"))}
     return inputs
@@ -94,10 +96,21 @@ def verify_transport(procs, uring):
     return observations
 
 
-def train(args, sql, port, key, procs, team):
-    _, rows = asyncio.run(open_loop(port, key, 40, 5, 256, verify_sse=True))
-    if len(rows) != 200 or not all(r["ok"] and r["bodyBytes"] == 501 for r in rows):
-        raise RuntimeError(f"AOT training completed {sum(r['ok'] for r in rows)}/200 SSE")
+def train(args, sql, port, key, procs, team, mock):
+    if getattr(args, "workload", None):
+        from benchmarks.capacity_conversation import one_per_call
+        mock.command("expect_chat", 200)
+        _, rows = asyncio.run(open_loop(port, key, 40, 5, 256, verify_sse=True, workload=args.workload))
+        evidence = mock.command("chat_evidence", None)
+        if len(rows) != 200 or not all(r["ok"] for r in rows) or not one_per_call(evidence, 200):
+            save(args.output / "training-responses.json", rows)
+            raise RuntimeError(f"Invalid {args.workload} training: {evidence}, {sum(r['ok'] for r in rows)}/200")
+        summary = dict(trainingRequests=len(rows), upstream=evidence)
+    else:
+        _, rows = asyncio.run(open_loop(port, key, 40, 5, 256, verify_sse=True))
+        if len(rows) != 200 or not all(r["ok"] and r["bodyBytes"] == 501 for r in rows):
+            raise RuntimeError(f"AOT training completed {sum(r['ok'] for r in rows)}/200 SSE")
+        summary = dict(trainingSse=len(rows))
     if args.diagnostics != "off":
         until = time.monotonic() + 90
         while int(sql(f"SELECT count(*) FROM billing_wallet_entry WHERE team_id='{team}' AND kind='sale' AND NOT deleted")) != 200:
@@ -109,7 +122,7 @@ def train(args, sql, port, key, procs, team):
         with (args.output / role / "aot-finish.log").open("w") as log:
             subprocess.run([args.jdk25 / "bin/jcmd", str(proc.pid), "AOT.end_recording"],
                            stdout=log, stderr=subprocess.STDOUT, check=True, timeout=180)
-    return dict(trainingSse=len(rows), observed=observed)
+    return dict(summary, observed=observed)
 
 
 def cache_proof(args, roles):
@@ -131,7 +144,11 @@ def fixture(args, db, mock, token, admin):
                CONTROL_TRACE_CAPTURE={"all": "full", "errors": "errors-only", "off": "none"}[mode],
                DEEPSEEK_API_KEY="mock-only", DEEPSEEK_BASE_URL=f"http://127.0.0.1:{mock.server_port}",
                ZOOWAY_LOG_REPORT_BILLING_SHARDS=str(args.billing_shards), ZOOWAY_LOG_DIR=str(args.output / "data"))
-    team, key = configure_db(args.output, cfg, admin, mock)
+    if getattr(args, "workload", None):
+        cfg["BENCH_ORIGIN_KEY"] = secrets.token_urlsafe(24)
+        team, key = configure_db(args.output, cfg, admin, mock, comparison=True)
+    else:
+        team, key = configure_db(args.output, cfg, admin, mock)
     if mode == "off":
         cfg["CONTROL_BILLING_MODE"] = "off"
     if getattr(args, "capture_hops", False):
@@ -151,19 +168,34 @@ def trial(args, pg, mock, stack, identity, limits, base, groups):
     training = args.command == "train"
     result = dict(schemaVersion=1, kind=args.command, configuration=identity, limits=limits,
                   pgSystemId=sql("SELECT system_identifier FROM pg_control_system()"), pgVersion=version)
+    model = MODEL
+    if "workload" in identity:
+        from benchmarks import capacity_conversation
+        from benchmarks.capacity_ledger import ledger_snapshot
+        model = capacity_conversation.MODEL
+        if training:
+            before = ledger_snapshot(sql)
     if not training:
         from benchmarks.capacity_measure import prepare, measure, reconcile
         before = prepare(sql, args.diagnostics)
     with services(args, cfg, roles, groups, base, training) as (port, procs, endpoints):
-        wait_for_model_key(port, key, [MODEL])
+        wait_for_model_key(port, key, [model])
         if training:
-            result.update(train(args, sql, port, key, procs, team))
+            result.update(train(args, sql, port, key, procs, team, mock))
         else:
             result.update(measure(args, groups, sql, team, key, port, procs, endpoints, token, mock))
             result["observed"] = verify_transport(procs, args.transport == "uring")
     if training:
+        if "workload" in identity:
+            if before != ledger_snapshot(sql):
+                raise RuntimeError("Ledger changed during unbilled training")
+            result["noLedgerWrites"] = True
         result["aot"] = cache_proof(args, roles)
     else:
+        if "workload" in identity:
+            from benchmarks.capacity_measure import gc_pauses
+            score = result["stages"]["score"]
+            score["gc"] = {role: gc_pauses(args.output / role / "gc.log", score) for role in roles}
         reconcile(result, sql, team, before)
     return result
 
@@ -199,7 +231,7 @@ def execute(options):
     pg = Path(tempfile.mkdtemp(prefix="cap-pg-", dir=args.pg_work_dir)).resolve()
     save(args.output / "pg-location.json", str(pg))
     try:
-        with burst_supplier() as mock, ExitStack() as stack:
+        with burst_supplier(identity.get("workload")) as mock, ExitStack() as stack:
             result = trial(args, pg, mock, stack, identity, limits, base, groups)
         if not training:
             result["aot"] = proof["aot"]

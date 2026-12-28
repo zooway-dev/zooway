@@ -34,6 +34,6 @@ const emit = defineEmits(['cancel', 'submit'])
 </template>
 
 <style scoped>
-.inline-account { border: 1px solid var(--border); border-radius: 10px; overflow: hidden; scroll-margin-top: 12px; }
+.inline-account { border: 1px solid var(--border); border-radius: var(--radius-md); overflow: hidden; scroll-margin-top: var(--space-4); }
 .inline-account .modal-body { overflow: visible; }
 </style>

@@ -50,17 +50,27 @@ class Wave:
             self.active.discard(ordinal)
 
 
-async def supplier_process(control):
+async def supplier_process(control, workload=None):
     waves = {}
     accepted_connections = 0
+    origin = None
+    if workload:
+        from benchmarks.capacity_conversation import ChatOrigin
+        origin = ChatOrigin(workload)
 
     async def reply(reader, writer):
         nonlocal accepted_connections
         accepted_connections += 1
         try:
             while True:
-                _, headers = await headers_of(reader)
+                first, headers = await headers_of(reader)
                 request = json.loads(await read_body(reader, headers))
+                if origin is not None:
+                    writer.write(origin.respond(first, request))
+                    await writer.drain()
+                    if headers.get(b"connection", b"").lower() == b"close":
+                        break
+                    continue
                 prompt = request["messages"][-1]["content"]
                 base = {"id": str(uuid.uuid4()), "model": request["model"], "object": "chat.completion.chunk"}
                 def send(data):
@@ -86,7 +96,12 @@ async def supplier_process(control):
     stop = asyncio.Event()
     def command():
         op, name, arg = control.recv()
-        if op in ("arm","hold"):
+        if op == "expect_chat":
+            origin.reset(name)
+            control.send(True)
+        elif op == "chat_evidence":
+            control.send(origin.evidence())
+        elif op in ("arm","hold"):
             waves[name] = Wave(arg, manual=op == "hold")
             control.send(True)
         elif op == "release":
@@ -115,14 +130,14 @@ async def supplier_process(control):
         await stop.wait()
 
 
-def start_supplier(pipe):
-    asyncio.run(supplier_process(pipe))
+def start_supplier(pipe, workload=None):
+    asyncio.run(supplier_process(pipe, workload))
 
 
 @contextmanager
-def burst_supplier():
+def burst_supplier(workload=None):
     parent, child = multiprocessing.Pipe()
-    process = multiprocessing.get_context("spawn").Process(target=start_supplier, args=(child,))
+    process = multiprocessing.get_context("spawn").Process(target=start_supplier, args=(child, workload))
     process.start()
     child.close()
     try:
@@ -155,36 +170,51 @@ def complete_mock_reply(data):
             and data.endswith(b"data: [DONE]\n\n"))
 
 
-async def single(port, key, prompt, start, existing, raw_mock, *, verify_sse=False):
+async def single(port, key, prompt, start, existing, raw_mock, *, verify_sse=False, workload=None):
     reader, writer = existing or (None, None)
-    initiated = time.perf_counter()
+    clock = time.monotonic if workload else time.perf_counter
+    initiated = clock()
     connected = sent = headers_at = body_at = None
+    first_text = None
     response_bytes = 0
     ident, status = "", 0
     try:
         if writer is None:
             reader, writer = await asyncio.open_connection(HOST, port)
-        connected = time.perf_counter()
-        payload = {"model": MODEL, "stream": True, "max_tokens": 16,
-                   "messages": [{"role": "user", "content": prompt}]}
-        if verify_sse:
-            payload["stream_options"] = {"include_usage": True}
+        connected = clock()
+        if workload:
+            from benchmarks.capacity_conversation import request
+            path, payload = request(workload, prompt)
+        else:
+            payload = {"model": MODEL, "stream": True, "max_tokens": 16,
+                       "messages": [{"role": "user", "content": prompt}]}
+            if verify_sse:
+                payload["stream_options"] = {"include_usage": True}
+            path = "/v1/chat/completions" if raw_mock else "/gateway/v1/chat/completions"
         body = json.dumps(payload).encode()
-        path = "/v1/chat/completions" if raw_mock else "/gateway/v1/chat/completions"
         writer.write((f"POST {path} HTTP/1.1\r\nHost: {HOST}\r\nAuthorization: Bearer {key}\r\n"
                       f"Content-Type: application/json\r\nContent-Length: {len(body)}\r\n\r\n").encode() + body)
-        sent = time.perf_counter()
+        sent = None if workload else clock()
         await writer.drain()
+        if workload:
+            sent = clock()
         first, headers = await headers_of(reader)
-        headers_at = time.perf_counter()
+        headers_at = clock()
         status = int(first.split()[1])
         ident = str(uuid.UUID(headers[b"x-request-id"].decode())) if not raw_mock else prompt
-        data = await read_body(reader, headers)
-        body_at = time.perf_counter()
+        arrivals = [] if workload and workload.endswith("-sse") else None
+        data = await read_body(reader, headers, arrivals=arrivals)
+        body_at = clock()
         response_bytes = len(data)
         code = headers.get(b"x-gateway-error-code", b"").decode("ascii", "replace")
         if status == 200:
-            if verify_sse and not complete_mock_reply(data):
+            if workload:
+                from benchmarks.capacity_events import validate
+                try:
+                    first_text = validate(workload, headers, data, arrivals)
+                except (IndexError, TypeError, AttributeError):
+                    code = "malformed_protocol_response"
+            elif verify_sse and not complete_mock_reply(data):
                 code = "invalid_mock_frames"
             elif b"[DONE]" not in data or b'"usage"' not in data:
                 code = "incomplete_sse"
@@ -196,11 +226,13 @@ async def single(port, key, prompt, start, existing, raw_mock, *, verify_sse=Fal
         if isinstance(error, IncompleteChunkedBody) and status == 200:
             has_done = b"[DONE]" in error.partial
             code = f"missing_http_chunk_terminator bytes={len(error.partial)} done={has_done} waitingFor={error.waiting_for}"
-    elapsed = round((time.perf_counter() - start) * 1000, 3)
+    elapsed = round((clock() - start) * 1000, 3)
     marks = {label: round((stamp-start)*1000,3) for label, stamp in
              (("initiatedMs",initiated),("connectedMs",connected),("sentMs",sent),("headersMs",headers_at)) if stamp}
     if verify_sse and body_at is not None:
         marks.update(bodyMs=(body_at-start)*1000, bodyBytes=response_bytes)
+    if first_text is not None:
+        marks["ttftMs"] = (first_text-start)*1000
     return (reader, writer), dict(requestId=ident, status=status, error=code, elapsedMs=elapsed, **marks)
 
 

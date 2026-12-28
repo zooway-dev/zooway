@@ -497,7 +497,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
         <h1>{{ growthPageMeta.title }}</h1>
         <p>{{ growthPageMeta.subtitle }}</p>
       </div>
-      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+      <div class="u-actions-group">
         <ElButton v-if="canNotify && activeTab === 'inbox'" class="btn btn-primary" @click="openInboxModal()">
           <Send :size="14" /><span>{{ tr('定向推送站内信') }}</span>
         </ElButton>
@@ -515,19 +515,19 @@ watch([page, pageSize, statusFilter, searchText], () => {
 
     <!-- 1. Inbox Campaigns Tab -->
     <template v-if="activeTab === 'inbox'">
-      <section class="card" style="overflow: hidden">
+      <section class="card u-clip">
         <div class="table-wrap">
           <ElTable class="zw-table" table-layout="auto" :data="inboxCampaigns" row-key="id">
             <ElTableColumn :label="tr('分类')">
               <template #default="{ row: c }">
-                <div style="white-space: nowrap"><ElTag :type="inboxCatMeta[c.category]?.type || 'info'" effect="light" size="small">{{ inboxCatMeta[c.category]?.label || c.category }}</ElTag></div>
+                <div class="u-nowrap"><ElTag :type="inboxCatMeta[c.category]?.type || 'info'" effect="light" size="small">{{ inboxCatMeta[c.category]?.label || c.category }}</ElTag></div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('标题与正文摘要')">
               <template #default="{ row: c }">
-                <div style="max-width: 480px">
-                  <div style="font-weight: 600; color: var(--text)">{{ c.title }}</div>
-                  <div style="font-size: 12px; color: var(--text-secondary); margin-top: 3px; line-height: 1.5">{{ c.content }}</div>
+                <div class="u-limit-w-detail">
+                  <div class="u-semibold u-text">{{ c.title }}</div>
+                  <div class="u-size-12 u-secondary u-mt-1 u-readable">{{ c.content }}</div>
                 </div>
               </template>
             </ElTableColumn>
@@ -538,9 +538,9 @@ watch([page, pageSize, statusFilter, searchText], () => {
             </ElTableColumn>
             <ElTableColumn :label="tr('已读 / 触达')">
               <template #default="{ row: c }">
-                <div class="num" style="white-space: nowrap">
+                <div class="num u-nowrap">
                   <strong>{{ c.readCount }}</strong> / {{ c.sentCount }}
-                  <span style="font-size: 11.5px; color: var(--text-muted); margin-left: 4px">
+                  <span class="u-caption u-ml-2">
                     ({{ c.sentCount ? Math.round((c.readCount / c.sentCount) * 100) : 0 }}%)
                   </span>
                 </div>
@@ -548,7 +548,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
             </ElTableColumn>
             <ElTableColumn :label="tr('发送时间')">
               <template #default="{ row: c }">
-                <div class="num" style="white-space: nowrap">{{ fmtTime(c.sentAt) }}</div>
+                <div class="num u-nowrap">{{ fmtTime(c.sentAt) }}</div>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -558,13 +558,13 @@ watch([page, pageSize, statusFilter, searchText], () => {
 
     <!-- 2. Changelog Tab -->
     <template v-else-if="activeTab === 'changelog'">
-      <section class="card" style="overflow: hidden">
+      <section class="card u-clip">
         <div class="table-wrap">
-          <ElTable :data="changelog" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+          <ElTable :data="changelog" class="u-width-full" :empty-text="tr('暂无匹配记录。')">
             <ElTableColumn :label="tr('日期 / 版本')" width="130">
               <template #default="{ row: rel }">
-                <div class="num" style="font-weight: 600; white-space: nowrap">{{ rel.date }}</div>
-                <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ rel.version }}</div>
+                <div class="num u-semibold u-nowrap">{{ rel.date }}</div>
+                <div class="mono u-caption">{{ rel.version }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('类型')" width="115">
@@ -574,13 +574,13 @@ watch([page, pageSize, statusFilter, searchText], () => {
             </ElTableColumn>
             <ElTableColumn :label="tr('发布标题与变更要点')" min-width="280">
               <template #default="{ row: rel }">
-                <div style="font-weight: 600; color: var(--text)">{{ rel.title }}</div>
-                <div style="font-size: 12px; color: var(--text-secondary); margin-top: 3px; line-height: 1.5">{{ rel.summary }}</div>
+                <div class="u-semibold u-text">{{ rel.title }}</div>
+                <div class="u-size-12 u-secondary u-mt-1 u-readable">{{ rel.summary }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('涉及模型')" min-width="150">
               <template #default="{ row: rel }">
-                <div style="display: flex; gap: 4px; flex-wrap: wrap">
+                <div class="u-flex u-gap-2 u-wrap">
                   <ElTag v-for="m in rel.models || []" :key="m" type="info" effect="light" size="small" class="mono">{{ m }}</ElTag>
                 </div>
               </template>
@@ -611,13 +611,13 @@ watch([page, pageSize, statusFilter, searchText], () => {
 
     <!-- 3. Announcements Tab -->
     <template v-else-if="activeTab === 'announcements'">
-      <section class="card" style="overflow: hidden">
+      <section class="card u-clip">
         <div class="table-wrap">
-          <ElTable :data="announcements" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+          <ElTable :data="announcements" class="u-width-full" :empty-text="tr('暂无匹配记录。')">
             <ElTableColumn :label="tr('公告标题与正文')" min-width="300">
               <template #default="{ row: a }">
-                <div style="font-weight: 600; color: var(--text)">{{ a.title }}</div>
-                <div style="font-size: 12.5px; color: var(--text-secondary); margin-top: 3px; line-height: 1.5">{{ a.content }}</div>
+                <div class="u-semibold u-text">{{ a.title }}</div>
+                <div class="u-size-12 u-secondary u-mt-1 u-readable">{{ a.content }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('视觉级别')" width="110">
@@ -663,7 +663,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
 
     <!-- 4. Redemptions Tab -->
     <template v-else>
-      <section class="kpi-grid" style="margin-bottom: 16px">
+      <section class="kpi-grid u-mb-5">
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('累计发行兑换码') }}</div>
           <div class="kpi-value num">{{ redStats.total }}</div>
@@ -671,14 +671,14 @@ watch([page, pageSize, statusFilter, searchText], () => {
         </div>
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('待核销可用') }}</div>
-          <div class="kpi-value num" style="color: var(--accent)">{{ redStats.unusedCount }}</div>
+          <div class="kpi-value num u-accent">{{ redStats.unusedCount }}</div>
           <div class="kpi-sub num">{{ tr('合计待核销面额') }}
             <span :title="redemptionAmount('unused', redStats.unusedAmt, formatExactDecimal)">{{ redemptionAmount('unused', redStats.unusedAmt) }}</span>
           </div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">{{ tr('已核销入账') }}</div>
-          <div class="kpi-value num" style="color: #166534" :title="redemptionAmount('redeemed', redStats.redeemedAmt, formatExactDecimal)">{{ redemptionAmount('redeemed', redStats.redeemedAmt) }}</div>
+          <div class="kpi-value num u-ok" :title="redemptionAmount('redeemed', redStats.redeemedAmt, formatExactDecimal)">{{ redemptionAmount('redeemed', redStats.redeemedAmt) }}</div>
           <div class="kpi-sub num">{{ tr('共核销 {0} 张', redStats.redeemedCount) }}</div>
         </div>
         <div class="kpi-card">
@@ -688,10 +688,10 @@ watch([page, pageSize, statusFilter, searchText], () => {
         </div>
       </section>
 
-      <section class="card" style="overflow: hidden">
+      <section class="card u-clip">
         <div class="filter-bar table-filters">
-          <ElInput v-model="searchText" style="max-width: 260px" :placeholder="tr('搜索兑换码 / 批次备注 / 团队…')" @input="page = 1" />
-          <div class="tabs" style="margin: 0; overflow: visible">
+          <ElInput v-model="searchText" class="u-limit-w-entity" :placeholder="tr('搜索兑换码 / 批次备注 / 团队…')" @input="page = 1" />
+          <div class="tabs u-m-0 u-overflow">
             <button type="button" class="tab-btn" :class="{ active: statusFilter === 'all' }" @click="statusFilter = 'all'; page = 1">{{ tr('全部') }}</button>
             <button type="button" class="tab-btn" :class="{ active: statusFilter === 'unused' }" @click="statusFilter = 'unused'; page = 1">{{ tr('未使用') }}</button>
             <button type="button" class="tab-btn" :class="{ active: statusFilter === 'redeemed' }" @click="statusFilter = 'redeemed'; page = 1">{{ tr('已核销') }}</button>
@@ -703,7 +703,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
           <ElTable class="zw-table" table-layout="auto" :data="pagedRedemptions" row-key="code"
             :empty-text="tr('暂无符合条件的兑换码')">
             <ElTableColumn :label="tr('兑换码')">
-              <template #default="{ row: r }"><code class="mono" style="font-weight: 600">{{ r.code }}</code></template>
+              <template #default="{ row: r }"><code class="mono u-semibold">{{ r.code }}</code></template>
             </ElTableColumn>
             <ElTableColumn :label="tr('批次标签')">
               <template #default="{ row: r }">{{ r.label }}</template>
@@ -711,7 +711,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
             <ElTableColumn :label="tr('面额')">
               <template #default="{ row: r }">
                 <ElTooltip :content="isUnknownSentinel(r.amount) ? '—' : formatExactDecimal(r.amount, r.currency)">
-                  <span class="num" style="font-weight: 600">{{ formatSummaryMoney(r.amount, r.currency) }}</span>
+                  <span class="num u-semibold">{{ formatSummaryMoney(r.amount, r.currency) }}</span>
                 </ElTooltip>
               </template>
             </ElTableColumn>
@@ -726,9 +726,9 @@ watch([page, pageSize, statusFilter, searchText], () => {
               <template #default="{ row: r }">
                 <template v-if="r.redeemedTeam">
                   <div>{{ r.redeemedTeam }}</div>
-                  <div style="font-size: 11.5px; color: var(--text-muted)">{{ fmtTime(r.redeemedAt) }}</div>
+                  <div class="u-caption">{{ fmtTime(r.redeemedAt) }}</div>
                 </template>
-                <span v-else style="color: var(--text-muted)">—</span>
+                <span v-else class="u-muted">—</span>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('有效期至')">
@@ -738,8 +738,8 @@ watch([page, pageSize, statusFilter, searchText], () => {
             </ElTableColumn>
             <ElTableColumn :label="tr('操作')">
               <template #default="{ row: r }">
-                <div style="white-space: nowrap">
-                  <ElButton class="btn btn-sm" style="margin-right: 6px" @click="copyCode(r.code)">
+                <div class="u-nowrap">
+                  <ElButton class="btn btn-sm u-mr-2" @click="copyCode(r.code)">
                     <Copy :size="12" /><span>{{ tr('复制') }}</span>
                   </ElButton>
                   <ElPopconfirm v-if="r.status === 'unused'" :key="r.code"
@@ -829,7 +829,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
           <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="clDialog?.close()"><X :size="16" /></ElButton>
         </div>
         <div class="modal-body">
-          <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px">
+          <div class="u-grid-three u-gap-3">
             <div class="field">
               <label for="cl-date">{{ tr('发布日期') }}</label>
               <ElDatePicker id="cl-date" v-model="clModal.date" type="date" value-format="YYYY-MM-DD" :placeholder="tr('选择日期')" :clearable="false" :teleported="false" />
@@ -873,11 +873,11 @@ watch([page, pageSize, statusFilter, searchText], () => {
           </div>
           <div class="field">
             <label>{{ tr('可见性与发布状态') }}</label>
-            <div class="tabs" style="margin: 0; width: fit-content">
+            <div class="tabs u-m-0 u-width-fit">
               <button type="button" class="tab-btn" :class="{ active: clModal.published }" @click="clModal.published = true">{{ tr('公开发布') }}</button>
               <button type="button" class="tab-btn" :class="{ active: !clModal.published }" @click="clModal.published = false">{{ tr('仅存为草稿') }}</button>
             </div>
-            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px">
+            <div class="u-caption u-mt-2">
               {{ clModal.published ? tr('提交后将展示在租户 Portal 左侧「发布历史」时间线中，所有访问者可见。') : tr('仅保存在后台列表，不会对外展示；适合提前起草版本日志，待上线时再一键公开。') }}
             </div>
           </div>
@@ -973,11 +973,11 @@ watch([page, pageSize, statusFilter, searchText], () => {
           </div>
           <div class="field">
             <label>{{ tr('发布状态') }}</label>
-            <div class="tabs" style="margin: 0; width: fit-content">
+            <div class="tabs u-m-0 u-width-fit">
               <button type="button" class="tab-btn" :class="{ active: annModal.active }" @click="annModal.active = true">{{ tr('发布上线') }}</button>
               <button type="button" class="tab-btn" :class="{ active: !annModal.active }" @click="annModal.active = false">{{ annModal.id ? tr('下线 / 暂不展示') : tr('存为草稿') }}</button>
             </div>
-            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 4px">
+            <div class="u-caption u-mt-2">
               {{ annModal.active ? tr('提交后将实时展示在 Portal 顶部横幅，面向所选范围的所有租户可见。') : tr('仅保存在公告列表，不会在 Portal 顶部横幅显示；适合提前准备维护预告或撤下旧公告。') }}
             </div>
           </div>
@@ -995,7 +995,7 @@ watch([page, pageSize, statusFilter, searchText], () => {
 
 <style scoped>
 .inbox-review { flex-wrap: wrap; }
-.inbox-review strong { flex-basis: 100%; font-size: 13px; overflow-wrap: anywhere; }
-.release-models { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.inbox-review strong { flex-basis: 100%; font-size: var(--font-size-13); overflow-wrap: anywhere; }
+.release-models { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 .release-models :deep(.el-input) { flex: 1 1 220px; min-width: 0; }
 </style>

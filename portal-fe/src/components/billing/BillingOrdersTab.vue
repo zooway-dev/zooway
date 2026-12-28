@@ -609,7 +609,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
 <template>
   <div v-if="activeCheckout && activeCheckout.status === 'pending'" class="recharge-banner" role="status">
     <div class="recharge-banner-main">
-      <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+      <div class="u-actions-group">
         <ElTag size="small" type="warning">{{ tr('待支付订单') }}</ElTag>
         <ElTooltip :content="formatExactDecimal(activeCheckout.amount, activeCheckout.currency)"><strong class="num">{{ formatSummaryMoney(activeCheckout.amount, activeCheckout.currency) }}</strong></ElTooltip>
         <ElTooltip v-if="activeCheckout.bonusAmount && !isExactZero(activeCheckout.bonusAmount)" :content="formatExactDecimal(activeCheckout.bonusAmount, activeCheckout.currency)">
@@ -617,9 +617,9 @@ defineExpose({ openRechargeModal, clearOrderDetail })
           </ElTag>
         </ElTooltip>
         <ElTag size="small" type="info">{{ formatRechargeChannel(activeCheckout.channel) }}</ElTag>
-        <span class="mono" style="font-size: 12px; color: var(--text-muted)">{{ activeCheckout.orderId }}</span>
+        <span class="mono u-caption">{{ activeCheckout.orderId }}</span>
       </div>
-      <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px">
+      <div class="u-size-12 u-secondary u-mt-2">
         {{ pollingOrder ? tr('正在自动轮询支付结果，完成付款后将自动刷新余额与流水…') : tr('已完成付款？点击右侧立即查询到账状态。') }}
       </div>
     </div>
@@ -676,7 +676,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
       <div class="card-header order-heading">
         <div>
           <h2>{{ tr('在线充值订单') }}</h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('记录本团队全部在线充值订单；收到支付机构签名回调并入账后状态更新为「已入账」。') }}</div>
+          <div class="u-caption u-mt-1">{{ tr('记录本团队全部在线充值订单；收到支付机构签名回调并入账后状态更新为「已入账」。') }}</div>
         </div>
         <div class="filter-bar">
           <ElSelect :empty-values="[null, undefined]" v-model="ordersFilter.channel" :aria-label="tr('支付渠道筛选')">
@@ -709,17 +709,17 @@ defineExpose({ openRechargeModal, clearOrderDetail })
                   <Copy :size="11" />
                 </ElButton>
               </div>
-              <div class="num" style="font-size: 11.5px; color: var(--text-muted)">{{ formatTime(o.createTime) }}</div>
+              <div class="num u-caption">{{ formatTime(o.createTime) }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('渠道与商品')">
             <template #default="{ row: o }">
-              <div style="display: flex; align-items: center; gap: 4px; flex-wrap: wrap">
+              <div class="u-actions u-gap-2">
                 <ElTag size="small" type="info">{{ formatRechargeChannel(o.channel) }}</ElTag>
                 <ElTag size="small" type="warning" v-if="o.channel === 'creem' && o.creemTestMode">{{ tr('测试环境') }}</ElTag>
               </div>
               <ElTooltip v-if="o.creemProductId" :content="o.creemProductId">
-                <div class="mono id-ellipsis prod-id-ell" style="font-size: 11px; color: var(--text-muted); margin-top: 2px">
+                <div class="mono id-ellipsis prod-id-ell u-caption u-mt-1">
                   {{ o.creemProductId }}
                 </div>
               </ElTooltip>
@@ -727,10 +727,10 @@ defineExpose({ openRechargeModal, clearOrderDetail })
           </ElTableColumn>
           <ElTableColumn :label="tr('本金 / 赠金')">
             <template #default="{ row: o }">
-              <div class="num" style="white-space: nowrap">
-                <ElTooltip :content="formatExactDecimal(o.amount, o.currency)"><div style="font-weight: 600">{{ formatSummaryMoney(o.amount, o.currency) }}</div></ElTooltip>
+              <div class="num u-nowrap">
+                <ElTooltip :content="formatExactDecimal(o.amount, o.currency)"><div class="u-semibold">{{ formatSummaryMoney(o.amount, o.currency) }}</div></ElTooltip>
                 <ElTooltip v-if="o.bonusAmount && !isExactZero(o.bonusAmount)" :content="formatExactDecimal(o.bonusAmount, o.currency)">
-                  <div style="font-size: 11.5px; color: var(--ok)"> {{ tr('+ 赠 {0}', [formatSummaryMoney(o.bonusAmount, o.currency)]) }}
+                  <div class="u-size-12 u-ok"> {{ tr('+ 赠 {0}', [formatSummaryMoney(o.bonusAmount, o.currency)]) }}
                   </div>
                 </ElTooltip>
               </div>
@@ -738,28 +738,28 @@ defineExpose({ openRechargeModal, clearOrderDetail })
           </ElTableColumn>
           <ElTableColumn :label="tr('实付 / 税额（回执）')">
             <template #default="{ row: o }">
-              <div class="num" style="font-size: 12px">
+              <div class="num u-size-12">
                 <template v-if="formatCreemReceiptSummary(o)">
-                  <span v-if="formatCreemReceiptSummary(o).pending" style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
+                  <span v-if="formatCreemReceiptSummary(o).pending" class="u-muted">{{ tr('待签名回执') }}</span>
                   <div v-else>
                     <div>{{ tr('实付') }} <ElTooltip :content="formatCreemReceiptSummary(o).paid"><strong>{{ formatSummaryMoney(minorToDecimalString(o.providerPaidMinor, o.currency), o.currency) }}</strong></ElTooltip></div>
                     <ElTooltip :content="formatCreemReceiptSummary(o).tax">
-                      <div style="font-size: 11.5px; color: var(--text-muted)"> {{ tr('含税 {0}', [formatSummaryMoney(minorToDecimalString(o.providerTaxMinor, o.currency) ?? '0', o.currency)]) }}
+                      <div class="u-caption"> {{ tr('含税 {0}', [formatSummaryMoney(minorToDecimalString(o.providerTaxMinor, o.currency) ?? '0', o.currency)]) }}
                       </div>
                     </ElTooltip>
                   </div>
                 </template>
-                <span v-else style="color: var(--text-muted)">—</span>
+                <span v-else class="u-muted">—</span>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('状态 / 第三方流水')">
             <template #default="{ row: o }">
-              <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap">
+              <div class="u-actions u-gap-2">
                 <ElTag size="small" :type="rechargeStatusBadge(o.status)">{{ formatRechargeStatus(o.status) }}</ElTag>
               </div>
-              <div v-if="o.providerTradeNo" class="id-inline" style="margin-top: 2px">
-                <ElTooltip :content="o.providerTradeNo"><span class="mono id-ellipsis trade-id-ell" style="font-size: 11px; color: var(--text-muted)">{{ o.providerTradeNo }}</span></ElTooltip>
+              <div v-if="o.providerTradeNo" class="id-inline u-mt-1">
+                <ElTooltip :content="o.providerTradeNo"><span class="mono id-ellipsis trade-id-ell u-caption">{{ o.providerTradeNo }}</span></ElTooltip>
                 <ElButton class="btn btn-ghost btn-sm btn-icon copy-inline-btn" :aria-label="tr('复制第三方流水号')"
                   @click="emit('copy', o.providerTradeNo, tr('第三方流水号'))">
                   <Copy :size="11" />
@@ -769,8 +769,8 @@ defineExpose({ openRechargeModal, clearOrderDetail })
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')">
             <template #default="{ row: o }">
-              <div style="white-space: nowrap">
-                <div style="display: inline-flex; gap: 4px">
+              <div class="u-nowrap">
+                <div class="u-inline-flex u-gap-2">
                   <ElButton v-if="o.status === 'pending'" class="btn btn-sm btn-soft"
                     :aria-busy="statusReads.has(o.orderId)" @click="pollSingleOrder(o.orderId)">
                     <RefreshCw :size="12" />
@@ -798,8 +798,8 @@ defineExpose({ openRechargeModal, clearOrderDetail })
     <form class="modal-inner" @submit.prevent="submitRechargeOrder">
       <div class="modal-header">
         <div>
-          <h3><CreditCard :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />{{ tr('在线自助充值') }}</h3>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
+          <h3><CreditCard :size="15" class="u-align-icon u-mr-2 u-accent" />{{ tr('在线自助充值') }}</h3>
+          <div class="u-caption u-mt-1">
             {{ tr('目标团队：') }} <strong>{{ team.name }}</strong> {{ tr('· 预付钱包币种') }}
             <ElTag size="small" type="primary">{{ walletCurrency }}</ElTag>
           </div>
@@ -820,7 +820,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
           {{ rechargeError }} <ElButton class="btn btn-sm" @click="readRechargeOptions">{{ tr('重试') }}</ElButton>
         </ElAlert>
         <template v-else>
-          <ElAlert :closable="false" show-icon type="warning" v-if="!availableChannels.length" style="margin: 0"> {{ tr('当前暂无支持') }} <strong>{{ walletCurrency }}</strong> {{ tr('预付钱包的已启用在线支付渠道，可使用「兑换码充值」或联系平台财务配置渠道。') }} </ElAlert>
+          <ElAlert :closable="false" show-icon type="warning" v-if="!availableChannels.length" class="u-m-0"> {{ tr('当前暂无支持') }} <strong>{{ walletCurrency }}</strong> {{ tr('预付钱包的已启用在线支付渠道，可使用「兑换码充值」或联系平台财务配置渠道。') }} </ElAlert>
           <template v-else>
             <div class="field">
               <label>{{ tr('1. 选择支付渠道') }}</label>
@@ -838,7 +838,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
             </div>
 
             <ElAlert :closable="false" show-icon v-if="rechargeForm.channel === 'creem'"
-              :type="selectedChannelObj?.testMode ? 'warning' : 'info'" style="margin: 0">
+              :type="selectedChannelObj?.testMode ? 'warning' : 'info'" class="u-m-0">
               <div>
                 <strong>{{ tr('Creem 收银台说明：') }}</strong> {{ tr('仅展示与钱包同币种且已绑定 Creem 商品的固定档位，下单将使用当前账号邮箱') }} <code class="mono">{{ session.user?.email || tr('未绑定（请先在设置页补充）') }}</code>{{ tr('。') }} <template v-if="selectedChannelObj?.testMode"> {{ tr('当前为') }} <strong>{{ tr('Creem 测试模式（testMode）') }}</strong>{{ tr('，仅限隔离测试环境使用。') }}</template>
               </div>
@@ -846,7 +846,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
 
             <div v-if="rechargeForm.channel === 'epay' && (selectedChannelObj?.payTypes || []).length" class="field">
               <label>{{ tr('支付方式') }}</label>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap">
+              <div class="u-flex u-gap-3 u-wrap">
                 <ElButton
                   v-for="pt in selectedChannelObj.payTypes" :key="pt" class="btn btn-sm"
                   :class="rechargeForm.payType === pt ? 'btn-primary' : ''" @click="rechargeForm.payType = pt">
@@ -857,7 +857,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
 
             <div class="field">
               <label>{{ tr('2. 选择充值档位') }}</label>
-              <ElAlert :closable="false" show-icon type="warning" v-if="!availableOffers.length" style="margin: 0">
+              <ElAlert :closable="false" show-icon type="warning" v-if="!availableOffers.length" class="u-m-0">
                 {{ rechargeForm.channel === 'creem'
                   ? tr('当前暂无币种为 {0} 且已绑定 Creem 商品 ID 的固定档位。', [walletCurrency])
                   : tr('当前暂无币种为 {0} 的可用充值档位。', [walletCurrency]) }}
@@ -876,12 +876,12 @@ defineExpose({ openRechargeModal, clearOrderDetail })
                   </div>
                   <div class="choice-sub">
                     <template v-if="o.bonusAmount && !isExactZero(o.bonusAmount)">
-                      <ElTooltip v-if="o.mode !== 'fixed'" :content="formatExactDecimal(o.bonusThreshold, o.currency)"><span style="color: var(--ok)">{{ tr('满 {0}', [formatSummaryMoney(o.bonusThreshold, o.currency)]) }} </span></ElTooltip>
-                      <ElTooltip :content="formatExactDecimal(o.bonusAmount, o.currency)"><span style="color: var(--ok)" :style="{ fontWeight: o.mode === 'fixed' ? 600 : undefined }">{{ tr('赠 {0}', [formatSummaryMoney(o.bonusAmount, o.currency)]) }}</span></ElTooltip>
+                      <ElTooltip v-if="o.mode !== 'fixed'" :content="formatExactDecimal(o.bonusThreshold, o.currency)"><span class="u-ok">{{ tr('满 {0}', [formatSummaryMoney(o.bonusThreshold, o.currency)]) }} </span></ElTooltip>
+                      <ElTooltip :content="formatExactDecimal(o.bonusAmount, o.currency)"><span class="u-ok" :class="{ 'u-semibold': o.mode === 'fixed' }">{{ tr('赠 {0}', [formatSummaryMoney(o.bonusAmount, o.currency)]) }}</span></ElTooltip>
                     </template>
                     <span v-else>{{ tr('标准充值无额外赠金') }}</span>
                   </div>
-                  <div v-if="rechargeForm.channel === 'creem' && o.creemProductId" class="mono" style="font-size: 11px; color: var(--text-muted); margin-top: 2px">
+                  <div v-if="rechargeForm.channel === 'creem' && o.creemProductId" class="mono u-caption u-mt-1">
                     {{ o.creemProductId }}
                   </div>
                 </ElButton>
@@ -894,9 +894,9 @@ defineExpose({ openRechargeModal, clearOrderDetail })
                 id="recharge-custom-amount" v-model="rechargeForm.customAmount" type="text" class="mono num"
                 inputmode="decimal"
                 :placeholder="tr('输入 {0} 到 {1} 之间的金额', [selectedOfferObj.amount, selectedOfferObj.maxAmount])" required />
-              <div v-if="!customAmountCheck.ok" style="font-size: 12px; color: var(--danger); margin-top: 3px">{{ customAmountCheck.error }}</div>
-              <div v-else-if="selectedOfferObj.bonusAmount && !isExactZero(selectedOfferObj.bonusAmount)" style="font-size: 12px; color: var(--text-secondary); margin-top: 3px">
-                <template v-if="!isExactZero(previewBonusAmount)"> {{ tr('已达到满赠门槛，本次预计获赠') }} <ElTooltip :content="formatExactDecimal(previewBonusAmount, walletCurrency)"><strong style="color: var(--ok)">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong></ElTooltip>
+              <div v-if="!customAmountCheck.ok" class="u-size-12 u-danger u-mt-1">{{ customAmountCheck.error }}</div>
+              <div v-else-if="selectedOfferObj.bonusAmount && !isExactZero(selectedOfferObj.bonusAmount)" class="u-size-12 u-secondary u-mt-1">
+                <template v-if="!isExactZero(previewBonusAmount)"> {{ tr('已达到满赠门槛，本次预计获赠') }} <ElTooltip :content="formatExactDecimal(previewBonusAmount, walletCurrency)"><strong class="u-ok">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong></ElTooltip>
                 </template>
                 <template v-else> {{ tr('实付达到') }} <ElTooltip :content="formatExactDecimal(selectedOfferObj.bonusThreshold, walletCurrency)"><strong>{{ formatSummaryMoney(selectedOfferObj.bonusThreshold, walletCurrency) }}</strong></ElTooltip> {{ tr('即可获赠') }} <ElTooltip :content="formatExactDecimal(selectedOfferObj.bonusAmount, walletCurrency)"><strong>{{ formatSummaryMoney(selectedOfferObj.bonusAmount, walletCurrency) }}</strong></ElTooltip>
                 </template>
@@ -905,14 +905,14 @@ defineExpose({ openRechargeModal, clearOrderDetail })
 
             <div v-if="selectedOfferObj" class="recharge-summary">
               <div>
-                <span style="color: var(--text-secondary)">{{ tr('本金：') }}</span>
+                <span class="u-secondary">{{ tr('本金：') }}</span>
                 <ElTooltip :content="formatExactDecimal(previewAmount, walletCurrency)"><strong class="num">{{ formatSummaryMoney(previewAmount, walletCurrency) }}</strong></ElTooltip>
               </div>
               <div>
-                <span style="color: var(--text-secondary)">{{ tr('预计赠金：') }}</span>
-                <ElTooltip :content="formatExactDecimal(previewBonusAmount, walletCurrency)"><strong class="num" style="color: var(--ok)">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong></ElTooltip>
+                <span class="u-secondary">{{ tr('预计赠金：') }}</span>
+                <ElTooltip :content="formatExactDecimal(previewBonusAmount, walletCurrency)"><strong class="num u-ok">{{ formatSummaryMoney(previewBonusAmount, walletCurrency) }}</strong></ElTooltip>
               </div>
-              <div style="font-size: 12px; color: var(--text-muted)">{{ tr('金额与赠金由服务端下单时锁定') }}</div>
+              <div class="u-caption">{{ tr('金额与赠金由服务端下单时锁定') }}</div>
             </div>
           </template>
 
@@ -928,7 +928,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
               {{ tr('去绑定邮箱') }}<ArrowUpRight :size="14" aria-hidden="true" />
             </ElButton>
           </ElAlert>
-          <ElAlert :closable="false" show-icon type="error" v-else-if="rechargeError" role="alert" style="margin: 0">{{ rechargeError }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-else-if="rechargeError" role="alert" class="u-m-0">{{ rechargeError }}</ElAlert>
         </template>
       </div>
       <div class="modal-footer">
@@ -949,7 +949,7 @@ defineExpose({ openRechargeModal, clearOrderDetail })
       <div class="modal-header">
         <div>
           <h3>{{ tr('充值订单详情') }}</h3>
-          <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ orderDetail.orderId }}</div>
+          <div class="mono u-caption u-mt-1">{{ orderDetail.orderId }}</div>
         </div>
         <LanguageSwitch />
         <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="orderDetailDialog?.close()"><X :size="16" /></ElButton>
@@ -962,29 +962,29 @@ defineExpose({ openRechargeModal, clearOrderDetail })
           </div>
           <div class="od-cell">
             <div class="od-label">{{ tr('支付渠道') }}</div>
-            <div style="display: flex; gap: 5px; align-items: center; flex-wrap: wrap">
+            <div class="u-actions u-gap-2">
               <span>{{ formatRechargeChannel(orderDetail.channel) }}</span>
               <ElTag size="small" type="warning" v-if="orderDetail.channel === 'creem' && orderDetail.creemTestMode">{{ tr('测试环境') }}</ElTag>
             </div>
           </div>
-          <div class="od-cell"><div class="od-label">{{ tr('锁定本金') }}</div><div class="num" style="font-weight: 600">{{ formatExactDecimal(orderDetail.amount, orderDetail.currency) }}</div></div>
-          <div class="od-cell"><div class="od-label">{{ tr('锁定赠金') }}</div><div class="num" style="color: var(--ok); font-weight: 600">{{ formatExactDecimal(orderDetail.bonusAmount, orderDetail.currency) }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('锁定本金') }}</div><div class="num u-semibold">{{ formatExactDecimal(orderDetail.amount, orderDetail.currency) }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('锁定赠金') }}</div><div class="num u-ok u-semibold">{{ formatExactDecimal(orderDetail.bonusAmount, orderDetail.currency) }}</div></div>
           <div v-if="orderDetail.channel === 'creem'" class="od-cell"><div class="od-label">{{ tr('Creem 商品快照') }}</div><div class="mono">{{ orderDetail.creemProductId || '—' }}</div></div>
           <div v-if="orderDetail.channel === 'creem'" class="od-cell">
             <div class="od-label">{{ tr('签名回执实付 / 税额') }}</div>
             <div class="num">
               <template v-if="formatCreemReceiptSummary(orderDetail) && !formatCreemReceiptSummary(orderDetail).pending"> {{ tr('实付 {0}（税 {1}）', [formatCreemReceiptSummary(orderDetail).paid, formatCreemReceiptSummary(orderDetail).tax]) }} </template>
-              <span v-else style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
+              <span v-else class="u-muted">{{ tr('待签名回执') }}</span>
             </div>
           </div>
-          <div class="od-cell" style="grid-column: 1 / -1">
+          <div class="od-cell form-wide">
             <div class="od-label">{{ tr('第三方流水号 (providerTradeNo)') }}</div>
-            <div class="mono" style="word-break: break-all">{{ orderDetail.providerTradeNo || tr('尚未回填') }}</div>
+            <div class="mono u-break-all">{{ orderDetail.providerTradeNo || tr('尚未回填') }}</div>
           </div>
           <div class="od-cell"><div class="od-label">{{ tr('创建时间') }}</div><div class="num">{{ formatTime(orderDetail.createTime) }}</div></div>
           <div class="od-cell"><div class="od-label">{{ tr('支付时间') }}</div><div class="num">{{ orderDetail.paidAt ? formatTime(orderDetail.paidAt) : '—' }}</div></div>
           <div class="od-cell"><div class="od-label">{{ tr('过期时间') }}</div><div class="num">{{ orderDetail.expiresAt ? formatTime(orderDetail.expiresAt) : '—' }}</div></div>
-          <div class="od-cell"><div class="od-label">{{ tr('档位 ID') }}</div><div class="mono" style="font-size: 11.5px; word-break: break-all">{{ orderDetail.offerId || '—' }}</div></div>
+          <div class="od-cell"><div class="od-label">{{ tr('档位 ID') }}</div><div class="mono u-size-12 u-break-all">{{ orderDetail.offerId || '—' }}</div></div>
         </div>
       </div>
       <div class="modal-footer">
@@ -996,12 +996,12 @@ defineExpose({ openRechargeModal, clearOrderDetail })
 </template>
 
 <style scoped>
-.order-heading { flex-wrap: wrap; gap: 10px; }
+.order-heading { flex-wrap: wrap; gap: var(--space-3); }
 .order-heading > :first-child { flex: 1 1 300px; }
-.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.filter-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .filter-bar .el-select { flex: 0 1 158px; width: 158px; }
-.filter-bar .btn { height: 32px; }
-@media (max-width: 620px) {
+.filter-bar .btn { height: var(--form-control-height); }
+@media (width < 600px) {
   .filter-bar { width: 100%; }
   .filter-bar .el-select { flex: 1 1 115px; }
 }
@@ -1014,9 +1014,9 @@ defineExpose({ openRechargeModal, clearOrderDetail })
   text-align: left;
 }
 .copy-inline-btn {
-  margin-left: 4px;
+  margin-left: var(--space-2);
   opacity: 0.42;
-  transition: opacity 140ms ease;
+  transition: opacity var(--dur-fast) ease;
 }
 tr:hover .copy-inline-btn,
 .copy-inline-btn:focus-visible {
@@ -1026,13 +1026,13 @@ tr:hover .copy-inline-btn,
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  padding: 12px 16px;
-  margin-bottom: 16px;
-  border-radius: var(--radius);
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-5);
+  border-radius: var(--radius-sm);
   background: var(--warn-soft);
-  border: 1px solid rgba(255, 149, 0, 0.25);
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent);
 }
 .linked-model, .recharge-banner-main { overflow-wrap: anywhere; }
 .recharge-banner-main {
@@ -1042,31 +1042,31 @@ tr:hover .copy-inline-btn,
 .recharge-banner-actions {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex-wrap: wrap;
 }
 .channel-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
 }
 .offer-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
 }
 .choice-card {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  gap: 4px;
-  padding: 12px 14px;
-  border-radius: 10px;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface);
   text-align: left;
   cursor: pointer;
-  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
 }
 .choice-card:hover {
   border-color: var(--accent);
@@ -1074,38 +1074,38 @@ tr:hover .copy-inline-btn,
 .choice-card.active {
   border-color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: 0 0 0 1px var(--accent);
+  box-shadow: var(--ring-selected);
 }
 .choice-title {
   width: 100%;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-semibold);
   color: var(--text);
 }
 .choice-sub {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
 .offer-amount {
-  font-size: 18px;
-  font-weight: 700;
+  font-size: var(--font-size-18);
+  font-weight: var(--weight-bold);
   color: var(--text);
-  margin: 2px 0;
+  margin: var(--space-1) 0;
 }
 .recharge-summary {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: var(--space-5);
   flex-wrap: wrap;
-  padding: 10px 14px;
-  border-radius: 10px;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: var(--font-size-13);
 }
 .id-inline {
   display: inline-flex;
@@ -1118,21 +1118,21 @@ tr:hover .copy-inline-btn,
 .order-detail-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
 }
 .od-cell {
-  padding: 10px 12px;
-  border-radius: 9px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: var(--font-size-13);
 }
 .od-label {
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
-  margin-bottom: 3px;
+  margin-bottom: var(--space-1);
 }
-@media (max-width: 720px) {
+@media (width < 840px) {
   .channel-grid,
   .offer-grid,
   .order-detail-grid {

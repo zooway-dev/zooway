@@ -1,18 +1,25 @@
 """Fast contracts for the capacity CLI. No JVM, database or privileged shell required."""
+import asyncio
 import io
 import json
 import tempfile
 import unittest
 from argparse import Namespace
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import capacity_bench as cli
+import gateway_burst_io
+import performance_modes_upstream
+from benchmarks import capacity_conversation as dialog
+from benchmarks import capacity_events as events
+from benchmarks import capacity_load
 from benchmarks import capacity_metrics as metrics
 from benchmarks import capacity_runtime
 from benchmarks import capacity_sweep
-from benchmarks.capacity_measure import acceptance, backlog_growth, rates, warmup
+from benchmarks.capacity_measure import acceptance, backlog_growth, comparison_score, gc_pauses, rates, warmup
 from benchmarks.capacity_report import markdown, summarize
 from benchmarks.capacity_runtime import check_free, services
 
@@ -279,6 +286,181 @@ class RawRetentionTest(unittest.TestCase):
         with patch.object(Path, "replace", side_effect=OSError("result publication failed")), self.assertRaises(OSError):
             capacity_runtime.execute(self.args)
         self.assert_incident_kept_raw("OSError")
+
+
+class ConversationTest(unittest.TestCase):
+    def test_comparison_is_opt_in_and_separates_training_inputs(self):
+        base = ["run", *PATHS, "--tps", "50", "--topology", "C", "--diagnostics", "off"]
+        self.assertNotIn("workload", vars(cli.parse(base)))
+        hashes = set()
+        with patch.object(capacity_runtime, "application_jar"), patch.object(capacity_runtime, "digest", return_value="h"):
+            old = capacity_runtime.cache_identity(cli.parse(base))
+            self.assertNotIn("workload", old)
+            for name in cli.WORKLOADS:
+                args = cli.parse(base + ["--workload", name])
+                identity = capacity_runtime.cache_identity(args)
+                self.assertEqual(dict(old, workload=name), identity)
+                hashes.add(capacity_runtime.cache_dir(args, identity))
+        self.assertEqual(4, len(hashes))
+        opt = ["--workload", "messages-chat-json"]
+        bad = [base + option.split() for option in ("--diagnostics all", "--diagnostics errors",
+                                                   "--direct-control", "--capture-hops")]
+        bad.append(["sweep", *PATHS, "--spec", "B:off:epoll:50"])
+        bad.append(["train", *PATHS, *CASE])
+        for command in bad:
+            with self.subTest(command=command), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                cli.parse(command + opt)
+
+    def test_upstream_cannot_hide_missing_call_with_retry_or_native_messages(self):
+        origin = dialog.ChatOrigin("messages-chat-sse")
+        path = b"POST /v1/chat/completions HTTP/1.1"
+
+        def outbound(i):
+            _, data = dialog.request("chat-sse", i)
+            return dict(data, model=dialog.WIRE_MODEL)
+
+        origin.reset(2)
+        origin.respond(path, outbound(1))
+        origin.respond(path, outbound(0))
+        self.assertTrue(dialog.one_per_call(origin.evidence(), 2))
+        origin.reset(2)
+        for _ in range(2):
+            origin.respond(path, outbound(0))
+        self.assertFalse(dialog.one_per_call(origin.evidence(), 2))
+        for line, payload in ((b"POST /v1/messages HTTP/1.1", outbound(0)), (path, outbound(1)),
+                              (path, dict(outbound(0), max_tokens=15)), (path, dict(outbound(0), stream=False))):
+            origin.reset(1)
+            self.assertTrue(origin.respond(line, payload).startswith(b"HTTP/1.1 400"))
+            self.assertFalse(dialog.one_per_call(origin.evidence(), 1))
+
+    def test_json_requires_model_stop_text_and_correct_cache_split(self):
+        usage = dict(input_tokens=20, cache_read_input_tokens=80, output_tokens=12)
+        message = dict(id="m", model=dialog.MODEL, role="assistant", type="message", stop_reason="end_turn",
+                       content=[dict(type="text", text=dialog.TEXT)], usage=usage)
+        self.assertIsNone(events.check_json(json.dumps(message), True))
+        for invalid in (dict(model="other"), dict(stop_reason="max_tokens"), dict(content=[]),
+                        dict(usage=dict(usage, input_tokens=100)), dict(usage=dict(usage, output_tokens=11))):
+            with self.assertRaises(ValueError):
+                events.check_json(json.dumps({**message, **invalid}), True)
+        raw = dialog.chat_reply(False).split(b"\r\n\r\n", 1)[1]
+        reply = dict(json.loads(raw), model=dialog.MODEL)
+        self.assertIsNone(events.check_json(json.dumps(reply), False))
+        with self.assertRaises(ValueError):
+            events.check_json(json.dumps(dict(reply, usage={})), False)
+
+    def test_comparison_summary_keeps_timing_order_and_rejects_duplicate_ids(self):
+        score, audit = passing()
+        score.update(tps=2, seconds=1, submitted=2, successful=2, ledgerTailTPS=None, resources={}, gc={}, errors={})
+        rows = [dict(id="a", queueMs=0, sentMs=1, headersMs=2, ttftMs=3, bodyMs=4, bodyBytes=500),
+                dict(id="a", queueMs=0, sentMs=1, headersMs=2, ttftMs=5, bodyMs=6, bodyBytes=500)]
+        source = Mock()
+        source.command.return_value = dict(requests=2, unique=2, duplicates=0, invalid=0)
+        comparison_score(score, "chat-sse", rows, source)
+        self.assertFalse(acceptance(score, "off", audit)["uniqueRequestIds"])
+        rows[1]["id"] = "b"
+        source.command.return_value.update(unique=1, duplicates=1)
+        comparison_score(score, "chat-sse", rows, source)
+        self.assertFalse(acceptance(score, "off", audit)["oneUpstreamPerRequest"])
+        source.command.return_value.update(unique=2, duplicates=0)
+        comparison_score(score, "chat-sse", rows, source)
+        self.assertTrue(all(acceptance(score, "off", audit).values()))
+        config = dict(topology="B", diagnostics="off", transport="epoll", billingShards=4, artifacts={}, jdk25="jdk",
+                      workload="chat-sse", environment={})
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, stamp in (("a", 3), ("b", 1)):
+                data = dict(schemaVersion=1, kind="run", configuration=config, checks={}, passed=True, pgSystemId=name,
+                            stages={"score": dict(score, startUnix=stamp)}, warmup="short", pgVersion="15",
+                            workers=1, inflight=20, aot={})
+                (root / name).write_text(json.dumps(data))
+            report = summarize([root / "a", root / "b"])
+        self.assertEqual(["b", "a"], [r["pgSystemId"] for r in report["runs"]])
+        self.assertIn("3 / 5 / 5", markdown(report))
+        self.assertIn("4 / 6 / 6", markdown(report))
+
+    def test_only_completed_gc_pauses_inside_the_score_window_count(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "gc.log"
+            path.write_text("[0.8s][999ms][gc] GC(0) Pause Young 1.0ms\n"
+                            "[1.0s][1000ms][gc,start] GC(1) Pause Full\n"
+                            "[1.1s][1100ms][gc] GC(1) Pause Full 23.9ms\n"
+                            "[1.9s][1999ms][gc] GC(2) Pause Young 1.1ms\n"
+                            "[2.0s][2000ms][gc] GC(3) Pause Young 1.2ms\n")
+            self.assertEqual(dict(count=2, full=1, totalMs=25, maxMs=23.9),
+                             gc_pauses(path, dict(startUnix=1, seconds=1)))
+
+
+class StreamTimingTest(unittest.IsolatedAsyncioTestCase):
+    async def test_unequal_workers_share_no_ordinals_and_legacy_still_requires_501_bytes(self):
+        def worker(port, key, rate, seconds, inflight, start, direct, workload, offset):
+            return [dict(ok=True, bodyBytes=500, ordinal=offset + idx) for idx in range(rate * seconds)]
+
+        with ThreadPoolExecutor(2) as pool, patch.object(capacity_load, "worker", worker):
+            args = pool, 4, 0, "test", 5, 3, 16
+            with self.assertRaises(AssertionError):
+                await capacity_load.arrivals(*args)
+            _, rows = await capacity_load.arrivals(*args, workload="chat-json")
+        self.assertEqual(list(range(15)), sorted(row["ordinal"] for row in rows))
+
+    async def test_chat_ttft_uses_read_completing_text_not_role_or_http_chunk_end(self):
+        common = dict(id="c", object="chat.completion.chunk", model=dialog.MODEL)
+
+        def delta(part, finish=None):
+            return performance_modes_upstream.frame(common, choices=[dict(index=0, delta=part, finish_reason=finish)])
+
+        role = b": ping\n\n" + delta(dict(role="assistant")) + delta(dict(content=""))
+        text = delta(dict(content=dialog.TEXT))
+        stop = delta({}, "stop") + performance_modes_upstream.frame(common, choices=[], usage=dialog.USAGE)
+        done = b"data: [DONE]\n\n"
+        raw = role + text + stop + done
+        # A text frame starts in the first HTTP chunk and ends before the second is fully read.
+        blocks = [role + text[:8], text[8:-1], text[-1:] + stop[:4], stop[4:] + done]
+        lengths = [len(blocks[0]), len(raw) - len(blocks[0])]
+        lines = [f"{n:x}\r\n".encode() for n in lengths] + [b"0\r\n", b"\r\n"]
+        reader = Mock(read=AsyncMock(side_effect=blocks), readline=AsyncMock(side_effect=lines),
+                      readexactly=AsyncMock(return_value=b"\r\n"))
+        headers = {b"transfer-encoding": b"chunked", b"content-type": b"text/event-stream"}
+        arrivals = []
+        with patch.object(performance_modes_upstream, "time", Mock(monotonic=Mock(side_effect=[1, 2, 3, 4]))):
+            body = await performance_modes_upstream.read_body(reader, headers, arrivals=arrivals)
+        self.assertEqual(raw, body)
+        self.assertEqual(3, events.validate("chat-sse", headers, body, arrivals))
+        for invalid in (body[:-len(done)], role + text + done, body[:-1], body + done):
+            with self.assertRaises(ValueError):
+                events.validate("chat-sse", headers, invalid, [(len(invalid), 4)])
+
+    async def test_messages_ttft_ignores_ping_and_empty_blocks_but_requires_final_usage_and_stop(self):
+        def frame(kind, **data):
+            return f"event: {kind}\r\ndata: {json.dumps(dict(type=kind, **data))}\r\n\r\n".encode()
+
+        message = dict(id="m", model=dialog.MODEL, role="assistant", type="message", content=[])
+        start = (frame("message_start", message=message) + frame("ping") +
+                 frame("content_block_start", index=0, content_block=dict(type="text", text="")) +
+                 frame("content_block_delta", index=0, delta=dict(type="text_delta", text="")))
+        text = frame("content_block_delta", index=0, delta=dict(type="text_delta", text=dialog.TEXT))
+        usage = dict(input_tokens=20, cache_read_input_tokens=80, output_tokens=12)
+        finish = frame("content_block_stop", index=0) + frame("message_delta", delta=dict(stop_reason="end_turn"), usage=usage)
+        stop = frame("message_stop")
+        raw = start + text + finish + stop
+        marks = [(len(start), 1), (len(start + text) - 1, 2), (len(start + text), 3), (len(raw), 5)]
+        self.assertEqual(3, events.messages_stream(events.events(raw, marks)))
+        for invalid in (start + text + stop, start + text + finish, start + finish + stop, start + text + stop + finish):
+            with self.assertRaises(ValueError):
+                events.messages_stream(events.events(invalid, [(len(invalid), 5)]))
+
+    async def test_incomplete_http_200_preserves_request_id_even_after_done(self):
+        request_id = "01940000-0000-7000-8000-000000000001"
+        head = (f"HTTP/1.1 200 OK\r\nX-Request-Id: {request_id}\r\nContent-Type: text/event-stream\r\n"
+                "Transfer-Encoding: chunked\r\n\r\n").encode()
+        reader = asyncio.StreamReader()
+        reader.feed_data(head + b"e\r\ndata: [DONE]\n\n\r\n")
+        reader.feed_eof()
+        writer = Mock(drain=AsyncMock())
+        _, row = await gateway_burst_io.single(0, "test", 0, 0, (reader, writer), False,
+                                               workload="chat-sse", verify_sse=True)
+        self.assertEqual((200, request_id), (row["status"], row["requestId"]))
+        self.assertIn("missing_http_chunk_terminator", row["error"])
+        self.assertIn("done=True", row["error"])
 
 
 if __name__ == "__main__":

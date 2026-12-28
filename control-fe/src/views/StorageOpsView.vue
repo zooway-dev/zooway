@@ -297,7 +297,7 @@ onBeforeUnmount(() => {
         <RefreshCw :size="14" :class="{ spin: loading }" /> {{ loading ? tr('读取中…') : tr('刷新盘点') }}
       </ElButton>
     </div>
-    <ElAlert v-if="error" type="error" :closable="false" show-icon role="alert" style="margin-bottom: 16px">{{ error }}</ElAlert>
+    <ElAlert v-if="error" type="error" :closable="false" show-icon role="alert" class="u-mb-5">{{ error }}</ElAlert>
     <template v-if="inventory">
       <div class="kpi-grid">
         <div class="kpi-card">
@@ -609,22 +609,22 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .storage { min-width: 0; }
-.card + .card { margin-top: 16px; }
-.stack { display: flex; flex-direction: column; gap: 14px; }
+.card + .card { margin-top: var(--space-5); }
+.stack { display: flex; flex-direction: column; gap: var(--space-5); }
 .stack :deep(.el-alert) { margin: 0; }
-.card-alert { margin: 12px 16px 0; width: auto; }
-.inputs .field { font-size: 13px; }
+.card-alert { margin: var(--space-4) var(--space-5) 0; width: auto; }
+.inputs .field { font-size: var(--font-size-13); }
 .inputs .field-family :deep(.el-select) { width: 196px; }
 .inputs .field-date :deep(.el-date-editor) { width: 168px; --el-date-editor-width: 168px; }
-.actions, .line, .command { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
-.actions .field { --field-label-wrap: nowrap; margin: 0; }
+.actions, .line, .command { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.actions .field { margin: 0; }
 .actions .el-select.week-select { width: 240px; max-width: 100%; }
 .actions .btn { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.detail.stack, .zw-table :deep(td:has(.detail)) { background: var(--surface-subtle); padding: 14px; }
-.line { justify-content: space-between; padding: 5px 0; }
+.detail.stack, .zw-table :deep(td:has(.detail)) { background: var(--surface-subtle); padding: var(--space-5); }
+.line { justify-content: space-between; padding: var(--space-2) 0; }
 .line code { min-width: min(340px, 100%); }
 code, .detail { overflow-wrap: anywhere; }
-.command, .leaf { margin-top: 8px; }
+.command, .leaf { margin-top: var(--space-3); }
 .command code { min-width: 0; flex: 1; }
 .leaf { max-width: 260px; white-space: normal; }
 </style>

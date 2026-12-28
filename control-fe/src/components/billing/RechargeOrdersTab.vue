@@ -7,10 +7,10 @@ import HistoryFilter from '../catalog/HistoryFilter.vue'
 import { reportTeamItems, teamChoices } from '../reports/reportChoices.js'
 import TimeRangePicker from '../../../../common-fe/src/components/TimeRangePicker.vue'
 import { adminSession, controlApi, fmtTime } from '../../api/client.js'
-import { orderContext } from '../../utils/routeContext.js'
+import { contextRange, orderContext } from '../../utils/routeContext.js'
 import {
   createRelativeRange, formatExactDecimal, formatRechargeChannel, formatRechargeStatus,
-  formatSummaryMoney, isExactZero, minorToDecimalString,
+  formatSummaryMoney, isExactZero, minorToDecimalString, resolveTimeRange,
 } from '../../utils/format.js'
 import EditorDialog from '../../../../common-fe/src/components/EditorDialog.vue'
 import { ElAlert, ElButton, ElInput, ElOption, ElSelect, ElTable, ElTableColumn, ElTag } from '../../utils/ui.js'
@@ -19,6 +19,7 @@ const props = defineProps({
   tab: String,
   initialTeamId: String,
   initialOrderId: String,
+  initialFilter: { type: Object, default: () => ({}) },
   canManageFinance: Boolean,
   billingPresets: Array,
   csvExportError: String,
@@ -29,8 +30,23 @@ const emit = defineEmits(['toast', 'copy', 'navigate', 'export'])
 // B2C Commerce: Recharge Orders & Manual Complete (finance)
 const rechargeOrders = ref({ items: [], total: 0 })
 const rechargeOrdersLoading = ref(false)
-const rechargeOrdersFilter = reactive({ teamId: props.canManageFinance && props.initialTeamId || '', channel: '', status: '' })
-const rechargeOrdersExportRange = ref(createRelativeRange('30d', adminSession.timeZone))
+function initialSelection() {
+  const filter = props.canManageFinance && props.initialFilter || {}
+  return {
+    teamId: props.canManageFinance && props.initialTeamId || '',
+    channel: ['epay', 'stripe', 'creem'].includes(filter.orderChannel) ? filter.orderChannel : '',
+    status: ['paid', 'pending', 'expired', 'failed'].includes(filter.orderStatus) ? filter.orderStatus : '',
+  }
+}
+const rechargeOrdersFilter = reactive(initialSelection())
+const rechargeOrdersExportRange = ref(contextRange(props.initialFilter, '30d', adminSession.timeZone))
+const limited = ref(rechargeOrdersExportRange.value.mode === 'absolute')
+function setWindow(range) {
+  limited.value = !!range
+  rechargeOrdersExportRange.value = range || createRelativeRange('30d', adminSession.timeZone)
+  if (rechargeOrdersPage.value === 1) loadAdminRechargeOrders()
+  else rechargeOrdersPage.value = 1
+}
 const rechargeOrdersPage = ref(1)
 const rechargeOrdersPageSize = ref(20)
 const rechargeOrderDetailDialog = ref(null)
@@ -53,7 +69,9 @@ async function loadAdminRechargeOrders() {
   const revision = ++listRevision
   rechargeOrdersLoading.value = true
   try {
+    const { from, to } = limited.value ? resolveTimeRange(rechargeOrdersExportRange.value, { timeZone: adminSession.timeZone }) : {}
     const orders = await controlApi.listRechargeOrders({
+      from, to,
       teamId: rechargeOrdersFilter.teamId.trim(),
       channel: rechargeOrdersFilter.channel,
       status: rechargeOrdersFilter.status,
@@ -85,7 +103,8 @@ async function openAdminOrderDetail(row, manual = false, paidLink = false) {
   try {
     const order = await controlApi.getRechargeOrder(row.orderId)
     if (revision !== detailRevision || !props.canManageFinance) return
-    const matches = paidLink ? order?.orderId === row.orderId && order.teamId === row.teamId && order.status === 'paid'
+    const matches = paidLink ? order?.orderId === row.orderId && order.teamId === row.teamId &&
+      (row.uncredited ? order.channel === row.channel : order.status === 'paid')
       : sameOrder(row, order)
     if (!matches) throw new Error(tr('订单信息已变化，请刷新核对。'))
     rechargeOrderDetail.value = order
@@ -216,14 +235,17 @@ function resetManualComplete() {
 function openPaidLink() {
   const { initialOrderId: orderId, initialTeamId: teamId } = props
   if (props.tab !== 'rechargeOrders' || !props.canManageFinance || !orderId || !teamId) return
-  return openAdminOrderDetail({ orderId, teamId }, false, true)
+  const uncredited = props.initialFilter?.retailIssue === 'uncredited'
+  return openAdminOrderDetail({ orderId, teamId, uncredited, channel: rechargeOrdersFilter.channel }, false, true)
 }
 
 onMounted(openPaidLink)
-watch([() => props.initialOrderId, () => props.initialTeamId], () => {
+watch([() => props.initialOrderId, () => props.initialTeamId, () => props.initialFilter], () => {
   closeOrder()
   if (!props.canManageFinance || props.tab !== 'rechargeOrders') return
-  rechargeOrdersFilter.teamId = props.initialTeamId || ''
+  Object.assign(rechargeOrdersFilter, initialSelection())
+  rechargeOrdersExportRange.value = contextRange(props.initialFilter, '30d', adminSession.timeZone)
+  limited.value = rechargeOrdersExportRange.value.mode === 'absolute'
   if (rechargeOrdersPage.value === 1) loadAdminRechargeOrders()
   else rechargeOrdersPage.value = 1
   openPaidLink()
@@ -261,17 +283,17 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
 <template>
   <!-- 10. B2C Recharge Orders & Manual Complete Tab (finance) -->
   <div v-if="tab === 'rechargeOrders' && canManageFinance" class="card">
-    <div class="card-header" style="flex-wrap: wrap; gap: 8px">
+    <div class="card-header u-wrap u-gap-3">
       <div>
         <h2>{{ tr('充值订单核对与人工补单') }}</h2>
-        <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('分页检索团队充值订单；核实外部商户账单后可对未入账订单执行人工补单并留存永久审计。') }}</div>
+        <div class="u-caption u-mt-1">{{ tr('分页检索团队充值订单；核实外部商户账单后可对未入账订单执行人工补单并留存永久审计。') }}</div>
       </div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+      <div class="u-actions-group">
         <HistoryFilter kind="team" v-model="rechargeOrdersFilter.teamId" :label="tr('团队 ID')" :load-page="teamChoices()" :items="reportTeamItems(rechargeOrders.items)"
           @submit="rechargeOrdersPage === 1 ? loadAdminRechargeOrders() : rechargeOrdersPage = 1" />
         <ElSelect
           v-model="rechargeOrdersFilter.channel"
-          style="width: 152px"
+          class="u-w-term"
           popper-class="zw-select-popper"
           :empty-values="[null, undefined]"
           :placeholder="tr('全部渠道')"
@@ -284,7 +306,7 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         </ElSelect>
         <ElSelect
           v-model="rechargeOrdersFilter.status"
-          style="width: 140px"
+          class="u-w-short"
           popper-class="zw-select-popper"
           :empty-values="[null, undefined]"
           :placeholder="tr('全部状态')"
@@ -298,7 +320,8 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         </ElSelect>
         <ElButton class="btn btn-primary btn-sm" :disabled="rechargeOrdersLoading" @click="rechargeOrdersPage === 1 ? loadAdminRechargeOrders() : rechargeOrdersPage = 1">{{ tr('查询') }}</ElButton>
         <TimeRangePicker
-          v-model="rechargeOrdersExportRange"
+          :model-value="rechargeOrdersExportRange"
+          @update:model-value="setWindow"
           align="left"
           :presets="billingPresets"
           :time-zone="adminSession.timeZone"
@@ -310,7 +333,11 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         </ElButton>
       </div>
     </div>
-    <div v-if="csvExportError" style="padding: 10px 16px 0">
+    <div v-if="limited" class="u-inset-header u-actions-group">
+      <span class="sub">{{ tr('按下单时间筛选订单与导出结果') }}</span>
+      <ElButton link type="primary" @click="setWindow()">{{ tr('查看全部日期') }}</ElButton>
+    </div>
+    <div v-if="csvExportError" class="u-inset-header">
       <ElAlert type="error" :closable="false" show-icon role="alert">{{ csvExportError }}</ElAlert>
     </div>
     <div class="table-wrap">
@@ -334,7 +361,7 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         </ElTableColumn>
         <ElTableColumn :label="tr('渠道与商品')">
           <template #default="{ row: { order: o } }">
-            <div style="display: flex; gap: 4px; align-items: center; flex-wrap: wrap">
+            <div class="u-actions u-gap-2">
               <ElTag type="info" effect="light" size="small">{{ formatRechargeChannel(o.channel) }}</ElTag>
               <ElTag v-if="o.channel === 'creem' && o.creemTestMode" type="warning" effect="light" size="small">{{ tr('测试') }}</ElTag>
             </div>
@@ -343,22 +370,22 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         </ElTableColumn>
         <ElTableColumn :label="tr('本金 / 赠金')">
           <template #default="{ row: { order: o } }">
-            <div class="num" style="white-space: nowrap">
-              <div style="font-weight: 600" :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</div>
-              <div v-if="o.bonusAmount && !isExactZero(o.bonusAmount)" style="font-size: 11.5px; color: var(--ok)"
+            <div class="num u-nowrap">
+              <div class="u-semibold" :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</div>
+              <div v-if="o.bonusAmount && !isExactZero(o.bonusAmount)" class="u-size-12 u-ok"
                 :title="formatExactDecimal(o.bonusAmount, o.currency)">{{ tr('+ 赠 {0}', formatSummaryMoney(o.bonusAmount, o.currency)) }}</div>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('实付 / 税额')">
           <template #default="{ row: { order: o, receipt } }">
-            <div class="num" style="font-size: 12px; white-space: nowrap">
+            <div class="num u-size-12 u-nowrap">
               <template v-if="receipt">
                 <div :title="formatExactDecimal(receipt.paid, o.currency)">{{ formatSummaryMoney(receipt.paid, o.currency) }}</div>
                 <div class="id-sub" :title="formatExactDecimal(receipt.tax, o.currency)">{{ tr('税 {0}', formatSummaryMoney(receipt.tax, o.currency)) }}</div>
               </template>
-              <span v-else-if="o.channel === 'creem'" style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
-              <span v-else style="color: var(--text-muted)">—</span>
+              <span v-else-if="o.channel === 'creem'" class="u-muted">{{ tr('待签名回执') }}</span>
+              <span v-else class="u-muted">—</span>
             </div>
           </template>
         </ElTableColumn>
@@ -370,7 +397,7 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         </ElTableColumn>
         <ElTableColumn :label="tr('操作')">
           <template #default="{ row: { order: o } }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <div class="row-actions">
                 <ElButton class="btn btn-sm" @click="openAdminOrderDetail(o)"><Eye :size="12" /><span>{{ tr('详情') }}</span></ElButton>
                 <ElButton class="btn btn-sm" @click="canManageFinance && emit('navigate', 'billing', orderContext(o, adminSession.timeZone))">{{ tr('当日账单') }} <ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
@@ -398,7 +425,7 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
       <div class="modal-header">
         <div>
           <h3>{{ tr('充值订单详情') }}</h3>
-          <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ rechargeOrderDetail.orderId }}</div>
+          <div class="mono u-caption u-mt-1">{{ rechargeOrderDetail.orderId }}</div>
         </div>
         <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="dismissOrder"><X :size="16" /></ElButton>
       </div>
@@ -406,10 +433,10 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
         <div class="summary-grid">
           <div class="summary-cell"><div class="hint">{{ tr('状态') }}</div><div><ElTag :type="rechargeStatusTagType(rechargeOrderDetail.status)" effect="light" size="small">{{ formatRechargeStatus(rechargeOrderDetail.status) }}</ElTag></div></div>
           <div class="summary-cell"><div class="hint">{{ tr('渠道') }}</div><div>{{ formatRechargeChannel(rechargeOrderDetail.channel) }} <ElTag v-if="rechargeOrderDetail.creemTestMode" type="warning" effect="light" size="small">testMode</ElTag></div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('锁定本金') }}</div><div class="num" style="font-weight: 650">{{ formatExactDecimal(rechargeOrderDetail.amount, rechargeOrderDetail.currency) }}</div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('锁定赠金') }}</div><div class="num" style="font-weight: 650; color: var(--ok)">{{ formatExactDecimal(rechargeOrderDetail.bonusAmount, rechargeOrderDetail.currency) }}</div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('目标团队') }}</div><div class="mono" style="font-size: 12px; word-break: break-all">{{ rechargeOrderDetail.teamId }}</div></div>
-          <div class="summary-cell"><div class="hint">{{ tr('付款人 ID') }}</div><div class="mono" style="font-size: 12px; word-break: break-all">{{ rechargeOrderDetail.payerId }}</div></div>
+          <div class="summary-cell"><div class="hint">{{ tr('锁定本金') }}</div><div class="num u-semibold">{{ formatExactDecimal(rechargeOrderDetail.amount, rechargeOrderDetail.currency) }}</div></div>
+          <div class="summary-cell"><div class="hint">{{ tr('锁定赠金') }}</div><div class="num u-semibold u-ok">{{ formatExactDecimal(rechargeOrderDetail.bonusAmount, rechargeOrderDetail.currency) }}</div></div>
+          <div class="summary-cell"><div class="hint">{{ tr('目标团队') }}</div><div class="mono u-size-12 u-break-all">{{ rechargeOrderDetail.teamId }}</div></div>
+          <div class="summary-cell"><div class="hint">{{ tr('付款人 ID') }}</div><div class="mono u-size-12 u-break-all">{{ rechargeOrderDetail.payerId }}</div></div>
           <div v-if="rechargeOrderDetail.channel === 'creem'" class="summary-cell"><div class="hint">{{ tr('Creem 商品快照') }}</div><div class="mono">{{ rechargeOrderDetail.creemProductId || '—' }}</div></div>
           <div v-if="rechargeOrderDetail.channel === 'creem'" class="summary-cell">
             <div class="hint">{{ tr('回执实付 / 税额') }}</div>
@@ -417,10 +444,10 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
               <template v-if="detailReceipt">
                 {{ tr('{0}（税 {1}）', formatExactDecimal(detailReceipt.paid, rechargeOrderDetail.currency), formatExactDecimal(detailReceipt.tax, rechargeOrderDetail.currency)) }}
               </template>
-              <span v-else style="color: var(--text-muted)">{{ tr('待签名回执') }}</span>
+              <span v-else class="u-muted">{{ tr('待签名回执') }}</span>
             </div>
           </div>
-          <div class="summary-cell" style="grid-column: 1 / -1"><div class="hint">{{ tr('第三方流水号') }}</div><div class="mono" style="word-break: break-all">{{ rechargeOrderDetail.providerTradeNo || tr('尚未回填') }}</div></div>
+          <div class="summary-cell form-wide"><div class="hint">{{ tr('第三方流水号') }}</div><div class="mono u-break-all">{{ rechargeOrderDetail.providerTradeNo || tr('尚未回填') }}</div></div>
           <div class="summary-cell"><div class="hint">{{ tr('创建时间') }}</div><div class="num">{{ fmtTime(rechargeOrderDetail.createTime) }}</div></div>
           <div class="summary-cell"><div class="hint">{{ tr('支付 / 过期时间') }}</div><div class="num">{{ rechargeOrderDetail.paidAt ? fmtTime(rechargeOrderDetail.paidAt) : tr('过期 {0}', fmtTime(rechargeOrderDetail.expiresAt)) }}</div></div>
         </div>
@@ -462,7 +489,7 @@ defineExpose({ load: loadAdminRechargeOrders, loading: rechargeOrdersLoading })
 </template>
 
 <style scoped>
-.manual-complete { display: grid; gap: 12px; border-top: 1px solid var(--border); padding-top: 14px; }
+.manual-complete { display: grid; gap: var(--space-4); border-top: 1px solid var(--border); padding-top: var(--space-5); }
 .order-detail .modal-body > * { flex-shrink: 0; }
 .order-detail .modal-footer { flex-wrap: wrap; }
 </style>

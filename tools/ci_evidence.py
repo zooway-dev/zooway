@@ -118,6 +118,8 @@ def full_main(repo, sha, runs, get):
     ui_steps = {"Run frontend tests", "Build live and demo bundles", "Reject demo data in live JavaScript",
                 "Check bilingual layouts in Chrome"}
     require(all(ui_steps <= steps and REUSED not in steps for steps in frontend.values()), "incomplete frontend")
+    require({"Enforce Element Plus component guardrails and Tier-3 ratchet", "Enforce Design Tokens"}
+            <= frontend["control-fe"], "missing frontend guardrails")
     require(backend.keys() == BACKEND_JOBS and "Compile main and test classes and package once" in backend["build"],
             "incomplete backend")
     for name, steps in backend.items():

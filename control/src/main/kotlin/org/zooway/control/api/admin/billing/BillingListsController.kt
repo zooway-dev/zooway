@@ -27,10 +27,13 @@ internal class BillingListsController(
               @RequestParam publicModel: String? = null, @RequestParam protocol: String? = null,
               @RequestParam endpointId: String? = null, @RequestParam credentialKind: String? = null,
               @RequestParam(defaultValue="false") pendingOnly: Boolean = false,
-              @RequestParam memberId: UUID? = null): Map<String,Any?> {
+              @RequestParam memberId: UUID? = null, @RequestParam lossEndpoint: String? = null,
+              @RequestParam lossCurrency: String? = null): Map<String,Any?> {
         credentials.admin(request)
         if (memberId != null) credentials.verifyOperatorRead(request, "/admin/accounts/teams")
+        if (lossEndpoint != null || lossCurrency != null) credentials.verifyOperatorRead(request, "/admin/billing/recharge/orders")
         val window = if (pendingOnly && from == null && to == null) null else HistoryWindow.require(from,to)
-        return bills.bills(teamId, window, status, page, size, publicModel, protocol, endpointId, credentialKind, pendingOnly, memberId)
+        return bills.bills(teamId, window, status, page, size, publicModel, protocol, endpointId, credentialKind,
+            pendingOnly, memberId, lossEndpoint, lossCurrency)
     }
 }

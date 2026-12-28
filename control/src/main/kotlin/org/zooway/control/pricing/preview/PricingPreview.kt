@@ -15,10 +15,12 @@ import org.zooway.control.pricing.Rates
 import org.zooway.control.pricing.Tariff
 import org.zooway.control.pricing.inferenceQuantities
 import org.zooway.control.pricing.mediaLimitJson
+import org.zooway.control.pricing.missingBaseRates
 import org.zooway.control.pricing.nativeRateUnit
 import org.zooway.control.pricing.prepaidImageApis
 import org.zooway.control.pricing.priceNativeLines
 import org.zooway.control.pricing.priceUsage
+import org.zooway.control.pricing.realtimeUnits
 import org.zooway.control.pricing.seedreamTiers
 import tools.jackson.databind.JsonNode
 import java.math.BigDecimal
@@ -86,8 +88,6 @@ internal data class PricingPreviewInput(
     }
 }
 
-internal val realtimeUnits = setOf("textInput", "audioInput", "cachedTextInput", "cachedAudioInput", "textOutput", "audioOutput")
-
 /** A native sample is one billable component. Do not infer dimensions, duration or a transcript from another unit. */
 internal data class SampleUsage(val tokens: JsonNode? = null, val native: NativeQuantity? = null) {
     fun appliesTo(api: String, provider: String): Boolean {
@@ -151,29 +151,8 @@ internal data class SampleUsage(val tokens: JsonNode? = null, val native: Native
         // Accounting can use zero for an unpriced purchase unit. The simulator must also flag that missing cost.
         val exact = if (result != null && tariff.defaultUnitPrice != null) charge(tariff.copy(defaultUnitPrice = null), discount, api) else result
         val issue = if (exact == null) null else exact.detail["reason"]?.toString()
-        val ready = if (exact != null) exact.status == "priced" else hasRates(tariff, api)
+        val ready = if (exact != null) exact.status == "priced" else tariff.rates.missingBaseRates(api)?.isEmpty() == true
         return Estimate(tariff.currency, result?.amount, ready, issue)
-    }
-
-    private fun hasRates(tariff: Tariff, api: String): Boolean {
-        val rates = tariff.rates
-        val units = rates.native.keys
-        return when {
-            ChatApi.entries.any { it.profile == api } || api == "openai-batch" ->
-                rates.cacheHit != null && rates.cacheMiss != null && rates.output != null
-            api == "ark-images" -> "imageOutput" in units || seedreamTiers.all { "imageOutput.${it}px" in units }
-            api in prepaidImageApis -> units.any { it.startsWith("imageOutput.") && !it.endsWith("px") }
-            api == "dashscope-video" -> units.any { it == "videoSecond" || it.startsWith("videoSecond.") }
-            api == "ark-video" -> units.any { it.startsWith("videoOutputTokens.") }
-            api == RealtimeFunding.API -> units.containsAll(realtimeUnits)
-            api in InferenceApi.IDS && "inferenceCall" in units -> true
-            api == InferenceApi.EMBEDDINGS.id -> "textInput" in units
-            api == InferenceApi.RERANK.id -> "rerankSearchUnit" in units
-            api == InferenceApi.SPEECH.id -> "speechCharacter" in units
-            api == InferenceApi.TRANSCRIPTIONS.id || api == InferenceApi.TRANSLATIONS.id ->
-                "transcriptionSecond" in units || units.containsAll(listOf("audioInput", "textInput", "textOutput"))
-            else -> false
-        }
     }
 }
 
@@ -201,5 +180,8 @@ internal data class PricingPreview(
         val saleMode: String?, val saleCardId: String?, val saleReady: Boolean, val currency: String?,
         val saleAmount: BigDecimal?, val grossProfit: BigDecimal?, val reasons: List<String>, val admissionIssues: List<String>,
         val saleUnitRates: Rates? = null,
+        val missingPurchaseRates: List<String> = emptyList(),
+        val providerName: String? = null, val upstreamModel: String? = null,
+        val purchaseRateReason: String? = null,
     )
 }

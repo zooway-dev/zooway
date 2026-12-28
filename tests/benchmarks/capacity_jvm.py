@@ -58,14 +58,23 @@ def wait_ready(port, proc, log):
     raise RuntimeError(f"Failed readiness. {log.read_text(errors='replace')[-2400:]}")
 
 
-def configure_db(case, config, admin, mock):
+def configure_db(case, config, admin, mock, *, comparison=False):
     setup = case / "setup"
     setup.mkdir()
     fixed = dict(config, JAVA_TOOL_OPTIONS="-Xms128m -Xmx1024m -XX:ActiveProcessorCount=2",
                  GATEWAY_CONTROL_EMBEDDED_PORT=str(unused_port()), ZOOWAY_LOG_DIR=str(setup/"logs"))
     # A scaling Pod sees an existing, published channel. Let a different JVM obtain
     # the real Protocol validation before timing. No model request warms the measured JVM.
+    if comparison:
+        # The new endpoint needs Protocol approval, then a second directory refresh.
+        # Only the disposable setup JVM polls faster. Measured processes retain their defaults.
+        fixed.update(CONTROL_CATALOG_REFRESH_INTERVAL="150ms", GATEWAY_ACCOUNTS_REFRESH_INTERVAL="150ms")
     with service("gateway", fixed, setup, real_catalog=True) as port:
+        if comparison:
+            from benchmarks import capacity_conversation
+            team, key = capacity_conversation.configure(port, mock, admin)
+            wait_for_model_key(port, key, [capacity_conversation.MODEL])
+            return team, key
         team, key = configure(port, mock, admin)
         wait_for_model_key(port, key, [MODEL])
         return team, key

@@ -64,24 +64,24 @@ function onSizeChange(next) {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 11px 16px;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
   border-top: 1px solid var(--border-subtle);
   background: var(--surface);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .pg-compact {
-  padding: 8px 12px;
+  padding: var(--space-3) var(--space-4);
   background: var(--surface-subtle);
 }
 .pg-info strong {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .pg-mini-label {
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
 </style>

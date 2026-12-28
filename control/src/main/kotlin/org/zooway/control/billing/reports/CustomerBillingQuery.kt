@@ -18,6 +18,27 @@ import tools.jackson.databind.node.ObjectNode
 // The original request stays available for wallet reconciliation after its native bill takes over the sale.
 internal const val CUSTOMER_BILLING_ROW = "r.hold_native_billing_id=''"
 
+internal const val NON_TEST_ORDER = """NOT o.creem_test_mode AND (o.channel<>'stripe' OR
+    NOT starts_with(o.checkout_session_id,'cs_test_') AND NOT starts_with(o.provider_trade_no,'cs_test_'))"""
+
+// A paid order alone is not wallet evidence. A manual retry of an already credited
+// callback is harmless, while manual completion of an unpaid order cannot verify checkout.
+internal const val PERSONAL_CREDITS = """(
+    SELECT o.team_id,o.payer_id,o.id,o.amount,o.currency,c.create_time,o.channel,o.channel_version,
+        o.offer_id,o.creem_product_id
+    FROM recharge_order o
+    JOIN referral_profile p ON p.user_id=o.payer_id AND p.personal_team_id=o.team_id AND NOT p.deleted
+    JOIN billing_wallet w ON w.team_id=o.team_id AND w.currency=o.currency AND NOT w.deleted
+    JOIN billing_wallet_entry c ON c.kind='recharge' AND c.reference=o.id::text AND c.team_id=o.team_id
+        AND c.amount=o.amount AND NOT c.deleted AND c.create_time>=o.paid_at
+    WHERE NOT o.deleted AND o.status='paid' AND $NON_TEST_ORDER AND o.amount>0
+      AND o.provider_trade_no<>'' AND o.paid_at>timestamptz 'epoch'
+      AND (o.channel<>'stripe' OR starts_with(o.provider_trade_no,'cs_live_')
+        AND length(o.provider_trade_no)>8 AND o.checkout_session_id IN ('',o.provider_trade_no))
+      AND NOT EXISTS (SELECT FROM operator_audit m WHERE m.target_id=o.id::text AND m.target_type='recharge_order'
+          AND m.action='recharge.manually_completed' AND m.summary->>'alreadyPaid'='false' AND NOT m.deleted)
+)"""
+
 // A team can switch modes. Use the same historical evidence in single receipts and period totals.
 internal const val HISTORICAL_BILLING_MODE = """CASE WHEN e.reference IS NOT NULL THEN 'PREPAID'
     WHEN r.hold_deleted THEN ''

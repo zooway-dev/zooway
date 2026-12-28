@@ -12,6 +12,7 @@ import { reportTeamItems, requestContext, teamChoices } from '../components/repo
 import { adminSession, controlApi, fmtMoney, fmtTime, hasAnyPerm, hasPerm, uuid } from '../api/client.js'
 import { useControlPage } from '../api/useControlPage.js'
 import { contextRange } from '../utils/routeContext.js'
+import { reviewBillFilter } from '../utils/retailReview.js'
 import { purchasePlaceholder } from '../utils/guideReceipt.js'
 import {
   checkedAmount, checkedCurrency, compareDecimalStrings, dismissTip, formatBillingStatus, formatChargeMoney, formatExactDecimal, formatSummaryMoney,
@@ -141,6 +142,12 @@ const { total: pendingTotal } = pendingList
 
 // All Billing Requests tab (unified with pending review filter)
 const reqRange = ref(contextRange(props.initialFilter, '7d', adminSession.timeZone))
+const reviewFilter = ref(canManageFinance.value ? reviewBillFilter(props.initialFilter) : null)
+function clearReviewFilter() {
+  reviewFilter.value = null
+  if (reqPage.value === 1) loadBillingRequests()
+  else reqPage.value = 1
+}
 const reqFilter = reactive({
   teamId: props.initialFilter.teamId || '',
   status: '',
@@ -190,6 +197,7 @@ const { items: reqRows, total: reqTotal, loading: reqLoading, load: fetchRequest
   const { from, to } = resolveTimeRange(reqRange.value, { timeZone: adminSession.timeZone })
   const data = await controlApi.listBillingRequests({
     teamId: reqFilter.teamId.trim() || undefined, status: reqFilter.status || undefined,
+    ...reviewFilter.value,
     from, to, page: reqPage.value, size: reqPageSize.value,
   })
   return { items: data?.items || [], total: data?.total ?? data?.items?.length ?? 0 }
@@ -650,12 +658,14 @@ onBeforeUnmount(() => { active = false; clearInspect() })
 watch([canManageFinance, () => hasPerm('audit'), () => adminSession.userId, () => adminSession.mode,
   () => adminSession.pendingWalletEntries], ([allowed]) => {
   clearInspect()
+  if (!allowed) reviewFilter.value = null
   inspectDialog.value?.close()
   if (!allowed && ['rechargeChannels', 'rechargeOffers', 'rechargeOrders', 'referrals', 'checkinPolicy'].includes(tab.value)) tab.value = 'requests'
 }, { flush: 'sync' })
 watch([reqPage, reqPageSize], () => { if (tab.value === 'requests') loadBillingRequests() })
 watch(() => props.initialFilter, (filter) => {
   const next = resolveTab(filter)
+  reviewFilter.value = canManageFinance.value ? reviewBillFilter(filter) : null
   const pendingNext = isPendingFilter(filter)
   if (next !== tab.value) tab.value = next
   if (next === 'requests' && (filter?.tab === 'pending' || filter?.tab === 'requests' || filter?.pending != null)) {
@@ -671,7 +681,9 @@ watch(() => props.initialFilter, (filter) => {
 }, { deep: true })
 watch(tab, () => {
   ++inspectRevision
-  loadActiveTab()
+  // On navigation the order panel applies its new filters after receiving props.
+  // An earlier parent load here would also request the previous, unfiltered page.
+  if (tab.value !== 'rechargeOrders') loadActiveTab()
   csvExportError.value = ''
 })
 </script>
@@ -679,16 +691,15 @@ watch(tab, () => {
 <template>
   <div>
     <div class="page-head">
-      <div style="flex: 1; min-width: 260px">
+      <div class="u-grow u-min-w-entity">
         <h1>{{ billingPageMeta.title }}</h1>
         <p>{{ billingPageMeta.subtitle }}</p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex-shrink: 0">
+      <div class="u-actions-group u-fixed">
         <template v-if="isBillTab">
           <ElInput
             v-model="inspectId"
-            class="mono"
-            style="width: 240px"
+            class="mono u-w-field"
             :placeholder="tr('按 Request ID 单查账单…')"
             @keydown.enter="openInspect(inspectId)"
           >
@@ -708,9 +719,9 @@ watch(tab, () => {
 
     <!-- 1. All Billing Requests (with quick pending-review filter) -->
     <div v-if="tab === 'requests'" class="card">
-      <div class="card-header" style="flex-wrap: wrap; gap: 8px">
-        <div style="display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap">
-          <h2 style="display: inline-flex; align-items: center; gap: 6px; margin: 0">
+      <div class="card-header u-wrap u-gap-3">
+        <div class="u-inline-row u-gap-3 u-wrap">
+          <h2 class="u-inline-row-group u-m-0">
             <span>{{ reqFilter.pendingOnly ? tr('待核账单队列') : tr('全部账单') }}</span>
             <ContextTip
               v-if="reqFilter.pendingOnly"
@@ -733,7 +744,7 @@ watch(tab, () => {
           </h2>
           <ElSegmented v-model="reqScope" size="small" :options="reqScopeOptions" :aria-label="tr('账单范围')" />
         </div>
-        <div style="display: flex; min-width: 0; gap: 8px; flex-wrap: wrap; align-items: center">
+        <div class="u-actions-group u-min-w-zero">
           <template v-if="!reqFilter.pendingOnly">
             <TimeRangePicker
               v-model="reqRange"
@@ -749,7 +760,7 @@ watch(tab, () => {
             @submit="reqPage === 1 ? loadBillingRequests() : reqPage = 1" />
           <ElSelect
             v-model="reqFilter.status"
-            style="width: 240px"
+            class="u-w-field"
             popper-class="zw-select-popper"
             :empty-values="[null, undefined]"
             :placeholder="reqFilter.pendingOnly ? tr('全部待核状态') : tr('全部对客状态')"
@@ -767,20 +778,26 @@ watch(tab, () => {
             <ElOption v-if="!reqFilter.pendingOnly" value="waived" :label="tr('已豁免 (waived)')" />
           </ElSelect>
           <ElButton type="primary" size="small" native-type="button" :disabled="reqLoading" @click="reqPage === 1 ? loadBillingRequests() : reqPage = 1">{{ tr('查询') }}</ElButton>
-          <ElButton v-if="canManageFinance && !reqFilter.pendingOnly" size="small" native-type="button" :disabled="!!csvExportingKind" @click="exportFinanceCsv('requests')">
+          <ElButton v-if="canManageFinance && !reqFilter.pendingOnly && !reviewFilter" size="small" native-type="button" :disabled="!!csvExportingKind" @click="exportFinanceCsv('requests')">
             <Download :size="13" />
             <span>{{ csvExportingKind === 'requests' ? tr('导出中…') : tr('导出 CSV') }}</span>
           </ElButton>
         </div>
       </div>
-      <div v-if="csvExportError" style="padding: 10px 16px 0">
+      <div v-if="!reqFilter.pendingOnly && reviewFilter" class="u-inset-header u-actions-group">
+        <span>{{ reviewFilter.publicModel }}</span>
+        <span v-if="reviewFilter.lossEndpoint">{{ tr('采购渠道 {0} · {1}', reviewFilter.lossEndpoint, reviewFilter.lossCurrency) }}</span>
+        <ElButton link type="primary" @click="clearReviewFilter">{{ tr('清除经营筛选') }}</ElButton>
+        <span class="sub">{{ tr('清除后可按常规条件导出。') }}</span>
+      </div>
+      <div v-if="csvExportError" class="u-inset-header">
         <ElAlert type="error" :closable="false" show-icon role="alert">{{ csvExportError }}</ElAlert>
       </div>
       <div class="table-wrap">
         <ElTable :data="reqRows" class="zw-table requests-table" :empty-text="reqFilter.pendingOnly ? tr('当前无待核账单。') : tr('该筛选条件下无账单记录。')">
           <ElTableColumn label="Request ID" min-width="200">
             <template #default="{ row: r }">
-              <div class="mono" style="font-weight: 600">
+              <div class="mono u-semibold">
                 <ElTooltip v-if="hasPerm('audit')" :content="tr('点击跳转到全链路诊断：{0}', r.requestId)">
                   <button class="link-btn mono trace-link" type="button" :aria-label="tr('全链路诊断 · {0}', r.requestId)" @click="goTrace(r.requestId, r)">
                     <span class="id-ellipsis req-id-ell">{{ r.requestId }}</span> {{ tr('全链路') }} <ArrowUpRight :size="14" aria-hidden="true" />
@@ -793,7 +810,7 @@ watch(tab, () => {
           </ElTableColumn>
           <ElTableColumn :label="tr('团队 ID / 后付账款')" min-width="150">
             <template #default="{ row: r }">
-              <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">
+              <span class="mono u-caption">
                 <ElTooltip v-if="r.teamId && (canManageFinance || hasPerm('audit'))" :content="tr('查看 {0} 的团队累计后付账款', r.teamId)">
                   <button type="button" class="link-btn mono id-ellipsis team-id-ell" :disabled="postpaidLoading" @click="showPostpaid(r.teamId)">{{ r.teamId }}</button>
                 </ElTooltip>
@@ -808,7 +825,7 @@ watch(tab, () => {
           </ElTableColumn>
           <ElTableColumn :label="tr('账单状态')" min-width="170">
             <template #default="{ row: r }">
-              <div style="display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap">
+              <div class="u-inline-row-group u-wrap">
                 <ElTag v-if="r.pendingSide" type="info" effect="light" size="small">{{ r.pendingSide === 'sale' ? tr('对客') : r.pendingSide === 'purchase' ? tr('采购') : tr('对客') + ' / ' + tr('采购') }}</ElTag>
                 <ElTag :type="!r.pendingSide && r.saleStatus === 'priced' ? 'success' : 'warning'" effect="light" size="small">{{ billStatus(r) }}</ElTag>
               </div>
@@ -816,7 +833,7 @@ watch(tab, () => {
           </ElTableColumn>
           <ElTableColumn :label="tr('应收金额')" min-width="120">
             <template #default="{ row: r }">
-              <span class="num" style="white-space: nowrap">
+              <span class="num u-nowrap">
                 <ElTooltip :content="isUnknownSentinel(r.saleAmount) ? tr('未知 / 不计费') : formatExactDecimal(r.saleAmount, r.saleCurrency || 'CNY')">
                   <span>{{ formatChargeMoney(r.saleAmount, r.saleCurrency || 'CNY') }}</span>
                 </ElTooltip>
@@ -833,7 +850,7 @@ watch(tab, () => {
           </ElTableColumn>
           <ElTableColumn :label="tr('受理时间')" min-width="150">
             <template #default="{ row: r }">
-              <span class="num" style="white-space: nowrap">{{ fmtTime(r.acceptedAt) }}</span>
+              <span class="num u-nowrap">{{ fmtTime(r.acceptedAt) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')" min-width="210">
@@ -865,7 +882,7 @@ watch(tab, () => {
     <div v-else-if="tab === 'alerts'" class="card">
       <div class="card-header">
         <div>
-          <h2 style="display: inline-flex; align-items: center; gap: 6px">
+          <h2 class="u-inline-row-group">
             <span>{{ tr('超时未结清预扣冻结') }}</span>
             <ContextTip
               tone="warn"
@@ -881,13 +898,12 @@ watch(tab, () => {
       <div v-if="!overdueTipDismissed" class="scenario-guide">
         <div class="sg-head">
           <div class="sg-title">
-            <AlertTriangle :size="14" style="color: var(--warn); flex-shrink: 0" />
+            <AlertTriangle :size="14" class="u-warn u-fixed" />
             <strong>{{ tr('为什么会出现超时冻结？该如何 3 步处置？') }}</strong>
           </div>
           <ElTooltip :content="tr('关闭后记住选择，随时可悬停标题旁 (i) 图标重新查看')">
             <ElButton
-              class="btn btn-ghost btn-sm"
-              style="height: 24px; padding: 0 7px; font-size: 11.5px; color: var(--text-secondary)"
+              class="btn btn-ghost btn-sm u-compact-action u-secondary"
               @click="hideOverdueTip"
             >
               <span>{{ tr('不再自动展开') }}</span>
@@ -937,7 +953,7 @@ watch(tab, () => {
               <span class="mono">{{ t.oldestGatewayInstance || '—' }}</span> · <ElTag type="warning" effect="light" size="small" :title="t.oldestSaleStatus">{{ formatBillingStatus(t.oldestSaleStatus) }}</ElTag>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="tr('核查与处置')" min-width="280">
+          <ElTableColumn :label="tr('核查与处置')" min-width="344">
             <template #default="{ row: t }">
               <div class="row-actions">
                 <ElButton size="small" native-type="button" @click="openInspect(t.oldestRequestId)">
@@ -951,7 +967,7 @@ watch(tab, () => {
                   </ElButton>
                 </ElTooltip>
                 <ElTooltip v-if="canManageFinance" :content="hasReleaseAmount(t) ? '' : tr('无法确认单笔冻结金额，请刷新后核对。')" :disabled="hasReleaseAmount(t)">
-                  <span style="display: inline-flex">
+                  <span class="u-inline-flex">
                     <ElButton size="small" type="danger" plain native-type="button"
                       :disabled="releaseBusy || !hasReleaseAmount(t)" @click="openReleaseModal(t)">
                       <Unlock :size="13" :stroke-width="1.8" />
@@ -976,11 +992,13 @@ watch(tab, () => {
       @trace="goTrace"
       @copy="copyExact"
     />
-    <PaymentSettingsTabs v-if="canManageFinance" ref="paymentSettings" :tab="tab" :can-manage-finance="canManageFinance" @toast="toast" />
+    <PaymentSettingsTabs v-if="canManageFinance" ref="paymentSettings" :tab="tab" :can-manage-finance="canManageFinance"
+      @toast="toast" @navigate="(...args) => emit('navigate', ...args)" />
     <RechargeOrdersTab
       v-if="canManageFinance"
       ref="rechargeOrders" :tab="tab" :can-manage-finance="canManageFinance" :initial-team-id="orderFilter.teamId"
       :initial-order-id="orderFilter.orderId"
+      :initial-filter="orderFilter"
       :billing-presets="billingPresets"
       :csv-export-error="csvExportError"
       :csv-exporting-kind="csvExportingKind"
@@ -1035,9 +1053,9 @@ watch(tab, () => {
           </ElButton>
           <div>
             <h3>{{ releaseBill ? tr('核对冻结请求的账单') : tr('账单全景与调账') }}</h3>
-            <div class="mono" style="color: var(--text-muted); margin-top: 2px">{{ inspectId }}</div>
+            <div class="mono u-muted u-mt-1">{{ inspectId }}</div>
           </div>
-          <div style="display: flex; align-items: center; gap: 8px">
+          <div class="u-row u-gap-3">
             <ElButton v-if="hasPerm('audit')" class="btn btn-sm" @click="goTrace(inspectId, inspectData || {})">
               <ArrowUpRight :size="14" aria-hidden="true" />
               <span>{{ tr('查全链路日志') }}</span>
@@ -1093,7 +1111,7 @@ watch(tab, () => {
             <div class="summary-cell"><div class="hint">{{ tr('应收状态') }}</div><div><ElTag type="primary" effect="light" size="small">{{ formatBillingStatus(inspectData.saleStatus) }}</ElTag></div></div>
             <div class="summary-cell">
               <div class="hint">{{ tr('应收金额') }}</div>
-              <div class="num" style="font-weight: 650">
+              <div class="num u-semibold">
                 <ElTooltip :content="isUnknownSentinel(inspectData.saleAmount) ? tr('未知 / 不计费') : formatExactDecimal(inspectData.saleAmount, inspectData.saleCurrency || 'CNY')">
                   <span>{{ fmtMoney(inspectData.saleAmount, inspectData.saleCurrency || 'CNY', { sentinelUnknown: true }) }}</span>
                 </ElTooltip>
@@ -1141,7 +1159,7 @@ watch(tab, () => {
                       <template v-else>
                         <ElTag :type="att.purchaseStatus === 'priced' ? 'success' : 'warning'" effect="light" size="small">{{ formatBillingStatus(att.purchaseStatus) }}</ElTag>
                         <ElTooltip v-if="att.purchaseAmount != null" :content="isUnknownSentinel(att.purchaseAmount) ? tr('未知') : formatExactDecimal(att.purchaseAmount, att.purchaseCurrency || 'CNY')">
-                          <span style="margin-left: 6px">{{ fmtMoney(att.purchaseAmount, att.purchaseCurrency || 'CNY', { sentinelUnknown: true }) }}</span>
+                          <span class="u-ml-2">{{ fmtMoney(att.purchaseAmount, att.purchaseCurrency || 'CNY', { sentinelUnknown: true }) }}</span>
                         </ElTooltip>
                         <ElButton v-if="att.purchaseAmount != null && !isUnknownSentinel(att.purchaseAmount)"
                           class="btn btn-ghost btn-sm btn-icon copy-inline-btn"
@@ -1221,7 +1239,7 @@ watch(tab, () => {
                 </ElTableColumn>
                 <ElTableColumn :label="tr('尝试')">
                   <template #default="{ row: a }">
-                    <span class="mono" style="font-size: 11.5px">{{ a.attemptId || '—' }}</span>
+                    <span class="mono u-size-12">{{ a.attemptId || '—' }}</span>
                   </template>
                 </ElTableColumn>
                 <ElTableColumn :label="tr('原因')">
@@ -1231,7 +1249,7 @@ watch(tab, () => {
             </div>
           </section>
 
-          <div style="display: flex; justify-content: flex-end">
+          <div class="u-flex u-end">
             <ElButton class="btn btn-sm btn-ghost" :aria-expanded="showRawEvidence" aria-controls="bill-evidence" @click="showRawEvidence = !showRawEvidence">
               <Code2 :size="13" :stroke-width="1.8" />
               <span>{{ showRawEvidence ? tr('收起原始取证快照') : tr('展开原始取证快照 ({0} 条)', (inspectData.evidence || []).length) }}</span>
@@ -1247,28 +1265,28 @@ watch(tab, () => {
         <div class="modal-header">
           <div>
             <h3>{{ tr('确认人工释放超时预扣冻结') }}</h3>
-            <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ releaseForm.requestId }}</div>
+            <div class="mono u-caption u-mt-1">{{ releaseForm.requestId }}</div>
           </div>
           <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="dismissInspect"><X :size="16" /></ElButton>
         </div>
         <div class="modal-body">
           <div class="summary-grid">
             <div class="summary-cell"><div class="hint">{{ tr('受影响团队') }}</div><div><TeamName :name="releaseForm.teamName" :diagnostic="releaseForm.diagnosticTeam" /></div></div>
-            <div class="summary-cell"><div class="hint">{{ tr('待释放冻结金额') }}</div><div class="num" style="font-weight: 700; color: var(--danger)">{{ formatExactDecimal(releaseForm.amount, releaseForm.currency) }}</div></div>
+            <div class="summary-cell"><div class="hint">{{ tr('待释放冻结金额') }}</div><div class="num u-bold u-danger">{{ formatExactDecimal(releaseForm.amount, releaseForm.currency) }}</div></div>
             <div class="summary-cell"><div class="hint">{{ tr('账单当前状态') }}</div><div><ElTag type="warning" effect="light" size="small">{{ formatBillingStatus(releaseForm.saleStatus) }}</ElTag></div></div>
             <div class="summary-cell"><div class="hint">{{ tr('关联网关节点') }}</div><div class="mono">{{ releaseForm.gatewayInstance }}</div></div>
           </div>
 
           <ElAlert type="warning" :closable="false" show-icon>
             <strong>{{ tr('释放前核查与后果说明：') }}</strong>
-            <ul style="margin: 6px 0 0; padding-left: 18px; line-height: 1.6">
+            <ul class="u-before-hint u-pl-5 u-readable">
               <li>{{ tr('确认已先排查账单详情或全链路日志，且未能在账单内通过「重新核算」正常结清。') }}</li>
               <li>{{ tr('释放后，这笔冻结额度会') }}<strong>{{ tr('立即退回团队可用余额') }}</strong>{{ tr('；如确认客户未实际消费（如请求未发往上游或上游报错），属于正常恢复。') }}</li>
               <li>{{ tr('若上游后续迟到回传了有效用量，该笔账单会自动转入') }}<strong>{{ tr('「待核」') }}</strong>{{ tr('清单并提醒人工复核，不会静默漏账。') }}</li>
             </ul>
           </ElAlert>
 
-          <div style="display: flex; gap: 8px; flex-wrap: wrap">
+          <div class="u-flex u-gap-3 u-wrap">
             <ElButton ref="releaseTrigger" class="btn btn-sm" :disabled="releaseBusy || readingBill" @click="viewReleaseBill">
               <Eye :size="13" /><span>{{ tr('先去查看账单') }}</span>
             </ElButton>
@@ -1304,67 +1322,67 @@ watch(tab, () => {
 
 <style scoped>
 .billing-dialog .modal-body > * { flex-shrink: 0; }
-.billing-dialog .modal-header, .billing-dialog .card-header, .adjustment-note, .trace-review { flex-wrap: wrap; gap: 8px; }
+.billing-dialog .modal-header, .billing-dialog .card-header, .adjustment-note, .trace-review { flex-wrap: wrap; gap: var(--space-3); }
 .billing-dialog .mono { overflow-wrap: anywhere; }
-.trace-link { display: inline-flex; align-items: center; gap: 4px; }
+.trace-link { display: inline-flex; align-items: center; gap: var(--space-2); }
 .trace-link svg { flex: none; }
 .adjustment-fields {
   display: grid;
   grid-template-columns: 76px 128px minmax(120px, 1fr) minmax(150px, 2fr) auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .adjustment-fields :deep(.el-input) { min-width: 0; }
-.adjustment-note { width: auto; margin: 10px 16px 0; }
-.alert-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.adjustment-note { width: auto; margin: var(--space-3) var(--space-5) 0; }
+.alert-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); overflow-wrap: anywhere; }
 .alert-actions .btn { flex-shrink: 0; }
-@media (max-width: 820px) {
+@media (width < 840px) {
   .adjustment-fields { grid-template-columns: 76px minmax(0, 1fr); }
   .adjustment-fields > :nth-child(n+3) { grid-column: 1 / -1; }
 }
 .scenario-guide {
-  margin: 14px 16px 6px;
-  padding: 12px 14px;
-  border-radius: 10px;
+  margin: var(--space-5) var(--space-5) var(--space-2);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--warn-soft);
-  border: 1px solid rgba(255, 149, 0, 0.22);
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent);
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   line-height: 1.55;
 }
 .sg-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 .sg-title {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: var(--space-3);
 }
 .sg-cols {
   display: grid;
   grid-template-columns: 1fr 1.15fr;
-  gap: 14px;
+  gap: var(--space-5);
 }
-@media (max-width: 820px) {
+@media (width < 840px) {
   .sg-cols { grid-template-columns: 1fr; }
 }
 .sg-subhead {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--text);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-2);
 }
 .sg-list,
 .sg-steps {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
   color: var(--text-secondary);
 }
 
@@ -1372,29 +1390,29 @@ watch(tab, () => {
 :deep(.summary-grid) {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  gap: var(--space-3);
 }
 :deep(.summary-cell) {
-  padding: 10px 12px;
-  border-radius: 10px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 :deep(.summary-cell .hint) {
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
-  margin-bottom: 3px;
+  margin-bottom: var(--space-1);
 }
 :deep(.sub-box) {
-  padding: 12px 14px;
-  border-radius: 10px;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
 }
 :deep(.copy-inline-btn) {
-  margin-left: 4px;
+  margin-left: var(--space-2);
   opacity: 0.42;
-  transition: opacity 140ms ease;
+  transition: opacity var(--dur-fast) ease;
 }
 :deep(tr:hover .copy-inline-btn),
 :deep(.summary-cell:hover .copy-inline-btn),
@@ -1405,7 +1423,7 @@ watch(tab, () => {
 :deep(.requests-table th), :deep(.requests-table td),
 :deep(.tasks-table th), :deep(.tasks-table td),
 :deep(.native-table th), :deep(.native-table td) {
-  padding: 9px 10px;
+  padding: var(--space-3);
 }
 :deep(.id-row) {
   display: inline-flex;
@@ -1421,8 +1439,8 @@ watch(tab, () => {
   text-align: left;
 }
 :deep(.id-sub) {
-  margin-top: 2px;
-  font-size: 11.5px;
+  margin-top: var(--space-1);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .req-id-ell { max-width: 185px; }
@@ -1433,10 +1451,10 @@ watch(tab, () => {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
-  gap: 5px;
+  gap: var(--space-2);
 }
 :deep(.commerce-table th), :deep(.commerce-table td) {
-  padding: 9px 8px;
+  padding: var(--space-3);
 }
 :deep(.commerce-table th) {
   white-space: nowrap;
@@ -1446,15 +1464,15 @@ watch(tab, () => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 9px;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   cursor: pointer;
 }
-@media (max-width: 680px) {
+@media (width < 600px) {
   :deep(.summary-grid) { grid-template-columns: 1fr; }
 }
 </style>

@@ -2,7 +2,8 @@
 import { tr } from '../../i18n/index.js'
 import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue'
 import { CreditCard, Gift, Pencil, Plus, RefreshCw, SlidersHorizontal, X } from 'lucide-vue-next'
-import { controlApi } from '../../api/client.js'
+import { controlApi, fmtTime } from '../../api/client.js'
+import { channelStage } from '../../utils/retailReview.js'
 import {
   buildPaymentChannelPayload, buildRechargeOfferPayload,
   formatExactDecimal, formatRechargeChannel, formatSummaryMoney, isExactZero,
@@ -11,7 +12,7 @@ import EditorDialog from '../../../../common-fe/src/components/EditorDialog.vue'
 import { CURRENCY_CODES, CURRENCY_OPTIONS, ElAlert, ElButton, ElCheckbox, ElInput, ElSegmented, ElSwitch, ElTable, ElTableColumn, ElTag } from '../../utils/ui.js'
 
 const props = defineProps({ tab: String, canManageFinance: Boolean })
-const emit = defineEmits(['toast'])
+const emit = defineEmits(['toast', 'navigate'])
 const switchId = useId()
 const offerModeOptions = computed(() => [
   { value: 'fixed', label: tr('固定档') },
@@ -20,6 +21,7 @@ const offerModeOptions = computed(() => [
 
 // B2C Commerce: Payment Channels (finance)
 const payChannels = ref([])
+const channelCards = computed(() => payChannels.value.map(ch => ({ ch, stage: channelStage(ch) })))
 const payChannelsLoading = ref(false)
 const channelDialog = ref(null)
 const channelSaving = ref(false)
@@ -300,12 +302,12 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
 
 <template>
   <!-- 8. B2C Payment Channels Tab (finance) -->
-  <div v-if="tab === 'rechargeChannels' && canManageFinance" style="display: flex; flex-direction: column; gap: 16px">
+  <div v-if="tab === 'rechargeChannels' && canManageFinance" class="u-stack u-gap-5">
     <div class="card">
       <div class="card-header">
         <div>
-          <h2 style="display: inline-flex; align-items: center; gap: 6px"><CreditCard :size="15" style="color: var(--accent)" /><span>{{ tr('在线充值支付渠道配置') }}</span></h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
+          <h2 class="u-inline-row-group"><CreditCard :size="15" class="u-accent" /><span>{{ tr('在线充值支付渠道配置') }}</span></h2>
+          <div class="u-caption u-mt-1">
             {{ tr('管理易支付（EPay）、Stripe Checkout 与 Creem 收银台配置；所有商户密钥均为写专用加密托管，修改时留空即保留原值。') }}
           </div>
         </div>
@@ -315,16 +317,26 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
       </div>
       <div class="card-body">
         <div class="pay-channel-grid">
-          <div v-for="ch in payChannels" :key="ch.channel" class="pay-channel-card">
+          <div v-for="{ ch, stage } in channelCards" :key="ch.channel" class="pay-channel-card">
             <div class="pay-ch-head">
               <div>
-                <div style="font-size: 14.5px; font-weight: 650">{{ formatRechargeChannel(ch.channel) }}</div>
-                <div class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ ch.channel }} · v{{ ch.version ?? 0 }}</div>
+                <div class="u-size-14 u-semibold">{{ formatRechargeChannel(ch.channel) }}</div>
+                <div class="mono u-caption">{{ ch.channel }} · v{{ ch.version ?? 0 }}</div>
               </div>
-              <div style="display: flex; gap: 5px; flex-wrap: wrap; justify-content: flex-end">
+              <div class="u-flex u-gap-2 u-wrap u-end">
                 <ElTag :type="ch.enabled ? 'success' : 'info'" effect="light" size="small">{{ ch.enabled ? tr('已启用') : tr('未启用') }}</ElTag>
                 <ElTag v-if="ch.channel === 'creem' && ch.testMode" type="warning" effect="light" size="small">testMode</ElTag>
               </div>
+            </div>
+            <div class="channel-stage">
+              <ElTag size="small" :type="stage.proof ? 'success' : ch.readiness?.canOrder ? 'primary' : 'info'">{{ stage.title }}</ElTag>
+              <p class="sub">{{ stage.reason }}</p>
+              <template v-if="stage.proof">
+                <span class="sub">{{ fmtTime(stage.proof.creditedAt) }}</span>
+                <ElButton link type="primary" @click="emit('navigate', 'billing', {
+                  tab: 'rechargeOrders', teamId: stage.proof.teamId, orderId: stage.proof.orderId, orderChannel: ch.channel, orderStatus: 'paid',
+                })">{{ tr('核对订单') }}</ElButton>
+              </template>
             </div>
             <div class="pay-ch-meta">
               <div class="pay-ch-row">
@@ -334,8 +346,8 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
               <div class="pay-ch-row">
                 <span class="pay-ch-k">{{ tr('支持币种') }}</span>
                 <span class="pay-ch-v">
-                  <ElTag v-for="cur in ch.currencies || []" :key="cur" type="primary" effect="light" size="small" style="margin-right: 4px">{{ cur }}</ElTag>
-                  <span v-if="!(ch.currencies || []).length" style="color: var(--text-muted)">{{ tr('未配置') }}</span>
+                  <ElTag v-for="cur in ch.currencies || []" :key="cur" type="primary" effect="light" size="small" class="u-mr-2">{{ cur }}</ElTag>
+                  <span v-if="!(ch.currencies || []).length" class="u-muted">{{ tr('未配置') }}</span>
                 </span>
               </div>
               <div class="pay-ch-row">
@@ -354,7 +366,7 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
               </template>
               <div class="pay-ch-creds">
                 <div v-for="sf in channelSecretFields(ch.channel)" :key="sf.key" class="pay-ch-cred-row">
-                  <span class="mono" style="font-size: 11.5px">{{ sf.key }}</span>
+                  <span class="mono u-size-12">{{ sf.key }}</span>
                   <ElTag v-if="ch.credentials?.[sf.key]?.configured" type="success" effect="light" size="small" class="mono">
                     {{ ch.credentials[sf.key].mask || '****' }} ({{ ch.credentials[sf.key].version || 'v1' }})
                   </ElTag>
@@ -363,7 +375,7 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
               </div>
             </div>
             <div class="pay-ch-foot">
-              <ElButton class="btn btn-sm btn-soft" style="width: 100%; justify-content: center" :disabled="channelSaving" @click="openChannelEditor(ch)">
+              <ElButton class="btn btn-sm btn-soft u-width-full u-center" :disabled="channelSaving" @click="openChannelEditor(ch)">
                 <SlidersHorizontal :size="13" /><span>{{ tr('配置参数与密钥') }}</span>
               </ElButton>
             </div>
@@ -378,10 +390,10 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
   <div v-else-if="tab === 'rechargeOffers' && canManageFinance" class="card">
     <div class="card-header">
       <div>
-        <h2 style="display: inline-flex; align-items: center; gap: 6px"><Gift :size="15" style="color: var(--accent)" /><span>{{ tr('充值档位与满赠配置') }}</span></h2>
-        <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('所有金额使用精确十进制字符串保存；Creem 仅支持绑定') }} <code class="mono">creemProductId</code> {{ tr('的固定档位。') }}</div>
+        <h2 class="u-inline-row-group"><Gift :size="15" class="u-accent" /><span>{{ tr('充值档位与满赠配置') }}</span></h2>
+        <div class="u-caption u-mt-1">{{ tr('所有金额使用精确十进制字符串保存；Creem 仅支持绑定') }} <code class="mono">creemProductId</code> {{ tr('的固定档位。') }}</div>
       </div>
-      <div style="display: flex; gap: 8px">
+      <div class="u-flex u-gap-3">
         <ElButton class="btn btn-sm" :disabled="offersLoading" :aria-busy="offersLoading" @click="loadRechargeOffers"><RefreshCw :size="13" /><span>{{ tr('刷新') }}</span></ElButton>
         <ElButton class="btn btn-sm btn-primary" :disabled="offerSaving" @click="openCreateOffer"><Plus :size="13" /><span>{{ tr('新增充值档位') }}</span></ElButton>
       </div>
@@ -396,21 +408,21 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
         </ElTableColumn>
         <ElTableColumn :label="tr('档位名称')">
           <template #default="{ row: o }">
-            <div style="font-weight: 600">{{ o.name }}</div>
+            <div class="u-semibold">{{ o.name }}</div>
             <div class="mono id-ellipsis team-id-ell id-sub" :title="o.id">{{ o.id }}</div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('币种 / 模式')">
           <template #default="{ row: o }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <ElTag type="primary" effect="light" size="small">{{ o.currency }}</ElTag>
-              <ElTag type="info" effect="light" size="small" style="margin-left: 4px">{{ o.mode === 'custom' ? tr('自定义') : tr('固定档') }}</ElTag>
+              <ElTag type="info" effect="light" size="small" class="u-ml-2">{{ o.mode === 'custom' ? tr('自定义') : tr('固定档') }}</ElTag>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('充值本金 / 区间')">
           <template #default="{ row: o }">
-            <div class="num" style="white-space: nowrap">
+            <div class="num u-nowrap">
               <span :title="formatExactDecimal(o.amount, o.currency)">{{ formatSummaryMoney(o.amount, o.currency) }}</span>
               <template v-if="o.mode !== 'fixed'"> ～ <span :title="formatExactDecimal(o.maxAmount, o.currency)">{{ formatSummaryMoney(o.maxAmount, o.currency) }}</span></template>
             </div>
@@ -418,35 +430,35 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
         </ElTableColumn>
         <ElTableColumn :label="tr('满赠规则')">
           <template #default="{ row: o }">
-            <div class="num" style="white-space: nowrap">
+            <div class="num u-nowrap">
               <template v-if="o.bonusAmount && !isExactZero(o.bonusAmount)">
                 <span v-if="o.mode !== 'fixed'" :title="formatExactDecimal(o.bonusThreshold, o.currency)">{{ tr('满 {0}', formatSummaryMoney(o.bonusThreshold, o.currency)) }} </span>
-                <strong style="color: var(--ok)" :title="formatExactDecimal(o.bonusAmount, o.currency)">{{ tr('赠 {0}', formatSummaryMoney(o.bonusAmount, o.currency)) }}</strong>
+                <strong class="u-ok" :title="formatExactDecimal(o.bonusAmount, o.currency)">{{ tr('赠 {0}', formatSummaryMoney(o.bonusAmount, o.currency)) }}</strong>
               </template>
-              <span v-else style="color: var(--text-muted)">{{ tr('无赠金') }}</span>
+              <span v-else class="u-muted">{{ tr('无赠金') }}</span>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('Creem 商品映射')">
           <template #default="{ row: o }">
-            <div class="mono" style="font-size: 12px">
+            <div class="mono u-size-12">
               <ElTag v-if="o.creemProductId" type="primary" effect="light" size="small" class="mono">
                 <span class="id-ellipsis endpoint-ell" :title="o.creemProductId">{{ o.creemProductId }}</span>
               </ElTag>
-              <span v-else style="color: var(--text-muted)">—</span>
+              <span v-else class="u-muted">—</span>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('状态')">
           <template #default="{ row: o }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <ElTag :type="o.enabled ? 'success' : 'info'" effect="light" size="small">{{ o.enabled ? tr('已上架') : tr('已下架') }}</ElTag>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('操作')">
           <template #default="{ row: o }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <div class="row-actions">
                 <ElButton class="btn btn-sm" :disabled="offerSaving" @click="toggleOfferEnabled(o)">{{ o.enabled ? tr('下架') : tr('上架') }}</ElButton>
                 <ElButton class="btn btn-sm btn-soft" :disabled="offerSaving" @click="openEditOffer(o)"><Pencil :size="12" /><span>{{ tr('编辑') }}</span></ElButton>
@@ -464,22 +476,22 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
       <div class="modal-header">
         <div>
           <h3>{{ tr('配置支付渠道 · {0}', formatRechargeChannel(channelForm.channel)) }}</h3>
-          <div class="mono" style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('当前配置版本 v{0}', channelEditing.version ?? 0) }}</div>
+          <div class="mono u-caption u-mt-1">{{ tr('当前配置版本 v{0}', channelEditing.version ?? 0) }}</div>
         </div>
         <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="closeChannelModal"><X :size="16" /></ElButton>
       </div>
       <div class="modal-body">
         <div class="switch-row-inline">
-          <div style="flex: 1">
-            <label :for="`${switchId}-ch-enabled`" style="cursor: pointer"><strong>{{ tr('启用此支付渠道') }}</strong></label>
+          <div class="u-grow">
+            <label :for="`${switchId}-ch-enabled`" class="u-clickable"><strong>{{ tr('启用此支付渠道') }}</strong></label>
             <div class="sub">{{ tr('启用前需填齐回调基址、支持币种与渠道全部必填密钥') }}</div>
           </div>
           <ElSwitch :id="`${switchId}-ch-enabled`" v-model="channelForm.enabled" :aria-label="tr('启用此支付渠道')" />
         </div>
 
         <div v-if="channelForm.channel === 'creem'" class="switch-row-inline">
-          <div style="flex: 1">
-            <label :for="`${switchId}-ch-test`" style="cursor: pointer"><strong>{{ tr('Creem 测试模式') }}</strong></label>
+          <div class="u-grow">
+            <label :for="`${switchId}-ch-test`" class="u-clickable"><strong>{{ tr('Creem 测试模式') }}</strong></label>
             <div class="sub">{{ tr('测试款仅在显式配置测试结算变量的独立测试库入账') }}</div>
           </div>
           <ElSwitch :id="`${switchId}-ch-test`" v-model="channelForm.testMode" :aria-label="tr('Creem 测试模式')" />
@@ -535,13 +547,13 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
           </div>
         </template>
 
-        <div class="sub-box" style="display: flex; flex-direction: column; gap: 10px">
-          <div style="font-size: 12.5px; font-weight: 600; color: var(--text-secondary)">{{ tr('支付渠道密钥') }}</div>
+        <div class="sub-box u-stack u-gap-3">
+          <div class="u-size-12 u-semibold u-secondary">{{ tr('支付渠道密钥') }}</div>
           <div class="sub">{{ tr('密钥只写入，不回显。编辑时留空保留原值，勾选清除后保存可删除密钥。保存成功或关闭弹窗会清空输入框。') }}</div>
           <div v-for="sf in channelSecretFields(channelForm.channel)" :key="sf.key" class="field">
-            <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap">
+            <div class="u-actions-group u-between">
               <label :for="`ch-secret-${sf.key}`">{{ sf.label }}</label>
-              <div style="display: inline-flex; align-items: center; gap: 8px">
+              <div class="u-inline-row u-gap-3">
                 <ElTag v-if="channelEditing.credentials?.[sf.key]?.configured" type="success" effect="light" size="small" class="mono">
                   {{ tr('已配置 {0} ({1})', channelEditing.credentials[sf.key].mask || '****', channelEditing.credentials[sf.key].version || 'v1') }}
                 </ElTag>
@@ -584,7 +596,7 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
       </div>
       <div class="modal-body">
         <div class="form-grid">
-          <div class="field" style="grid-column: 1 / -1">
+          <div class="field form-wide">
             <label>{{ tr('档位名称') }}</label>
             <ElInput v-model="offerForm.name" :placeholder="tr('如：标准入门档 ¥100')" required />
           </div>
@@ -616,23 +628,23 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
             <ElInput v-model="offerForm.bonusAmount" class="mono num" inputmode="decimal" :placeholder="tr('如：{0}', '0')" required />
             <span class="field-focus-tip">{{ tr('无赠金填 0') }}</span>
           </div>
-          <div class="field" style="grid-column: 1 / -1">
+          <div class="field form-wide">
             <label>{{ tr('展示排序') }}</label>
             <ElInput v-model.number="offerForm.sortOrder" class="num" type="number" />
             <span class="field-focus-tip">{{ tr('数字越小越靠前') }}</span>
           </div>
-          <div v-if="offerForm.mode === 'fixed'" class="field" style="grid-column: 1 / -1">
+          <div v-if="offerForm.mode === 'fixed'" class="field form-wide">
             <label>{{ tr('Creem 商品 ID') }}</label>
-            <div style="display: flex; align-items: center; gap: 8px">
-              <ElInput v-model="offerForm.creemProductId" class="mono" style="flex: 1" :placeholder="tr('如 prod_...')" />
+            <div class="u-row u-gap-3">
+              <ElInput v-model="offerForm.creemProductId" class="mono u-grow" :placeholder="tr('如 prod_...')" />
               <ElButton v-if="offerForm.creemProductId" class="btn btn-sm btn-ghost" @click="offerForm.creemProductId = ''">{{ tr('清空映射') }}</ElButton>
             </div>
             <span class="field-focus-tip">{{ tr('可选，以 prod_ 开头；留空不开放给 Creem，编辑时清空可解除映射') }}</span>
           </div>
         </div>
         <div class="switch-row-inline">
-          <div style="flex: 1">
-            <label :for="`${switchId}-offer-enabled`" style="cursor: pointer"><strong>{{ tr('上架展示') }}</strong></label>
+          <div class="u-grow">
+            <label :for="`${switchId}-offer-enabled`" class="u-clickable"><strong>{{ tr('上架展示') }}</strong></label>
             <div class="sub">{{ tr('新建默认关闭，核对无误后再上架') }}</div>
           </div>
           <ElSwitch :id="`${switchId}-offer-enabled`" v-model="offerForm.enabled" :aria-label="tr('上架展示')" />
@@ -651,15 +663,15 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
 .pay-channel-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
+  gap: var(--space-5);
   align-items: stretch;
 }
 .pay-channel-card {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  padding: 14px 16px;
-  border-radius: 12px;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface);
 }
@@ -667,20 +679,27 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-3);
 }
+.channel-stage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.channel-stage p { flex-basis: 100%; margin: 0; }
 .pay-ch-meta {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-3);
   flex: 1;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
 }
 .pay-ch-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .pay-ch-k {
   color: var(--text-muted);
@@ -694,50 +713,50 @@ defineExpose({ loadPaymentChannels, loadRechargeOffers, loading })
   max-width: 220px;
 }
 .pay-ch-creds {
-  margin-top: 6px;
-  padding-top: 8px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: var(--space-2);
 }
 .pay-ch-cred-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .pay-ch-foot {
-  padding-top: 4px;
+  padding-top: var(--space-2);
 }
 .chip-grid {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .chip-toggle {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 5px 11px;
-  border-radius: 999px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-full);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   cursor: pointer;
 }
 .chip-toggle:hover {
-  border-color: rgba(0, 113, 227, 0.45);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--text);
 }
 .chip-toggle.active {
   background: var(--accent-soft);
-  border-color: rgba(0, 113, 227, 0.42);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--accent-soft-text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
-@media (max-width: 1020px) {
+@media (width < 1200px) {
   .pay-channel-grid { grid-template-columns: 1fr; }
 }
 </style>

@@ -93,19 +93,19 @@ function hiddenCount(group) {
 </template>
 
 <style scoped>
-.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; gap: 16px 28px; }
+.choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); align-items: start; gap: var(--space-5) var(--space-6); }
 .choices section { min-width: 0; }
-.choices header, .choice, .choice-actions, .group-title-wrap { display: flex; align-items: center; gap: 6px; }
+.choices header, .choice, .choice-actions, .group-title-wrap { display: flex; align-items: center; gap: var(--space-2); }
 .choices header, .choice { justify-content: space-between; }
-.choices header { padding: 8px; font-size: 13px; border-bottom: 1px solid var(--border-subtle); }
-.group-expand-check { --el-checkbox-text-color: var(--text-secondary); --el-checkbox-font-size: 12px; flex-shrink: 0; }
+.choices header { padding: var(--space-3); font-size: var(--font-size-13); border-bottom: 1px solid var(--border-subtle); }
+.group-expand-check { --el-checkbox-text-color: var(--text-secondary); --el-checkbox-font-size: var(--font-size-12); flex-shrink: 0; }
 .choice.muted .destination { opacity: 0.56; }
 .choice-actions { flex-shrink: 0; }
 .destination { flex: 1; justify-content: start; white-space: normal; text-align: left; height: auto; min-width: 0; }
 .destination :deep(svg) { flex-shrink: 0; }
-.pinned { color: var(--accent); background: var(--accent-soft); }
+.pinned { color: var(--accent-soft-text); background: var(--accent-soft); }
 .hiddenAct { color: var(--warn); background: var(--warn-soft); }
 .choice-actions .el-button + .el-button { margin-left: 0; }
 .destination :deep(> span) { min-width: 0; }
-@media (max-width: 780px) { .choices { grid-template-columns: 1fr; } }
+@media (width < 840px) { .choices { grid-template-columns: 1fr; } }
 </style>

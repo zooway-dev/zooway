@@ -194,8 +194,8 @@ function onRestore() {
   <section v-if="inline" class="card nav-prefs-card" :aria-label="tr('导航偏好配置')">
     <header class="card-header nav-prefs-head">
       <div>
-        <h2 style="display: inline-flex; align-items: center; gap: 6px">
-          <SlidersHorizontal :size="15" style="color: var(--accent)" />
+        <h2 class="u-inline-row-group">
+          <SlidersHorizontal :size="15" class="u-accent" />
           <span>{{ isSiteScope ? tr('站点全局默认导航') : tr('我的导航偏好') }}</span>
         </h2>
         <div class="sub">
@@ -277,7 +277,7 @@ function onRestore() {
   </section>
 
   <ElDialog v-else v-model="visible" append-to-body :title="tr('全部功能')" class="all-features"
-    width="min(680px, calc(100vw - 28px))" top="8vh" :show-close="false"
+    width="var(--dialog-md)" top="8vh" :show-close="false"
     @open-auto-focus="focusOnOpen" @closed="closedDialog">
     <template #header>
       <div class="feature-header">
@@ -317,37 +317,37 @@ function onRestore() {
 </template>
 
 <style scoped>
-.nav-prefs-head { flex-wrap: wrap; gap: 10px; }
-.package-grid { margin-top: 16px; }
-.package-grid p { margin: 4px 0; }
-.package-row { display: flex; gap: 16px; justify-content: space-between; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--border-subtle); }
-.package-row .sub, .package-note { margin-top: 4px; }
-.package-note { color: var(--text-secondary); font-size: 13px; }
-.arrange-links { margin-top: 14px; }
-.nav-prefs-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.nav-conflict { margin-bottom: 12px; }
-.nav-conflict-body { display: grid; gap: 8px; overflow-wrap: anywhere; }
-.nav-sync, .nav-reset { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; align-items: center; }
-.nav-sync strong { color: var(--accent); }
+.nav-prefs-head { flex-wrap: wrap; gap: var(--space-3); }
+.package-grid { margin-top: var(--space-5); }
+.package-grid p { margin: var(--space-2) 0; }
+.package-row { display: flex; gap: var(--space-5); justify-content: space-between; align-items: center; padding: var(--space-4) 0; border-bottom: 1px solid var(--border-subtle); }
+.package-row .sub, .package-note { margin-top: var(--space-2); }
+.package-note { color: var(--text-secondary); font-size: var(--font-size-13); }
+.arrange-links { margin-top: var(--space-5); }
+.nav-prefs-controls { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.nav-conflict { margin-bottom: var(--space-4); }
+.nav-conflict-body { display: grid; gap: var(--space-3); overflow-wrap: anywhere; }
+.nav-sync, .nav-reset { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-3); align-items: center; }
+.nav-sync strong { color: var(--accent-soft-text); }
 .nav-prefs-controls .el-button + .el-button { margin-left: 0; }
-.feature-header, .feature-option { display: flex; align-items: center; gap: 10px; }
+.feature-header, .feature-option { display: flex; align-items: center; gap: var(--space-3); }
 .feature-header { justify-content: space-between; }
-.feature-header h2 { margin: 0; font-size: 16px; }
+.feature-header h2 { margin: 0; font-size: var(--font-size-16); }
 .feature-scroll {
   height: min(420px, max(64px, 84dvh - 204px));
-  margin-top: 10px;
+  margin-top: var(--space-3);
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-gutter: stable;
 }
 .feature-announcement { position: absolute; height: 1px; width: 1px; overflow: hidden; clip-path: inset(50%); }
-.feature-empty { padding: 24px 8px 14px; color: var(--text-secondary); text-align: center; }
-.feature-option { border-radius: 8px; padding: 10px; cursor: pointer; overflow-wrap: anywhere; }
+.feature-empty { padding: var(--space-6) var(--space-3) var(--space-5); color: var(--text-secondary); text-align: center; }
+.feature-option { border-radius: var(--radius-sm); padding: var(--space-3); cursor: pointer; overflow-wrap: anywhere; }
 .feature-option:hover { background: var(--surface-hover); }
-.feature-option[aria-selected="true"] { color: var(--accent); background: var(--accent-soft); }
-.feature-option strong { font-weight: 550; }
+.feature-option[aria-selected="true"] { color: var(--accent-soft-text); background: var(--accent-soft); }
+.feature-option strong { font-weight: var(--weight-semibold); }
 .feature-label { flex: 1; min-width: 0; line-height: 1.45; }
 .feature-label span { color: var(--text-secondary); }
-.feature-label .mono { display: block; font-size: 12px; }
+.feature-label .mono { display: block; font-size: var(--font-size-12); }
 .feature-option svg { flex-shrink: 0; }
 </style>

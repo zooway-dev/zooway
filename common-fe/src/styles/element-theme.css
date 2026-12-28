@@ -8,6 +8,7 @@
 @import 'element-plus/theme-chalk/el-collapse-item.css';
 @import 'element-plus/theme-chalk/el-collapse-transition.css';
 @import 'element-plus/theme-chalk/el-dialog.css';
+@import 'element-plus/theme-chalk/el-drawer.css';
 @import 'element-plus/theme-chalk/el-overlay.css';
 @import 'element-plus/theme-chalk/el-input.css';
 @import 'element-plus/theme-chalk/el-pagination.css';
@@ -28,27 +29,40 @@
 
 :root {
   --el-font-family: var(--font-sans);
-  --el-font-size-base: 13px;
+  --el-font-size-base: var(--font-size-13);
   --el-text-color-primary: var(--text);
   --el-text-color-regular: var(--text);
   --el-text-color-secondary: var(--text-muted);
   --el-text-color-placeholder: var(--text-muted);
   --el-color-primary: var(--accent);
   --el-color-primary-light-3: var(--accent-hover);
+  --el-color-primary-light-5: color-mix(in srgb, var(--accent) 50%, var(--surface));
+  --el-color-primary-light-7: color-mix(in srgb, var(--accent) 30%, var(--surface));
+  --el-color-primary-light-8: color-mix(in srgb, var(--accent) 20%, var(--surface));
   --el-color-primary-light-9: var(--accent-soft);
   --el-color-primary-dark-2: var(--accent-active);
   --el-color-success: var(--ok);
+  --el-color-success-light-3: color-mix(in srgb, var(--ok) 85%, var(--text));
+  --el-color-success-dark-2: color-mix(in srgb, var(--ok) 70%, var(--text));
   --el-color-warning: var(--warn);
+  --el-color-warning-light-3: color-mix(in srgb, var(--warn) 85%, var(--text));
+  --el-color-warning-dark-2: color-mix(in srgb, var(--warn) 70%, var(--text));
   --el-color-danger: var(--danger);
+  --el-color-danger-light-3: color-mix(in srgb, var(--danger) 85%, var(--text));
+  --el-color-danger-dark-2: color-mix(in srgb, var(--danger) 70%, var(--text));
+  --el-color-error: var(--danger);
+  --el-color-info: var(--text-secondary);
+  --el-color-info-light-3: color-mix(in srgb, var(--text-secondary) 85%, var(--text));
+  --el-color-info-dark-2: var(--text);
   --el-border-color: var(--border-strong);
-  --el-border-color-hover: rgba(0, 0, 0, 0.26);
+  --el-border-color-hover: var(--text-secondary);
   --el-border-color-light: var(--border);
   --el-border-radius-base: var(--radius-sm);
   --el-fill-color-blank: var(--surface);
   --el-fill-color-light: var(--surface-subtle);
   --el-component-size: var(--form-control-height);
-  --el-transition-duration: 0.16s;
-  --el-transition-duration-fast: 0.12s;
+  --el-transition-duration: var(--dur-fast);
+  --el-transition-duration-fast: var(--dur-fast);
 }
 
 .el-input,
@@ -75,9 +89,9 @@
 }
 
 .el-picker__popper.el-popper {
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-popover);
 }
 
 .el-date-picker__time-header .el-input--small {
@@ -86,33 +100,33 @@
 
 .el-date-picker__time-header .el-input--small .el-input__wrapper {
   min-height: var(--compact-control-height);
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-12);
 }
 
 .el-picker-panel .el-time-panel {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-popover);
 }
 
 .el-input__wrapper,
 .el-select__wrapper {
   min-height: var(--form-control-height);
-  padding: 0 11px;
+  padding: 0 var(--space-4);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
-  font-size: 13px;
+  box-shadow: var(--ring-control);
+  font-size: var(--font-size-13);
   transition: box-shadow var(--dur-fast) var(--ease-apple);
 }
 
 .el-textarea__inner {
-  padding: 8px 11px;
+  padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
   background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border-strong) inset;
-  font-size: 13px;
+  box-shadow: var(--ring-control);
+  font-size: var(--font-size-13);
   line-height: 1.5;
   color: var(--text);
   transition: box-shadow var(--dur-fast) var(--ease-apple);
@@ -121,13 +135,13 @@
 .el-input__wrapper:hover,
 .el-select__wrapper:hover,
 .el-textarea__inner:hover {
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.26) inset;
+  box-shadow: var(--ring-hover);
 }
 
 .el-input__wrapper.is-focus,
 .el-select__wrapper.is-focused,
 .el-textarea__inner:focus {
-  box-shadow: 0 0 0 1px var(--accent) inset, 0 0 0 3px rgba(0, 113, 227, 0.16);
+  box-shadow: var(--ring-focus);
 }
 
 .el-input__inner,
@@ -141,7 +155,7 @@
 .el-textarea.mono .el-textarea__inner,
 .el-select.mono .el-select__selected-item {
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
 }
 
 .el-input.num .el-input__inner {
@@ -158,9 +172,9 @@
   --el-collapse-border-color: var(--border);
   --el-collapse-header-bg-color: var(--surface-subtle);
   --el-collapse-header-text-color: var(--text);
-  --el-collapse-header-font-size: 13px;
+  --el-collapse-header-font-size: var(--font-size-13);
   --el-collapse-content-bg-color: var(--surface);
-  --el-collapse-content-font-size: 13px;
+  --el-collapse-content-font-size: var(--font-size-13);
   --el-collapse-content-text-color: var(--text);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
@@ -169,12 +183,12 @@
 }
 
 .el-collapse.zw-collapse .el-collapse-item__header {
-  padding: 10px 14px;
+  padding: var(--space-3) var(--space-5);
   height: auto;
   min-height: 40px;
   line-height: 1.45;
-  gap: 10px;
-  font-weight: 550;
+  gap: var(--space-3);
+  font-weight: var(--weight-semibold);
   color: var(--text);
   background: var(--surface-subtle);
   border-bottom: 1px solid transparent;
@@ -196,7 +210,7 @@
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 6px 10px;
+  gap: var(--space-2) var(--space-3);
   text-align: left;
   line-height: 1.45;
 }
@@ -213,20 +227,21 @@
 }
 
 .el-collapse.zw-collapse .el-collapse-item__content {
-  padding: 12px 14px 14px;
-  font-size: 13px;
+  padding: var(--space-4) var(--space-5) var(--space-5);
+  font-size: var(--font-size-13);
   line-height: 1.5;
 }
 
 /* Unified Apple HIG Checkbox */
 .el-checkbox {
-  --el-checkbox-font-size: 13px;
+  --el-checkbox-input-border: var(--space-hairline) solid var(--control-border);
+  --el-checkbox-font-size: var(--font-size-13);
   --el-checkbox-text-color: var(--text);
   --el-checkbox-checked-text-color: var(--text);
   --el-checkbox-checked-bg-color: var(--accent);
   --el-checkbox-checked-input-border-color: var(--accent);
   --el-checkbox-input-border-color-hover: var(--accent);
-  --el-checkbox-border-radius: 4px;
+  --el-checkbox-border-radius: var(--radius-xs);
   height: auto;
   min-height: 24px;
   margin-right: 0;
@@ -237,8 +252,8 @@
 .field .el-input + .el-checkbox.inline-check { min-height: var(--form-control-height); }
 
 .el-checkbox__label {
-  padding-left: 8px;
-  font-size: 13px;
+  padding-left: var(--space-3);
+  font-size: var(--font-size-13);
   line-height: 1.45;
   white-space: normal;
 }
@@ -246,52 +261,52 @@
 /* Unified Apple HIG Alert */
 .el-alert {
   border-radius: var(--radius-sm);
-  padding: 9px 13px;
+  padding: var(--space-3) var(--space-4);
   align-items: center;
   line-height: 1.5;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   border: 1px solid transparent;
 }
 
 .el-alert--info.is-light {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  border-color: rgba(0, 113, 227, 0.16);
+  border-color: var(--accent-soft);
 }
 
 .el-alert--success.is-light {
   background: var(--ok-soft);
   color: var(--ok);
-  border-color: rgba(21, 115, 71, 0.18);
+  border-color: color-mix(in srgb, var(--ok) 24%, transparent);
 }
 
 .el-alert--warning.is-light {
   background: var(--warn-soft);
   color: var(--warn);
-  border-color: rgba(161, 82, 6, 0.2);
+  border-color: color-mix(in srgb, var(--warn) 24%, transparent);
 }
 
 .el-alert--error.is-light {
   background: var(--danger-soft);
   color: var(--danger);
-  border-color: rgba(198, 40, 40, 0.2);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
 }
 
 .el-alert__content {
-  padding: 0 4px;
+  padding: 0 var(--space-2);
   min-width: 0;
   flex: 1 1 auto;
 }
 
 .el-alert__title {
-  font-size: 12.5px;
-  font-weight: 550;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   line-height: 1.5;
 }
 
-.el-alert__description {
+.el-alert.is-light .el-alert__description {
   margin: 0;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   line-height: 1.5;
   color: inherit;
   overflow-wrap: anywhere;
@@ -301,77 +316,94 @@
 .el-alert .el-alert__icon.is-big {
   margin-top: 0;
   flex: none;
-  font-size: 15px;
+  font-size: var(--font-size-16);
   width: 15px;
-  margin-right: 8px;
+  margin-right: var(--space-3);
 }
 
 .el-alert__description .el-button + .el-button,
-.el-alert__description .el-button.btn + .el-button.btn { margin-inline-start: 8px; }
+.el-alert__description .el-button.btn + .el-button.btn { margin-inline-start: var(--space-3); }
 .el-popover.el-popper { max-width: calc(100vw - 24px); }
-.el-popconfirm__main { gap: 6px; overflow-wrap: anywhere; }
-.el-popconfirm__action { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
+.el-popconfirm__main { gap: var(--space-2); overflow-wrap: anywhere; }
+.el-popconfirm__action { display: flex; justify-content: flex-end; gap: var(--space-3); margin-top: var(--space-3); }
 .el-popconfirm__action .el-button + .el-button { margin-inline-start: 0; }
 
 /* Unified Apple HIG Tag */
 .el-tag {
-  --el-tag-border-radius: 999px;
-  font-weight: 550;
+  --el-tag-border-radius: var(--radius-full);
+  font-weight: var(--weight-semibold);
   border: 1px solid transparent;
   vertical-align: middle;
 }
 
 .el-tag--small {
   height: 22px;
-  padding: 0 8px;
-  font-size: 11.5px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-12);
   line-height: 20px;
 }
 
 .el-tag--info.el-tag--light {
-  background: rgba(118, 118, 128, 0.11);
+  background: var(--segment-bg);
   color: var(--text-secondary);
-  border-color: rgba(0, 0, 0, 0.06);
+  border-color: var(--border-subtle);
 }
 
 .el-tag--primary.el-tag--light {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  border-color: rgba(0, 113, 227, 0.14);
+  border-color: var(--accent-soft);
 }
 
 .el-tag--success.el-tag--light {
   background: var(--ok-soft);
   color: var(--ok);
-  border-color: rgba(21, 115, 71, 0.16);
+  border-color: var(--ok-soft);
 }
 
 .el-tag--warning.el-tag--light {
   background: var(--warn-soft);
   color: var(--warn);
-  border-color: rgba(161, 82, 6, 0.18);
+  border-color: color-mix(in srgb, var(--warn) 24%, transparent);
 }
 
 .el-tag--danger.el-tag--light {
   background: var(--danger-soft);
   color: var(--danger);
-  border-color: rgba(198, 40, 40, 0.18);
+  border-color: color-mix(in srgb, var(--danger) 24%, transparent);
 }
 
 .el-tag.mono {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-12);
 }
+
+/* An identifier may elide, but its status and ordinal stay visible.
+   The keyboard target exposes the unabridged value through ElTooltip. */
+.entity-tag.el-tag { max-width: 100%; }
+.entity-tag .el-tag__content {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  gap: var(--space-2);
+}
+.entity-tag .entity-code {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.entity-tag .entity-code:focus-visible { outline-offset: -2px; }
 
 /* Unified Apple HIG Pagination */
 .el-pagination {
   --el-pagination-bg-color: var(--surface);
   --el-pagination-button-bg-color: var(--surface);
-  --el-pagination-hover-color: var(--accent);
-  --el-pagination-font-size: 12.5px;
+  --el-pagination-hover-color: var(--accent-soft-text);
+  --el-pagination-font-size: var(--font-size-12);
   --el-pagination-button-width: var(--compact-control-height);
   --el-pagination-button-height: var(--compact-control-height);
-  gap: 4px;
+  gap: var(--space-2);
 }
 
 .el-pagination .el-select {
@@ -380,8 +412,8 @@
 
 .el-pagination .el-select__wrapper {
   min-height: var(--compact-control-height);
-  padding: 0 8px;
-  font-size: 12px;
+  padding: 0 var(--space-3);
+  font-size: var(--font-size-12);
 }
 
 /* Unified standard-size Segmented Control */
@@ -391,11 +423,11 @@
   --el-segmented-item-selected-bg-color: var(--surface);
   --el-segmented-item-hover-bg-color: var(--surface-hover);
   --el-segmented-item-hover-color: var(--text);
-  --el-border-radius-base: 9px;
+  --el-border-radius-base: var(--radius-sm);
   min-height: var(--form-control-height);
-  padding: 3px;
-  font-size: 12.5px;
-  font-weight: 500;
+  padding: var(--space-1);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-medium);
 }
 
 .field > .el-segmented:not(.el-segmented--block) {
@@ -406,48 +438,50 @@
 
 .el-segmented--small {
   min-height: var(--compact-control-height);
-  padding: 2px;
-  font-size: 12px;
-  --el-border-radius-base: 8px;
+  padding: var(--space-1);
+  font-size: var(--font-size-12);
+  --el-border-radius-base: var(--radius-sm);
 }
 
 .el-segmented__item {
-  padding: 0 11px;
+  padding: 0 var(--space-4);
   color: var(--text-secondary);
-  border-radius: 6.5px;
+  border-radius: var(--radius-sm);
 }
 
 .el-segmented__item.is-selected {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .el-segmented__item-selected {
-  border-radius: 6.5px;
+  border-radius: var(--radius-sm);
   box-shadow: var(--shadow-segment);
 }
 
 /* Crisp Apple HIG Popover Dropdown */
 .el-popper.zw-select-popper {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.98);
+  background: var(--surface);
   backdrop-filter: saturate(180%) blur(16px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.12), 0 2px 6px rgba(0, 0, 0, 0.05);
+  box-shadow: var(--shadow-popover);
 }
 
 .el-popper.zw-select-popper .el-select-dropdown__list {
-  padding: 4px;
+  padding: var(--space-2);
 }
 
 .el-popper.zw-select-popper .el-select-dropdown__item {
   height: auto;
   min-height: var(--form-control-height);
-  padding: 6px 10px;
-  border-radius: 7px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   line-height: 1.38;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .el-popper.zw-select-popper .el-select-dropdown__item.is-hovering {
@@ -457,41 +491,39 @@
 .el-popper.zw-select-popper .el-select-dropdown__item.is-selected {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 
 .zw-opt-row {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-hairline);
   min-width: 0;
 }
 
 .zw-opt-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  gap: var(--space-2);
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .zw-opt-sub {
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 /* Unified Apple HIG Switch */
 .el-switch {
   --el-switch-on-color: var(--accent);
-  --el-switch-off-color: rgba(120, 120, 128, 0.28);
+  --el-switch-off-color: var(--control-border);
   height: 22px;
   line-height: 20px;
-  font-size: 13px;
+  font-size: var(--font-size-13);
   flex-shrink: 0;
 }
 
@@ -499,7 +531,7 @@
   min-width: 36px;
   height: 20px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--el-switch-off-color);
   transition: background-color var(--dur-fast) var(--ease-apple);
 }
@@ -512,8 +544,8 @@
   width: 16px;
   height: 16px;
   left: 2px;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22), 0 0.5px 1px rgba(0, 0, 0, 0.08);
-  transition: left 170ms var(--ease-out-expo), background-color var(--dur-fast) var(--ease-apple);
+  box-shadow: var(--shadow-segment);
+  transition: left var(--dur-fast) var(--ease-out-expo), background-color var(--dur-fast) var(--ease-apple);
 }
 
 .el-switch.is-checked .el-switch__core .el-switch__action {
@@ -526,7 +558,7 @@
 }
 
 .el-switch__label {
-  font-size: 13px;
+  font-size: var(--font-size-13);
   color: var(--text-secondary);
 }
 
@@ -546,16 +578,16 @@
 .el-switch--small .el-switch__core {
   min-width: 32px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
 }
 
 .el-switch--small .el-switch__core .el-switch__inner {
   height: 14px;
-  padding: 0 4px 0 16px;
+  padding: 0 var(--space-2) 0 var(--space-5);
 }
 
 .el-switch--small.is-checked .el-switch__core .el-switch__inner {
-  padding: 0 16px 0 4px;
+  padding: 0 var(--space-5) 0 var(--space-2);
 }
 
 .el-switch--small .el-switch__core .el-switch__action {
@@ -569,33 +601,33 @@
 }
 
 /* Crisp Apple HIG Tooltip */
+.el-popper.zw-passive-tip { pointer-events: none; }
 .el-popper.is-dark {
-  background: rgba(29, 29, 31, 0.94);
-  border-color: rgba(29, 29, 31, 0.94);
-  border-radius: 7px;
-  padding: 5px 10px;
-  font-size: 12px;
+  background: var(--text);
+  border-color: var(--text);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--font-size-12);
   line-height: 1.45;
   max-width: min(320px, 85vw);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+  box-shadow: var(--shadow-popover);
 }
 
 /* Keep poppers outside the scrolling body of the owning editor. */
 :is(dialog, .zw-editor) .el-popper {
-  z-index: 2100;
   max-width: calc(100vw - 24px);
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.16), 0 2px 8px rgba(0, 0, 0, 0.06);
+  box-shadow: var(--shadow-popover);
 }
 
 :is(dialog, .zw-editor) .el-popper.is-light {
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.98);
+  background: var(--surface);
   backdrop-filter: saturate(180%) blur(16px);
 }
 
 :is(dialog, .zw-editor) .el-popper.el-picker__popper {
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   backdrop-filter: none;
 }
@@ -611,7 +643,23 @@
   height: var(--el-button-size);
 }
 .el-button > span {
-  gap: 5px;
+  gap: var(--space-2);
+}
+.el-button:not(.el-button--primary, .el-button--success, .el-button--warning, .el-button--danger, .el-button--info) {
+  --el-button-hover-text-color: var(--accent-soft-text);
+}
+.el-button:is(.is-text, .is-link), .el-button {
+  --el-button-outline-color: var(--accent-soft-text);
+}
+.el-button.is-link {
+  --el-button-hover-link-text-color: var(--el-button-text-color);
+}
+.el-button:focus-visible {
+  outline: 2px solid var(--accent-soft-text);
+  outline-offset: 2px;
+}
+.el-button--primary:is(.is-plain, .is-link, .is-text) {
+  --el-button-text-color: var(--accent-soft-text);
 }
 .el-button.btn + .el-button.btn { margin-inline-start: 0; }
 .el-button.btn > span { min-width: 0; gap: inherit; white-space: inherit; }
@@ -629,19 +677,19 @@
   --el-table-header-bg-color: var(--surface-subtle);
   --el-table-header-text-color: var(--text-secondary);
   --el-table-border-color: var(--border-subtle);
-  --el-table-row-hover-bg-color: rgba(0, 0, 0, 0.02);
+  --el-table-row-hover-bg-color: var(--surface-hover);
   --el-table-text-color: var(--text);
-  font-size: 13px;
+  font-size: var(--font-size-13);
 }
 .el-table th.el-table__cell {
-  font-weight: 600;
-  font-size: 12px;
+  font-weight: var(--weight-semibold);
+  font-size: var(--font-size-12);
 }
 
 :is(.row-actions, .growth-row-actions, .pool-row-actions, .pricing-row-actions) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   flex-wrap: nowrap;
 }
 :is(.row-actions, .growth-row-actions, .pool-row-actions, .pricing-row-actions) .el-button + .el-button {
@@ -662,9 +710,9 @@
 }
 
 /* Auto-layout grids keep their intrinsic column widths and one scroll owner. */
-.zw-table:where(.el-table--layout-auto) :is(th, td).el-table__cell { padding: 11px 13px; }
+.zw-table:where(.el-table--layout-auto) :is(th, td).el-table__cell { padding: var(--space-4); }
 .zw-table:where(.el-table--layout-auto) th.el-table__cell {
-  padding-block: 10px;
+  padding-block: var(--space-3);
   color: var(--text-muted);
   border-color: var(--border);
 }
@@ -677,35 +725,56 @@
 .zw-table:where(.el-table--layout-auto) th .cell { white-space: nowrap; }
 .zw-table:where(.el-table--layout-auto) .el-table__empty-text {
   width: 100%;
-  padding: 42px 16px;
+  padding: var(--space-8) var(--space-5);
   line-height: inherit;
   color: var(--text-muted);
 }
 .zw-table.el-table--layout-auto .el-table__inner-wrapper::before { display: none; }
 .zw-table.el-table--layout-auto tbody tr:last-child td { border-bottom: 0; }
 html:lang(en) :where(.zw-table.el-table--layout-auto) th .cell { white-space: normal; text-wrap: balance; }
-@media (max-width: 1360px) {
-  html:lang(en) .zw-table:where(.el-table--layout-auto) :is(th, td).el-table__cell { padding-inline: 8px; }
+@media (width < 1200px) {
+  html:lang(en) .zw-table:where(.el-table--layout-auto) :is(th, td).el-table__cell { padding-inline: var(--space-3); }
 }
 
-.zw-editor-overlay.el-overlay { background: rgba(0, 0, 0, 0.28); backdrop-filter: blur(8px); }
-.zw-editor.el-dialog {
+/* Element Plus delays unlocking by 200ms. Track mounted editors across quick reopens instead. */
+html:has(.zw-editor[data-editor-open]) { overflow: hidden; }
+html:has(.zw-editor[data-editor-open][data-page-gutter]) { scrollbar-gutter: stable; }
+.zw-editor-overlay.el-overlay { background: var(--scrim); backdrop-filter: blur(8px); }
+/* Focus has returned to the page. Release the mask and children that opt into hit testing. */
+.zw-editor-overlay.is-leaving,
+.zw-editor-overlay.is-leaving * {
+  pointer-events: none !important;
+}
+.el-dialog { max-width: calc(100vw - var(--space-7)); }
+.zw-editor:is(.el-dialog, .el-drawer) {
   display: flex;
   flex-direction: column;
   padding: 0;
-  width: min(640px, calc(100vw - 32px));
-  max-height: min(calc(100dvh - 44px), 860px);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-modal);
   background: var(--surface);
   color: var(--text);
   overflow: hidden;
   overscroll-behavior: contain;
 }
-.zw-editor.modal-lg { width: min(880px, calc(100vw - 32px)); }
+.zw-editor.el-dialog {
+  width: var(--dialog-md);
+  max-height: min(calc(100dvh - var(--space-8)), 860px);
+  border-radius: var(--radius-lg);
+}
+.zw-editor.el-dialog.modal-sm { width: var(--dialog-sm); }
+.zw-editor.el-dialog.modal-lg { width: var(--dialog-lg); }
+.zw-editor.el-drawer {
+  max-width: 100vw;
+  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
+}
+.zw-editor.el-drawer > .el-drawer__body {
+  padding: 0;
+  overflow: hidden;
+}
+.zw-editor-content, [data-dialog-poppers] { display: contents; }
 .zw-editor > .el-dialog__header { display: none; }
-.zw-editor > .el-dialog__body {
+.zw-editor > :is(.el-dialog__body, .el-drawer__body) {
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -718,7 +787,7 @@ html:lang(en) :where(.zw-table.el-table--layout-auto) th .cell { white-space: no
 .el-collapse-item__title:has(.el-tag) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 :is(.card-header, .el-collapse-item__title, .modal-header, .section-head) .el-tag--small {
   vertical-align: middle;
@@ -731,7 +800,7 @@ html:lang(en) :where(.zw-table.el-table--layout-auto) th .cell { white-space: no
 
 /* A compact action that shares a row with a form control uses the row's
    standard hit area. Standalone compact toolbars and table actions stay 28px. */
-:is(.filter-bar, .form-grid, .form-grid-3, .form-stack, .rule-builder-row, .inline-pair)
+:is(.filter-bar, .filter-grid, .form-grid, .form-grid-3, .form-stack, .rule-builder-row, .inline-pair)
   :is(.el-button.btn, .el-segmented):is(.btn-sm, .el-segmented--small):not(.el-table *) {
   min-height: var(--form-control-height);
 }

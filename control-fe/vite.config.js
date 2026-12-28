@@ -23,6 +23,7 @@ export default defineConfig(({ command, mode }) => {
         output: {
           codeSplitting: {
             groups: [
+              { name: 'translations', test: '/i18n/en/' },
               { name: 'icons', test: 'lucide-vue-next', minShareCount: 2 },
               { name: 'element-plus', test: 'element-plus', minShareCount: 2 },
             ],

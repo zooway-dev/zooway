@@ -1,6 +1,7 @@
 """Read HTTP/1.1 messages and encode mock SSE frames for the capacity benchmark."""
 import asyncio
 import json
+import time
 
 
 class IncompleteChunkedBody(asyncio.IncompleteReadError):
@@ -9,9 +10,29 @@ class IncompleteChunkedBody(asyncio.IncompleteReadError):
         self.waiting_for = waiting_for
 
 
-async def read_body(reader, headers):
+async def timed_payload(reader, size, body, arrivals):
+    # One HTTP chunk can contain several SSE events and arrive in several socket reads.
+    # Timestamp available bytes before decoding, including a partial HTTP chunk.
+    while size:
+        part = await reader.read(size)
+        if not part:
+            raise asyncio.IncompleteReadError(bytes(body), len(body) + size)
+        now = time.monotonic()
+        body.extend(part)
+        arrivals.append((len(body), now))
+        size -= len(part)
+
+
+async def read_body(reader, headers, *, arrivals=None):
     if headers.get(b"transfer-encoding", b"").lower() != b"chunked":
-        return await reader.readexactly(int(headers.get(b"content-length", 0)))
+        length = int(headers.get(b"content-length", 0))
+        if arrivals is None:
+            return await reader.readexactly(length)
+        body = bytearray()
+        if length < 0:
+            raise ValueError("Negative content length")
+        await timed_payload(reader, length, body, arrivals)
+        return bytes(body)
     body = bytearray()
     while True:
         header = await reader.readline()
@@ -20,8 +41,15 @@ async def read_body(reader, headers):
         size = int(header.split(b";", 1)[0].strip(), 16)
         if size == 0:
             break
-        body.extend(await reader.readexactly(size))
-        assert await reader.readexactly(2) == b"\r\n"
+        if arrivals is None:
+            body.extend(await reader.readexactly(size))
+            assert await reader.readexactly(2) == b"\r\n"
+        else:
+            if size < 0:
+                raise ValueError("Negative chunk length")
+            await timed_payload(reader, size, body, arrivals)
+            if await reader.readexactly(2) != b"\r\n":
+                raise ValueError("Missing chunk-data CRLF")
     while True:
         trailer = await reader.readline()
         if trailer == b"\r\n":

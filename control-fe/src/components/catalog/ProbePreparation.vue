@@ -128,44 +128,44 @@ defineExpose({ facts, load, loading })
 </template>
 
 <style scoped>
-.probe-setup { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.probe-setup { display: grid; gap: var(--space-3); overflow-wrap: anywhere; }
 .probe-setup p { margin: 0; }
-.steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.steps { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .pending-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 12px;
+  gap: var(--space-3) var(--space-4);
 }
 .missing-inline {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   width: fit-content;
   margin-left: auto;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: var(--warn-soft, rgba(245, 158, 11, 0.1));
-  border: 1px solid rgba(180, 83, 9, 0.24);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-full);
+  background: var(--warn-soft, var(--warn-soft));
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent);
 }
 .missing-icon { color: var(--warn); flex-shrink: 0; }
 .missing-chip {
   display: inline-flex;
   align-items: center;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.82);
+  padding: var(--space-hairline) var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--topbar-glass);
   color: var(--warn);
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   line-height: 1.4;
 }
 .steps a { text-decoration: none; }
 .steps [aria-expanded="true"] { background: var(--accent-soft); color: var(--accent-soft-text); }
 .steps [aria-expanded="true"] svg { transform: rotate(180deg); }
 @media (prefers-reduced-motion: no-preference) {
-  .steps [aria-expanded] svg { transition: transform 160ms ease; }
+  .steps [aria-expanded] svg { transition: transform var(--dur-fast) ease; }
 }
 </style>

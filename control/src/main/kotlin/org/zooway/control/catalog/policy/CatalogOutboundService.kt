@@ -8,6 +8,7 @@ import org.zooway.control.catalog.runtime.RuntimeCatalogQuery
 import org.zooway.control.http.badInput
 import org.zooway.control.http.missing
 import org.springframework.stereotype.Service
+import tools.jackson.databind.node.ObjectNode
 
 @Service
 internal class CatalogOutboundService(
@@ -37,16 +38,20 @@ internal class CatalogOutboundService(
         }
     }
 
-    fun transport(kind: String, id: String, value: RuntimeCatalog.Transport) {
+    fun transport(kind: String, id: String, value: ObjectNode, expectedRevision: Long? = null) {
         val provider = when (kind) { "providers" -> true; "endpoints" -> false; else -> missing() }
         val body = verifyTransport(value)
         val target = catalogId(id)
-        revisions.change {
+        revisions.change(expectedRevision) {
             repo.writeTransport(provider, target, body)
             repo.audit("catalog.outbound_transport_updated", if (provider) "provider" else "endpoint", target, mapOf(
                 "headerCount" to body.upstreamHeaders().orEmpty().size,
                 "generatorCount" to body.upstreamHeaderGenerators().orEmpty().size,
-                "proxyType" to body.proxy()?.type()))
+                "proxyType" to body.proxy()?.type(),
+                "rewriteChanged" to (body.rewrite() != null),
+                "bodyRules" to body.rewrite()?.body()?.mapValues { it.value.size },
+                "requestHeaders" to body.rewrite()?.requestHeaders()?.size,
+                "responseHeaders" to body.rewrite()?.responseHeaders()?.size))
         }
     }
 

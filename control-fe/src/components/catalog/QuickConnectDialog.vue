@@ -104,29 +104,31 @@ defineExpose({ cancel })
 </template>
 
 <style scoped>
-.quick-dialog .modal-header { gap: 8px; }
-.quick-dialog h3 { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.quick-dialog .modal-header { gap: var(--space-3); }
+.quick-dialog h3 { display: flex; align-items: baseline; gap: var(--space-3); min-width: 0; }
 .quick-dialog .modal-header a { margin-left: auto; white-space: normal; text-decoration: none; }
-.quick-dialog h3 span { white-space: nowrap; font-weight: 500; }
+.quick-dialog h3 span { white-space: nowrap; font-weight: var(--weight-medium); }
 .quick-dialog .modal-body {
-  --body-padding: 18px;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  scroll-padding-bottom: 70px;
+  scroll-padding-bottom: var(--space-9);
 }
 .quick-dialog :deep(:is(.quick-connect, .quick-delivery) > .actions) {
   position: sticky;
-  bottom: calc(-1 * var(--body-padding));
-  z-index: 1;
+  bottom: calc(-1 * var(--space-6));
+  z-index: var(--z-base);
   background: var(--surface);
   border-top: 1px solid var(--border-subtle);
-  padding-block: 12px;
-  margin-bottom: calc(-1 * var(--body-padding));
+  padding-block: var(--space-4);
+  margin-bottom: calc(-1 * var(--space-6));
 }
-@media (max-width: 540px) {
-  .quick-dialog .modal-header, .quick-dialog .modal-body { padding: 12px; }
-  .quick-dialog .modal-body { --body-padding: 12px; }
+@media (width < 600px) {
+  .quick-dialog .modal-header, .quick-dialog .modal-body { padding: var(--space-4); }
+  .quick-dialog :deep(:is(.quick-connect, .quick-delivery) > .actions) {
+    bottom: calc(-1 * var(--space-4));
+    margin-bottom: calc(-1 * var(--space-4));
+  }
   .quick-dialog .modal-header a span { display: none; }
   .quick-dialog .has-back { flex-wrap: wrap; }
   .quick-dialog .has-back h3 { order: 1; flex-basis: 100%; }

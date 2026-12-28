@@ -265,7 +265,7 @@ watch(identity, load)
         <p v-else>{{ tr('为团队') }} <strong>{{ team.name }}</strong> {{ tr('签发调用凭证，可独立配置单 Key 预算上限、RPM/TPM 限速、IP 白名单、有效期、模型白名单与协议转换。') }}</p>
         <p v-if="team.teamAdmin">{{ tr('可查看本组 Key 清单，只有持有人能修改或撤销自己的 Key。') }}</p>
       </div>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap">
+      <div class="u-flex u-gap-3 u-wrap">
         <ElButton class="btn" @click="clientSetup?.open()">
           <Terminal :size="14" /> {{ tr('接入我的软件') }} </ElButton>
         <ElButton class="btn btn-primary"
@@ -315,7 +315,7 @@ watch(identity, load)
         <ElTable class="zw-table keys-table" table-layout="auto" :data="pagedKeys" row-key="id">
           <ElTableColumn :label="tr('名称与标识')">
             <template #default="{ row: k }">
-              <div style="font-weight: 600">{{ k.name }}</div>
+              <div class="u-semibold">{{ k.name }}</div>
               <div class="key-meta mono">
                 <span>{{ k.keyPrefix || k.id }}</span>
                 <span v-if="formatTime(k.lastUsedAt) !== '—'">{{ formatTime(k.lastUsedAt) }}</span>
@@ -324,9 +324,9 @@ watch(identity, load)
           </ElTableColumn>
           <ElTableColumn :label="team.internalUse ? tr('有效期') : tr('预算护栏 / 有效期')">
             <template #default="{ row: k }">
-              <div style="min-width: 170px">
+              <div class="u-min-w-term">
                 <template v-if="!team.internalUse && hasBudgetLimit(k)">
-                  <div class="num" style="font-size: 12px; display: flex; justify-content: space-between; margin-bottom: 4px">
+                  <div class="num u-flex u-size-12 u-between u-mb-2">
                     <ElTooltip :content="formatExactDecimal(k.budgetLimit, k.budgetCurrency || 'CNY')"><span>{{ k.budgetPeriod === 'daily' ? tr('日限') : tr('月限') }} {{ formatSummaryMoney(k.budgetLimit, k.budgetCurrency || 'CNY') }}</span></ElTooltip>
                     <strong>{{ budgetPct(k) }}%</strong>
                   </div>
@@ -343,7 +343,7 @@ watch(identity, load)
           </ElTableColumn>
           <ElTableColumn :label="tr('模型 / IP / 限速')">
             <template #default="{ row: k }">
-              <div style="display: flex; flex-wrap: wrap; gap: 4px">
+              <div class="u-flex u-wrap u-gap-2">
                 <ElTag size="small" :type="k.allowedModels?.length ? 'primary' : 'info'">
                   {{ k.allowedModels?.length ? tr('限定 {0} 个模型', [k.allowedModels.length]) : tr('全部授权模型') }}
                 </ElTag>
@@ -357,7 +357,7 @@ watch(identity, load)
           </ElTableColumn>
           <ElTableColumn :label="tr('故障重试 / 协议转换')">
             <template #default="{ row: k }">
-              <div style="display: flex; flex-direction: column; gap: 6px">
+              <div class="u-stack u-gap-2">
                 <label class="switch-label">
                   <ElSwitch :model-value="k.retryEnabled" :disabled="!ownsKey(k)"
                     @change="togglePolicy(k, { retryEnabled: $event })" />
@@ -372,9 +372,9 @@ watch(identity, load)
                   <ElSwitch :model-value="!!k.allowProtocolConversion" :disabled="!ownsKey(k)"
                     @change="toggleProtocolConversion(k, $event)" />
                   <span>{{ tr('协议转换') }}</span>
-                  <ElTag size="small" type="success" v-if="k.protocolConversionEffective" style="font-size: 10.5px">{{ tr('已生效') }}</ElTag>
+                  <ElTag size="small" type="success" v-if="k.protocolConversionEffective" class="u-size-12">{{ tr('已生效') }}</ElTag>
                   <ElTooltip v-else-if="k.allowProtocolConversion" :content="tr('团队级协议转换未开启')">
-                    <ElTag size="small" type="warning" style="font-size: 10.5px">{{ tr('待团队开启') }}</ElTag>
+                    <ElTag size="small" type="warning" class="u-size-12">{{ tr('待团队开启') }}</ElTag>
                   </ElTooltip>
                 </label>
               </div>
@@ -382,14 +382,14 @@ watch(identity, load)
           </ElTableColumn>
           <ElTableColumn :label="tr('近 24h 调用')">
             <template #default="{ row: k }">
-              <div class="num" style="font-weight: 600; white-space: nowrap">
+              <div class="num u-semibold u-nowrap">
                 {{ k.requests24h == null || k.requests24h < 0 ? tr('未知') : formatInt(k.requests24h) }}
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')">
             <template #default="{ row: k }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <div class="row-actions">
                   <ElTooltip :content="tr('在 Playground 使用此 Key 在线试调')">
                     <ElButton class="btn btn-sm"
@@ -411,7 +411,7 @@ watch(identity, load)
                     :width="310" :confirm-button-text="tr('确认吊销')" :cancel-button-text="tr('取消')"
                     confirm-button-type="danger" @confirm="confirmRevoke(k)">
                     <template #reference>
-                      <ElButton class="btn btn-sm btn-ghost btn-icon" style="color: var(--danger)" :disabled="!ownsKey(k) || revoking"
+                      <ElButton class="btn btn-sm btn-ghost btn-icon u-danger" :disabled="!ownsKey(k) || revoking"
                         :aria-label="tr('吊销 API Key')">
                         <Trash2 :size="13" />
                       </ElButton>
@@ -428,7 +428,7 @@ watch(identity, load)
     </div>
 
     <ElAlert :closable="false" show-icon type="info" v-if="apiUrls && !team.internalUse"
-      class="action-alert" style="margin-top: 14px">
+      class="action-alert u-mt-4">
       <span>
         <strong>{{ tr('兼容客户端余额查询：') }}</strong> {{ tr('ChatBox / NextChat / Cherry Studio 等客户端可直接携带普通模型 Key 查询') }} <code class="mono">{{ apiUrls.rootNoSlash }}/v1/dashboard/billing/subscription</code><span class="url-join">{{ tr('与') }}</span><code class="mono">{{ apiUrls.rootNoSlash }}/v1/dashboard/billing/usage</code> {{ tr('（亦支持省略') }} <code class="mono">/v1</code>{{ tr('；支持') }} <code class="mono">start_date</code> / <code class="mono">end_date</code>{{ tr('，不含诊断 Key）。') }} </span>
       <ElButton class="btn btn-sm"
@@ -451,7 +451,7 @@ watch(identity, load)
           <KeyLimitFields editing :internal="team.internalUse" v-model:period="guardForm.budgetPeriod"
             v-model:currency="guardForm.budgetCurrency" v-model:budget="guardForm.budgetLimit"
             v-model:rpm="guardForm.rpmLimit" v-model:tpm="guardForm.tpmLimit" v-model:ips="guardForm.allowedIpsText" />
-          <div class="field">
+          <div class="u-stack u-gap-2">
             <ElCheckbox class="scope-toggle" v-model="guardForm.restrictModels" aria-describedby="edit-key-scope">
               <span>{{ tr('限制可用模型') }}</span>
             </ElCheckbox>
@@ -470,28 +470,28 @@ watch(identity, load)
 </template>
 
 <style scoped>
-.url-join { margin-inline: 0.5em; }
+.url-join { margin-inline: var(--space-3); }
 :deep(#guide-key) { width: min(300px, 100%); }
-.switch-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.switch-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); cursor: pointer; white-space: nowrap; }
 .switch-label > span { white-space: nowrap; }
-.key-meta { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.key-meta { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--font-size-12); color: var(--text-muted); margin-top: var(--space-1); }
 .key-meta > span { white-space: nowrap; }
 .keys-table :deep(td:first-child .cell) { overflow-wrap: anywhere; }
 .key-meta > span:first-child { white-space: normal; }
-@media (max-width: 1359px) {
-  .keys-table :deep(.el-table__cell) { padding-inline: 9px; }
+@media (width < 1200px) {
+  .keys-table :deep(.el-table__cell) { padding-inline: var(--space-3); }
 }
-.key-limits { display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; color: var(--text-muted); margin-top: 4px; }
+.key-limits { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); font-size: var(--font-size-12); color: var(--text-muted); margin-top: var(--space-2); }
 .key-limits > span { white-space: nowrap; }
-.lifetime { margin-top: 4px; font-size: 12px; color: var(--text-muted); overflow-wrap: anywhere; }
+.lifetime { margin-top: var(--space-2); font-size: var(--font-size-12); color: var(--text-muted); overflow-wrap: anywhere; }
 .expired { color: var(--danger); }
 .deadline { color: var(--warn); }
 .modal-body > * { flex-shrink: 0; }
-.scope-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.scope-toggle { display: flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-13); cursor: pointer; }
 .scope-toggle .el-switch { flex-shrink: 0; }
-.mini-track { height: 5px; border-radius: 999px; background: rgba(118, 118, 128, 0.14); overflow: hidden; }
-.mini-fill { height: 100%; border-radius: 999px; }
-@media (max-width: 720px) {
-  .modal-footer .btn { height: auto; min-height: 44px; white-space: normal; }
+.mini-track { height: 5px; border-radius: var(--radius-full); background: var(--segment-bg); overflow: hidden; }
+.mini-fill { height: 100%; border-radius: var(--radius-full); }
+@media (width < 840px) {
+  .modal-footer .btn { height: auto; min-height: var(--touch-control-height); white-space: normal; }
 }
 </style>

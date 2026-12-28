@@ -34,8 +34,8 @@ function tokenLimit(value) {
 </template>
 
 <style scoped>
-.mixed-preview { display: grid; gap: 8px; max-width: 100%; overflow-wrap: anywhere; }
-.mixed-protocol { display: grid; gap: 4px; }
-.mixed-preview ol { margin: 0; padding-inline-start: 24px; }
+.mixed-preview { display: grid; gap: var(--space-3); max-width: 100%; overflow-wrap: anywhere; }
+.mixed-protocol { display: grid; gap: var(--space-2); }
+.mixed-preview ol { margin: 0; padding-inline-start: var(--space-6); }
 .mixed-preview p { margin: 0; }
 </style>

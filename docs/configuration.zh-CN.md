@@ -2,7 +2,7 @@
 
 [English](configuration.md) · 简体中文 · [部署指南](deployment.zh-CN.md) · [使用手册](README.zh-CN.md)
 
-首次安装会自动在对应部署目录生成四项核心密钥。按[部署形态](deployment.zh-CN.md#quick-install)进入安装目录，编辑 `.env` 后运行 `docker compose up -d --wait` 即可生效。
+首次安装会在[部署目录](deployment.zh-CN.md#quick-install)的 `.env` 中保存四项核心凭据。修改环境变量后，沿用原项目名与编排文件运行 `docker compose up -d --wait`。v0.0.4 的[对话改写](#outbound-policy)在运营后台配置，目录同步后生效。
 
 ## 按场景快速跳转
 
@@ -14,16 +14,17 @@
 | 选择逐笔预扣或预付租约、调整媒体与语音限额 | [计费、预付租约与多模态配额](#billing-and-media) |
 | 关正文留存、接 Elasticsearch 全文检索或 Prometheus | [正文留存、日志采集与可观测性](#observability) |
 | 核对 Key 和客户并发规则何时生效、配置可信代理 | [微服务拆分与网关路由](#microservices-and-routing) |
-| 多副本无状态部署接入共享 NFS 槽位或 Kafka | [多副本账务通道：NFS 与 Kafka](#scale-out-storage) |
+| 适配对话参数、生成动态值、透传指定请求头与响应头 | [出站策略与对话改写](#outbound-policy) |
+| 多副本无状态部署接入共享 NFS 槽位或 Kafka | [NFS 与 Kafka 多副本账务通道](#scale-out-storage) |
 | 通过环境变量兜底注入上游 API Key 或云厂商鉴权 | [上游供应商环境变量兜底](#provider-env) |
 | 固定堆内存、压榨纯转发吞吐、调 Netty 连接池 | [性能、连接池与 JVM 调优](#performance-and-jvm) |
 | 直接抄常见生产配置 | [常见 `.env` 场景配置模板](#env-recipes) |
 
 > [!NOTE]
-> **作用域说明**：`Compose` 仅由安装脚本或 Docker Compose 编排读取；`Gateway` / `Protocol` / `Control` 由对应后端服务读取（单机一体模式均写入同一 `app` 容器）；`全节点` 表示三服务必须保持一致。
+> **作用域**一栏标明由谁读取变量。`Compose` 仅用于安装或编排。`Gateway`、`Protocol` 和 `Control` 各自读取对应变量，单机版统一写入 `app` 容器。`全节点` 表示三个服务须保持一致。
 
 > [!TIP]
-> **Compose 透传提示**：常用变量已在默认 `compose.yaml` 的 `environment` 中预置，改 `.env` 即生效。若需在 Docker Compose 中启用未预置的高级项（如企业 IdP 密钥或自定义连接池参数），请在同目录新增 `compose.override.yaml` 追加变量名，或在 Kubernetes / 裸机环境中直接注入。
+> 默认 `compose.yaml` 已在 `environment` 中列出常用变量。若需使用未列出的高级项（如企业身份源密钥或连接池参数），请在同目录的 `compose.override.yaml` 中追加变量名，或在 Kubernetes 和裸机上直接注入。
 
 ---
 
@@ -33,9 +34,9 @@
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
 | `ZOOWAY_DIR` | `install.sh` | `~/.zooway` / `~/.zooway-external-pg` / `~/.zooway-cluster` | 指定一键脚本下载编排文件与生成 `.env` 的目录，例如 `ZOOWAY_DIR=/srv/zooway`。 |
-| `ZOOWAY_BIND` | `Compose` | `127.0.0.1` | 宿主机监听地址。公网部署建议保持 `127.0.0.1` 并在外层挂 HTTPS 反向代理；直接暴露时设为 `0.0.0.0`。 |
+| `ZOOWAY_BIND` | `Compose` | `127.0.0.1` | 宿主机监听地址。公网部署建议保持 `127.0.0.1` 并在外层挂 HTTPS 反向代理。直接暴露时设为 `0.0.0.0`。 |
 | `ZOOWAY_HTTP_PORT` | `Compose` | `8080` | 宿主机对外映射的统一 HTTP 端口，对应容器内 Nginx `8088`。 |
-| `ZOOWAY_PG_DATA` | `Compose` | `pg-data`（Docker 命名卷） | PostgreSQL 15 持久化路径。留空使用 Docker 命名卷；挂载宿主机独立数据盘时填绝对路径，例如 `/data/zooway-pg`。 |
+| `ZOOWAY_PG_DATA` | `Compose` | `pg-data`（Docker 命名卷） | PostgreSQL 15 持久化路径。留空使用 Docker 命名卷。挂载宿主机独立数据盘时填绝对路径，例如 `/data/zooway-pg`。 |
 | `TZ` | `Compose` / `全节点` | 宿主机时区或 `UTC` | 统一应用与 PostgreSQL 日分区、账单统计的业务时区，例如 `Asia/Shanghai`。 |
 | `ZOOWAY_IMAGE_TAG` | `Compose` 预构建镜像 | `latest` | 在 `.env` 中统一锁定已发布版本。完整镜像地址优先。参见[升级与回退](upgrade.zh-CN.md)。 |
 | `ZOOWAY_IMAGE` | `Compose` 单机 | `ghcr.io/zooway-dev/zooway:latest` | 单机一体镜像的完整地址，可指定版本标签或摘要。 |
@@ -53,10 +54,10 @@
 
 | 变量名 | 作用域 | 默认值 / 格式 | 作用与使用方式 |
 | --- | --- | --- | --- |
-| `CONTROL_ACCOUNTS_JDBC_URL` | `Control` | `jdbc:postgresql://127.0.0.1:5432/zooway` | 主库 PostgreSQL 15 JDBC 地址；Compose 编排内默认指向 `postgres:5432/zooway`。 |
+| `CONTROL_ACCOUNTS_JDBC_URL` | `Control` | `jdbc:postgresql://127.0.0.1:5432/zooway` | 主库 PostgreSQL 15 JDBC 地址。Compose 编排内默认指向 `postgres:5432/zooway`。 |
 | `CONTROL_ACCOUNTS_DB_USER` | `Control` | `zooway` | PostgreSQL 用户名。 |
 | `CONTROL_ACCOUNTS_DB_PASSWORD` | `Control` | **必填** | PostgreSQL 密码。建库后请勿随意删除重置，否则无法连接原库。 |
-| `CONTROL_ACCOUNTS_MAX_POOL_SIZE` | `Control` | `16` | Control 主库 HikariCP 最大连接数；高并发账务写入可配合数据库 `max_connections` 调大。 |
+| `CONTROL_ACCOUNTS_MAX_POOL_SIZE` | `Control` | `16` | Control 主库 HikariCP 最大连接数。高并发账务写入可配合数据库 `max_connections` 调大。 |
 | `CONTROL_READ_REPLICA_JDBC_URL` | `Control` | 空（走主库） | 可选只读从库 JDBC 地址。配置后账单报表、运营统计、节点历史等只读重查询自动分流到从库。 |
 | `CONTROL_READ_REPLICA_DB_USER`、`CONTROL_READ_REPLICA_DB_PASSWORD` | `Control` | 继承主库凭据 | 只读从库专用账号密码。 |
 | `CONTROL_READ_REPLICA_MAX_POOL_SIZE` | `Control` | `4` | 只读从库连接池上限。 |
@@ -65,7 +66,7 @@
 | `CONTROL_ACCOUNTS_SERVICE_TOKEN` | `全节点` | **微服务必填** | Gateway、Protocol 与 Control 私网互信的服务令牌（32～512 位可见 ASCII）。单机内嵌模式由进程自动同步，微服务拆分必须三端一致。 |
 | `PROTOCOL_GATEWAY_TOKEN` | `Gateway` / `Protocol` | 继承 `CONTROL_ACCOUNTS_SERVICE_TOKEN` | 独立部署时 Gateway 委派调用 Protocol 的专用令牌，不设则复用服务令牌。 |
 | `CONTROL_CATALOG_SERVICE_TOKEN` | `全节点` | 继承 `CONTROL_ACCOUNTS_SERVICE_TOKEN` | 目录拉取专用服务令牌（由 Control 校验、Gateway 与 Protocol 拉取目录时读取），一般留空复用即可。 |
-| `ZOOWAY_CREDENTIAL_KEY` | `Control` / `Protocol` | **托管密钥必填** | 加密存储上游 API Key 的 AES-GCM 主密钥（如 `v1:<base64>`）。**务必妥善备份**，丢失或篡改将无法解密已托管凭据；支持多版本密钥轮换。 |
+| `ZOOWAY_CREDENTIAL_KEY` | `Control` / `Protocol` | **托管密钥必填** | 加密存储上游 API Key 的 AES-GCM 主密钥（如 `v1:<base64>`）。**务必妥善备份**，丢失或篡改将无法解密已托管凭据。支持多版本密钥轮换。 |
 | `CONTROL_ALERT_ENCRYPTION_KEY` | `Control` | 空 | 可选，用于加密保存运营告警 Webhook 凭据的主密钥。 |
 | `CONTROL_INITIAL_ADMIN_PASSWORD`、`CONTROL_INITIAL_PORTAL_PASSWORD` | `Control` | 空 | 自动化安装可只提供临时运维密码，首次登录须更换。关联门户账号的独立密码可同时预置，也可登录后台后按需设置。 |
 
@@ -82,11 +83,11 @@
 | `CONTROL_SCIM_FAILURES_PER_MINUTE` | `Control` | `30` | 企业 SCIM 同步接口每分钟认证失败次数上限。 |
 | `CONTROL_OIDC_STARTS_PER_MINUTE` | `Control` | `120` | 企业 OIDC / OAuth 登录发起频控上限。 |
 | `ZOOWAY_IDP_ALLOWED_ORIGINS` | `Control` | 空 | 企业 OIDC / OAuth / LDAPS 身份提供方允许连接的精确 Origin 列表（逗号分隔，仅限 `https://` 或 `ldaps://`）。 |
-| `ZOOWAY_IDP_PRIVATE_ADDRESSES` | `Control` | 空 | 允许连接内网身份提供方时的精确私网 IP 白名单（逗号分隔）；默认拦截私网与云元数据地址防 SSRF。 |
-| `ZOOWAY_IDP_SECRET_*`、`ZOOWAY_IDP_SECRET_SCIM_*` | `Control` | 按需自定义变量名 | 存放企业身份提供方客户端密钥（`ZOOWAY_IDP_SECRET_*`）与 SCIM 同步令牌（`ZOOWAY_IDP_SECRET_SCIM_*`）的环境变量族；后台仅保存变量名引用。 |
-| `CONTROL_SIGNUP_SMTP_HOST` | `Control` | 空（关闭邮件注册） | SMTP 服务器主机名；填写后启用门户邮箱自助注册与密码找回。 |
+| `ZOOWAY_IDP_PRIVATE_ADDRESSES` | `Control` | 空 | 允许连接内网身份提供方时的精确私网 IP 白名单（逗号分隔）。默认拦截私网与云元数据地址防 SSRF。 |
+| `ZOOWAY_IDP_SECRET_*`、`ZOOWAY_IDP_SECRET_SCIM_*` | `Control` | 按需自定义变量名 | 存放企业身份提供方客户端密钥（`ZOOWAY_IDP_SECRET_*`）与 SCIM 同步令牌（`ZOOWAY_IDP_SECRET_SCIM_*`）的环境变量族。后台仅保存变量名引用。 |
+| `CONTROL_SIGNUP_SMTP_HOST` | `Control` | 空（关闭邮件注册） | SMTP 服务器主机名。填写后启用门户邮箱自助注册与密码找回。 |
 | `CONTROL_SIGNUP_SMTP_PORT` | `Control` | `587` | SMTP 端口。 |
-| `CONTROL_SIGNUP_SMTP_SECURITY` | `Control` | `starttls`（枚举：`starttls` \| `tls` \| `plain`） | SMTP 传输加密模式。`587` 常用 `starttls`，`465` 常用 `tls`。 |
+| `CONTROL_SIGNUP_SMTP_SECURITY` | `Control` | `starttls`（`starttls` \| `tls` \| `plain`） | SMTP 传输加密模式。`587` 常用 `starttls`，`465` 常用 `tls`。 |
 | `CONTROL_SIGNUP_SMTP_FROM` | `Control` | 空 | 发件人邮箱地址。 |
 | `CONTROL_SIGNUP_SMTP_USERNAME`、`CONTROL_SIGNUP_SMTP_PASSWORD` | `Control` | 空 | SMTP 登录账号与授权码/密码。 |
 | `CONTROL_SIGNUP_SMTP_HOURLY_LIMIT` | `Control` | `120` | 每小时全站最多发出的注册/验证码邮件数。 |
@@ -135,14 +136,14 @@
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
-| `CONTROL_OBSERVABILITY_MODE` | `全节点` | `control`（枚举：`control` \| `elk` \| `elk-prometheus`） | `control` = 正文与统计全存 PostgreSQL；`elk` = 正文与链路存 Elasticsearch；`elk-prometheus` = ES 存正文日志、Prometheus 提供总体时序图表。 |
-| `CONTROL_INFERENCE_CAPTURE` | `全节点` | `answer`（枚举：`answer` \| `raw-frames` \| `full` \| `errors-only` \| `none`） | 对话与媒体正文归档粒度：`answer` 留请求与拼合回答；`raw-frames`/`full` 留逐帧 SSE；`errors-only` 仅留失败现场；`none` 关闭新增正文与媒体归档。 |
-| `CONTROL_TRACE_CAPTURE` | `全节点` | 随计费模式（枚举：`full` \| `errors-only` \| `none`） | 链路诊断记录粒度；省略时按 `CONTROL_BILLING_MODE` 分别默认 `full`、`errors-only`、`none`。 |
+| `CONTROL_OBSERVABILITY_MODE` | `全节点` | `control`（`control` \| `elk` \| `elk-prometheus`） | `control` 将正文与统计存入 PostgreSQL。`elk` 将正文与链路存入 Elasticsearch。`elk-prometheus` 使用 ES 存正文日志，由 Prometheus 提供总体时序图表。 |
+| `CONTROL_INFERENCE_CAPTURE` | `全节点` | `answer`（`answer` \| `raw-frames` \| `full` \| `errors-only` \| `none`） | `answer` 留请求与拼合回答。`raw-frames`/`full` 留逐帧 SSE。`errors-only` 仅留失败现场。`none` 关闭新增正文与媒体归档。 |
+| `CONTROL_TRACE_CAPTURE` | `全节点` | 随计费模式（`full` \| `errors-only` \| `none`） | 链路诊断记录粒度。省略时按 `CONTROL_BILLING_MODE` 分别默认 `full`、`errors-only`、`none`。 |
 | `CONTROL_INFERENCE_RETENTION` | `Control` | `30d` | 推理正文与媒体原件保留时长，支持 `1d`、`7d`、`30d` 等。 |
 | `CONTROL_REQUEST_HISTORY_RETENTION` | `Control` | `30d`（不短于正文保留期） | PG 每请求摘要记录的保留时长，最小 `1d`。 |
-| `CONTROL_INFERENCE_KEYWORD_SEARCH` | `全节点` | `true`（`true` \| `false`） | 是否对正文与出站改写建立全文短语搜索索引；关闭可节省磁盘与 ES 索引体积。 |
+| `CONTROL_INFERENCE_KEYWORD_SEARCH` | `全节点` | `true`（`true` \| `false`） | 是否对正文与出站改写建立全文短语搜索索引。关闭可节省磁盘与 ES 索引体积。 |
 | `ZOOWAY_INFERENCE_GZIP` | `Gateway` / `Protocol` | `true`（`true` \| `false`） | 达到 1 KiB 的正文分片在写 JSONL 前自动启用 gzip 压缩。 |
-| `ZOOWAY_LOG_REPORT_MODE` | `全节点` | `push`（枚举：`push` \| `pull`） | `push` = 节点将账务与诊断流直传 Control；`pull` = 账务仍直传 Control，诊断与正文写入 `pull/` 目录交由 Filebeat / Logstash 采集至 ES。 |
+| `ZOOWAY_LOG_REPORT_MODE` | `全节点` | `push`（`push` \| `pull`） | `push` 模式下节点将账务与诊断流直传 Control。`pull` 模式下账务仍直传 Control，诊断与正文写入 `pull/` 目录交由 Filebeat / Logstash 采集至 ES。 |
 | `ZOOWAY_LOG_DIR` | `Gateway` / `Protocol` | `./logs`（容器内 `/var/lib/zooway/logs`） | 节点本地 JSONL 落盘与续传目录。 |
 | `ZOOWAY_LOG_REPORT_URL`、`ZOOWAY_LOG_REPORT_TOKEN` | `Gateway` / `Protocol` | 继承 Control 地址与服务令牌 | 如需将账务上报路由至独立地址或专用凭据时覆盖。 |
 | `ZOOWAY_LOG_REPORT_BILLING_SHARDS` | `Gateway` / `Protocol` | `4`（范围 `1..16`） | 每个 JVM 并发写盘和直传的账务分片数。 |
@@ -157,12 +158,12 @@
 | `CONTROL_ELASTICSEARCH_API_KEY` | `Control` | 空 | ES API Key 认证，与下方用户名/密码二选一。 |
 | `CONTROL_ELASTICSEARCH_USERNAME`、`CONTROL_ELASTICSEARCH_PASSWORD` | `Control` | 空 | ES HTTP Basic 认证凭据。 |
 | `CONTROL_ELASTICSEARCH_INDEX_PREFIX` | `Control` | `zooway` | ES 五类日索引统一前缀。 |
-| `CONTROL_ELASTICSEARCH_TEXT_ANALYZER` | `Control` | `standard`（可选 `cjk`、`ik_smart`、`ik_max_word`） | 新建正文日索引的分词器；需与采集器保持一致。 |
+| `CONTROL_ELASTICSEARCH_TEXT_ANALYZER` | `Control` | `standard`（可选 `cjk`、`ik_smart`、`ik_max_word`） | 新建正文日索引的分词器。需与采集器保持一致。 |
 | `CONTROL_ELASTICSEARCH_INFERENCE_SHARDS`、`CONTROL_ELASTICSEARCH_ARCHIVE_SHARDS`、`CONTROL_ELASTICSEARCH_AUDIT_SHARDS`、`CONTROL_ELASTICSEARCH_REQUESTS_SHARDS`、`CONTROL_ELASTICSEARCH_CUSTOMER_RATES_SHARDS` | `Control` | `1`（范围 `1..64`） | 五类 ES 日索引各自的主分片数。 |
 | `CONTROL_ELASTICSEARCH_REPLICAS` | `Control` | 空（沿用 ES 默认） | 新建索引副本数（`0..8`）。 |
 | `CONTROL_ELASTICSEARCH_COLLECTOR_POLL_INTERVAL` | `Control` | `10s` | `pull` 模式下 Control 从 ES 审计索引同步轻量摘要的轮询周期。 |
 | `CONTROL_PROMETHEUS_URL`、`CONTROL_PROMETHEUS_TOKEN` | `Control` | 空 | Prometheus 查询地址与可选 Bearer Token，`elk-prometheus` 模式必填。 |
-| `ZOOWAY_METRICS_TOKEN` | `全节点` | 空 | 保护各 JVM 私网 `/internal/metrics` 指标端点的 Bearer Token；供 Prometheus 抓取使用。 |
+| `ZOOWAY_METRICS_TOKEN` | `全节点` | 空 | 保护各 JVM 私网 `/internal/metrics` 指标端点的 Bearer Token。供 Prometheus 抓取使用。 |
 | `ZOOWAY_NODE_SAMPLE_INTERVAL`、`ZOOWAY_NODE_REPORT_BATCH_SIZE` | `全节点` | `15s` / `4` | 节点资源与 JVM 指标采样周期与批量上报条数。 |
 | `CONTROL_GRAFANA_URL` | `Control` | 空 | 可选，在运营后台「节点与 JVM 监控」页面展示的外部 Grafana 跳转链接。 |
 | `ZOOWAY_PROMETHEUS_PORT`、`ZOOWAY_GRAFANA_PORT`、`ZOOWAY_GRAFANA_PASSWORD` | `Compose` 监控叠加 | `9090` / `3000` / **监控必填** | 叠加 `deploy/monitoring/compose.yaml` 启动内置 Prometheus 与 Grafana 时使用的本机端口与 Grafana 管理员密码。 |
@@ -186,15 +187,15 @@
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
-| `GATEWAY_CONTROL_MODE` | `Gateway` | `embedded`（枚举：`embedded` \| `remote`） | `embedded` 在同 JVM 内启 Control；`remote` 经私网访问独立 Control。 |
+| `GATEWAY_CONTROL_MODE` | `Gateway` | `embedded`（`embedded` \| `remote`） | `embedded` 在同 JVM 内启 Control。`remote` 经私网访问独立 Control。 |
 | `GATEWAY_CONTROL_BASE_URL` | `Gateway` | 空 | `remote` 模式下独立 Control 的私网基址，例如 `http://control:8081`。 |
 | `GATEWAY_ACCOUNTS_CONTROL_URL` | `Gateway` | 空 | 兼容旧部署。远程模式按 `GATEWAY_CONTROL_BASE_URL` → `GATEWAY_ACCOUNTS_CONTROL_URL` → `CONTROL_BASE_URL` 选取首个非空地址。 |
-| `GATEWAY_PROTOCOL_MODE` | `Gateway` | `embedded`（枚举：`embedded` \| `remote`） | `embedded` 同进程直接调用 Protocol；`remote` 经私网 HTTP/WS 委派给独立 Protocol。 |
+| `GATEWAY_PROTOCOL_MODE` | `Gateway` | `embedded`（`embedded` \| `remote`） | `embedded` 同进程直接调用 Protocol。`remote` 经私网 HTTP/WS 委派给独立 Protocol。 |
 | `GATEWAY_PROTOCOL_BASE_URL` | `Gateway` | `http://127.0.0.1:8082` | `remote` 模式下独立 Protocol 的私网基址，例如 `http://protocol:8082`。 |
 | `CONTROL_BASE_URL` | `Protocol` / `Gateway` | 空 | 独立 Protocol 或 Gateway 连接 Control 的统一私网地址。 |
 | `GATEWAY_RATE_CALLBACK_URL` | `Gateway` | 空 | 独立/多副本开启实时语音 TPM 限流时，供内部回传速率窗口的本实例 HTTP(S) Origin。 |
 | `ZOOWAY_INSTANCE_ID` | 每个实例 | `<主机名>-<PID>` | 各实例分别设置，用于日志目录隔离、账务续传和节点监控展示。 |
-| `SERVER_ADDRESS` | `Protocol` / `Gateway` | `127.0.0.1` | 服务绑定地址；容器与 K8s 内通常设为 `0.0.0.0`。 |
+| `SERVER_ADDRESS` | `Protocol` / `Gateway` | `127.0.0.1` | 服务绑定地址。容器与 K8s 内通常设为 `0.0.0.0`。 |
 | `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | `Gateway` | 空 | 逗号分隔的可信代理 IP 或 CIDR。使用内置 Nginx 时加入 `127.0.0.1/32`，其余只填实际转发请求的可信代理。每级代理须将实际对端地址追加到 `X-Forwarded-For`。Gateway 从右向左查找第一个非受信地址，用它核对 Key 的来源 IP 白名单。 |
 | `GATEWAY_ACCOUNTS_SNAPSHOT_TTL`、`GATEWAY_ACCOUNTS_WEB_SESSION_TTL`、`GATEWAY_AFFINITY_CACHE_TTL` | `Gateway` | `30s` / `30s` / `5s` | 账号权限快照缓存、Web 会话缓存与首选上游亲和缓存时长。 |
 | `GATEWAY_ACCOUNTS_REFRESH_INTERVAL`、`GATEWAY_DIAGNOSTIC_METADATA_TIMEOUT` | `Gateway` | 快照 TTL 的一半（默认 `15s`） / `5s` | 账号快照刷新间隔须大于零且短于 TTL。后一项限制诊断元数据查询时间。 |
@@ -202,21 +203,82 @@
 | `GATEWAY_PROVIDER_CONCURRENCY_POD_NAME`、`GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME` | `Gateway` | 宿主机名 `HOSTNAME` | 多副本并发配额分配时的节点标识。 |
 | `GATEWAY_PROVIDER_CONCURRENCY_REFRESH_INTERVAL`、`GATEWAY_PROVIDER_CONCURRENCY_TIMEOUT`、`GATEWAY_PROVIDER_CONCURRENCY_BUSY_BACKOFF` | `Gateway` | `1m` / `1s` / `1s` | 供应商并发份额续期周期、申领超时与繁忙退避间隔。 |
 | `PROTOCOL_MAX_NON_STREAM_RESPONSE_SIZE`、`PROTOCOL_BATCH_MAX_LINE_BYTES` | `Protocol` / `Gateway` | `8MB` / `8388608`（8 MiB） | 非流式上游响应体的最大缓冲字节数，以及离线 Batch 输入文件单行字节上限。 |
-| `GATEWAY_CHAT_MODEL` | `Gateway` | 空（放行全部已发布模型） | 可选单模型过滤开关；设为某个公开模型 ID 时，Gateway 仅对外暴露并路由该模型（常用于单模型专用节点或灰度隔离）。 |
-| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | 空 | 出站请求头模板可引用的环境变量名，逗号分隔。自定义 OpenAI 兼容供应商可在供应商认证设置中指定请求头，直接发送托管或环境变量密钥。请勿在模板中重复设置该头。使用免密时须清除供应商和接入模型的密钥。 |
+| `GATEWAY_CHAT_MODEL` | `Gateway` | 空（放行全部已发布模型） | 可选单模型过滤开关。设为某个公开模型 ID 时，Gateway 仅对外暴露并路由该模型（常用于单模型专用节点或灰度隔离）。 |
+| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | 空 | 传统自定义出站头可引用的环境变量名，逗号分隔。[对话改写](#outbound-policy)模板不读取环境变量。自定义 OpenAI 兼容供应商可在供应商认证设置中指定请求头，直接发送托管或环境变量密钥。请勿在模板中重复设置该头。使用免密时须清除供应商和接入模型的密钥。 |
 | `PROTOCOL_AZURE_` | Protocol 或嵌入式 Gateway | 保留前缀 | 在所有执行实例配置相同的 `protocol.azure.identities` 列表，逐项精确绑定 Azure 公有云资源主机 `host` 与别名 `alias`。Entra 应用填 `type: application`、`tenant-id`、`client-id` 与 `secret-env`。Azure VM 填 `type: managed`，用户分配身份另填 `client-id`。只用资源 API Key 可省略此列表。选择身份前须清除供应商和接入模型的密钥。 |
 | `ZOOWAY_AZURE_SECRET_` | Protocol 或嵌入式 Gateway | 保留前缀 | 用专用环境变量保存 Entra 应用密钥，例如 `ZOOWAY_AZURE_SECRET_INTERNAL`，`secret-env` 只填变量名。两个保留前缀均不得用作普通上游凭据或自定义请求头。轮换后须重启全部执行实例。 |
 
 ---
 
+<a id="outbound-policy"></a>
+## 出站策略与对话改写
+
+例如，客户端用 Messages 调用已发布的转换线路，上游实际接收 OpenAI Chat，就在 **OpenAI Chat 请求体** 里配规则。原入站协议仍须通过校验。原生体检、Gemini `countTokens`、Batch 和其他非对话接口不应用这组改写。
+
+1. 确认所有节点已升级至 v0.0.4。用有 `catalog` 权限的账号打开 **出站策略**。共用规则放在 **供应商出站默认**。先试一条线路时，打开 **接入点出站配置**，编辑目标接入模型，展开 **对话改写**。
+2. 在 **改写对象** 中选择一个协议的请求体、**请求头 → 上游** 或 **响应头 → 客户端**。接入点分组选择 **沿用供应商**、**自定义**（整组替换）或 **关闭本组**（包括以后新增的默认规则）。
+3. 点 **添加规则**。例如，在 Chat 请求体用 **缺失时补齐** 将 `temperature` 设为数字 `0.3`，再用 **最多输出** 设为 2,048 Token。若客户端传入 `temperature=0` 和上限 128，二者都保留。
+4. 确认供应商接受所选参数，核对受影响的线路，点 **保存出站配置**。目录同步后，用获授权的测试 Key [发起一次普通对话](quickstart-api.zh-CN.md#first-request)，按网关请求号核对费用，已开启正文采集时也可查看出站正文。测试可能计费。静态配置导出片段不含对话改写。
+
+| 实际出站协议 | 请求体规则组 | `capOutput` 对应上限 |
+| --- | --- | --- |
+| OpenAI Chat | `openai-chat` | `max_tokens` 与 `max_completion_tokens` 共用 |
+| OpenAI Responses | `openai-responses` | `max_output_tokens`，并保持 `store=false` |
+| Anthropic Messages | `anthropic-messages` | `max_tokens` |
+| Google Gemini | `google-gemini` | `generationConfig.maxOutputTokens` |
+
+**处理顺序**取决于操作。先用 `delete` 移除字段，再对剩余来参执行适用的协议、预付和模型校验。内置兼容处理后，`set` 强制写入，`default` 仅补缺失或 `null`，保留 `0`、`false` 和空字符串。最后复核输出和资金上限。`capOutput` 只接受正整数，只能收紧上限。原冻结不变，按实际用量结算。
+
+**保护范围**包括模型、消息、系统提示、工具、流与用量开关、候选数和推理预算等，改写这些字段会被拒绝。未登记的厂商扩展会按规则发往上游，请先确认费用，避免注入额外计费参数。
+
+### 选择可透传的头和动态值
+
+- **透传**按完整头名匹配，忽略大小写。来源留空时同名透传，指定完整来源可改名。请求 `User-Agent` 只允许同名透传。也可按前缀透传，例如把 `x-stainless-*` 发往上游，把 `x-ratelimit-*` 返回客户端。固定前缀至少 3 个字符，以连字符结尾，只能追加一个 `*`，仅限同名透传。禁止全通配、交叠或与已配置头冲突。
+- **仅选择可披露的信息。** 鉴权头及别名、Cookie、逐跳头、内部标识和全局禁传头等受保护。勿把密钥或个人信息写入规则。每个方向展开后最多 32 项、合计 4,096 字节（含内部封装）。单值限 1 至 2,048 个可打印 ASCII 字符。命中的客户端头重复、格式非法或超限时不外发，异常的可选响应头会略过。
+- **写入**时在固定值、内置生成器和文本模板中三选一。可用 Unix 秒或毫秒、UTC 时间、UUID、公开模型名、请求号或尝试号。正文中 Unix 秒和毫秒生成器输出整数，头值为文本。`${random_hex:16}` 可生成 16 位十六进制串，`${time:Asia/Shanghai:yyyyMMddHHmmss}` 可指定时区与格式。模板始终输出文本，最多 16 个占位符，不支持嵌套、表达式或环境变量。响应头不能引用内部尝试号。
+- **换站**时从原始请求重新应用新线路的规则。一次尝试共用时间和同类标识，换站后重新取值，网关请求号不变。普通响应与 SSE 只向客户端透传最终成功线路的指定头。上游请求号可另取头名，不能覆盖网关 `X-Request-Id`。
+
+### 用管理接口保存同一组规则
+
+先读 `GET /admin/v1/api/catalog/{kind}/{id}`，`kind` 取 `providers` 或 `endpoints`。用返回的 `data.catalogRevision` 替换 `PUT /admin/v1/api/outbound/{kind}/{id}?expectedRevision={revision}` 中的 `{revision}`。遇到版本冲突请重新读取并核对。
+
+`PUT /admin/v1/api/outbound/*` 只更新传入的顶层分组。提交 `{}` 保留所有分组，提交 `{"upstreamHeaders":{}}` 只清空本层的固定出站头，保留请求头生成器和对话改写规则。
+
+传入 `rewrite` 时，请提交本层完整的改写配置。下面的示例透传 SDK 请求头，添加追踪标识并返回选定的上游响应头。
+
+```json
+{
+  "rewrite": {
+    "body": {
+      "openai-chat": [
+        {"op": "default", "path": "temperature", "value": 0.3},
+        {"op": "capOutput", "path": "max_tokens", "value": 2048}
+      ]
+    },
+    "requestHeaders": [
+      {"name": "x-stainless-*"},
+      {"name": "X-Client-Trace", "template": "req_${request_id}"}
+    ],
+    "responseHeaders": [
+      {"name": "x-ratelimit-*"},
+      {"name": "X-Upstream-Request-Id", "from": "X-Request-Id"}
+    ]
+  }
+}
+```
+
+省略 `rewrite` 保留原配置。提交 `{"rewrite":{}}` 清除本层全部改写。接入点在 `rewrite` 内省略的组会继承供应商，`[]` 关闭该组。`rewrite` 最多 64 KiB，每组最多 32 条规则。正文只写标量，路径最多 4 层，用点分隔，不支持数组下标、重复路径或父子路径冲突。
+
+---
+
 <a id="scale-out-storage"></a>
-## 多副本账务通道：NFS 与 Kafka
+## NFS 与 Kafka 多副本账务通道
 
 单机与 K8s `StatefulSet` 保持默认 `local` 即可。在 K8s 无状态 `Deployment` 多副本场景下，可二选一开启 **共享 NFS 槽位** 或 **Kafka 异步事件总线**。
 
 | 变量名 | 作用域 | 默认值 / 枚举值 | 作用与使用方式 |
 | --- | --- | --- | --- |
-| `ZOOWAY_STORAGE_MODE` | `全节点` | `local`（枚举：`local` \| `nfs-slot` \| `mq`） | `local` = 本机卷落盘直传；`nfs-slot` = 共享 NFS 槽位落盘直传（支持无状态 Pod 宕机后由存活节点补账）；`mq` = 走异步 Kafka 总线，停用本地 JSONL。 |
+| `ZOOWAY_STORAGE_MODE` | `全节点` | `local`（`local` \| `nfs-slot` \| `mq`） | `local` 在本机卷落盘直传。`nfs-slot` 通过共享 NFS 槽位落盘直传（支持无状态 Pod 宕机后由存活节点补账）。`mq` 使用异步 Kafka 总线，停用本地 JSONL。 |
 
 ### 共享 NFS 槽位模式（`ZOOWAY_STORAGE_MODE=nfs-slot`）
 
@@ -264,9 +326,9 @@
 | `ARK_API_KEY`、`ARK_BASE_URL`、`ARK_ENABLED` | `https://ark.cn-beijing.volces.com` / `true` | 火山方舟（豆包）密钥、基址与启用开关。 |
 | `OPENROUTER_API_KEY`、`OPENROUTER_BASE_URL` | `https://openrouter.ai/api/v1` | OpenRouter 聚合渠道密钥与基址。 |
 | `AWS_BEARER_TOKEN_BEDROCK`、`BEDROCK_BASE_URL` | `https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1` | Amazon Bedrock Bearer 凭据与区域基址。 |
-| `BEDROCK_CHAT_AUTH`、`BEDROCK_CONVERSE_AUTH` | `bearer` / `aws-sigv4`（枚举：`bearer` \| `aws-sigv4`） | Bedrock OpenAI 兼容与 Converse 接口的鉴权方式。 |
+| `BEDROCK_CHAT_AUTH`、`BEDROCK_CONVERSE_AUTH` | `bearer` / `aws-sigv4`（`bearer` \| `aws-sigv4`） | Bedrock OpenAI 兼容与 Converse 接口的鉴权方式。 |
 | `AWS_ACCESS_KEY_ID`、`AWS_SECRET_ACCESS_KEY`、`AWS_SESSION_TOKEN`、`AWS_REGION` | 空 | Bedrock SigV4 签名凭据与区域。 |
-| `VERTEX_API_KEY`、`VERTEX_BASE_URL`、`VERTEX_AUTH` | `google-key`（枚举：`google-key` \| `google-adc`） | Google Vertex AI 密钥、基址与鉴权方式。 |
+| `VERTEX_API_KEY`、`VERTEX_BASE_URL`、`VERTEX_AUTH` | `google-key`（`google-key` \| `google-adc`） | Google Vertex AI 密钥、基址与鉴权方式。 |
 | `GOOGLE_CLOUD_PROJECT`、`GOOGLE_CLOUD_LOCATION`、`GOOGLE_APPLICATION_CREDENTIALS`、`GOOGLE_CLOUD_QUOTA_PROJECT` | 空 | Vertex AI ADC（服务账号 JSON）项目、区域与凭据文件路径。 |
 
 ---
@@ -280,7 +342,7 @@
 | `ZOOWAY_JVM_OPTS` | `Compose` / 启动脚本 | G1GC、CompactObjectHeaders、`G1HeapRegionSize=4m`、AOT 与固定堆 | 只传 `-Xms` 或 `-Xmx` 时，另一项由 JVM 决定。指定其他 GC、自定义 AOT 参数或旧 CDS 参数（含 `-Xshare:*`、`-XX:SharedArchiveFile`、`-XX:ArchiveClassesAtExit`、`-XX:DumpLoadedClassList` 和 `-XX:SharedClassListFile`）时，脚本不再注入默认 AOT 缓存。 |
 | `ZOOWAY_GATEWAY_JVM_OPTS`、`ZOOWAY_PROTOCOL_JVM_OPTS`、`ZOOWAY_CONTROL_JVM_OPTS` | `Compose` 微服务 | 继承 `ZOOWAY_JVM_OPTS` | 微服务拆分模式下按角色分别指定堆大小与 GC 参数。 |
 | `JAVA_TOOL_OPTIONS` | `全节点` | 空 | JVM 原生参数入口，可传入诊断和 APM 参数。启动脚本同样检查上述堆、GC 与 CDS/AOT 选项。 |
-| `SPRING_REACTOR_CONTEXT_PROPAGATION` | `Gateway` / `Protocol` | `auto`（枚举：`auto` \| `limited`） | `auto` 自动跨响应式算子传递 MDC 与追踪上下文；追求纯转发极限吞吐时设为 `limited`。 |
+| `SPRING_REACTOR_CONTEXT_PROPAGATION` | `Gateway` / `Protocol` | `auto`（`auto` \| `limited`） | `auto` 自动跨响应式算子传递 MDC 与追踪上下文。纯转发场景可实测 `limited`。 |
 | `SERVER_TOMCAT_THREADS_MAX` | `Control` | Spring Boot 默认 `200` | Control Servlet 工作线程上限。 |
 | `ZOOWAY_HTTP_LISTEN_BACKLOG` | `Gateway` / `Protocol` | `8192` | Netty 服务端 TCP `SO_BACKLOG` 队列长度。 |
 | `ZOOWAY_HTTP_PROVIDER_MAX_CONNECTIONS`、`ZOOWAY_HTTP_PROVIDER_MAX_PENDING`、`ZOOWAY_HTTP_PROVIDER_ACQUIRE_TIMEOUT`、`ZOOWAY_HTTP_PROVIDER_MAX_IDLE` | `Protocol` | `6144` / `2048` / `3s` / `60s` | Protocol 调用上游供应商的 Netty 连接池参数。 |
@@ -295,7 +357,7 @@
 ## 常见 `.env` 场景配置模板
 
 <a id="recipe-enterprise-host"></a>
-### 场景 A1：企业内部自建 · 单机 / 裸机（外置 PG / RDS、关闭正文留存、2560m 固定堆）
+### 场景 A1 · 企业内部自建 · 单机 / 裸机（外置 PG / RDS、关闭正文留存、2560m 固定堆）
 
 沿用外置库安装时的数据库密码与核心密钥。若在裸机上直接执行 `java -jar`，请在 `-jar` 前加 `-Xms2560m -Xmx2560m`，`ZOOWAY_DEFAULT_HEAP` 由镜像启动脚本读取。
 
@@ -309,9 +371,9 @@ ZOOWAY_DEFAULT_HEAP=2560m
 ```
 
 <a id="recipe-enterprise-k8s"></a>
-### 场景 A2：企业内部自建 · Kubernetes 无状态多副本（外置 PG + 共享 NFS 槽位）
+### 场景 A2 · 企业内部自建 · Kubernetes 无状态多副本（外置 PG + 共享 NFS 槽位）
 
-适用于 Kubernetes `Deployment` 多副本部署：各 Pod 挂载同一 RWX NFS 卷（如 `/nfs/billing`），并通过 `ZOOWAY_STORAGE_MODE=nfs-slot` 开启宕机尾段自动补账；数据库密码与密钥通过 Secret 注入。
+Kubernetes `Deployment` 的各副本挂载同一 RWX NFS 卷（如 `/nfs/billing`）。设置 `ZOOWAY_STORAGE_MODE=nfs-slot` 后，存活的 Pod 可接手续报宕机节点未确认的账务。数据库密码与密钥通过 Secret 注入。
 
 ```dotenv
 TZ=Asia/Shanghai
@@ -356,7 +418,7 @@ GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,192.0.2.10/32
 ```
 
 <a id="recipe-observability"></a>
-### 场景 C：接入 Elasticsearch 与 Prometheus 观测
+### 场景 C · 接入 Elasticsearch 与 Prometheus 观测
 
 请先准备可访问的 Elasticsearch 和 Prometheus。单机 Compose 的 `ZOOWAY_METRICS_TOKEN` 由[监控叠加编排](../deploy/monitoring/compose.yaml)传入应用，单独写进基础编排的 `.env` 不会生效。
 

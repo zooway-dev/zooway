@@ -15,6 +15,6 @@ import { locale, setLocale, tr } from '../i18n/index.js'
 </template>
 
 <style scoped>
-.language-switch { flex: none; gap: 5px; min-width: 54px; padding-inline: 6px; white-space: nowrap; }
+.language-switch { flex: none; gap: var(--space-2); min-width: 54px; padding-inline: var(--space-2); white-space: nowrap; }
 .modal-header > .language-switch { margin-inline-start: auto; }
 </style>

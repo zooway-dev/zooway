@@ -111,9 +111,9 @@ async function apply(name) {
 </template>
 
 <style scoped>
-.diagnostic-grants { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.diagnostic-model { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; border-top: 1px solid var(--border); padding-top: 8px; }
+.diagnostic-grants { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.diagnostic-model { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); border-top: 1px solid var(--border); padding-top: var(--space-3); }
 .diagnostic-model code { flex: 1 1 160px; min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.diagnostic-action { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.diagnostic-action { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .diagnostic-action p { flex: 1 1 200px; margin: 0; }
 </style>

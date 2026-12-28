@@ -6,7 +6,7 @@
     </picture>
   </p>
   <p><strong>Self-hosted AI gateway for internal teams and paid APIs</strong></p>
-  <p><a href="docs/benchmarks.md">Chat SSE benchmark</a> · 13,250 TPS forwarding · 3,300 TPS with prepaid leases and PostgreSQL billing</p>
+  <p><a href="docs/benchmarks.md">Chat SSE targets passed in testing</a> · 13,250 TPS forwarding · 3,300 TPS with prepaid leases and PostgreSQL billing</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-1E4B7A.svg" alt="Apache-2.0"></a>
     <img src="https://img.shields.io/badge/JVM-Kotlin_%2F_JDK_21+-3474AD.svg" alt="Kotlin / JDK 21+">
@@ -41,18 +41,18 @@ Give clients a stable model name while you manage providers, access and prices i
 
 | Who uses the gateway? | What to verify |
 | --- | --- |
-| [Employees](docs/deployment.md#operator-internal) | Grant a department access and check an employee's usage and the site's upstream costs. Employees need no wallet top-up. |
-| [Paying individuals](docs/deployment.md#operator-b2c) | Check signup, default models and pricing. Match a paid order to wallet credit and the first request debit. |
-| [Contract customers](docs/deployment.md#operator-b2b) | Preview the customer's rates, confirm prepaid funds or credit and reconcile a member's first request. |
+| [Employees](docs/deployment.md#operator-internal) | Preview directory changes before a manual sync. Grant a department access and check usage and upstream costs without asking employees to top up. |
+| [Paying individuals](docs/deployment.md#operator-b2c) | Check readiness for orders, match a real payment to wallet credit and verify the first request debit. Open affected orders and bills from the dashboard. |
+| [Contract customers](docs/deployment.md#operator-b2b) | Check for missing purchase rates by billing item on primary and backup routes. Compare old and new credit limits and look up payments by their original reference. |
 
 The [portal demo](https://zooway-dev.github.io/zooway/demo/portal/) and [admin demo](https://zooway-dev.github.io/zooway/demo/control/) run with sample data in your browser. Use your own deployment for real requests. Keep credentials out of demos.
 
 ## Quick start
 
 > [!IMPORTANT]
-> This guide covers **v0.0.3**. The installer defaults to the latest published image. Check [Releases](https://github.com/zooway-dev/zooway/releases) for the tag that matches your deployment or [build from source](#build-from-source) to try this checkout in isolation.
+> This guide covers **v0.0.4**. The installer defaults to the latest published image. Check [Releases](https://github.com/zooway-dev/zooway/releases) for the tag that matches your deployment or [build from source](#build-from-source) to try this checkout in isolation.
 >
-> **Already running Zooway?** Start with [Upgrade & rollback](docs/upgrade.md). Drain traffic and back up PostgreSQL, `.env` and persistent data before changing versions. Keep the original credentials.
+> **Already running Zooway?** From v0.0.3, replace the application images. The database stays at V2 with no migration. From v0.0.2, the upgrade still applies V2. Follow [Upgrade & rollback](docs/upgrade.md) to drain traffic and back up PostgreSQL, `.env` and persistent data. Keep the original credentials.
 
 ### Install a new site with Docker
 
@@ -116,6 +116,7 @@ Availability depends on the published model, its routes, the team's grants and t
 | Area | Coverage |
 | --- | --- |
 | Chat | OpenAI Chat Completions and Responses, Anthropic Messages, Google Gemini. JSON and streaming responses on supported routes. |
+| [Outbound policies](docs/configuration.md#outbound-policy) | Set request fields and tighten output caps by upstream protocol. Forward headers by exact name or restricted prefix, such as `x-stainless-*` for requests and `x-ratelimit-*` for responses. Use built-in generators for timestamps and IDs. |
 | Other APIs | Embeddings, reranking, speech synthesis and transcription, image and video generation, realtime voice over WebSocket and offline Batch. Supported providers and billing units vary by task. |
 | Providers | OpenAI, Anthropic, Google Gemini, Amazon Bedrock, Google Vertex AI, Azure OpenAI, Microsoft Foundry and OpenRouter. |
 | Additional routes | Alibaba Bailian, Volcengine Ark, DeepSeek, Moonshot Kimi, Zhipu Z.AI and compatible endpoints such as vLLM or SGLang. |
@@ -128,7 +129,7 @@ A Linux benchmark on 2026-12-17 used a local simulated provider returning a 501-
 | Topology | Mode | Context\* | Pass target TPS | Fail target TPS | SSE P95/P99 ms | Highlights |
 | --- | --- | --- | ---: | ---: | ---: | --- |
 | All-in-one | Forwarding | `limited` | 11,250 | 11,500 | 82.2 / 125.4 | Single 2-core JVM |
-| **Microservices** | **Forwarding** | `limited` | **13,250** | 13,500 | **140.6 / 439.9** | **Peak forwarding** |
+| **Microservices** | **Forwarding** | `limited` | **13,250** | 13,500 | **140.6 / 439.9** | **Highest passing target** |
 | All-in-one | Forwarding | `auto` | 9,000 | 9,250 | 174.5 / 256.3 | Auto log context |
 | Microservices | Forwarding | `auto` | 10,750 | 11,000 | 149.5 / 286.1 | Auto context · 0 Full GC |
 | All-in-one | Live billing | `auto` | 2,700 | 2,800 | 80.8 / 205.5 | 324,000 reconciled |
@@ -143,17 +144,19 @@ The two highest passing live billing windows reconciled **720,000 requests** ind
 
 </details>
 
+Separate tests cover [Messages → Chat latency at 500 requests/s](docs/benchmarks.md#messages-chat) and [memory allocated per request build and log upload](docs/benchmarks.md#allocations). Neither test measures peak throughput.
+
 ## Interface preview
 
-The portal and admin console support English and Simplified Chinese, including before sign-in. The screenshots show v0.0.3 with sample teams, prices and usage. Select an image to enlarge it.
+The portal and admin console share Zooway’s blue theme and place labels above inputs in dialogs and multi-column forms. Admins can change route order and weights in a right-hand drawer. Both interfaces support English and Simplified Chinese before sign-in. Select a screenshot to enlarge it. Teams, prices and usage are examples.
 
 <table>
   <tr>
-    <th width="50%">Model detail · Aliases &amp; pricing</th>
+    <th width="50%">Model detail · Endpoint aliases &amp; pricing</th>
     <th width="50%">Cost &amp; margin analytics</th>
   </tr>
   <tr>
-    <td><a href="assets/portal-model-detail-en.png"><img src="assets/portal-model-detail-en.png" width="400" alt="Kimi K3 with a channel alias, native protocols and sample prices"></a></td>
+    <td><a href="assets/portal-model-detail-en.png"><img src="assets/portal-model-detail-en.png" width="400" alt="Kimi K3 with the bailian/kimi-k3 alias, three native protocols and sample CNY prices"></a></td>
     <td><a href="assets/control-cost-analytics-en.png"><img src="assets/control-cost-analytics-en.png" width="400" alt="Revenue, purchase cost and gross profit analytics"></a></td>
   </tr>
   <tr>
@@ -171,7 +174,7 @@ The portal and admin console support English and Simplified Chinese, including b
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-en-dark.svg">
-    <img src="assets/architecture-en.svg" alt="Zooway architecture: Gateway, Protocol, Control, PostgreSQL 15, and optional Kafka, Elasticsearch and Prometheus" width="100%">
+    <img src="assets/architecture-en.svg" alt="Zooway architecture with Gateway, Protocol, Control, PostgreSQL 15, and optional Kafka, Elasticsearch and Prometheus" width="100%">
   </picture>
 </p>
 
@@ -221,5 +224,6 @@ With Gateway on port 8080, use `npm --prefix portal-fe run dev` for the portal o
 - [GitHub Issues](https://github.com/zooway-dev/zooway/issues) for bugs and feature requests · [GitHub Discussions](https://github.com/zooway-dev/zooway/discussions) for design questions
 - [Report vulnerabilities privately](SECURITY.md)
 - [Contact the maintainers](mailto:roamingchou@gmail.com) about private deployments, custom providers and architecture consulting
+- Friend link: [LINUX DO](https://linux.do/)
 
 Licensed under [Apache-2.0](LICENSE).

@@ -35,6 +35,6 @@ const budget = computed(() => {
 </template>
 
 <style scoped>
-.key-summary { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.key-summary { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-5); font-size: var(--font-size-12); color: var(--text-secondary); overflow-wrap: anywhere; }
 .key-summary strong { color: var(--accent-soft-text); }
 </style>

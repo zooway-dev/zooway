@@ -158,8 +158,8 @@ watch([...filters, page], load, { immediate: true })
       </div>
     </div>
 
-    <ElAlert :closable="false" show-icon type="warning" v-if="!supported" style="margin-bottom: 16px"> {{ tr('当前后端暂未开放门户异步任务查询接口。') }} </ElAlert>
-    <ElAlert :closable="false" show-icon type="error" v-if="error" style="margin-bottom: 16px">{{ error }}</ElAlert>
+    <ElAlert :closable="false" show-icon type="warning" v-if="!supported" class="u-mb-5"> {{ tr('当前后端暂未开放门户异步任务查询接口。') }} </ElAlert>
+    <ElAlert :closable="false" show-icon type="error" v-if="error" class="u-mb-5">{{ error }}</ElAlert>
 
     <div class="card">
       <div v-if="scope === 'own' && supported && !loading && !error" class="card-header">
@@ -174,10 +174,10 @@ watch([...filters, page], load, { immediate: true })
         <ElTable class="zw-table tasks-table" table-layout="auto" :data="tasks" row-key="id">
           <ElTableColumn :label="tr('任务 ID / Request ID')">
             <template #default="{ row: t }">
-              <ElTooltip :content="t.id"><div class="mono id-ellipsis" style="font-weight: 600">{{ t.id }}</div></ElTooltip>
+              <ElTooltip :content="t.id"><div class="mono id-ellipsis u-semibold">{{ t.id }}</div></ElTooltip>
               <ElTooltip v-if="t.requestId" :content="tr('查看推理日志与归档原件：{0}', [t.requestId])">
                 <ElButton
-                  link class="link-btn mono id-ellipsis" style="font-size: 12px"
+                  link class="link-btn mono id-ellipsis u-size-12"
                 @click="emit('inspect-inference', t.requestId, { model: t.publicModel, from: windowSpec.from, to: windowSpec.to })">
                   {{ t.requestId }}
                 </ElButton>
@@ -186,9 +186,9 @@ watch([...filters, page], load, { immediate: true })
           </ElTableColumn>
           <ElTableColumn :label="tr('类型与协议')">
             <template #default="{ row: t }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <ElTag size="small" type="info">{{ kindLabels[t.kind] || t.kind }}</ElTag>
-                <div class="mono" style="margin-top: 3px; color: var(--text-muted); font-size: 12px">{{ t.api }}</div>
+                <div class="mono u-caption u-mt-1">{{ t.api }}</div>
               </div>
             </template>
           </ElTableColumn>
@@ -197,7 +197,7 @@ watch([...filters, page], load, { immediate: true })
           </ElTableColumn>
           <ElTableColumn>
             <template #header>
-              <span style="display: inline-flex; align-items: center; gap: 4px">
+              <span class="u-inline-row-group">
                 <span>{{ tr('任务 / 计量状态') }}</span>
                 <ContextTip
                   v-if="!team.internalUse"
@@ -207,7 +207,7 @@ watch([...filters, page], load, { immediate: true })
               </span>
             </template>
             <template #default="{ row: t }">
-              <div style="display: flex; flex-wrap: wrap; gap: 5px">
+              <div class="u-flex u-wrap u-gap-2">
                 <ElTag size="small" :type="badgeFor(t.taskStatus)">{{ taskStatusLabels[t.taskStatus] || t.taskStatus || tr('未知') }}</ElTag>
                 <ElTag size="small" :type="badgeFor(t.meterStatus)">{{ meterLabel(t) }}</ElTag>
               </div>
@@ -217,11 +217,11 @@ watch([...filters, page], load, { immediate: true })
             <template #default="{ row: t }"><div class="task-summary-cell">{{ t.summary || '—' }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('提交时间')">
-            <template #default="{ row: t }"><div class="num" style="white-space: nowrap">{{ formatTime(t.createdAt) }}</div></template>
+            <template #default="{ row: t }"><div class="num u-nowrap">{{ formatTime(t.createdAt) }}</div></template>
           </ElTableColumn>
           <ElTableColumn :label="tr('关联')">
             <template #default="{ row: t }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <ElButton class="btn btn-sm"
                   @click="emit('navigate', 'billing', { requestId: t.requestId, model: t.publicModel, from: windowSpec.from, to: windowSpec.to })">{{ team.internalUse ? tr('用量明细') : tr('看账单') }}</ElButton>
               </div>
@@ -236,10 +236,10 @@ watch([...filters, page], load, { immediate: true })
 </template>
 
 <style scoped>
-.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.filter-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
 .page-head .filter-bar { flex: 0 1 632px; }
 .page-head .filter-bar .el-select { flex: 1 1 130px; }
-.field-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); }
+.field-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-secondary); }
 .id-ellipsis {
   display: block;
   max-width: 195px;
@@ -255,5 +255,5 @@ watch([...filters, page], load, { immediate: true })
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.task-summary-cell { min-width: 110px; max-width: 180px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.task-summary-cell { min-width: 110px; max-width: 180px; font-size: var(--font-size-12); line-height: 1.5; color: var(--text-secondary); }
 </style>

@@ -5,21 +5,21 @@ English · [简体中文](deployment.zh-CN.md) · [Documentation](README.md)
 The default Docker Compose stack runs one Zooway container (Gateway, Protocol, Control, both web interfaces and Nginx) alongside PostgreSQL 15. Only the web and API entry point is exposed on `127.0.0.1:8080`. You need no host installation of Java, Node or PostgreSQL.
 
 > [!IMPORTANT]
-> **Existing v0.0.2 site?** Follow [Upgrade and rollback](upgrade.md) before starting a new image. For a **new v0.0.3 site**, give Control an empty database. Flyway runs V1, V2 and factory setup in one transaction. Do not run SQL manually.
+> **Upgrading from v0.0.3 to v0.0.4** only requires replacing the application images. The schema stays at V2 with no new migrations. **Sites on v0.0.2** still need to stop writes, back up and migrate to V2. See [Upgrade and rollback](upgrade.md) first. For a **new v0.0.4 site**, give Control an empty database. It runs V1, V2 and factory setup in one transaction. No manual SQL is needed.
 
 <a id="quick-install"></a>
 ## 1. Quick install
 
 Use **Docker Engine 25.0+** and **Docker Compose v2.20.2+** with `linux/amd64` images. The installer checks both versions.
 
-For a fresh trial on Linux or macOS, choose **one** command below. These examples fetch files from `main` and use `latest`, which may still point to an earlier release. For production or to match this guide, [pin the files and images](#production-install) once your target version is available.
+For a fresh trial on Linux or macOS, choose **one** command below. These examples fetch files from `main` and pull `latest`. The two can change independently. For production or to match this guide, [pin the files and images to the same tag](#production-install).
 
 ```bash
-# Option 1 (recommended · B co-located, single 2C4G host): app (1536m fixed heap) + local PG 15 in ~/.zooway
+# Option 1 (recommended · B co-located, single 2C4G host) · app (1536m fixed heap) + local PG 15 in ~/.zooway
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash
 
-# Option 2 (A external PostgreSQL / RDS, dedicated 2C4G app host): app (2560m fixed heap) in ~/.zooway-external-pg
-# Prompts secretly in Bash so the password stays out of shell history; port defaults to 5432, DB to zooway.
+# Option 2 (A external PostgreSQL / RDS, dedicated 2C4G app host) · app (2560m fixed heap) in ~/.zooway-external-pg
+# Bash hides password input to keep it out of shell history. The default port is 5432 and database is zooway.
 (
   printf 'PostgreSQL password: ' >&2
   IFS= read -r -s CONTROL_ACCOUNTS_DB_PASSWORD || exit 1
@@ -29,7 +29,7 @@ curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh |
     bash -s -- --external-pg --db-host your-rds-host --db-port 5432 --db-user zooway
 )
 
-# Option 3 (C three-service reference): separate Gateway + Protocol + Control (2560m each) + PG 15 in ~/.zooway-cluster
+# Option 3 (C three-service reference) · separate Gateway + Protocol + Control (2560m each) + PG 15 in ~/.zooway-cluster
 curl -fsSL https://raw.githubusercontent.com/zooway-dev/zooway/main/install.sh | bash -s -- --cluster
 ```
 
@@ -66,7 +66,7 @@ For a new site, confirm the [release](https://github.com/zooway-dev/zooway/relea
 
 ```bash
 set -eu
-version=v0.0.3
+version=v0.0.4
 mode=standalone
 case "$mode" in
   standalone)  dir="$HOME/.zooway";             file=standalone/compose.yaml ;;
@@ -161,7 +161,7 @@ On the dashboard, choose **Continue connecting**, **Prepare to publish** or **Co
 
 1. **Confirm the route.** Choose an existing endpoint or create one. Wait for protocol validation. **Check again** verifies configuration without calling the model.
 2. **Confirm the public model name.** Reuse the existing name or enter a new one, select **Preview publication** and review the protocols before **Confirm publication**. New listings hide the model and its price from guests. Set customer prices and grants separately. **Confirm new candidate** adds a route to an existing name. Authorized teams may use it, so review affected protocols and costs first.
-3. **Check costs and limits.** Verify currency and rates per million tokens. A missing purchase price leaves the actual cost unknown. For prepaid chat or capped postpaid credit, set a positive context window and maximum output that every route supports under **Model onboarding → Model**. In the editor, 1 K Token means 1,024 tokens. Lists abbreviate exact multiples of either 1,000 or 1,024 as K. Switch to Token when entering an exact limit.
+3. **Check costs and limits.** In **Access and pricing preview**, check the currency and rates per million tokens for each primary and fallback route. Review cache hits, misses and output separately. **Missing purchase rates** lists affected published models. An explicit zero is a valid price. If costs are incomplete, the preview omits estimated gross profit. For prepaid chat or capped postpaid credit, set a positive context window and maximum output that every route supports under **Model onboarding → Model**. In the editor, 1 K Token means 1,024 tokens. Lists abbreviate exact multiples of either 1,000 or 1,024 as K. Switch to Token when entering an exact limit.
 4. **Choose who can use it.** Follow the [checklist for your business model](#operator-guide). When the scope selector is available, **Selected teams only** is the default. **All teams → Confirm access** requires both `catalog` and `accounts`. It covers eligible current and future ordinary teams. Group and contract restrictions still apply. Returning to selected teams preserves individual grants.
 
    ![Team member roles, explicit grants and effective models for a sample team](../assets/setup-team-grant-en.png)
@@ -170,11 +170,18 @@ On the dashboard, choose **Continue connecting**, **Prepare to publish** or **Co
 
 5. **Hand over access.** For a department or a customer team, select **Member instructions → Copy instructions** after the grant takes effect. Check the portal URL, team, public name and protocol before sharing. The instructions contain no keys.
 
+<a id="outbound-policy"></a>
+#### Adjust a route if needed
+
+If a provider requires particular parameters or SDK headers, try [outbound policies](configuration.md#outbound-policy) on one endpoint first. Match rules to the protocol sent upstream. Check which headers are safe to share on a successful response. Native capability checks skip chat rewrites, so verify them with a regular chat request.
+
+The admin console and portal share Zooway’s blue theme. Dialogs and multi-column forms put labels above inputs. In **Routing pools**, use the right-hand drawer to reorder candidates and expand **Dynamic weights** if needed. With a dropdown open, pressing `Esc` once closes the list first.
+
 #### Optional diagnostics
 
 Admins with `catalog` permission use their own diagnostic keys and share **Operator diagnostics**. The team is hidden from the tenant portal and cannot be used with ordinary API keys. Its grants do not change customer access.
 
-- On **new sites** the diagnostic team starts postpaid with no credit cap. All published names with usable endpoints are available to diagnostics by default. To exclude names, open **Teams & organization** (or **Departments & teams**) and select **Built-in teams → Diagnostic model access**. Upgraded sites edit explicit grants there and keep their existing billing mode.
+- On **new sites** the diagnostic team starts postpaid with no credit cap. All published names with usable endpoints are available to diagnostics by default. To exclude names, open **Teams & organization** (or **Departments & teams**) and select **Built-in teams → Diagnostic model access**. Upgrades preserve access and billing settings. Sites upgraded from v0.0.2 can edit explicit diagnostic grants here.
 - **Full checkups and manual tests** bill the diagnostic team. Check the applicable quote and available balance or credit. The ordinary price rule takes precedence. Only if no rule matches can an admin with `pricing` set a separate diagnostic price for an authorized name. If the matching rule is unusable, correct it. Setting a diagnostic price grants no access and does not affect customers.
 - Expand **Full checkup (optional)**, choose the protocol if needed and select **Full checkup · Review cost**. Review the call count, estimated purchase cost, billed team and quote. An image hold covers just one check. Allow funds for earlier calls too. **Run probe** starts the calls. **Open test console** only opens the page.
 
@@ -185,7 +192,7 @@ Have a member sign in to `http://127.0.0.1:8080/portal/`. If using the linked ac
 - **Try in Playground** with a native protocol. Review any charges and send one message without a personal key.
 - **Set up my client** or open **API Keys → Create API key** to [issue a personal key](quickstart-api.md#personal-key).
 
-![New personal API key limited to studio-chat for one day](../assets/setup-portal-key-en.png)
+![Expiry and model access settings for a new personal API key in the portal](../assets/setup-portal-key-en.png)
 
 [View full-size key form](../assets/setup-portal-key-en.png)
 
@@ -201,22 +208,31 @@ With `operations` permission, change the site preset at the bottom of the sideba
 
 Select an existing department or **Create internal department → Create and select**. Only internal sites can create departments. They track usage and purchase costs without customer pricing, wallets or credit, and cannot be converted into paying teams. If needed, choose **Grant team access → Save grants**. Select a portal user or **Create employee account**, then explicitly choose **Add member**. Have the employee make a request and [verify their usage](#operator-bill) for the selected model and protocol.
 
+For Feishu, DingTalk, WeCom or LDAP, open **Directory sync & SCIM** and select **Preview changes** for the source. Before a manual sync, review departments, people, admins and grant sources. Removing a directory grant can leave other grants intact. Leaving a team revokes only that member’s keys for the team. Disabling an account revokes all its sessions and keys. Check whether pending changes are included. Preview again if the directory or access changes. SCIM uses real-time pushes.
+
 <a id="operator-b2b"></a>
 #### Contract customers
 
 Choose a customer team or **New team → Create and select**. Prepaid teams start at zero. Opening a postpaid team also requires `finance`. For a new grant, choose **Review pricing and access**. Check the projected contract rate before selecting **Save grants**. If terms change, review again. Add members and use **Manage team funds** to verify the balance or credit limit. Compare the [customer charge](#operator-bill) with each supplier attempt.
 
+- **Changing postpaid credit?** Check the currency and compare the current and proposed limits. Clearing the input leaves the cap in place. To remove it, choose **Remove limit**, then **Update credit** and **Remove credit limit**. Review the change in the history or handover confirmation. The copy for the customer lists only the current limit.
+- **Did a company top-up or postpaid payment time out?** Open the original team and choose **Check original reference**, or expand **Find a top-up or payment by reference** and enter the full reference. If the reference is missing from the online ledger, check bank records and archives. Retry the same transaction with the original reference, amount, currency and reason. Use a new reference only for a separate transaction, even if the amounts match.
+
 <a id="operator-b2c"></a>
 #### Paying individuals
 
-Preview the personal wallet price, set **Signup models** and recheck as a new user. The signup list applies to newly created personal teams. Verify top-ups and sign-up before opening the service. With `finance`, check that the same user funded their personal team through a real order and later used this public model name successfully with a positive debit in the same currency. The check uses the available billing history. It sends no email, payment or model request.
+Preview the personal wallet price, set **Signup models** and recheck as a new user. The list applies to newly created personal teams. Have an admin with `finance` access check the following before opening the service.
+
+1. In **Payments & top-ups**, check the channel. **Saved** confirms the settings were stored. **Ready for orders** means the live channel is enabled and local checks found an eligible offer in the personal wallet currency. **Credit verified** also requires a live order for the current channel version and a matching wallet credit. Select **Review order** for evidence. Test orders do not verify live payments.
+2. Check the first paid call on the dashboard. Look for a user who funded their own personal team through a live order, then used this model successfully with a positive debit in the same currency. The check reads the available billing history without sending email, making payments or calling a model.
+3. Under **Issues to review** on the dashboard, select a date range. Open **Uncredited orders**, **Failed calls after recharge** or **Route losses** to reach the matching orders or bills with dates and filters intact. Orders use creation time. Calls and losses use request time. Check the merchant statement for pending orders before crediting a wallet.
 
 <a id="operator-bill"></a>
 ### Verify one tenant charge
 
 1. Have a member [send one approved request](quickstart-api.md#first-request) and save `X-Request-Id`. For troubleshooting, ask only for the [redacted issue report](quickstart-api.md#support).
 2. Open the request ID under **Member request and charges** on the dashboard or search **Cost center → All bills**. For department or customer delivery, the guide checks up to 50 matching bills from the past seven days. If the request is missing, search by its original ID.
-3. Confirm the team, model name, protocol, timestamp and currency. If A failed and B delivered the response, check the single customer charge against B’s usage and review A’s and B’s purchase records separately. B’s success leaves A unverified. A missing purchase rate means the cost is unknown. Do not assume zero cost when estimating margin.
+3. Confirm the team, model name, protocol, timestamp and currency. If A failed and B delivered the response, check the single customer charge against B’s usage and review A’s and B’s purchase records separately. B’s success leaves A unverified. For a known endpoint with no active purchase card, the ledger records a zero with `priceSource=DEFAULT_ZERO`. The actual cost is unknown. Exclude it from margin estimates.
 4. Match prepaid debits and released holds to wallet entries. For postpaid teams, check receivables separately from payments. Review adjustments on the original bill. If a record is missing, the client timed out or delivery is uncertain, inspect **Request diagnostics** before retrying. Selecting a route alone does not prove that the provider received the request.
 
 <a id="branding-and-config"></a>
@@ -279,7 +295,7 @@ The [production Dockerfile](../deploy/standalone/Dockerfile) builds the backend 
 <a id="kubernetes-settings"></a>
 ## 5. Optional Kubernetes settings
 
-The rollout below changes configuration within one version. For a schema upgrade, [drain the old deployment and migrate one instance first](upgrade.md).
+The rollout below changes settings within one version. Check the [upgrade path](upgrade.md) before switching versions. When upgrading from v0.0.3 to v0.0.4, keep V2 and replace replicas one at a time if you have spare capacity. From v0.0.2, stop the old deployment and let one instance migrate first.
 
 The [standalone manifest](../deploy/standalone/kubernetes.yaml) reads two optional non-sensitive keys from the `zooway-settings` ConfigMap in its namespace (skip this step to keep defaults). Prepare the `zooway-credentials` Secret first and replace the local image reference with a pullable release image.
 

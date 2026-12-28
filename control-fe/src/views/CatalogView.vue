@@ -1,6 +1,7 @@
 <script setup>
 import RowDelete from '../components/RowDelete.vue'
 import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import EntityTag from '../../../common-fe/src/components/EntityTag.vue'
 import { locale, tr } from '../i18n/index.js'
 import { demoHints } from '../i18n/demoHints.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
@@ -629,11 +630,11 @@ watch(locale, () => loadPage())
 
     <div v-if="isEntityTab" class="card">
       <div class="table-wrap">
-        <ElTable v-if="tab === 'publications'" :data="paged" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+        <ElTable v-if="tab === 'publications'" :data="paged" class="u-width-full" :empty-text="tr('暂无匹配记录。')">
           <ElTableColumn :label="packages.routing ? tr('公开模型 / 模型型号') : tr('公开模型')" min-width="200">
             <template #default="{ row: p }">
-              <div class="mono" style="font-weight: 600">{{ p.publicModel }}</div>
-              <div v-if="packages.routing && p.modelId && p.modelId !== p.publicModel" class="mono" style="font-size: 12px; color: var(--text-muted)">{{ tr('底层：{0}', p.modelId) }}</div>
+              <div class="mono u-semibold">{{ p.publicModel }}</div>
+              <div v-if="packages.routing && p.modelId && p.modelId !== p.publicModel" class="mono u-caption">{{ tr('底层：{0}', p.modelId) }}</div>
               <div v-if="packages.routing && p.allowMixedModels" class="sub">
                 {{ tr('跨型号主备') }} · {{ [...new Set(p.endpoints.map(link => link.modelId))].join(' / ') }}
               </div>
@@ -641,7 +642,7 @@ watch(locale, () => loadPage())
           </ElTableColumn>
           <ElTableColumn :label="commercialPreset ? tr('状态 / 游客口径') : tr('发布状态')" min-width="200">
             <template #default="{ row: p }">
-              <div style="display: flex; flex-wrap: wrap; gap: 4px">
+              <div class="u-flex u-wrap u-gap-2">
                 <ElTag v-if="!p.active" type="danger" effect="light" size="small">{{ tr('已停用') }}</ElTag>
                 <ElTag v-else-if="p.openToAllTeams && !p.groupIds?.length && !p.contractTags?.length" type="success" effect="light" size="small">{{ tr('已对全部团队开放') }}</ElTag>
                 <ElTag v-else-if="p.authorizedTeamCount > 0" type="success" effect="light" size="small">{{ tr('已对 {0} 个团队开放', p.authorizedTeamCount) }}</ElTag>
@@ -666,9 +667,9 @@ watch(locale, () => loadPage())
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="packages.contracts ? tr('授权客户组') : tr('开放范围')" min-width="150">
+          <ElTableColumn :label="packages.contracts ? tr('授权客户组') : tr('开放范围')" min-width="180">
             <template #default="{ row: p }">
-              <div style="display: flex; flex-wrap: wrap; gap: 4px">
+              <div class="u-flex u-wrap u-gap-2">
                 <template v-if="packages.contracts">
                   <ElTag v-for="g in p.groupIds || []" :key="g" type="primary" effect="light" size="small">{{ g }}</ElTag>
                   <ElTag v-for="tag in p.contractTags || []" :key="'tag-' + tag" type="info" effect="light" size="small">{{ tag }}</ElTag>
@@ -678,17 +679,17 @@ watch(locale, () => loadPage())
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="packages.routing ? tr('候选接入模型顺序') : tr('上游线路')" min-width="160">
+          <ElTableColumn :label="packages.routing ? tr('候选接入模型顺序') : tr('上游线路')" min-width="248">
             <template #default="{ row: p }">
               <span v-if="!packages.routing">{{ tr('{0} 条线路', p.endpoints?.length || 0) }}</span>
-              <div v-else style="display: flex; flex-wrap: wrap; gap: 4px">
-                <ElTag v-for="(ep, idx) in p.endpoints || []" :key="ep.endpointId" type="info" effect="light" size="small" class="mono">
-                  {{ idx + 1 }}. {{ ep.endpointId }}<template v-if="ep.publicQuote"> {{ tr('· 公开报价') }}</template>
-                </ElTag>
+              <div v-else class="u-flex u-wrap u-gap-2">
+                <EntityTag v-for="(ep, idx) in p.endpoints || []" :key="ep.endpointId" :ordinal="idx + 1" :text="ep.endpointId" mono>
+                  <span v-if="ep.publicQuote">{{ tr('· 公开报价') }}</span>
+                </EntityTag>
               </div>
             </template>
           </ElTableColumn>
-          <ElTableColumn :label="tr('操作')" width="195">
+          <ElTableColumn :label="tr('操作')" width="164">
             <template #default="{ row: p }">
               <div class="ep-actions">
                 <ElButton size="small" @click="editItem('publications', p)">
@@ -703,11 +704,11 @@ watch(locale, () => loadPage())
           </ElTableColumn>
         </ElTable>
 
-        <ElTable v-else-if="tab === 'endpoints'" :data="paged" class="compact-ep-table" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+        <ElTable v-else-if="tab === 'endpoints'" :data="paged" class="compact-ep-table u-width-full" :empty-text="tr('暂无匹配记录。')">
           <ElTableColumn v-if="packages.routing" :label="tr('接入点 ID')" min-width="180">
             <template #default="{ row: e }">
               <div class="mono">{{ e.id }}</div>
-              <div v-if="conversionCount(e.protocolConversions)" style="font-size: 11px; color: var(--accent)">{{ tr('含 {0} 条协议转换', conversionCount(e.protocolConversions)) }}</div>
+              <div v-if="conversionCount(e.protocolConversions)" class="u-size-12 u-accent">{{ tr('含 {0} 条协议转换', conversionCount(e.protocolConversions)) }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('供应商 / 型号 / 凭据')" min-width="260">
@@ -719,13 +720,13 @@ watch(locale, () => loadPage())
               </div>
               <div class="ep-cred-line">
                 <ElTag :type="badgeTagType(formatCredentialSummary(e, true).badgeClass)" effect="light" size="small">{{ formatCredentialSummary(e, true).badgeLabel }}</ElTag>
-                <span class="mono" style="font-size: 11px; color: var(--text-muted)">{{ formatCredentialSummary(e, true).detail }}</span>
+                <span class="mono u-caption">{{ formatCredentialSummary(e, true).detail }}</span>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('开放协议')" min-width="210">
             <template #default="{ row: e }">
-              <div style="display: flex; flex-wrap: wrap; gap: 4px">
+              <div class="u-flex u-wrap u-gap-2">
                 <template v-for="pr in e.protocols || []" :key="pr">
                   <ElTooltip v-if="!isProtocolApproved(e, pr)" :content="tr('该协议尚未通过网关校验，暂不接收真实流量')">
                     <ElTag type="warning" effect="light" size="small" class="mono">{{ pr }}</ElTag>
@@ -737,14 +738,17 @@ watch(locale, () => loadPage())
           </ElTableColumn>
           <ElTableColumn :label="tr('状态与校验')" min-width="155">
             <template #default="{ row: e }">
-              <div style="display: flex; flex-wrap: wrap; gap: 4px; align-items: center">
+              <div class="u-actions u-gap-2">
                 <ElTag :type="e.enabled ? 'success' : 'danger'" effect="light" size="small">{{ e.enabled ? tr('启用') : tr('停用') }}</ElTag>
                 <ElTag v-if="e.validationStatus" :type="String(e.validationStatus).toUpperCase() === 'VALID' || String(e.validationStatus).toUpperCase() === 'PASSED' ? 'success' : String(e.validationStatus).toUpperCase() === 'FAILED' ? 'danger' : 'warning'" effect="light" size="small">
                   {{ String(e.validationStatus).toUpperCase() === 'VALID' || String(e.validationStatus).toUpperCase() === 'PASSED' ? tr('校验通过') : String(e.validationStatus).toUpperCase() === 'FAILED' ? tr('校验失败') : tr('校验:{0}', e.validationStatus) }}
                 </ElTag>
-                <ElTag v-if="packages.routing && probeBadge(e.id)" :type="probeBadge(e.id).type" effect="light" size="small" class="mono">{{ probeBadge(e.id).text }}</ElTag>
               </div>
-              <div v-if="e.validationError" style="font-size: 11px; color: var(--danger); margin-top: 3px; max-width: 150px">{{ e.validationError }}</div>
+              <div v-if="packages.routing && probeBadge(e.id)" class="num u-size-12 u-mt-1 u-anywhere"
+                :class="probeBadge(e.id).type === 'success' ? 'u-ok' : 'u-warn'">
+                {{ probeBadge(e.id).text }}
+              </div>
+              <div v-if="e.validationError" class="u-size-12 u-danger u-mt-1 u-limit-w-short">{{ e.validationError }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')" :width="packages.routing ? 365 : 290">
@@ -773,7 +777,7 @@ watch(locale, () => loadPage())
           </ElTableColumn>
         </ElTable>
 
-        <ElTable v-else-if="tab === 'models'" :data="paged" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+        <ElTable v-else-if="tab === 'models'" :data="paged" class="u-width-full" :empty-text="tr('暂无匹配记录。')">
           <ElTableColumn :label="packages.routing ? tr('型号 ID / 显示名') : tr('型号')" min-width="210">
             <template #default="{ row: m }">
               <div class="model-heading">
@@ -781,7 +785,7 @@ watch(locale, () => loadPage())
                 <ElTag v-if="m.version" type="info" effect="light" size="small" class="mono">{{ m.version }}</ElTag>
                 <ElTag v-for="badge in modelBadgesFor(m.tags)" :key="badge.tag" :type="badgeTagType(badge.tone)" effect="light" size="small">{{ badge.label }}</ElTag>
               </div>
-              <div v-if="packages.routing || m.modelCode && m.modelCode !== (m.localized?.displayName ?? m.displayName)" class="mono" style="color: var(--text-muted); font-size: 12px">{{ packages.routing ? m.id : m.modelCode }}</div>
+              <div v-if="packages.routing || m.modelCode && m.modelCode !== (m.localized?.displayName ?? m.displayName)" class="mono u-caption">{{ packages.routing ? m.id : m.modelCode }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('厂商 / 分类')" min-width="165">
@@ -800,7 +804,7 @@ watch(locale, () => loadPage())
           </ElTableColumn>
           <ElTableColumn :label="tr('能力标签')" min-width="200">
             <template #default="{ row: m }">
-              <div style="display: flex; flex-wrap: wrap; gap: 4px">
+              <div class="u-flex u-wrap u-gap-2">
                 <ElTag v-for="cap in (m.capabilities || []).slice(0, 4)" :key="cap" type="info" effect="light" size="small">{{ cap }}</ElTag>
               </div>
             </template>
@@ -825,27 +829,27 @@ watch(locale, () => loadPage())
           </ElTableColumn>
         </ElTable>
 
-        <ElTable v-else-if="tab === 'providers'" :data="paged" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+        <ElTable v-else-if="tab === 'providers'" :data="paged" class="u-width-full" :empty-text="tr('暂无匹配记录。')">
           <ElTableColumn :label="packages.routing ? tr('供应商 / ID') : tr('供应商')" min-width="190">
             <template #default="{ row: p }">
-              <div style="font-weight: 600">{{ p.localized?.name ?? p.name }}</div>
-              <div v-if="packages.routing" class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ p.id }}</div>
+              <div class="u-semibold">{{ p.localized?.name ?? p.name }}</div>
+              <div v-if="packages.routing" class="mono u-caption">{{ p.id }}</div>
               <div v-if="bailianLocation(p)" class="hint">{{ tr('百炼 · {0}', bailianLocation(p).region.name) }}</div>
               <div v-else-if="p.id === 'bailian-beijing' && !p.baseUrl" class="hint">{{ tr('百炼 · 部署默认地址') }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('默认 Base URL / 凭据')" min-width="250">
             <template #default="{ row: p }">
-              <div class="mono" style="font-size: 12px; word-break: break-all">{{ providerDisplayUrl(p) }}</div>
-              <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap; margin-top: 4px">
+              <div class="mono u-size-12 u-break-all">{{ providerDisplayUrl(p) }}</div>
+              <div class="u-actions u-gap-2 u-mt-2">
                 <ElTag :type="badgeTagType(formatCredentialSummary(p, false).badgeClass)" effect="light" size="small">{{ formatCredentialSummary(p, false).badgeLabel }}</ElTag>
-                <span class="mono" style="font-size: 11px; color: var(--text-muted)">{{ formatCredentialSummary(p, false).detail }}</span>
+                <span class="mono u-caption">{{ formatCredentialSummary(p, false).detail }}</span>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('说明')" min-width="190">
             <template #default="{ row: p }">
-              <span style="font-size: 12.5px; color: var(--text-secondary)">{{ p.description || '—' }}</span>
+              <span class="u-size-12 u-secondary">{{ p.description || '—' }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作')" width="305">
@@ -869,16 +873,16 @@ watch(locale, () => loadPage())
           </ElTableColumn>
         </ElTable>
 
-        <ElTable v-else :data="paged" style="width: 100%" :empty-text="tr('暂无匹配记录。')">
+        <ElTable v-else :data="paged" class="u-width-full" :empty-text="tr('暂无匹配记录。')">
           <ElTableColumn :label="tr('厂商 ID')" width="150">
             <template #default="{ row: v }">
-              <span class="mono" style="font-weight: 600">{{ v.id }}</span>
+              <span class="mono u-semibold">{{ v.id }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('名称 / Logo')" min-width="200">
             <template #default="{ row: v }">
-              <div style="display: flex; align-items: center; gap: 8px">
-                <img v-if="v.logoUrl" :src="v.logoUrl" alt="" style="width: 20px; height: 20px; border-radius: 4px; object-fit: contain" />
+              <div class="u-row u-gap-3">
+                <img v-if="v.logoUrl" :src="v.logoUrl" alt="" class="u-brand-mark" />
                 <span>{{ v.localized?.name ?? v.name }}</span>
               </div>
             </template>
@@ -929,28 +933,27 @@ watch(locale, () => loadPage())
       <div v-if="probeTarget" class="modal-inner">
         <div class="modal-header">
           <div>
-            <h3 style="margin: 0; font-size: 15.5px">
-              <Activity :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />
+            <h3 class="u-m-0 u-size-16">
+              <Activity :size="15" class="u-align-icon u-mr-2 u-accent" />
               {{ tr('渠道测活与协议字段兼容性体检 ·') }} <span class="mono">{{ packages.routing ? probeTarget.id : routeName(probeTarget) }}</span>
             </h3>
-            <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px">
+            <div class="u-caption u-mt-1">
               {{ adminSession.mode === 'demo' ? demoHints.probes : tr('查看报告不产生费用。发起体检会逐项调用上游，可能产生费用。') }}
             </div>
           </div>
           <ElButton :aria-label="tr('关闭')" class="btn btn-ghost btn-sm btn-icon" @click="probeDialog?.close()"><X :size="16" /></ElButton>
         </div>
 
-        <div class="modal-body" style="max-height: 70vh; overflow-y: auto">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap">
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <div class="modal-body u-scroll-panel">
+          <div class="u-actions-group u-between">
+            <div class="u-actions-group">
               <ElSelect
                 v-model="probeProtocol"
-                class="mono"
+                class="mono u-w-field u-limit-width-full"
                 :aria-label="tr('体检协议')"
                 :disabled="probeLoading || probePending || editingCompat"
                 :teleported="false"
                 popper-class="zw-select-popper"
-                style="width: 240px; max-width: 100%"
                 @change="resetQuote"
               >
                 <ElOption v-for="pr in probeTarget.protocols || ['openai-chat']" :key="pr" :value="pr" :label="pr" />
@@ -962,7 +965,7 @@ watch(locale, () => loadPage())
                 <span>{{ probeLoading ? tr('正在执行检测…') : estimating ? tr('读取报价…') : probePending ? tr('请等待原任务') : tr('查看预计费用') }}</span>
               </ElButton>
             </div>
-            <div v-if="probeReport?.probedAt" class="num" style="font-size: 12px; color: var(--text-muted)">
+            <div v-if="probeReport?.probedAt" class="num u-caption">
               {{ tr('上次体检 {0} · {1} · 基础延迟', probeReport.protocol, fmtTime(probeReport.probedAt)) }} <strong>{{ probeReport.latencyMs }}ms</strong>
               <span v-if="probeReport.upstreamRequestId"> {{ tr('· 上游 ID') }} <code class="mono">{{ probeReport.upstreamRequestId }}</code></span>
             </div>
@@ -982,10 +985,10 @@ watch(locale, () => loadPage())
           <p v-else-if="probeProtocol === 'openai-chat'" class="hint">{{ tr('未读取到兼容配置。请刷新接入点后查看。') }}</p>
         </div>
 
-        <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap">
+        <div class="modal-footer u-between u-wrap">
           <span v-if="probeReport?.media" class="hint">{{ tr('回查只读取原任务，不会再次生成。') }}</span>
           <span v-else-if="editingCompat" class="hint">{{ tr('请先完成规则编辑或取消复测，再前往其他页面。') }}</span>
-          <div v-else-if="canManage" style="display: flex; gap: 6px; flex-wrap: wrap">
+          <div v-else-if="canManage" class="u-flex u-gap-2 u-wrap">
             <ElButton v-if="packages.security" class="btn btn-sm" :disabled="!canLeaveProbe" @click="goProbe('outbound')">{{ tr('去出站策略') }}<ArrowUpRight :size="14" /></ElButton>
             <ElButton class="btn btn-sm" :disabled="!canLeaveProbe" @click="goProbe('playground')">{{ tr('去调试台复现') }}<ArrowUpRight :size="14" /></ElButton>
           </div>
@@ -998,21 +1001,21 @@ watch(locale, () => loadPage())
 
 <style scoped src="../components/catalog/catalog.css"></style>
 <style scoped>
-.protocol-support-tags { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px; }
-.model-vendor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; }
-.model-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-weight: 600; }
-.catalog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.protocol-support-tags { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-2); }
+.model-vendor { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); max-width: 100%; }
+.model-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font-weight: var(--weight-semibold); }
+.catalog-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-5); }
 .catalog-actions .search-field { flex: 1 1 180px; max-width: 320px; min-width: 0; }
 .catalog-actions .btn { white-space: nowrap; }
-@media (max-width: 540px) {
+@media (width < 600px) {
   .catalog-actions .search-field { flex-basis: 100%; max-width: none; }
 }
 .compact-ep-table th,
 .compact-ep-table td {
-  padding: 10px 10px;
+  padding: var(--space-3);
 }
 .ep-id-cell {
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   max-width: 220px;
   overflow-wrap: break-word;
 }
@@ -1032,43 +1035,43 @@ watch(locale, () => loadPage())
 .ep-primary-line {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-2);
   flex-wrap: wrap;
   line-height: 1.35;
 }
 .ep-provider-name {
-  font-size: 13px;
-  font-weight: 600;
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-semibold);
   color: var(--text);
 }
 .ep-sep {
   color: var(--text-muted);
 }
 .ep-model-code {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
 .ep-cred-line {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin-top: 4px;
+  margin-top: var(--space-2);
 }
 .ep-actions {
   display: inline-flex;
   align-items: center;
   justify-content: flex-start;
   flex-wrap: nowrap;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .ep-actions :deep(.el-button + .el-button) {
   margin-left: 0;
 }
 .ep-actions :deep(.el-button--small) {
-  padding: 0 9px;
+  padding: 0 var(--space-3);
 }
 .compact-ep-table .ep-actions .btn-sm:not(.btn-icon) {
-  padding: 0 8px;
+  padding: 0 var(--space-3);
 }
 </style>

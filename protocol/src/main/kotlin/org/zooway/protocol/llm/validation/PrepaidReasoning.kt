@@ -2,21 +2,22 @@ package org.zooway.protocol.llm.validation
 
 import org.zooway.common.catalog.ChatApi
 import org.zooway.protocol.catalog.UpstreamEndpoint
-import org.springframework.http.HttpStatus
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.node.ObjectNode
 
 /** Apply the verified total-output ceiling after endpoint field rewrites and before supplier validation. */
 internal class PrepaidChatLimit(private val field: String, private val tokens: Long, private val needsThinkingOff: Boolean = false) {
-    fun applyTo(request: ObjectNode) {
+    fun verifyThinking(request: ObjectNode) {
         if (needsThinkingOff && request.path("enable_thinking").asBoolean(true))
             rejectPrepaid("This prepaid endpoint must forward enable_thinking=false unchanged")
+    }
+
+    fun applyTo(request: ObjectNode) {
+        verifyThinking(request)
         request.remove(if (field == "max_tokens") "max_completion_tokens" else "max_tokens")
         request.put(field, tokens)
     }
 }
-
-internal fun rejectPrepaid(reason: String): Nothing = throw RequestProfileRejection(PREPAID_TEXT, HttpStatus.BAD_REQUEST, reason)
 
 internal fun thinkingBudget(thinking: JsonNode, limit: Long): JsonNode? {
     val budget = thinking.get("budget_tokens")
@@ -74,18 +75,22 @@ internal class BoundPrepaidChat(private val endpoint: UpstreamEndpoint, private 
     val supportsNativeClientHints = policy.supportsNativeClientHints(endpoint)
     val supportsMeteredSearch = policy.supportsMeteredSearch(endpoint)
 
-    fun prepaidReasoningLimit(body: ObjectNode, api: ChatApi): PrepaidChatLimit? {
+    fun needsThinkingSwitch(body: ObjectNode) = policy.acceptsEnableThinking && !body.path("enable_thinking").asBoolean(true)
+
+    fun prepaidReasoningLimit(body: ObjectNode, api: ChatApi, rewritten: Boolean = false): PrepaidChatLimit? {
         if (api != ChatApi.CHAT_COMPLETIONS && api != ChatApi.MESSAGES) return null
         val thinking = body.get("thinking")?.takeUnless { it.isNull }
         val force = api == ChatApi.CHAT_COMPLETIONS && (alwaysLimitChat || policy.limitStructuredChat && body.hasNonNull("response_format"))
-        if (thinking == null && !body.has("reasoning_effort") && !body.has("enable_thinking") && !force) return null
+        // The caller was checked before injection. A supplier-specific off switch cannot add thinking.
+        val toggle = body.has("enable_thinking") && (!rewritten || policy.acceptsEnableThinking || body.path("enable_thinking").asBoolean(true))
+        if (thinking == null && !body.has("reasoning_effort") && !toggle && !force) return null
         val limit = (body.get("max_tokens") ?: body.get("max_completion_tokens"))?.longValue()
             ?: rejectPrepaid("Prepaid thinking requires a verified output token limit")
         if (api == ChatApi.MESSAGES) {
             if (thinking != null) policy.checkMessagesThinking(endpoint, thinking, limit)
             return null
         }
-        if (body.has("enable_thinking") && !policy.acceptsEnableThinking)
+        if (toggle && !policy.acceptsEnableThinking)
             rejectPrepaid("This Chat endpoint does not support prepaid enable_thinking")
         if (thinking != null && (!policy.acceptsChatThinking || thinking.size() != 1 || thinking.path("type").asString() == "adaptive"))
             rejectPrepaid("Prepaid Chat thinking requires a compatible endpoint and type enabled or disabled")

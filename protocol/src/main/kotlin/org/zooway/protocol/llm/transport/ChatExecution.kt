@@ -5,6 +5,7 @@ import org.zooway.common.billing.mq.BillingMqMessage
 import org.zooway.common.billing.mq.BillingMqNode
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.GeminiAction
+import org.zooway.common.catalog.rewrite.AttemptRewrite
 import org.zooway.common.delegation.INFERENCE_INPUT_ATTEMPT_HEADER
 import org.zooway.common.delegation.PREPAID_MAX_OUTPUT_HEADER
 import org.zooway.common.delegation.PROVIDER_ACCEPTED_HEADER
@@ -53,6 +54,7 @@ class ChatExecution internal constructor(
     internal val hideUsageFrame: Boolean = false,
     private var inputForLog: Pair<String, ObjectNode>? = null,
     private val meteredSearch: Boolean = false,
+    internal val rewrite: AttemptRewrite? = null,
 ) {
     internal fun logOutbound(mapper: ObjectMapper, request: ObjectNode, bytes: ByteArray, keywordSearch: Boolean) {
         val input = inputForLog

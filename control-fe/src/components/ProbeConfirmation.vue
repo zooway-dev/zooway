@@ -84,10 +84,10 @@ const saleLabel = computed(() => ({
 </template>
 
 <style scoped>
-.confirmation { margin: 12px 0; }
-.top, .actions { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.actions { justify-content: flex-end; margin-top: 12px; }
-dl { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: 8px 16px; font-size: 13px; }
+.confirmation { margin: var(--space-4) 0; }
+.top, .actions { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.actions { justify-content: flex-end; margin-top: var(--space-4); }
+dl { display: grid; grid-template-columns: fit-content(38%) minmax(0, 1fr); gap: var(--space-3) var(--space-5); font-size: var(--font-size-13); }
 dt, .muted { color: var(--text-muted); }
 dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .el-select.probe-model-select { width: min(260px, 100%); max-width: 100%; vertical-align: middle; }

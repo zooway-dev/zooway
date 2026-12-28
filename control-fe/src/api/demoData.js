@@ -1,6 +1,8 @@
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
+export { demoChannelReadiness, demoRetailIssues } from './retailDemo.js'
 import { bindDemoLabels, sampleLabel, tr } from '../i18n/demo.js'
 import { demoAccess, demoAudience, demoEffectiveModels, demoGrant, demoPersonal } from './modelAccessDemo.js'
-import { compareDecimalStrings, isExactZero, parseDecimalString, stripTrailingZeros } from '../utils/format.js'
+import { compareDecimalStrings, isExactZero, isUnknownSentinel, parseDecimalString, stripTrailingZeros } from '../utils/format.js'
 import { storageInventory } from './storageDemo.js'
 export { cleanStorage, checkWeek, detachWeek, dropWeek, repackWeek, listRepackJobs, getRepackJob, acknowledgeStop } from './storageDemo.js'
 import { demoTrafficOptions } from './allocationDemo.js'
@@ -819,36 +821,36 @@ export function createControlDemoState() {
         businesses: ['support-chat', 'offline-eval', 'code-copilot', 'creative-media', 'voice-agent'],
       },
       non200ByModelSeries: [
-        { key: 'ds429', label: 'deepseek-v4-pro · 429', color: '#ff9500', values: [3, 4, 9, 12, 4, 5, 13, 14, 8, 6, 4, 3, 4, 3] },
-        { key: 'km503', label: 'kimi-k3.1-pro · 503', color: '#ff3b30', values: [1, 1, 4, 6, 1, 2, 7, 8, 4, 3, 1, 1, 1, 1] },
-        { key: 'ds504', label: 'deepseek-v4-pro · 504', color: '#af52de', values: [0, 1, 2, 2, 1, 1, 3, 3, 2, 1, 1, 0, 1, 0] },
-        { key: 'qw400', label: 'qwen4-max · 400', color: '#0071e3', values: [2, 2, 4, 5, 3, 3, 5, 6, 4, 3, 2, 2, 3, 2] },
-        { key: 'r2_429', label: 'deepseek-r2-reasoner · 429', color: '#00a3c4', values: [0, 1, 2, 3, 1, 1, 3, 4, 2, 1, 1, 0, 1, 0] },
-        { key: 'db502', label: 'doubao-seed-2-1-pro · 502', color: '#e11d48', values: [0, 0, 1, 1, 0, 1, 2, 2, 1, 1, 0, 0, 0, 0] },
-        { key: 'img400', label: 'qwen-image-3.0-pro · 400', color: '#10b981', values: [1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 0, 1, 1, 0] },
-        { key: 'km429', label: 'kimi-k3 · 429', color: '#6366f1', values: [0, 1, 1, 2, 1, 1, 2, 3, 1, 1, 1, 0, 1, 1] },
+        { key: 'ds429', label: 'deepseek-v4-pro · 429', color: CHART_COLORS.orange, values: [3, 4, 9, 12, 4, 5, 13, 14, 8, 6, 4, 3, 4, 3] },
+        { key: 'km503', label: 'kimi-k3.1-pro · 503', color: CHART_COLORS.red, values: [1, 1, 4, 6, 1, 2, 7, 8, 4, 3, 1, 1, 1, 1] },
+        { key: 'ds504', label: 'deepseek-v4-pro · 504', color: CHART_COLORS.purple, values: [0, 1, 2, 2, 1, 1, 3, 3, 2, 1, 1, 0, 1, 0] },
+        { key: 'qw400', label: 'qwen4-max · 400', color: CHART_COLORS.blue, values: [2, 2, 4, 5, 3, 3, 5, 6, 4, 3, 2, 2, 3, 2] },
+        { key: 'r2_429', label: 'deepseek-r2-reasoner · 429', color: CHART_COLORS.cyan, values: [0, 1, 2, 3, 1, 1, 3, 4, 2, 1, 1, 0, 1, 0] },
+        { key: 'db502', label: 'doubao-seed-2-1-pro · 502', color: CHART_COLORS.magenta, values: [0, 0, 1, 1, 0, 1, 2, 2, 1, 1, 0, 0, 0, 0] },
+        { key: 'img400', label: 'qwen-image-3.0-pro · 400', color: CHART_COLORS.lime, values: [1, 1, 1, 2, 1, 1, 2, 1, 1, 1, 0, 1, 1, 0] },
+        { key: 'km429', label: 'kimi-k3 · 429', color: CHART_COLORS.geekblue, values: [0, 1, 1, 2, 1, 1, 2, 3, 1, 1, 1, 0, 1, 1] },
       ],
       modelTtftSeries: [
-        { key: 'r2', label: 'deepseek-r2-reasoner', color: '#af52de', values: [490, 520, 580, 630, 510, 540, 660, 695, 595, 550, 515, 495, 510, 485] },
-        { key: 'kimi', label: 'kimi-k3.1-pro', color: '#5856d6', values: [360, 390, 440, 485, 380, 405, 510, 535, 450, 410, 385, 370, 388, 365] },
-        { key: 'dsPro', label: 'deepseek-v4-pro', color: '#0071e3', values: [310, 335, 390, 420, 325, 340, 455, 470, 395, 355, 330, 315, 328, 305] },
-        { key: 'kimiK3', label: 'kimi-k3', color: '#00a3c4', values: [295, 315, 355, 385, 310, 328, 410, 425, 365, 332, 312, 298, 308, 290] },
-        { key: 'qwen', label: 'qwen4-max', color: '#34c759', values: [265, 280, 320, 345, 285, 300, 360, 375, 325, 295, 275, 260, 278, 258] },
-        { key: 'doubao', label: 'doubao-seed-2-1-pro', color: '#e11d48', values: [248, 262, 298, 322, 264, 278, 340, 352, 302, 278, 258, 245, 260, 242] },
-        { key: 'qwenPlus', label: 'qwen4-plus', color: '#10b981', values: [208, 222, 252, 274, 220, 232, 288, 298, 256, 234, 218, 206, 216, 202] },
-        { key: 'dsFlash', label: 'deepseek-flash', color: '#ff9500', values: [155, 168, 192, 210, 165, 175, 224, 232, 196, 180, 166, 158, 164, 152] },
-        { key: 'wanVid', label: sampleLabel('wan3.0-video (受理)'), color: '#f59e0b', values: [350, 375, 420, 455, 370, 390, 475, 490, 430, 398, 372, 355, 368, 348] },
-        { key: 'seedance', label: sampleLabel('doubao-seedance-2-5 (受理)'), color: '#64748b', values: [390, 415, 465, 505, 410, 432, 520, 540, 472, 438, 412, 395, 408, 386] },
+        { key: 'r2', label: 'deepseek-r2-reasoner', color: CHART_COLORS.purple, values: [490, 520, 580, 630, 510, 540, 660, 695, 595, 550, 515, 495, 510, 485] },
+        { key: 'kimi', label: 'kimi-k3.1-pro', color: CHART_COLORS.geekblue, values: [360, 390, 440, 485, 380, 405, 510, 535, 450, 410, 385, 370, 388, 365] },
+        { key: 'dsPro', label: 'deepseek-v4-pro', color: CHART_COLORS.blue, values: [310, 335, 390, 420, 325, 340, 455, 470, 395, 355, 330, 315, 328, 305] },
+        { key: 'kimiK3', label: 'kimi-k3', color: CHART_COLORS.cyan, values: [295, 315, 355, 385, 310, 328, 410, 425, 365, 332, 312, 298, 308, 290] },
+        { key: 'qwen', label: 'qwen4-max', color: CHART_COLORS.green, values: [265, 280, 320, 345, 285, 300, 360, 375, 325, 295, 275, 260, 278, 258] },
+        { key: 'doubao', label: 'doubao-seed-2-1-pro', color: CHART_COLORS.magenta, values: [248, 262, 298, 322, 264, 278, 340, 352, 302, 278, 258, 245, 260, 242] },
+        { key: 'qwenPlus', label: 'qwen4-plus', color: CHART_COLORS.lime, values: [208, 222, 252, 274, 220, 232, 288, 298, 256, 234, 218, 206, 216, 202] },
+        { key: 'dsFlash', label: 'deepseek-flash', color: CHART_COLORS.orange, values: [155, 168, 192, 210, 165, 175, 224, 232, 196, 180, 166, 158, 164, 152] },
+        { key: 'wanVid', label: sampleLabel('wan3.0-video (受理)'), color: CHART_COLORS.gold, values: [350, 375, 420, 455, 370, 390, 475, 490, 430, 398, 372, 355, 368, 348] },
+        { key: 'seedance', label: sampleLabel('doubao-seedance-2-5 (受理)'), color: CHART_COLORS.neutral, values: [390, 415, 465, 505, 410, 432, 520, 540, 472, 438, 412, 395, 408, 386] },
       ],
       modelTokenSeries: [
-        { key: 'dsPro', label: 'deepseek-v4-pro', color: '#0071e3', values: [2.4, 3.8, 6.2, 7.4, 4.8, 5.3, 8.2, 8.9, 7.8, 6.6, 5.2, 4.1, 4.5, 3.2] },
-        { key: 'dsFlash', label: 'deepseek-flash', color: '#ff9500', values: [1.0, 1.5, 2.5, 3.0, 1.9, 2.2, 3.4, 3.7, 3.1, 2.7, 2.1, 1.7, 1.9, 1.4] },
-        { key: 'qwen', label: 'qwen4-max', color: '#34c759', values: [0.9, 1.4, 2.4, 2.9, 1.8, 2.1, 3.3, 3.6, 3.1, 2.6, 2.2, 1.8, 1.9, 1.6] },
-        { key: 'kimi', label: 'kimi-k3.1-pro', color: '#5856d6', values: [0.6, 1.0, 1.7, 2.1, 1.3, 1.5, 2.4, 2.7, 2.3, 1.9, 1.6, 1.3, 1.4, 1.1] },
-        { key: 'r2', label: 'deepseek-r2-reasoner', color: '#af52de', values: [0.5, 0.8, 1.3, 1.6, 1.0, 1.1, 1.8, 2.0, 1.7, 1.4, 1.1, 0.9, 1.0, 0.8] },
-        { key: 'qwenPlus', label: 'qwen4-plus', color: '#10b981', values: [0.3, 0.5, 0.9, 1.1, 0.7, 0.8, 1.3, 1.4, 1.2, 1.0, 0.8, 0.6, 0.7, 0.5] },
-        { key: 'kimiK3', label: 'kimi-k3', color: '#00a3c4', values: [0.2, 0.4, 0.7, 0.9, 0.6, 0.7, 1.0, 1.1, 0.9, 0.8, 0.6, 0.5, 0.5, 0.4] },
-        { key: 'doubao', label: 'doubao-seed-2-1-pro', color: '#e11d48', values: [0.2, 0.3, 0.6, 0.7, 0.5, 0.6, 0.9, 1.0, 0.8, 0.7, 0.5, 0.4, 0.5, 0.4] },
+        { key: 'dsPro', label: 'deepseek-v4-pro', color: CHART_COLORS.blue, values: [2.4, 3.8, 6.2, 7.4, 4.8, 5.3, 8.2, 8.9, 7.8, 6.6, 5.2, 4.1, 4.5, 3.2] },
+        { key: 'dsFlash', label: 'deepseek-flash', color: CHART_COLORS.orange, values: [1.0, 1.5, 2.5, 3.0, 1.9, 2.2, 3.4, 3.7, 3.1, 2.7, 2.1, 1.7, 1.9, 1.4] },
+        { key: 'qwen', label: 'qwen4-max', color: CHART_COLORS.green, values: [0.9, 1.4, 2.4, 2.9, 1.8, 2.1, 3.3, 3.6, 3.1, 2.6, 2.2, 1.8, 1.9, 1.6] },
+        { key: 'kimi', label: 'kimi-k3.1-pro', color: CHART_COLORS.geekblue, values: [0.6, 1.0, 1.7, 2.1, 1.3, 1.5, 2.4, 2.7, 2.3, 1.9, 1.6, 1.3, 1.4, 1.1] },
+        { key: 'r2', label: 'deepseek-r2-reasoner', color: CHART_COLORS.purple, values: [0.5, 0.8, 1.3, 1.6, 1.0, 1.1, 1.8, 2.0, 1.7, 1.4, 1.1, 0.9, 1.0, 0.8] },
+        { key: 'qwenPlus', label: 'qwen4-plus', color: CHART_COLORS.lime, values: [0.3, 0.5, 0.9, 1.1, 0.7, 0.8, 1.3, 1.4, 1.2, 1.0, 0.8, 0.6, 0.7, 0.5] },
+        { key: 'kimiK3', label: 'kimi-k3', color: CHART_COLORS.cyan, values: [0.2, 0.4, 0.7, 0.9, 0.6, 0.7, 1.0, 1.1, 0.9, 0.8, 0.6, 0.5, 0.5, 0.4] },
+        { key: 'doubao', label: 'doubao-seed-2-1-pro', color: CHART_COLORS.magenta, values: [0.2, 0.3, 0.6, 0.7, 0.5, 0.6, 0.9, 1.0, 0.8, 0.7, 0.5, 0.4, 0.5, 0.4] },
       ],
       keyStatusMatrix: [
         { team: sampleLabel('Acme 产品研发组'), keyId: 'a71f0901', keyName: sampleLabel('客服对话生产 Key'), prefix: 'sk-support-chat-9f2a••••e81c', status: '429', count: 64, sharePct: 0.29, lastSeen: minsAgo(2) },
@@ -897,9 +899,9 @@ export function createControlDemoState() {
         { day: '11-26', revenue: 5966, cost: 3991.5, profit: 1974.5, marginPct: 33.1 },
       ],
       tierSummary: [
-        { tier: 'KA', label: sampleLabel('KA 大客户'), teams: 2, revenue: 30126.4, sharePct: 78.4, color: '#0071e3' },
-        { tier: 'GROWTH', label: sampleLabel('成长型客户'), teams: 2, revenue: 6418.2, sharePct: 16.7, color: '#34c759' },
-        { tier: 'LONGTAIL', label: sampleLabel('长尾 / 自助'), teams: 5, revenue: 1881.4, sharePct: 4.9, color: '#8e8e93' },
+        { tier: 'KA', label: sampleLabel('KA 大客户'), teams: 2, revenue: 30126.4, sharePct: 78.4, color: CHART_COLORS.blue },
+        { tier: 'GROWTH', label: sampleLabel('成长型客户'), teams: 2, revenue: 6418.2, sharePct: 16.7, color: CHART_COLORS.green },
+        { tier: 'LONGTAIL', label: sampleLabel('长尾 / 自助'), teams: 5, revenue: 1881.4, sharePct: 4.9, color: CHART_COLORS.neutral },
       ],
       byTeam: [
         { id: teamA, name: sampleLabel('Acme 产品研发组'), tier: 'KA', billingMode: 'PREPAID', pricingTag: sampleLabel('8.5 折 · 含合同净价'), owner: 'alex.chen', activeKeys: 3, requests: 350900, revenue: 16840.2, cost: 11210.5, profit: 5629.7, marginPct: 33.43, dailyBurn: 2405.7, walletAvailable: 5820.0, runwayDays: 2.4, creditLimit: null, creditUsed: null, statusNote: sampleLabel('余额预计 2.4 天耗尽，建议联系续费') },
@@ -1830,6 +1832,28 @@ export function createControlDemoState() {
         config: {},
       },
     ],
+    directoryChanges: {
+      'feishu-corp': [
+        { kind: 'department', action: 'retire', subject: 'od-legacy-branch', review: true },
+        { kind: 'person', action: 'create', subject: 'ou_demo_new01' },
+        { kind: 'person', action: 'transfer', subject: 'ou_demo_stays01', before: 'od-legacy-branch', after: 'od-product', review: true },
+        { kind: 'admin', action: 'keep', subject: 'ou_demo_stays01', department: 'od-legacy-branch', otherSources: ['manual'], review: true },
+        { kind: 'grant', action: 'retained', subject: 'ou_demo_stays01', department: 'od-legacy-branch', otherSources: ['manual'], review: true },
+        { kind: 'grant', action: 'join', subject: 'ou_demo_stays01', department: 'od-product' },
+        { kind: 'person', action: 'disable', subject: 'ou_demo_leaver01' },
+        { kind: 'person', action: 'retire', subject: 'ou_demo_hidden01', review: true },
+        { kind: 'person', action: 'disable', subject: 'ou_demo_hidden01', review: true },
+        { kind: 'grant', action: 'leave', subject: 'ou_demo_hidden01', department: 'od-product', review: true },
+      ],
+      'wecom-rd': [
+        { kind: 'department', action: 'move', subject: '10', before: '1', after: '2' },
+        { kind: 'person', action: 'transfer', subject: 'wc-member', before: '1', after: '10' },
+        { kind: 'grant', action: 'leave', subject: 'wc-member', department: '1' },
+        { kind: 'grant', action: 'join', subject: 'wc-member', department: '10' },
+        { kind: 'admin', action: 'remove', subject: 'wc-member', department: '1' },
+        { kind: 'grant', action: 'retained', subject: 'wc-team', department: '10', otherSources: ['directory'], review: true },
+      ],
+    },
     directoryRuns: {
       'feishu-corp': [
         {
@@ -2035,7 +2059,7 @@ export function createControlDemoState() {
         sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
         filename: 'qwen-image-output-01.svg',
         createdAt: minsAgo(168),
-        demoContent: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="#0071e3"/><text x="50%" y="52%" fill="#ffffff" font-family="sans-serif" font-size="18" text-anchor="middle">Control Archive Demo</text></svg>',
+        demoContent: `<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="100%" height="100%" fill="${CHART_COLORS.blue}"/><text x="50%" y="52%" fill="${CHART_COLORS.paper}" font-family="sans-serif" font-size="18" text-anchor="middle">Control Archive Demo</text></svg>`,
       },
       {
         id: 'arc_01jdf9a0011_01',
@@ -2083,7 +2107,7 @@ export function createControlDemoState() {
   return demo
 }
 
-export function demoBillingRequests(demo, { teamId, memberId, from, to, status, pendingOnly = false, publicModel, protocol, endpointId, credentialKind, page, size }) {
+export function demoBillingRequests(demo, { teamId, memberId, from, to, status, pendingOnly = false, publicModel, protocol, endpointId, credentialKind, lossEndpoint, lossCurrency, page, size }) {
   const department = memberId && demo.teams.find(row => row.id === teamId && row.internalUse && !row.diagnostic)
   const member = department?.members?.find(row => row.id === memberId)
   if (memberId && (pendingOnly || !protocol || !member || !demoEffectiveModels(demo, department).includes(publicModel) ||
@@ -2113,7 +2137,9 @@ export function demoBillingRequests(demo, { teamId, memberId, from, to, status, 
     return { total: rows.length, items: rows.slice((page - 1) * size, page * size) }
   }
   const targeted = publicModel || protocol || endpointId || credentialKind
-  const rows = Object.values(demo.billingDetails).map(r => {
+  const rows = Object.values(demo.billingDetails).filter(r => !lossEndpoint ||
+    demo.users.some(user => user.personalTeamId === r.team_id && user.id === r.user_id) &&
+    r.attempts?.some(a => a.endpoint_id === lossEndpoint && a.purchase_currency === lossCurrency)).map(r => {
     const attempt = r.delivered_attempt_id && r.attempts?.find(row => row.attempt_id === r.delivered_attempt_id)
     const delivered = !!attempt?.endpoint_id && r.evidence?.some(event => event.event === 'request_outcome' && event.delivery === 'delivered') === true
     return {
@@ -2172,6 +2198,18 @@ function demoLatest(rows, at, matches) {
     .sort((a, b) => Date.parse(b.effective_at) - Date.parse(a.effective_at))[0]
 }
 
+// Sample routes cover chat, Batch and per-second video. Zero is a configured price.
+function demoGaps(card, api) {
+  if (api === 'dashscope-video') {
+    const valid = Object.entries(card?.native_rates || {}).some(([key, rate]) =>
+      (key === 'videoSecond' || key.startsWith('videoSecond.')) && rate != null && !isUnknownSentinel(rate))
+    return valid ? [] : ['videoSecond']
+  }
+  if (!['openai-chat', 'openai-responses', 'anthropic-messages', 'google-gemini', 'bedrock-converse', 'openai-batch'].includes(api)) return []
+  const prices = { cacheHit: card?.cache_hit, cacheMiss: card?.cache_miss, output: card?.output }
+  return Object.keys(prices).filter(key => prices[key] == null || isUnknownSentinel(prices[key]))
+}
+
 export function demoEndpointCosts(demo, at, id, includeReference = false) {
   const time = at ? Date.parse(at) : Date.now()
   const names = new Map(demo.providers?.map(row => [row.id, row.name]))
@@ -2179,13 +2217,18 @@ export function demoEndpointCosts(demo, at, id, includeReference = false) {
     const binding = purpose => demoLatest(demo.pricing.endpoints, time, row => row.endpoint_id === ep.id && row.purpose === purpose)
     const purchase = binding('PURCHASE')
     const card = purchase && demoLatest(demo.pricing.cards, time, row => row.card_id === purchase.card_id)
+    const publications = demo.publications.filter(p => p.active && ep.enabled && p.endpoints.some(e => e.endpointId === ep.id))
+    const purchaseGaps = publications.flatMap(pub => (ep.approvedProtocols || ep.protocols || [])
+      .filter(api => !Object.keys(pub.apiEndpoints || {}).length || pub.apiEndpoints[api]?.includes(ep.id))
+      .map(api => ({ publicModel: pub.publicModel, api, missingRates: demoGaps(card, api) }))
+      .filter(gap => gap.missingRates.length))
     return {
       endpointId: ep.id, saleMode: binding('SALE')?.mode ?? null,
       ...(includeReference ? { purchaseReference: demo.models?.find(model => model.id === ep.modelId)?.purchaseReference || null } : {}),
       providerName: names.get(ep.providerId), upstreamModel: ep.upstreamModel || ep.modelId,
       batchOnly: ep.protocols?.length === 1 && ep.protocols[0] === 'openai-batch',
       priceSource: card ? 'CARD' : 'DEFAULT_ZERO', cardId: card?.card_id ?? null, currency: card?.currency ?? null,
-      publicModels: demo.publications.filter(p => p.active && ep.enabled && p.endpoints.some(e => e.endpointId === ep.id)).map(p => p.publicModel),
+      publicModels: publications.map(p => p.publicModel), purchaseGaps,
     }
   })
 }
@@ -2338,6 +2381,7 @@ export function demoPricingPreview(demo, input) {
         if (mismatch) reasons.push(tr('对客报价币种与结算币种 {0} 不匹配，无法预授权', settlementCurrency))
         if (purchaseReady && currency && currency !== purchase.currency) reasons.push(tr('币种不同，不折算毛利'))
         return { endpointId: ep.id, priority: null, conversion: false, priceSource: cost.priceSource, purchaseReady, saleReady, admissionIssues: [],
+          providerName: cost.providerName, upstreamModel: cost.upstreamModel, missingPurchaseRates: demoGaps(purchase, api),
           purchaseCurrency: purchase?.currency || 'CNY', currency, purchaseCardId: cost.cardId, saleCardId: sale?.card_id,
           saleMode: retail ? cost.saleMode : diagnostic.rule?.mode || null, purchaseAmount: buySample ? '0.0042' : sample && !purchaseReady ? '0' : null,
           saleAmount: saleSample ? '0.00432' : null,
@@ -2462,6 +2506,22 @@ export function demoProbePlan({ demo, userId }, endpointId, protocol, name) {
   return { readiness, estimate, publicModels: publications.map(p => p.publicModel) }
 }
 
+export function demoCreditChange({ demo, userId, login }, { id, billingMode, wallet }, body) {
+  const previousCreditLimit = wallet.creditLimit
+  wallet.creditLimit = String(body.creditLimit)
+  if (compareDecimalStrings(wallet.creditLimit, '-1') !== 0) wallet.creditCurrency = body.currency || wallet.creditCurrency
+  const changed = compareDecimalStrings(wallet.creditLimit, previousCreditLimit) !== 0
+  if (changed) wallet.previousCreditLimit = previousCreditLimit
+  const records = demo.operatorAudit ??= []
+  const createdAt = new Date().toISOString()
+  records.unshift({
+    id: Number(records[0]?.id || 0) + 1, createdAt, actorType: 'operator', userId, login,
+    action: 'wallet.terms_updated', teamId: id, targetType: 'team', targetId: id, method: 'PUT', status: 204,
+    summary: { billingMode, previousCreditLimit, creditLimit: wallet.creditLimit,
+      currency: wallet.creditCurrency, ...(changed ? { creditChangedAt: createdAt } : {}) },
+  })
+}
+
 export function demoWalletEntry(demo, teamId, kind, reference, payload) {
   const wallet = demo.teams.find(t => t.id === teamId)?.wallet
   if (!wallet) throw new Error(tr('团队钱包不存在。'))
@@ -2469,7 +2529,7 @@ export function demoWalletEntry(demo, teamId, kind, reference, payload) {
   wallet.entries ??= []
   const previous = wallet.entries.find(row => row.kind === kind && row.reference === reference)
   if (previous) {
-    if (previous.currency !== currency || previous.amount !== amount || previous.reason !== reason) throw new Error(tr('同一流水号不能重复用于其他入账。'))
+    if (previous.currency !== currency || compareDecimalStrings(previous.amount, amount) !== 0 || previous.reason !== reason) throw new Error(tr('同一流水号不能重复用于其他入账。'))
     return
   }
   if (kind === 'funding') {

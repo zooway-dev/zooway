@@ -45,6 +45,7 @@ import {
 const props = defineProps({
   team: { type: Object, default: null },
   modelIntent: Object,
+  narrow: Boolean,
 })
 const emit = defineEmits(['toast', 'navigate', 'open-playground', 'resume', 'remember-model'])
 
@@ -66,6 +67,19 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const error = ref('')
 const showMobileFilters = ref(false)
+const filterToggle = ref(null)
+const filterRail = ref(null)
+watch(() => props.narrow, async narrow => {
+  const toggle = filterToggle.value?.ref
+  const rail = filterRail.value
+  if (narrow && !showMobileFilters.value && rail?.contains(document.activeElement)) {
+    await nextTick()
+    toggle?.focus({ preventScroll: true })
+  } else if (!narrow && toggle === document.activeElement) {
+    await nextTick()
+    rail?.querySelector('button:enabled')?.focus({ preventScroll: true })
+  }
+})
 const items = ref([])
 const total = ref(0)
 const facets = ref(null)
@@ -869,7 +883,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
         </p>
         <p v-else>{{ tr('当前显示公开参考价，登录后可查看所在团队的适用单价并在线体验对话模型。') }}</p>
       </div>
-      <div v-if="directoryTeam" style="display: flex; gap: 8px; align-items: center">
+      <div v-if="directoryTeam" class="u-row u-gap-3">
         <ElButton class="btn" @click="emit('navigate', 'keys')">
           <KeyRound :size="14" :stroke-width="1.8" />
           <span>{{ tr('管理 API Keys') }}</span><ArrowUpRight :size="14" aria-hidden="true" />
@@ -878,11 +892,11 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
     </div>
 
     <!-- Main 2-Column Marketplace Layout (Faceted Sidebar + Grid) -->
-    <div class="market-layout">
+    <div class="market-layout" :class="{ narrow }">
       <!-- Toolbar -->
       <div class="market-toolbar">
         <div class="toolbar-left">
-          <ElButton class="btn mobile-filter-btn" :aria-expanded="showMobileFilters" aria-controls="model-filters"
+          <ElButton ref="filterToggle" class="btn mobile-filter-btn" :aria-expanded="showMobileFilters" aria-controls="model-filters"
             @click="showMobileFilters = !showMobileFilters">
             <SlidersHorizontal :size="14" />
             <span>{{ tr('筛选') }}</span>
@@ -908,13 +922,13 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
           <ElButton link class="tab-btn" :class="{ active: siteView }" :aria-pressed="siteView"
             @click="switchScope(true)">{{ tr('全站全部模型') }}</ElButton>
         </div>
-        <ElSelect v-model="filter.sort" style="width: 150px" :aria-label="tr('排序方式')" @change="reloadFromStart()">
+        <ElSelect v-model="filter.sort" class="u-w-short" :aria-label="tr('排序方式')" @change="reloadFromStart()">
           <ElOption v-for="sort in sortOptions" :key="sort.value" :value="sort.value" :label="sort.label" />
         </ElSelect>
       </div>
 
       <!-- Left Faceted Filter Rail -->
-      <aside id="model-filters" class="card facet-rail" :class="{ open: showMobileFilters }">
+      <aside ref="filterRail" id="model-filters" class="card facet-rail" :class="{ open: showMobileFilters }">
         <div class="facet-head">
           <span class="facet-head-title">
             <SlidersHorizontal :size="14" :stroke-width="1.8" />
@@ -922,8 +936,8 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
             <span v-if="activeFilterChips.length" class="facet-badge num">{{ activeFilterChips.length }}</span>
           </span>
           <ElButton
-            v-if="activeFilterChips.length || filter.q" class="btn btn-ghost btn-sm"
-            style="height: 24px; padding: 0 7px; font-size: 11.5px" @click="resetFilters">
+            v-if="activeFilterChips.length || filter.q" class="btn btn-ghost btn-sm u-compact-action"
+            @click="resetFilters">
             <RotateCcw :size="11.5" />
             <span>{{ tr('重置') }}</span>
           </ElButton>
@@ -963,7 +977,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
                 <span class="facet-count num">{{ v.count }}</span>
               </ElButton>
             </div>
-            <div v-else class="sub" style="padding: 2px 4px">{{ tr('暂无已发布厂商') }}</div>
+            <div v-else class="sub u-compact-inset">{{ tr('暂无已发布厂商') }}</div>
           </div>
 
           <!-- Capabilities -->
@@ -1027,7 +1041,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
             <span>{{ chip.label }}</span>
             <ElButton link :aria-label="tr('移除筛选')" @click="removeChip(chip)"><X :size="11.5" /></ElButton>
           </span>
-          <ElButton class="btn btn-ghost btn-sm" style="height: 24px; font-size: 11.5px" @click="resetFilters">{{ tr('清空全部') }}</ElButton>
+          <ElButton class="btn btn-ghost btn-sm u-compact-action" @click="resetFilters">{{ tr('清空全部') }}</ElButton>
         </div>
 
         <ElAlert :closable="false" show-icon type="error" v-if="error" role="alert">{{ error }}</ElAlert>
@@ -1070,7 +1084,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
                     <ElButton
                       link class="mc-id-btn mono" :aria-label="tr('复制模型 ID {0}', [item.publicModel])" @click.stop="copyModelId(item.publicModel)">
                       <span>{{ item.publicModel }}</span>
-                      <Check v-if="copiedModel === item.publicModel" :size="11.5" style="color: var(--ok)" />
+                      <Check v-if="copiedModel === item.publicModel" :size="11.5" class="u-ok" />
                       <Copy v-else :size="11.5" class="mc-copy-ic" />
                     </ElButton>
                   </ElTooltip>
@@ -1138,7 +1152,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
         </template>
 
         <div v-else-if="!loading" class="card empty-state">
-          <Search :size="26" style="opacity: 0.35" />
+          <Search :size="26" class="u-disabled" />
           <div v-if="directoryTeam && (!directoryTeam.models?.length || (!activeFilterChips.length && !filter.q))">{{ emptyModelReason(directoryTeam) || tr('当前团队暂无已上架模型，请联系管理员确认模型状态。') }}</div>
           <div v-else>{{ tr('当前筛选条件下未找到匹配模型') }}</div>
           <ElButton v-if="activeFilterChips.length || filter.q" class="btn btn-sm" @click="resetFilters">{{ tr('清空筛选条件') }}</ElButton>
@@ -1154,7 +1168,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
         @open-playground="leaveDetail('playground', $event)" @navigate="leaveDetail($event)" @toast="(...args) => emit('toast', ...args)" />
       <div v-if="selected" v-show="!loginIntent && !issuingKey" class="modal-inner">
         <div class="modal-header">
-          <div style="display: flex; align-items: center; gap: 12px">
+          <div class="u-row u-gap-4">
             <VendorLogo :model="selected" :vendor-id="selected.vendor?.id" :vendor-name="selected.vendor?.name" :logo-url="selected.vendor?.logoUrl" :size="40" />
             <div>
               <div class="model-name-line">
@@ -1236,7 +1250,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
                 @click="copyModelId(alias.publicModel)">
                 <span class="mono">{{ alias.publicModel }}</span>
                 <ElTag size="small" type="info" v-if="alias.guestVisible === false" class="private-badge">{{ tr('私有') }}</ElTag>
-                <Check v-if="copiedModel === alias.publicModel" :size="14" style="color: var(--ok)" />
+                <Check v-if="copiedModel === alias.publicModel" :size="14" class="u-ok" />
                 <Copy v-else :size="14" />
               </ElButton>
               <ElButton v-if="!siteView" class="btn btn-sm" :disabled="checkingModel"
@@ -1257,17 +1271,17 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
             <div class="table-wrap modal-table-wrap">
               <ElTable class="zw-table" table-layout="auto" :data="selected.protocolSupport" row-key="protocol">
                 <ElTableColumn :label="tr('入口协议')">
-                  <template #default="{ row: ps }"><div class="mono" style="font-weight: 500; white-space: nowrap">{{ ps.protocol }}</div></template>
+                  <template #default="{ row: ps }"><div class="mono u-medium u-nowrap">{{ ps.protocol }}</div></template>
                 </ElTableColumn>
                 <ElTableColumn :label="tr('承载模式')">
                   <template #default="{ row: ps }"><ElTag size="small" :type="protocolTagType(ps.mode)">{{ protocolModeLabel(ps.mode) }}</ElTag></template>
                 </ElTableColumn>
                 <ElTableColumn :label="tr('出站映射与已知限制')">
                   <template #default="{ row: ps }">
-                    <div style="font-size: 12.5px; color: var(--text-secondary)">
+                    <div class="u-size-12 u-secondary">
                       <template v-if="ps.conversions?.length">
-                        <div v-for="(conv, cIdx) in ps.conversions" :key="cIdx" style="margin-bottom: 4px">
-                          <span class="mono" style="font-weight: 500">→ {{ conv.outboundProtocol }}</span>
+                        <div v-for="(conv, cIdx) in ps.conversions" :key="cIdx" class="u-mb-2">
+                          <span class="mono u-medium">→ {{ conv.outboundProtocol }}</span>
                           <span v-if="conv.limitations?.length">{{ tr('：{0}', [conv.limitations.join(tr('；'))]) }}</span>
                         </div>
                       </template>
@@ -1283,54 +1297,54 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
           <div v-else class="modal-section">
             <div class="modal-section-head">
               <h3>{{ selected.category === 'batch' ? tr('离线 Batch 计价明细') : tr('计价明细') }}</h3>
-              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap">
+              <div class="u-actions u-gap-2">
                 <ElTag size="small" type="primary" v-if="selectedQuote">{{ modeLabel(selectedQuote.mode) }}</ElTag>
                 <ElTag size="small" type="success" v-if="formatDiscount(selectedQuote?.discount)"> {{ tr('签约 {0} 折', [formatDiscount(selectedQuote?.discount)]) }} </ElTag>
               </div>
             </div>
-            <div v-if="selectedPriceTables.length" style="display: flex; flex-direction: column; gap: 10px">
+            <div v-if="selectedPriceTables.length" class="u-stack u-gap-3">
               <div v-for="tbl in selectedPriceTables" :key="tbl.currency" class="table-wrap modal-table-wrap">
-                <div v-if="selectedPriceTables.length > 1" style="padding: 6px 12px; font-size: 12px; font-weight: 600; color: var(--text-muted); border-bottom: 1px solid var(--border-subtle)"> {{ tr('币种：{0}', [tbl.currency]) }}
+                <div v-if="selectedPriceTables.length > 1" class="u-caption u-compact-row u-semibold u-bottom-divider"> {{ tr('币种：{0}', [tbl.currency]) }}
                 </div>
                 <ElTable v-if="!tbl.useNative && tbl.text.length" class="zw-table" table-layout="auto" :data="tbl.text" row-key="key">
                   <ElTableColumn :label="tr('计费项')">
-                    <template #default="{ row }"><div style="font-weight: 500">{{ row.label }}</div></template>
+                    <template #default="{ row }"><div class="u-medium">{{ row.label }}</div></template>
                   </ElTableColumn>
                   <ElTableColumn :label="tr('计价单位')">
-                    <template #default="{ row }"><div style="color: var(--text-muted)">{{ row.unit }}</div></template>
+                    <template #default="{ row }"><div class="u-muted">{{ row.unit }}</div></template>
                   </ElTableColumn>
                   <ElTableColumn v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'" :label="tr('刊例参考价')">
-                    <template #default="{ row }"><div class="num" style="color: var(--text-muted)">{{ row.list ?? '—' }}</div></template>
+                    <template #default="{ row }"><div class="num u-muted">{{ row.list ?? '—' }}</div></template>
                   </ElTableColumn>
                   <ElTableColumn>
                     <template #header>
                       {{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})
                     </template>
-                    <template #default="{ row }"><div class="num" style="font-weight: 600; color: var(--accent-soft-text)">{{ row.payable ?? '—' }}</div></template>
+                    <template #default="{ row }"><div class="num u-semibold u-accent">{{ row.payable ?? '—' }}</div></template>
                   </ElTableColumn>
                 </ElTable>
                 <ElTable v-if="tbl.native.length" class="zw-table" table-layout="auto" :data="tbl.native" row-key="key">
                   <ElTableColumn :label="tr('计费维度')">
-                    <template #default="{ row }"><div style="font-weight: 500">{{ row.label }}</div></template>
+                    <template #default="{ row }"><div class="u-medium">{{ row.label }}</div></template>
                   </ElTableColumn>
                   <ElTableColumn :label="tr('内部键')">
-                    <template #default="{ row }"><div class="mono" style="color: var(--text-muted)">{{ row.key }}</div></template>
+                    <template #default="{ row }"><div class="mono u-muted">{{ row.key }}</div></template>
                   </ElTableColumn>
                   <ElTableColumn v-if="directoryTeam && selectedQuote.mode !== 'CONTRACT_NET'" :label="tr('刊例价')">
-                    <template #default="{ row }"><div class="num" style="color: var(--text-muted)">{{ row.list ?? '—' }}</div></template>
+                    <template #default="{ row }"><div class="num u-muted">{{ row.list ?? '—' }}</div></template>
                   </ElTableColumn>
                   <ElTableColumn>
                     <template #header>
                       {{ directoryTeam ? tr('团队适用单价') : tr('公开参考价') }} ({{ tbl.currency }})
                     </template>
-                    <template #default="{ row }"><div class="num" style="font-weight: 600; color: var(--accent-soft-text)">{{ row.payable ?? '—' }}</div></template>
+                    <template #default="{ row }"><div class="num u-semibold u-accent">{{ row.payable ?? '—' }}</div></template>
                   </ElTableColumn>
                 </ElTable>
               </div>
             </div>
             <div v-else-if="selected.guestVisible === false" class="mc-price-box mc-price-empty">{{ privatePriceHint }}</div>
             <div v-else-if="selected.priceHidden" class="mc-price-box mc-price-empty">{{ tr('价格未公开') }}</div>
-            <ElAlert :closable="false" show-icon type="info" v-else style="margin: 0">
+            <ElAlert :closable="false" show-icon type="info" v-else class="u-m-0">
               {{ directoryTeam ? tr('暂未获取到团队报价') : tr('暂无公开参考价') }}
               <ElButton class="btn btn-sm" :disabled="retrying.has(selected.publicModel)" @click="retryPrice(selected)">{{ tr('重试报价') }}</ElButton>
             </ElAlert>
@@ -1340,11 +1354,11 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
           <div class="modal-section">
             <div class="modal-section-head">
               <h3>
-                <Terminal :size="14" style="color: var(--accent)" />
+                <Terminal :size="14" class="u-accent" />
                 <span>{{ tr('API 接入示例') }}</span>
               </h3>
-              <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
-                <div v-if="detailCodeTabs.length > 1" class="tabs" style="margin: 0">
+              <div class="u-actions-group">
+                <div v-if="detailCodeTabs.length > 1" class="tabs u-m-0">
                   <ElButton
                     link v-for="t in detailCodeTabs" :key="t.id" class="tab-btn"
                     :class="{ active: detailCodeTab === t.id }" @click="detailCodeTab = t.id">
@@ -1384,15 +1398,15 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 </template>
 
 <style scoped>
-.alias-option { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
-.model-docs svg { margin-inline-start: 4px; vertical-align: text-bottom; }
-.market-head { margin-bottom: 16px; }
+.alias-option { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; min-width: 0; }
+.model-docs svg { margin-inline-start: var(--space-2); vertical-align: text-bottom; }
+.market-head { margin-bottom: var(--space-5); }
 
 .market-layout {
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
   grid-template-rows: auto 1fr;
-  gap: 14px 20px;
+  gap: var(--space-5);
   align-items: start;
 }
 
@@ -1407,7 +1421,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   overflow: hidden;
 }
 .facet-head {
-  padding: 12px 14px;
+  padding: var(--space-4) var(--space-5);
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
@@ -1416,56 +1430,56 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .facet-head-title {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 13px;
-  font-weight: 600;
+  gap: var(--space-2);
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-semibold);
   color: var(--text);
 }
 .facet-badge {
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   height: 18px;
   line-height: 18px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent);
-  color: #ffffff;
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--surface);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
 }
 .facet-body {
-  padding: 12px 12px 16px;
+  padding: var(--space-4) var(--space-4) var(--space-5);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: var(--space-5);
 }
 .facet-group {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--space-3);
 }
 .facet-label {
-  font-size: 11.5px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--text-muted);
-  padding: 0 4px;
+  padding: 0 var(--space-2);
 }
 .facet-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-1);
 }
 .facet-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-3);
   width: 100%;
-  padding: 6.5px 8px;
+  padding: var(--space-3);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: var(--font-size-13);
   cursor: pointer;
   text-align: left;
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
@@ -1477,16 +1491,16 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .facet-row.active {
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .facet-row-left {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   min-width: 0;
 }
 .facet-count {
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .facet-row.active .facet-count {
@@ -1496,18 +1510,18 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .facet-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--space-2);
 }
 .facet-chip {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 4px 9px;
-  border-radius: 7px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-12);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
@@ -1517,12 +1531,12 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 }
 .facet-chip.active {
   background: var(--accent-soft);
-  border-color: rgba(0, 113, 227, 0.35);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--accent-soft-text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 .chip-n {
-  font-size: 10.5px;
+  font-size: var(--font-size-12);
   opacity: 0.7;
 }
 
@@ -1530,7 +1544,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .market-main {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--space-5);
   min-width: 0;
 }
 .market-toolbar {
@@ -1539,12 +1553,12 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: var(--space-3);
 }
 .toolbar-left {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-3);
   flex: 1;
   min-width: 240px;
 }
@@ -1560,37 +1574,37 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  padding: 2px;
+  padding: var(--space-1);
   display: inline-flex;
   align-items: center;
 }
 .result-count {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 10px;
-  font-size: 12.5px;
+  gap: var(--space-1) var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
   white-space: nowrap;
 }
-.result-count strong { color: var(--text); font-weight: 600; }
+.result-count strong { color: var(--text); font-weight: var(--weight-semibold); }
 .mobile-filter-btn { display: none; }
 
 .active-chips-bar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .active-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 999px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
   background: var(--accent-soft);
   color: var(--accent-soft-text);
-  font-size: 12px;
-  font-weight: 500;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-medium);
 }
 .active-chip button {
   border: 0;
@@ -1606,9 +1620,9 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .model-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  column-gap: 12px;
+  column-gap: var(--space-4);
 }
-@media (min-width: 700px) {
+@media (min-width: 600px) {
   .model-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     /* The four subgrid tracks end with the quote, which may include a Batch rate. */
@@ -1616,37 +1630,34 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
     align-items: stretch;
   }
 }
-@media (min-width: 1020px) {
+@media (min-width: 840px) {
   .model-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (min-width: 1360px) {
-  .model-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 
 .model-card {
   position: relative;
   overflow: hidden;
   min-width: 0;
-  margin-bottom: 12px;
-  padding: 22px 14px 14px;
+  margin-bottom: var(--space-4);
+  padding: var(--space-6) var(--space-5) var(--space-5);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: subgrid;
   grid-row: span 4;
-  row-gap: 9px;
+  row-gap: var(--space-3);
   cursor: pointer;
   transition: box-shadow var(--dur-mid) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple);
 }
 .model-card:hover {
-  border-color: rgba(0, 113, 227, 0.34);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.04), 0 12px 26px rgba(0, 0, 0, 0.06);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  box-shadow: var(--shadow-card);
 }
 .private-badge {
   background: color-mix(in srgb, var(--accent) 7%, var(--surface-subtle));
   color: var(--text-secondary);
 }
 .scope-note {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
 .mc-head > .private-badge {
@@ -1654,16 +1665,16 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   top: 0;
   left: 0;
   height: 18px;
-  padding: 0 8px 0 6px;
-  gap: 3px;
-  border-radius: 0 0 8px 0;
-  font-size: 10.5px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  gap: var(--space-1);
+  border-radius: 0 0 var(--radius-sm) 0;
+  font-size: var(--font-size-12);
   line-height: 18px;
 }
 .mc-head {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .mc-title-col {
   min-width: 0;
@@ -1672,7 +1683,7 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .mc-title-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 .mc-title-row .el-tag {
   flex: none;
@@ -1681,12 +1692,12 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   min-width: 0;
   height: 20px;
   padding: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .mc-title-row .model-badge:lang(en) {
   width: auto;
-  padding-inline: 5px;
-  font-size: 10.5px;
+  padding-inline: var(--space-2);
+  font-size: var(--font-size-12);
 }
 .mc-title,
 .mc-open {
@@ -1698,8 +1709,8 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   flex: 1;
   min-width: 0;
   margin: 0;
-  font-size: 13.5px;
-  font-weight: 650;
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-semibold);
   letter-spacing: -0.015em;
   line-height: 20px;
 }
@@ -1723,48 +1734,48 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 6px;
-  font-weight: 600;
+  gap: var(--space-2);
+  font-weight: var(--weight-semibold);
   overflow-wrap: anywhere;
 }
 .model-subtitle {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 8px;
-  margin-top: 2px;
+  gap: var(--space-3);
+  margin-top: var(--space-1);
   color: var(--text-muted);
 }
 .model-subtitle > span {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   line-height: 18px;
 }
 .model-badge {
   flex: none;
   justify-content: center;
   min-width: 26px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  font-weight: 600;
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
+  font-weight: var(--weight-semibold);
   line-height: 16px;
 }
 .mc-pill {
-  padding: 2px 6px;
-  font-size: 11px;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--font-size-12);
   line-height: 16px;
 }
 .mc-id-btn {
-  margin-top: 1px;
+  margin-top: var(--space-hairline);
   display: flex;
   width: fit-content;
   line-height: 16px;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--font-size-12);
   cursor: pointer;
   max-width: 100%;
 }
@@ -1773,13 +1784,13 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mc-id-btn:hover { color: var(--accent); }
+.mc-id-btn:hover { color: var(--accent-soft-text); }
 .mc-copy-ic { opacity: 0.6; flex-shrink: 0; }
 .mc-id-btn:hover .mc-copy-ic { opacity: 1; }
 
 .mc-desc {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -1794,14 +1805,14 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 3px;
+  gap: var(--space-1);
 }
 .mc-tag {
-  padding: 1px 3px;
-  border-radius: 6px;
+  padding: var(--space-hairline) var(--space-1);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 11px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
   white-space: nowrap;
   overflow: hidden;
@@ -1809,10 +1820,10 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 }
 .mc-tag-cat {
   flex-shrink: 0;
-  background: rgba(0, 113, 227, 0.08);
+  background: var(--accent-soft);
   border-color: transparent;
   color: var(--accent-soft-text);
-  font-weight: 500;
+  font-weight: var(--weight-medium);
 }
 .mc-tag-more {
   flex-shrink: 0;
@@ -1821,72 +1832,70 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 
 .mc-price-box {
   min-height: 48px;
-  padding: 6px 8px;
-  border-radius: 8px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-3);
   align-self: stretch;
   align-content: center;
 }
-.mc-price-row { display: grid; width: 100%; gap: 4px; min-width: 0; }
+.mc-price-row { display: grid; width: 100%; gap: var(--space-2); min-width: 0; }
 .mc-price-cols {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
+  gap: var(--space-2);
   min-width: 0;
 }
 .mc-price-cell {
   display: grid;
-  gap: 2px;
+  gap: var(--space-1);
   min-width: 0;
   line-height: 16px;
-  font-size: 11px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .mc-price-cols.mc-native {
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-1);
 }
 .mc-native .mc-price-cell,
 .mc-search-price {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-3);
   min-width: 0;
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
   line-height: 16px;
 }
 .mc-search-price {
   border-top: 1px solid var(--border-subtle);
-  padding-top: 4px;
+  padding-top: var(--space-2);
 }
 .mc-price-k { min-width: 0; overflow-wrap: anywhere; }
 .mc-price-v {
   min-width: 0;
-  font-size: 12px;
-  font-weight: 650;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   font-variant-numeric: tabular-nums;
-  line-height: 18px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
   color: var(--text);
 }
 .mc-price-unit {
-  font-size: 10px;
-  margin-left: 2px;
+  font-size: var(--font-size-12);
+  margin-left: var(--space-1);
   color: var(--text-muted);
   white-space: nowrap;
 }
 .mc-price-empty {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
   justify-content: flex-start;
 }
@@ -1895,22 +1904,22 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 2px 0 6px;
+  padding: var(--space-1) 0 var(--space-2);
   min-height: 32px;
 }
 .scroll-status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .scroll-end {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-4);
   width: 100%;
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
 .end-line {
@@ -1927,21 +1936,21 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 }
 .model-docs {
   display: inline-block;
-  color: var(--accent);
-  font-weight: 500;
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-medium);
   text-decoration: none;
 }
 .model-docs:hover { text-decoration: underline; }
 .channel-aliases {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .channel-alias {
   max-width: 100%;
   min-height: 36px;
   height: auto;
-  padding: 7px 10px;
+  padding: var(--space-3);
   white-space: normal;
   text-align: left;
 }
@@ -1952,39 +1961,37 @@ watch([() => props.team?.id, () => props.team?.internalUse, () => session.mode, 
 .spec-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
 }
 .spec-box {
-  padding: 10px 12px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
 }
 .spec-box .hint {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: var(--space-2);
 }
 .proto-pills {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: var(--space-2);
 }
 .modal-table-wrap {
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-md);
   flex-shrink: 0;
 }
 .modal-table-wrap :deep(td .num) { overflow-wrap: anywhere; }
 
-@media (max-width: 1100px) {
-  .market-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
-  .market-toolbar, .facet-rail { grid-area: auto; }
-  .mobile-filter-btn.btn { display: inline-flex; flex: none; white-space: nowrap; padding-inline: 10px; }
-  .facet-rail { display: none; position: static; max-height: none; }
-  .facet-rail.open { display: flex; }
-}
-@media (max-width: 680px) {
+.market-layout.narrow { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto; }
+.narrow .market-toolbar, .narrow .facet-rail { grid-area: auto; }
+.narrow .mobile-filter-btn.btn { display: inline-flex; flex: none; white-space: nowrap; padding-inline: var(--space-3); }
+.narrow .facet-rail:not(.open) { display: none; }
+.narrow .facet-rail { position: static; max-height: none; }
+@media (width < 600px) {
   .spec-grid { grid-template-columns: minmax(0, 1fr); }
   .modal-header, .modal-footer { flex-wrap: wrap; overflow-wrap: anywhere; }
 }

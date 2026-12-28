@@ -508,16 +508,19 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest, setPorta
       if (demoBuild && adminSession.mode === 'demo') {
         const src = (adminSession.demo.directorySources || []).find(x => x.id === id)
         const list = adminSession.demo.directoryRuns[id] || (adminSession.demo.directoryRuns[id] = [])
-        const confirmed = payload.forceConfirm
+        const confirmed = payload.forceConfirm || payload.expectedPreview
         if (confirmed) {
           const prev = list.find(r => r.runId === confirmed.runId)
           if (!prev || prev.mode !== 'dry_run' || prev.details?.confirmedBy
-            || prev.configVersion !== confirmed.configVersion || prev.diffDigest !== confirmed.diffDigest) {
+            || payload.dryRun || (payload.forceConfirm && payload.expectedPreview)
+            || (payload.expectedPreview && prev.status === 'tripped_guardrail')
+            || prev.configVersion !== src?.configVersion || prev.configVersion !== confirmed.configVersion
+            || prev.diffDigest !== confirmed.diffDigest) {
             throw Object.assign(new Error(tr('确认目录同步前，请为当前来源和版本重新预检（dry_run）。')), { status: 409 })
           }
         }
         const runId = uuid()
-        const latestGuardrail = payload.dryRun ? list.find(r => r.status === 'tripped_guardrail' && !r.details?.confirmedBy) : null
+        const latestGuardrail = payload.dryRun && list[0]?.status === 'tripped_guardrail' ? list[0] : null
         const rec = {
           runId, sourceId: id, createTime: new Date().toISOString(),
           mode: payload.dryRun ? 'dry_run' : 'manual',
@@ -532,9 +535,23 @@ export function createAccountsApi({ adminSession, hasPerm, liveRequest, setPorta
             ? { ...JSON.parse(JSON.stringify(latestGuardrail.details)), confirmedPreview: null }
             : { missing_candidates: [], unowned_disable_candidates: [], membership_candidates: [], missing_scopes: [], removed_grants: [], confirmedPreview: confirmed?.runId || null },
         }
+        if (payload.dryRun) {
+          rec.details.changes = JSON.parse(JSON.stringify(adminSession.demo.directoryChanges?.[id] || []))
+          if (!latestGuardrail && rec.details.changes.length) {
+            rec.stats.groupsChanged = rec.details.changes.filter(row => row.kind === 'department').length
+            rec.stats.usersChanged = rec.details.changes.filter(row => row.kind === 'person').length
+            rec.details.membership_candidates = rec.details.changes
+              .filter(row => row.kind === 'grant' && row.review)
+              .map(({ subject, department }) => ({ subject, department }))
+            rec.stats.membershipCandidates = rec.details.membership_candidates.length
+          }
+        }
         if (confirmed?.runId) {
           const prev = list.find(r => r.runId === confirmed.runId)
           if (prev?.details) prev.details.confirmedBy = runId
+          rec.details.includedPending = !!payload.forceConfirm
+          if (adminSession.demo.directoryChanges) adminSession.demo.directoryChanges[id] =
+            payload.forceConfirm ? [] : (prev.details.changes || []).filter(row => row.review)
         }
         list.unshift(rec)
         return JSON.parse(JSON.stringify(rec))

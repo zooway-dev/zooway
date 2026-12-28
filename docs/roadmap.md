@@ -2,57 +2,60 @@
 
 English · [简体中文](roadmap.zh-CN.md) · [Documentation](README.md)
 
-Zooway is a self-hosted AI gateway for internal platforms and paid API services. This roadmap covers version highlights and ideas for future releases. See [Releases](https://github.com/zooway-dev/zooway/releases) for available images and version-specific notes.
+Zooway is a self-hosted AI gateway for internal platforms and paid API services. Check [Releases](https://github.com/zooway-dev/zooway/releases) for available images and version-specific notes.
+
+## v0.0.4 · Provider compatibility and financial checks
+
+**Upgrading from v0.0.3 keeps the database at V2 with no migration.** Upgrades from v0.0.2 still apply V2. Wait for every instance to upgrade and refresh its catalog before enabling chat rewrites. To return to v0.0.3, [remove the new rules before rolling back](upgrade.md).
+
+### Declarative rules for chat requests and headers
+
+[Outbound policies](configuration.md#outbound-policy) let you set provider defaults and inherit, replace or disable each group at the endpoint. Body rules follow the protocol sent upstream. When an Anthropic Messages request is converted to OpenAI Chat, the Chat rules apply. OpenAI Responses and Google Gemini have their own groups.
+
+- Remove unsupported fields, fill missing values, override values or lower the output cap. Key protocol and billing fields are protected. Check the cost of provider-specific extensions before enabling them.
+- Forward headers by exact name or by a restricted prefix. For example, send `x-stainless-*` to the provider and return `x-ratelimit-*` to the client. Prefix rules preserve names. Authentication and internal identifiers stay protected.
+- Built-in generators and templates supply timestamps, UUIDs and request IDs. Failover reapplies the new route's rules to the original request with fresh attempt values. Only the successful route's selected headers reach the client. The gateway request ID stays the same.
+
+### Check a change or investigate a payment
+
+| Task | What you can verify |
+| --- | --- |
+| [Preview pricing](deployment.md#publish-and-deliver) | Find missing purchase rates by model, route and billing item, including backups. Explicit zero prices remain valid. Incomplete costs leave estimated gross profit unknown. |
+| [Adjust postpaid credit](deployment.md#operator-b2b) | Compare old and new limits. Clearing the input keeps the limit in place. Removing it requires confirmation. The customer handoff shows only the current limit. |
+| [Recover after a timeout](deployment.md#operator-b2b) | Look up a business top-up or postpaid payment by its original reference. Check archived records if needed and reuse the same reference for a retry. |
+| [Sync a company directory](deployment.md#operator-internal) | Preview changes to departments, people, administrators and grant sources before a manual sync. Distinguish leaving a team from disabling the entire account. A changed directory or grant requires a new preview. |
+| [Check a payment channel](deployment.md#operator-b2c) | **Saved**, **Ready for orders** and **Credit verified** are separate checks. Open uncredited orders, failed calls after a top-up or loss-making routes from the dashboard with dates and filters preserved. |
+
+The portal and console share Zooway’s blue theme and place labels above inputs in dialogs and multi-column forms. Admins can edit route order and dynamic weights in a right-hand drawer.
+
+[Request and log allocation tests](benchmarks.md#allocations) measured fewer bytes allocated per operation. A separate [Messages → Chat comparison](benchmarks.md#messages-chat) measured complete JSON, first SSE text and complete streams against the same Chat upstream. The earlier prepaid lease capacity results remain separate.
 
 ## v0.0.3 · First setup and model access
 
-With v0.0.3, you can test a provider, give people access to a model and verify their first request. **The V2 database migration is frozen.** For an existing v0.0.2 installation, start with [Upgrade & rollback](upgrade.md).
+The [setup wizard](deployment.md#quick-upstream) separates fetching model names from sending a short, site-funded test message. [Publication and access](deployment.md#publish-and-deliver) are separate decisions. On a new site you can test before publication. Sites upgraded from v0.0.2 keep the diagnostic team's explicit grants and audience restrictions.
 
-### First setup and delivery
+The dashboard guides operators through department usage, a paying individual's first debit or delivery to a contract customer. Members can [try a model or set up a client](quickstart-api.md#first-request) and [verify a request](quickstart-api.md#first-bill). This version also added Azure OpenAI, Microsoft Foundry and [approved cross-model failover](quickstart-api.md#routing) for eligible stateless native text calls.
 
-The [setup wizard](deployment.md#quick-upstream) separates fetching a provider's model list from sending a short, site-funded test message. On a new site you can test a route before publication. Upgraded sites keep the diagnostic team's explicit grants and audience restrictions. A successful test leaves publication and member access unchanged.
+## v0.0.2 · Bilingual interfaces
 
-The wizard offers three audiences. The selection sets the site-wide default dashboard and menus. [Publish a model and check access](deployment.md#publish-and-deliver) separately.
+The [v0.0.2 release](https://github.com/zooway-dev/zooway/releases/tag/v0.0.2) introduced bilingual portal and admin workflows, built-in catalog translations, workspace presets, searchable selectors and troubleshooting by request ID.
 
-| Audience | What counts as a successful handoff |
-| --- | --- |
-| [Employees](deployment.md#operator-internal) | The selected employee uses the chosen model and protocol. The department tracks usage and purchase costs without a customer price or wallet top-up. |
-| [Paying individuals](deployment.md#operator-b2c) | A new user can access the model at the expected price. A paid order credits that user's personal team, then a successful request debits the same wallet. |
-| [Contract customers](deployment.md#operator-b2b) | An operator reviews the customer's actual rates and access before confirming. A member's request results in the expected prepaid debit or postpaid amount due. |
+## Candidates for v0.0.5
 
-Operations admins can change **Business model** at the bottom of the sidebar after reviewing the site-wide change. Existing grants and billing rules stay in place. Only the internal preset allows creating departments. Sites using the legacy **Personal use** preset can keep it, but cannot switch back after leaving it.
+These proposals have no committed release or date. Any new database migrations would start at V3. V1 and V2 remain frozen.
 
-### Portal, providers and billing
+- **Apply postpaid payments by billing period.** Persist how each payment is allocated, show the amount still due and keep unallocated funds separate.
+- **Match monthly statements to payments.** Let suppliers and customers reconcile the same period, time zone and currency while keeping purchase prices private.
+- **Add optional API key notes to historical exports.** Retain the original team and key attribution for past charges.
 
-- **Members** can [try Playground or set up a client](quickstart-api.md#first-request). The portal offers scoped, short-lived keys and enables ordered failover and endpoint affinity by default on new keys created there. [Review usage and charges](quickstart-api.md#first-bill) separately for Playground and personal keys.
-- **Providers** include Azure OpenAI and Microsoft Foundry for supported public cloud deployments. Classic deployments support Chat. The v1 API supports Chat and Responses. Operators can use a resource key or a configured identity.
-- **Routing** can use an explicitly approved backup model for supported stateless native text requests. Tool history, media and stateful references are outside this cross-model path. The [routing guide](quickstart-api.md#routing) explains when a client needs a business ID.
-- **Operators** can search **All features** by name or use a request ID to open diagnostics with the required permissions. After failover, [verify the actual delivery](deployment.md#operator-bill) and compare one customer charge with each upstream attempt. Unresolved customer charges and purchase costs can be filtered together in **All bills**.
+Monthly statements and API key notes would require a migration only if they need new stored relationships or snapshots.
 
-## v0.0.2 · Released
+## Other ideas under consideration
 
-This release introduced bilingual portal and admin workflows, built-in catalog translations, workspace presets, searchable selectors and troubleshooting by request ID. The hosted handbook and browser demos let users explore both interfaces with sample data. See the [v0.0.2 release notes](https://github.com/zooway-dev/zooway/releases/tag/v0.0.2) for that version's scope.
+- **Internal platforms** could define checks for sensitive prompts and data before forwarding, with separate audit and blocking policies.
+- **Operators** could compare margins and service quality by customer, reorder navigation and add shortcuts to specific views.
+- **Infrastructure teams** could evaluate native ARM64 images, centralized startup settings with Nacos, fewer repeated ledger reads and PostgreSQL sizing guidance. Official images currently target `linux/amd64`.
 
-## Candidates for later releases
-
-These are proposals. There is no committed delivery date.
-
-- **Prompt and data protection** is a candidate for v0.0.4 or later. Planned work includes operator-defined checks before sending data to upstream services, with separate audit and blocking policies.
-- **Native ARM64 images** depend on demand, native networking support and AOT testing on target machines. Official images currently target `linux/amd64`.
-- **Navigation** could add drag-and-drop ordering and shortcuts to specific views.
-- **Nacos** is under consideration for centralized startup settings. Live updates would require separate evaluation.
-- **Protocol benchmarks** would compare native Chat and Messages-to-Chat conversion using equivalent requests, including streaming and full-response latency.
-
-## Longer-term plans
-
-| Audience | Direction |
-| --- | --- |
-| Site operators | Show which payment methods can accept orders and which have successfully credited a wallet. Link operational alerts to affected orders and models. |
-| Finance teams | Find payments by reference, preview credit changes, apply receipts by billing period and flag missing upstream rates while preserving explicit zero prices. |
-| Suppliers and customers | Export matching monthly statements while keeping purchase costs private. Track customer margins, service quality and capacity commitments. |
-| Internal platforms | Preview changes to departments, members and grants before directory sync. Include optional key notes in usage and cost exports. |
-| Infrastructure teams | Reduce log copying, header allocations and repeated ledger reads. Measure PostgreSQL write performance and publish sizing guidance. |
-
-See [Capacity benchmarks](benchmarks.md) for measured results. Suggest a workflow in a [GitHub issue](https://github.com/zooway-dev/zooway/issues) or [report a security issue privately](../SECURITY.md).
+Suggest a workflow in a [GitHub issue](https://github.com/zooway-dev/zooway/issues) or [report a security issue privately](../SECURITY.md).
 
 [Documentation](README.md) · [Deploy & first setup](deployment.md) · [First API call & bill](quickstart-api.md) · [Upgrade & rollback](upgrade.md) · [Security](../SECURITY.md)

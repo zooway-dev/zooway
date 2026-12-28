@@ -130,13 +130,13 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
     <div class="page-head">
       <div>
         <h1>{{ team.name }}</h1>
-        <p v-if="team.internalUse || (!team.personal && team.pricingGroup)" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <p v-if="team.internalUse || (!team.personal && team.pricingGroup)" class="u-actions-group">
           <span v-if="team.internalUse">{{ tr('用量计入内部部门，不向成员收费。') }}</span>
           <ElTag size="small" type="info" v-else-if="!team.personal && team.pricingGroup"> {{ tr('客户组 {0}', [team.pricingGroup]) }}<template v-if="formatDiscountLabel(team.discount)"> {{ tr('· {0} 折', [formatDiscountLabel(team.discount)]) }}</template>
           </ElTag>
         </p>
       </div>
-      <div style="display: flex; flex-wrap: wrap; gap: 8px">
+      <div class="u-flex u-wrap u-gap-3">
         <ElButton class="btn" @click="refresh" :disabled="loading" :aria-busy="loading">
           <RefreshCw :size="14" />
           <span>{{ loading ? tr('刷新中…') : tr('刷新') }}</span>
@@ -157,7 +157,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
       <div v-if="!team.internalUse" class="kpi-card">
         <div class="kpi-label">
           <span>{{ team.billingMode === 'PREPAID' ? tr('可用余额') : tr('授信额度') }}</span>
-          <Wallet :size="15" style="color: var(--accent)" />
+          <Wallet :size="15" class="u-accent" />
         </div>
         <template v-if="team.billingMode === 'PREPAID'">
           <ElTooltip :content="formatExactDecimal(wallet?.available, walletCurrency)">
@@ -189,7 +189,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
       <div v-else class="kpi-card">
         <div class="kpi-label">
           <span>{{ tr('近 7 日消费') }}<template v-if="amounts.length === 1"> · {{ settlementLabels[amounts[0].kind] }}</template></span>
-          <TrendingUp :size="15" style="color: var(--ok)" />
+          <TrendingUp :size="15" class="u-ok" />
         </div>
         <div v-for="row in amounts" :key="row.currency + row.kind" :class="amounts.length === 1 ? 'kpi-value num' : 'kpi-sub num'">
           <template v-if="amounts.length > 1">{{ settlementLabels[row.kind] }} {{ row.currency }}&nbsp;</template>
@@ -208,11 +208,11 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
       <div class="kpi-card">
         <div class="kpi-label">
           <span>{{ tr('已授权模型 / Keys') }}</span>
-          <Cpu :size="15" style="color: var(--info)" />
+          <Cpu :size="15" class="u-info" />
         </div>
         <div class="kpi-value num">{{ (team.models || []).length }} / {{ keyCount ?? '—' }}</div>
         <div class="kpi-sub">
-          <a href="#/models" style="display: inline-flex; align-items: center; gap: 4px" @click.prevent="emit('navigate', 'models')">
+          <a href="#/models" class="u-inline-row-group" @click.prevent="emit('navigate', 'models')">
             <span>{{ team.internalUse ? tr('查看授权模型') : team.personal ? tr('查看模型价格') : tr('查看签约报价') }}</span>
             <ArrowUpRight :size="13" />
           </a>
@@ -222,7 +222,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
       <div v-if="avgCacheHit" class="kpi-card">
         <div class="kpi-label">
           <span>{{ tr('平均缓存命中率') }}</span>
-          <Zap :size="15" style="color: var(--warn)" />
+          <Zap :size="15" class="u-warn" />
         </div>
         <div class="kpi-value num">{{ avgCacheHit }}</div>
         <div class="kpi-sub">{{ tr('近 7 日文本请求加权') }}</div>
@@ -232,7 +232,7 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
     <div v-if="!team.internalUse && (trend.length || topModels.length)" class="overview-grid">
       <section class="card">
         <div class="card-header">
-          <h2><BarChart3 :size="15" style="color: var(--accent)" /> {{ tr('近 7 日消费趋势') }}</h2>
+          <h2><BarChart3 :size="15" class="u-accent" /> {{ tr('近 7 日消费趋势') }}</h2>
           <ElTooltip v-if="hoveredDay" :content="formatExactDecimal(hoveredDay.amount, trendCurrency)">
             <ElTag size="small" type="primary" class="num">
               {{ trendDay(hoveredDay.day) }} · {{ formatSummaryMoney(hoveredDay.amount, trendCurrency, { sentinelUnknown: false }) }}<template v-if="hoveredDay.requests"> {{ tr('· {0} 次', [formatInt(hoveredDay.requests)]) }}</template>
@@ -274,8 +274,8 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
           <div v-if="topModels.length" class="rank-list">
             <div v-for="m in topModels" :key="m.publicModel" class="rank-row">
               <div class="rank-meta">
-                <span class="mono" style="font-weight: 500">{{ m.publicModel }}</span>
-                <ElTooltip :content="formatExactDecimal(m.amount, trendCurrency)"><span class="num" style="color: var(--text-secondary)">{{ tr('{0} · {1} 次', [formatChargeMoney(m.amount, trendCurrency, { sentinelUnknown: false }), formatInt(m.requests)]) }}</span></ElTooltip>
+                <span class="mono u-medium">{{ m.publicModel }}</span>
+                <ElTooltip :content="formatExactDecimal(m.amount, trendCurrency)"><span class="num u-secondary">{{ tr('{0} · {1} 次', [formatChargeMoney(m.amount, trendCurrency, { sentinelUnknown: false }), formatInt(m.requests)]) }}</span></ElTooltip>
               </div>
               <div class="progress-track">
                 <div
@@ -298,24 +298,24 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
 .overview-grid {
   display: grid;
   grid-template-columns: 1.35fr 1fr;
-  gap: 16px;
+  gap: var(--space-5);
 }
 .css-bars {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(42px, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
   height: 196px;
   align-items: end;
-  padding-top: 8px;
+  padding-top: var(--space-3);
 }
 .cb-col {
   height: 100%;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
 }
-.cb-val { font-size: 11px; font-weight: 550; color: var(--text-secondary); white-space: nowrap; }
+.cb-val { font-size: var(--font-size-12); font-weight: var(--weight-semibold); color: var(--text-secondary); white-space: nowrap; }
 .cb-track {
   flex: 1;
   width: 100%;
@@ -323,24 +323,24 @@ watch([() => props.team.id, () => props.team.internalUse, () => session.mode, ()
   align-items: flex-end;
   justify-content: center;
   border-bottom: 1px solid var(--border);
-  padding-bottom: 1px;
+  padding-bottom: var(--space-hairline);
 }
 .cb-bar {
   width: min(36px, 72%);
-  border-radius: 7px 7px 2px 2px;
-  background: linear-gradient(180deg, #0071e3 0%, #4da3ff 100%);
-  transition: height 220ms var(--ease-out-expo), opacity 140ms ease, transform 160ms var(--ease-out-expo);
+  border-radius: var(--radius-sm) var(--radius-sm) var(--radius-xs) var(--radius-xs);
+  background: linear-gradient(180deg, var(--accent) 0%, var(--accent-hover) 100%);
+  transition: height var(--dur-mid) var(--ease-out-expo), opacity var(--dur-fast) ease, transform var(--dur-fast) var(--ease-out-expo);
 }
-.cb-col { cursor: pointer; transition: opacity 140ms ease; }
+.cb-col { cursor: pointer; transition: opacity var(--dur-fast) ease; }
 .cb-col.dimmed { opacity: 0.45; }
 .cb-col.active .cb-bar { transform: scaleY(1.03); transform-origin: bottom; }
-.cb-col.active .cb-val { color: var(--accent); font-weight: 650; }
-.cb-day { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.rank-list { display: flex; flex-direction: column; gap: 16px; }
-.rank-meta { flex-wrap: wrap; overflow-wrap: anywhere; display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-bottom: 6px; }
-.progress-track { height: 6px; border-radius: 999px; background: rgba(118, 118, 128, 0.14); overflow: hidden; }
-.progress-fill { height: 100%; border-radius: 999px; background: var(--accent); }
-@media (max-width: 920px) {
+.cb-col.active .cb-val { color: var(--accent-soft-text); font-weight: var(--weight-semibold); }
+.cb-day { font-size: var(--font-size-12); color: var(--text-muted); white-space: nowrap; }
+.rank-list { display: flex; flex-direction: column; gap: var(--space-5); }
+.rank-meta { flex-wrap: wrap; overflow-wrap: anywhere; display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--font-size-13); margin-bottom: var(--space-2); }
+.progress-track { height: 6px; border-radius: var(--radius-full); background: var(--segment-bg); overflow: hidden; }
+.progress-fill { height: 100%; border-radius: var(--radius-full); background: var(--accent); }
+@media (width < 1200px) {
   .overview-grid { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

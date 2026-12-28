@@ -3,7 +3,7 @@ import { tr } from '../i18n/index.js'
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ChevronLeft, Copy, RefreshCw } from 'lucide-vue-next'
 import { adminSession, controlApi, hasAnyPerm, hasPerm } from '../api/client.js'
-import { deliveryText, publicAddress } from '../utils/teamOps.js'
+import { creditChange, deliveryText, publicAddress } from '../utils/teamOps.js'
 import { ElAlert, ElButton, ElInput } from '../utils/ui.js'
 
 const props = defineProps({ teamId: { type: String, required: true } })
@@ -17,6 +17,11 @@ const missing = ref([])
 const base = computed(() => summary.value?.base)
 const address = computed(() => publicAddress(base.value, origin.value))
 const text = computed(() => summary.value ? deliveryText(summary.value, address.value, adminSession.timeZone) : '')
+const previousCredit = computed(() => {
+  const wallet = summary.value?.wallet
+  if (wallet?.billingMode !== 'POSTPAID' || wallet.previousCreditLimit == null) return ''
+  return creditChange(wallet.previousCreditLimit, wallet.creditLimit, wallet.creditCurrency)
+})
 let revision = 0
 
 function reset() {
@@ -110,6 +115,9 @@ async function copy() {
           <ElAlert v-if="error" type="error" :closable="false" show-icon role="alert">{{ error }}</ElAlert>
           <template v-if="summary">
             <p class="hint">{{ tr('基于已保存的配置生成。请核对收件人、金额和接入地址后再发送给客户。') }}</p>
+            <ElAlert v-if="previousCredit" type="info" :closable="false" show-icon>
+              <span class="num u-break-all">{{ tr('上次授信调整：{0}。交付单只复制当前额度。', previousCredit) }}</span>
+            </ElAlert>
             <ElAlert v-if="missing.length" type="warning" :closable="false" show-icon>{{ tr('未读取 {0}。请核对权限或稍后重试，未读取项已标注待确认。', missing.join(tr('、'))) }}</ElAlert>
             <label v-if="base?.startsWith('/')" class="field">
               {{ tr('客户门户域名') }}
@@ -136,8 +144,8 @@ async function copy() {
 .paper[inert] { opacity: 0.65; }
 .modal-body > * { flex-shrink: 0; }
 .paper {
-  background: var(--surface-subtle); padding: 18px; white-space: pre-wrap; overflow-wrap: anywhere;
-  font: inherit; line-height: 1.9; border: 1px solid var(--border-subtle); border-radius: 10px; user-select: text;
+  background: var(--surface-subtle); padding: var(--space-5); white-space: pre-wrap; overflow-wrap: anywhere;
+  font: inherit; line-height: 1.9; border: 1px solid var(--border-subtle); border-radius: var(--radius-md); user-select: text;
 }
 p, pre { margin: 0; }
 </style>

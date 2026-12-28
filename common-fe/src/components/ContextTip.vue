@@ -194,44 +194,44 @@ onBeforeUnmount(() => {
   height: 20px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
-.ctip-btn:hover, .ctip-btn.active { background: var(--accent-soft); color: var(--accent); }
+.ctip-btn:hover, .ctip-btn.active { background: var(--accent-soft); color: var(--accent-soft-text); }
 .ctip-btn.tone-warn:hover, .ctip-btn.tone-warn.active { background: var(--warn-soft); color: var(--warn); }
-.ctip-btn.custom-trigger { width: auto; height: auto; border-radius: 6px; background: transparent; font: inherit; cursor: help; }
+.ctip-btn.custom-trigger { width: auto; height: auto; border-radius: var(--radius-sm); background: transparent; font: inherit; cursor: help; }
 .ctip-btn.custom-trigger:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ctip-card {
   position: fixed;
   inset: auto;
   margin: 0;
-  padding: 13px 15px;
-  z-index: 1250;
+  padding: var(--space-4) var(--space-5);
+  z-index: var(--z-overlay);
   max-width: calc(100vw - 24px);
   max-height: min(72vh, 460px);
   overflow-y: auto;
   background: var(--surface);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 11px;
-  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.06);
-  font-size: 12.5px;
-  font-weight: 400;
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-popover);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-regular);
   line-height: 1.55;
   text-align: left;
   white-space: normal;
 }
-.ctip-card.card-warn { border-color: rgba(255, 149, 0, 0.35); }
-.ctip-card.compact { padding: 5px 10px; border-radius: 8px; }
-.ctip-title { font-size: 13px; font-weight: 650; color: var(--text); margin-bottom: 5px; }
-.ctip-summary { margin: 0 0 8px; color: var(--text-secondary); }
+.ctip-card.card-warn { border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.ctip-card.compact { padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); }
+.ctip-title { font-size: var(--font-size-13); font-weight: var(--weight-semibold); color: var(--text); margin-bottom: var(--space-2); }
+.ctip-summary { margin: 0 0 var(--space-3); color: var(--text-secondary); }
 .ctip-title:last-child, .ctip-summary:last-child { margin-bottom: 0; }
-.ctip-sec { margin-top: 8px; }
-.ctip-sec-head { font-size: 12px; font-weight: 600; color: var(--text); margin-bottom: 4px; }
-.ctip-list { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; color: var(--text-secondary); }
-.ctip-ol { padding-left: 18px; }
-.ctip-note { margin-top: 9px; padding: 7px 9px; border-radius: 7px; background: var(--surface-subtle); color: var(--text-secondary); font-size: 11.5px; }
+.ctip-sec { margin-top: var(--space-3); }
+.ctip-sec-head { font-size: var(--font-size-12); font-weight: var(--weight-semibold); color: var(--text); margin-bottom: var(--space-2); }
+.ctip-list { margin: 0; padding-left: var(--space-5); display: flex; flex-direction: column; gap: var(--space-1); color: var(--text-secondary); }
+.ctip-ol { padding-left: var(--space-5); }
+.ctip-note { margin-top: var(--space-3); padding: var(--space-3); border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--text-secondary); font-size: var(--font-size-12); }
 </style>

@@ -1,8 +1,11 @@
 package org.zooway.control.directory.store
 
+import org.zooway.control.accounts.management.directorySourceKey
+import org.zooway.control.directory.DirectoryGrantState
 import org.zooway.control.directory.DirectoryObject
 import org.zooway.control.directory.DirectoryOwnerState
 import org.zooway.control.directory.DirectorySource
+import org.zooway.control.directory.DirectoryTeamState
 import org.zooway.control.directory.directoryFailure
 import org.zooway.control.http.badInput
 import java.util.UUID
@@ -93,20 +96,52 @@ internal class DirectoryObjectQuery(private val db: JdbcTemplate, private val js
     fun ownerStates(source: DirectorySource): Map<String,DirectoryOwnerState> =
         db.query("""SELECT m.external_id,u.status='active' AND NOT u.deleted,
             jsonb_build_array(u.status,u.deleted,u.local_password_enabled,o.enabled,o.local_password_enabled,
-                o.must_change_password,o.permissions,b.user_id,b.admin_login_approved)::text
+                o.must_change_password,o.permissions,b.user_id,b.admin_login_approved)::text,u.id,o.enabled
             FROM directory_sync_object m JOIN account_user u ON u.id=m.local_id
             LEFT JOIN operator_account o ON o.user_id=u.id AND NOT o.deleted
             LEFT JOIN external_identity b ON b.provider_id=? AND b.external_subject=m.external_id AND NOT b.deleted
             WHERE m.source_id=? AND m.object_type='user' AND NOT m.deleted""",
-            { r, _ -> r.getString(1) to DirectoryOwnerState(r.getBoolean(2),r.getString(3)) },source.providerId,source.id).toMap()
+            ownerRow,source.providerId,source.id).toMap()
 
-    fun existingOwners(provider: String, subjects: Set<String>): Map<String,String> {
+    private val ownerRow = RowMapper { r, _ -> r.getString(1) to DirectoryOwnerState(
+        r.getObject(4,UUID::class.java),r.getBoolean(2),r.getBoolean(5),r.getString(3)) }
+
+    fun existingOwners(provider: String, subjects: Set<String>): Map<String,DirectoryOwnerState> {
         if (subjects.isEmpty()) return emptyMap()
-        return db.query("""SELECT b.external_subject,jsonb_build_array(u.id,u.status,u.deleted,b.admin_login_approved,
-            o.enabled,o.local_password_enabled,o.must_change_password,o.permissions)::text FROM external_identity b
+        return db.query("""SELECT b.external_subject,u.status='active' AND NOT u.deleted,
+            jsonb_build_array(u.id,u.status,u.deleted,b.admin_login_approved,
+            o.enabled,o.local_password_enabled,o.must_change_password,o.permissions)::text,u.id,o.enabled FROM external_identity b
             JOIN account_user u ON u.id=b.user_id LEFT JOIN operator_account o ON o.user_id=u.id AND NOT o.deleted
             WHERE b.provider_id=? AND b.external_subject=ANY(?::text[]) AND NOT b.deleted""",
-            { r, _ -> r.getString(1) to r.getString(2) },provider,subjects.toTypedArray()).toMap()
+            ownerRow,provider,subjects.toTypedArray()).toMap()
+    }
+
+    // Team identity follows the login provider, whereas each directory has its own membership grant.
+    fun linkedDepartments(provider: String, departments: Set<String>): Map<String,DirectoryTeamState> {
+        if (departments.isEmpty()) return emptyMap()
+        return db.query("""SELECT external_dept_id,id,name,parent_team_id FROM account_team WHERE external_source_id=?
+            AND external_dept_id=ANY(?::text[]) AND NOT deleted ORDER BY external_dept_id""",
+            { r, _ -> r.getString(1) to DirectoryTeamState(r.getObject(2,UUID::class.java),r.getString(3),r.getObject(4,UUID::class.java)) },
+            directorySourceKey(provider),departments.toTypedArray()).toMap()
+    }
+
+    // As in TeamRepo.adoptLegacy, an active legacy member is manual only when no source row ever existed.
+    fun grantStates(provider: String, users: Set<UUID>): List<DirectoryGrantState> {
+        if (users.isEmpty()) return emptyList()
+        val key = directorySourceKey(provider)
+        return db.query("""SELECT m.user_id,m.team_id,
+            CASE WHEN t.external_source_id=? THEN t.external_dept_id ELSE '' END,m.team_admin,
+            CASE WHEN count(s.source_id)=0 THEN ARRAY['manual']::varchar[]
+                ELSE array_agg(s.source_id ORDER BY s.source_id) FILTER (WHERE NOT s.deleted) END
+            FROM account_member m JOIN account_team t ON t.id=m.team_id AND NOT t.deleted
+            LEFT JOIN account_member_source s ON s.user_id=m.user_id AND s.team_id=m.team_id
+            WHERE m.user_id=ANY(?::uuid[]) AND m.portal_access AND NOT m.deleted
+                AND (t.external_source_id=? OR m.team_admin)
+            GROUP BY m.user_id,m.team_id,t.id,m.team_admin ORDER BY m.user_id,m.team_id""", { r, _ ->
+            val raw = r.getArray(5)
+            val grants = try { (raw?.array as? Array<*>)?.filterIsInstance<String>().orEmpty() } finally { raw?.free() }
+            DirectoryGrantState(r.getObject(1,UUID::class.java),r.getObject(2,UUID::class.java),r.getString(3),r.getBoolean(4),grants)
+        },key,users.toTypedArray(),key)
     }
 
     fun groupId(source: String, external: String): UUID? =

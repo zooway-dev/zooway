@@ -1,6 +1,7 @@
 <script setup>
 import RowDelete from '../components/RowDelete.vue'
 import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
+import EntityTag from '../../../common-fe/src/components/EntityTag.vue'
 import { locale, tr } from '../i18n/index.js'
 import { purchaseBasisLabel } from '../i18n/en/routing.js'
 import { demoHints } from '../i18n/demoHints.js'
@@ -528,14 +529,14 @@ watch(() => adminSession.mode, () => {
         <div class="table-wrap">
           <ElTable
             :data="pagedPools"
-            style="width: 100%"
+            class="u-width-full"
             :empty-text="busy ? tr('加载中…') : poolsFailed ? tr('无法读取业务路由池，请重新载入。') : tr('尚未配置业务候选池，将沿用模型发布默认顺序。')"
           >
             <ElTableColumn :label="tr('作用范围')" min-width="190">
               <template #default="{ row: p }">
                 <template v-if="p.teamId">
-                  <ElTag type="primary" effect="light" size="small" :title="p.teamId" style="max-width: 100%; overflow: hidden; text-overflow: ellipsis">{{ tr('团队: {0}', teamLabel(p.teamId)) }}</ElTag>
-                  <ElTag v-if="isBuiltInTeam(p.teamId)" type="info" effect="light" size="small" style="margin-left: 4px">{{ tr('内置') }}</ElTag>
+                  <EntityTag type="primary" :text="tr('团队: {0}', teamLabel(p.teamId))" :detail="p.teamId" />
+                  <ElTag v-if="isBuiltInTeam(p.teamId)" type="info" effect="light" size="small" class="u-ml-2">{{ tr('内置') }}</ElTag>
                 </template>
                 <ElTag v-else-if="p.groupId" type="primary" effect="light" size="small">{{ tr('客户组: {0}', p.groupId) }}</ElTag>
                 <ElTag v-else type="info" effect="light" size="small">{{ tr('整个平台') }}</ElTag>
@@ -543,15 +544,15 @@ watch(() => adminSession.mode, () => {
             </ElTableColumn>
             <ElTableColumn :label="tr('公开模型 / API')" min-width="175">
               <template #default="{ row: p }">
-                <div class="mono" style="font-weight: 600">{{ p.publicModel }}</div>
-                <div class="mono" style="color: var(--text-muted); font-size: 12px">{{ p.api }}</div>
+                <div class="mono u-semibold">{{ p.publicModel }}</div>
+                <div class="mono u-caption">{{ p.api }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('业务标识 (X-Business-Id)')" min-width="175">
               <template #default="{ row: p }">
                 <span class="mono">{{ p.businessId || tr('默认池') }}</span>
                 <ElTooltip v-if="rowMissingDefaultPool(p)" :content="tr('该模型和协议缺少平台默认池，未传业务标识且没有团队或客户组默认池的请求将被拒绝')">
-                  <ElTag type="warning" effect="light" size="small" style="margin-left: 6px; font-family: inherit">
+                  <ElTag type="warning" effect="light" size="small" class="u-ml-2 u-inherit-font">
                     {{ tr('缺默认池') }}
                   </ElTag>
                 </ElTooltip>
@@ -559,10 +560,8 @@ watch(() => adminSession.mode, () => {
             </ElTableColumn>
             <ElTableColumn :label="tr('候选接入点顺序')" min-width="230">
               <template #default="{ row: p }">
-                <div style="display: flex; flex-wrap: wrap; gap: 4px; align-items: center">
-                  <ElTag v-for="(ep, i) in p.endpoints || []" :key="ep" type="info" effect="light" size="small" class="mono">
-                    {{ i + 1 }}. {{ ep }}
-                  </ElTag>
+                <div class="u-actions u-gap-2">
+                  <EntityTag v-for="(ep, i) in p.endpoints || []" :key="ep" :ordinal="i + 1" :text="ep" mono />
                   <ElTag v-if="p.routing" type="primary" effect="light" size="small">{{ tr('动态选路 ({0})', p.routing.priceBasis || 'SALE') }}</ElTag>
                   <ElTag v-if="p.cacheAffinityRisk" type="warning" effect="light" size="small">{{ tr('缓存亲和风险') }}</ElTag>
                 </div>
@@ -592,19 +591,19 @@ watch(() => adminSession.mode, () => {
         <div class="card-header">
           <h2>{{ tr('对话换站状态码策略（Chat / Responses / Messages）') }}</h2>
         </div>
-        <form class="card-body" style="display: flex; flex-direction: column; gap: 14px" @submit.prevent="saveFailover">
+        <form class="card-body u-stack u-gap-4" @submit.prevent="saveFailover">
           <ElAlert type="info" :closable="false" show-icon>
             {{ tr('仅允许配置供应商完整返回的') }} <strong>429</strong> {{ tr('或') }} <strong>500–599</strong>{{ tr('。本地超时、半包、SSE 已提交后不会换站；endpoint 覆盖清单会整组替换默认清单。') }}
           </ElAlert>
           <div class="field">
             <label>{{ tr('全局默认换站状态码') }}</label>
-            <ElInput v-model="failover.defaultStatusesText" class="mono" style="max-width: 340px" :placeholder="tr('例如：429, 503')" />
+            <ElInput v-model="failover.defaultStatusesText" class="mono u-limit-w-search" :placeholder="tr('例如：429, 503')" />
             <span class="field-focus-tip">{{ tr('多个状态码用逗号分隔，留空表示默认关闭状态码换站') }}</span>
           </div>
 
           <div>
-            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
-              <strong style="font-size: 13px">{{ tr('按接入点单独覆盖') }}</strong>
+            <div class="u-row u-between u-mb-3">
+              <strong class="u-size-13">{{ tr('按接入点单独覆盖') }}</strong>
               <ElButton class="btn btn-sm" @click="failover.overrides.push({ key: ++overrideKey, endpointId: '', statusesText: '429, 503' })">
                 <Plus :size="13" :stroke-width="2" />
                 <span>{{ tr('添加覆盖') }}</span>
@@ -638,7 +637,7 @@ watch(() => adminSession.mode, () => {
           </div>
         </div>
         <form class="card-body" @submit.prevent="saveRetryRules">
-          <p style="margin: 0 0 12px; color: var(--text-secondary)">
+          <p class="u-after-block u-secondary">
             {{ tr('供应商专属规则优先；同一范围内含消息片段的规则优先（区分大小写）；多个片段命中时按自上而下顺序选择。额外次数填 0 可关闭该条件重试。') }}
           </p>
           <div v-if="retryRules.length" class="retry-head" aria-hidden="true">
@@ -654,7 +653,7 @@ watch(() => adminSession.mode, () => {
             <ElInput v-model.number="rule.status" class="num" type="number" min="400" max="599" required :placeholder="tr('状态码')" />
             <ElInput v-model="rule.messageContains" maxlength="512" :placeholder="tr('消息包含片段（留空=全部）')" />
             <ElInput v-model.number="rule.maxRetries" class="num" type="number" min="0" required :placeholder="tr('额外次数')" />
-            <div style="display: flex; gap: 4px">
+            <div class="u-flex u-gap-2">
               <ElButton class="btn btn-sm btn-icon" :aria-label="tr('上移')" :disabled="i === 0" @click="moveRetry(i, -1)">
                 <ArrowUp :size="13" :stroke-width="1.8" />
               </ElButton>
@@ -666,7 +665,7 @@ watch(() => adminSession.mode, () => {
               </ElButton>
             </div>
           </div>
-          <div style="display: flex; justify-content: space-between; margin-top: 14px">
+          <div class="u-flex u-between u-mt-4">
             <ElButton class="btn" @click="retryRules.push({ key: ++retryRowKey, providerId: null, status: 429, messageContains: null, maxRetries: 1 })">
               <Plus :size="14" :stroke-width="2" />
               <span>{{ tr('添加规则') }}</span>
@@ -680,10 +679,10 @@ watch(() => adminSession.mode, () => {
       </div>
     </template>
 
-    <EditorDialog ref="poolDialog" class="modal" @close="poolOpen = false">
+    <EditorDialog ref="poolDialog" class="modal" drawer size="lg" aria-labelledby="pool-editor-title" @close="poolOpen = false">
       <form class="modal-inner" @submit.prevent="savePool">
         <div class="modal-header">
-          <h3>{{ tr('配置业务候选池') }}</h3>
+          <h3 id="pool-editor-title">{{ tr('配置业务候选池') }}</h3>
           <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="poolDialog?.close()">
             <X :size="16" :stroke-width="1.8" />
           </ElButton>
@@ -816,8 +815,8 @@ watch(() => adminSession.mode, () => {
 
               <div class="form-grid form-rows routing-weight-box">
                 <div class="field">
-                  <label for="routing-enable-dynamic" style="cursor: pointer"><strong>{{ tr('动态加权') }}</strong></label>
-                  <div class="field-action" style="justify-content: space-between">
+                  <label for="routing-enable-dynamic" class="u-clickable"><strong>{{ tr('动态加权') }}</strong></label>
+                  <div class="field-action u-between">
                     <ElSwitch id="routing-enable-dynamic" v-model="poolForm.enableRouting" :aria-label="tr('动态加权')" />
                     <ElButton v-if="hasSavedRouting" class="btn btn-sm btn-danger" :disabled="submitting" @click="clearPoolRouting">{{ tr('清除动态选路') }}</ElButton>
                   </div>
@@ -825,7 +824,7 @@ watch(() => adminSession.mode, () => {
                 <span v-if="hasSavedRouting && !poolForm.enableRouting" class="hint">{{ tr('保存时保留已有策略和剩余成员的参数。点击「清除动态选路」会立即删除已保存的策略。') }}</span>
                 <p v-if="tooManyMembers" class="choice-warning" role="alert">{{ tr('动态选路最多支持 512 个接入点。') }}</p>
                 <template v-if="poolForm.enableRouting">
-                  <div class="form-grid" style="margin-bottom: 10px">
+                  <div class="form-grid u-mb-3">
                     <div class="field">
                       <label>{{ tr('比价基准') }}</label>
                       <ElSelect
@@ -916,102 +915,102 @@ watch(() => adminSession.mode, () => {
 </template>
 
 <style scoped>
-.pool-guide { margin: 12px 16px; color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
-.member-order { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; padding: 0; margin: 4px 0 0; }
-.member-order li, .member-actions { display: flex; align-items: center; gap: 6px; }
-.member-order li { justify-content: space-between; font-size: 13px; }
+.pool-guide { margin: var(--space-4) var(--space-5); color: var(--text-secondary); font-size: var(--font-size-13); overflow-wrap: anywhere; }
+.member-order { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); padding: 0; margin: var(--space-2) 0 0; }
+.member-order li, .member-actions { display: flex; align-items: center; gap: var(--space-2); }
+.member-order li { justify-content: space-between; font-size: var(--font-size-13); }
 .member-id, .member-order span, .choice-warning { overflow-wrap: anywhere; white-space: normal; }
-.choice-warning { margin: 4px 0; font-size: 13px; color: var(--danger); }
+.choice-warning { margin: var(--space-2) 0; font-size: var(--font-size-13); color: var(--danger); }
 .modal-body > * { flex-shrink: 0; }
 .adv-summary-main {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
 }
-.adv-title { font-size: 13px; font-weight: 600; color: var(--text); }
-.adv-subtitle { font-size: 12px; color: var(--text-muted); }
+.adv-title { font-size: var(--font-size-13); font-weight: var(--weight-semibold); color: var(--text); }
+.adv-subtitle { font-size: var(--font-size-12); color: var(--text-muted); }
 .adv-summary-side {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   flex-shrink: 0;
 }
-.adv-default-hint { font-size: 11.5px; color: var(--text-muted); }
+.adv-default-hint { font-size: var(--font-size-12); color: var(--text-muted); }
 .routing-weight-box {
-  padding: 12px;
-  border-radius: 9px;
+  padding: var(--space-4);
+  border-radius: var(--radius-sm);
   background: var(--surface);
   border: 1px solid var(--border-subtle);
 }
 .tabs, .card-header { flex-wrap: wrap; }
-.impact { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; flex-shrink: 0; font-size: 13px; line-height: 1.6; scroll-margin: 12px; }
+.impact { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); flex-shrink: 0; font-size: var(--font-size-13); line-height: 1.6; scroll-margin: var(--space-4); }
 .impact p { margin: 0; }
-.impact-alert { display: grid; gap: 6px; }
+.impact-alert { display: grid; gap: var(--space-2); }
 .impact th, .impact td { vertical-align: top; white-space: normal; overflow-wrap: anywhere; }
 .impact .denied { color: var(--danger); }
-.impact-note { color: var(--text-secondary); font-size: 12px; }
+.impact-note { color: var(--text-secondary); font-size: var(--font-size-12); }
 .modal-footer { flex-wrap: wrap; }
 .override-row {
   display: grid;
   grid-template-columns: minmax(220px, 1.2fr) minmax(200px, 1fr) auto;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
 }
 .retry-head {
   display: grid;
   grid-template-columns: minmax(200px, 1.3fr) 96px minmax(220px, 2fr) 96px 104px;
-  gap: 8px;
-  padding: 0 0 6px;
-  font-size: 11.5px;
-  font-weight: 600;
+  gap: var(--space-3);
+  padding: 0 0 var(--space-2);
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--text-muted);
 }
 .retry-row {
   display: grid;
   grid-template-columns: minmax(200px, 1.3fr) 96px minmax(220px, 2fr) 96px 104px;
-  gap: 8px;
-  padding: 8px 0;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--border);
   align-items: center;
 }
 .missing-default-banner {
-  margin: 12px 16px 0;
-  padding: 10px 14px;
+  margin: var(--space-4) var(--space-5) 0;
+  padding: var(--space-3) var(--space-5);
   border-radius: var(--radius-md);
-  background: rgba(255, 149, 0, 0.08);
-  border: 1px solid rgba(255, 149, 0, 0.28);
-  color: var(--warn-text, #8c4a00);
+  background: var(--warn-soft);
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent);
+  color: var(--warn);
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px 16px;
+  gap: var(--space-3) var(--space-5);
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   line-height: 1.5;
 }
 .mdb-copy {
   display: flex;
   align-items: flex-start;
-  gap: 8px;
+  gap: var(--space-3);
   flex: 1 1 380px;
   min-width: 0;
 }
-.mdb-icon { flex-shrink: 0; margin-top: 2px; color: var(--warn); }
-.mdb-actions { display: flex; flex-wrap: wrap; gap: 8px; flex-shrink: 0; }
+.mdb-icon { flex-shrink: 0; margin-top: var(--space-1); color: var(--warn); }
+.mdb-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); flex-shrink: 0; }
 .mdb-item {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 4px 3px 10px;
-  border-radius: 8px;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--surface);
-  border: 1px solid rgba(255, 149, 0, 0.28);
+  border: 1px solid color-mix(in srgb, var(--warn) 24%, transparent);
 }
-.mdb-target { font-size: 12px; color: var(--text); }
+.mdb-target { font-size: var(--font-size-12); color: var(--text); }
 .mdb-btn { white-space: nowrap; }
-@media (max-width: 820px) {
+@media (width < 840px) {
   .retry-head { display: none; }
   .override-row, .retry-row { grid-template-columns: minmax(0, 1fr); }
 }

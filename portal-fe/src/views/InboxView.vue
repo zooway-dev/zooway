@@ -64,7 +64,7 @@ onMounted(load)
         <h1>{{ tr('站内信中心') }}</h1>
         <p>{{ tr('集中接收团队账务余额提醒、单 Key 预算护栏通知、新模型上线及网关协议运维公告。') }}</p>
       </div>
-      <div style="display: flex; align-items: center; gap: 10px">
+      <div class="u-row u-gap-3">
         <ElTag size="small" :type="unreadCount > 0 ? 'primary' : 'info'">{{ tr('{0} 条未读', [unreadCount]) }}</ElTag>
         <ElButton class="btn" :disabled="unreadCount === 0" @click="markAllRead">
           <CheckCheck :size="14" /> {{ tr('全部标为已读') }} </ElButton>
@@ -72,7 +72,7 @@ onMounted(load)
     </div>
 
     <div class="inbox-tabs-bar">
-      <div class="tabs" style="margin: 0">
+      <div class="tabs u-m-0">
         <ElButton link class="tab-btn" :class="{ active: filterCat === 'all' }" @click="filterCat = 'all'">{{ tr('全部 ({0})', [messages.length]) }}</ElButton>
         <ElButton link class="tab-btn" :class="{ active: filterCat === 'unread' }" @click="filterCat = 'unread'">{{ tr('未读 ({0})', [unreadCount]) }}</ElButton>
         <ElButton link class="tab-btn" :class="{ active: filterCat === 'billing' }" @click="filterCat = 'billing'">{{ tr('账务与额度') }}</ElButton>
@@ -84,8 +84,8 @@ onMounted(load)
     <div class="inbox-grid">
       <!-- Left List -->
       <section class="card inbox-list">
-        <div v-if="!filtered.length" class="empty-state" style="padding: 48px 20px">
-          <Inbox :size="24" style="color: var(--text-muted); margin-bottom: 8px" />
+        <div v-if="!filtered.length" class="empty-state u-empty-list">
+          <Inbox :size="24" class="u-muted u-mb-3" />
           <div>{{ tr('当前分类下暂无站内信') }}</div>
         </div>
         <ElButton
@@ -93,7 +93,7 @@ onMounted(load)
           :class="{ active: selected?.id === m.id, unread: !m.read }" @click="selectMessage(m)">
           <div class="inbox-item-top">
             <ElTag size="small" :type="catMeta[m.category]?.cls || 'info'">{{ catMeta[m.category]?.label || m.category }}</ElTag>
-            <span class="num" style="font-size: 11.5px; color: var(--text-muted)">{{ formatTime(m.createdAt) }}</span>
+            <span class="num u-caption">{{ formatTime(m.createdAt) }}</span>
           </div>
           <div class="inbox-item-title">
             <span v-if="!m.read" class="unread-dot" :aria-label="tr('未读')" />
@@ -107,12 +107,12 @@ onMounted(load)
       <section class="card inbox-detail">
         <template v-if="selected">
           <div class="detail-head">
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px">
+            <div class="u-actions-group u-mb-3">
               <ElTag size="small" :type="catMeta[selected.category]?.cls || 'info'">{{ catMeta[selected.category]?.label || selected.category }}</ElTag>
               <ElTag size="small" :type="selected.read ? 'info' : 'primary'">{{ selected.read ? tr('已读') : tr('未读') }}</ElTag>
-              <span class="num" style="font-size: 12px; color: var(--text-muted); margin-left: auto">{{ formatTime(selected.createdAt) }}</span>
+              <span class="num u-caption u-push-right">{{ formatTime(selected.createdAt) }}</span>
             </div>
-            <h2 style="margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.015em">{{ selected.title }}</h2>
+            <h2 class="u-m-0 u-size-16 u-semibold u-tight">{{ selected.title }}</h2>
           </div>
 
           <div class="detail-body">{{ selected.content }}</div>
@@ -124,8 +124,8 @@ onMounted(load)
             </ElButton>
           </div>
         </template>
-        <div v-else class="empty-state" style="padding: 80px 24px">
-          <MailOpen :size="26" style="color: var(--text-muted); margin-bottom: 8px" />
+        <div v-else class="empty-state u-empty-page">
+          <MailOpen :size="26" class="u-muted u-mb-3" />
           <div>{{ tr('从左侧选择一条消息查看详情') }}</div>
         </div>
       </section>
@@ -135,7 +135,7 @@ onMounted(load)
 
 <style scoped>
 .inbox-tabs-bar {
-  margin-bottom: 14px;
+  margin-bottom: var(--space-5);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -143,7 +143,7 @@ onMounted(load)
 .inbox-grid {
   display: grid;
   grid-template-columns: 380px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--space-5);
   align-items: stretch;
   height: clamp(500px, calc(100dvh - 220px), 680px);
 }
@@ -165,47 +165,43 @@ onMounted(load)
   border: 0;
   border-bottom: 1px solid var(--border-subtle);
   background: transparent;
-  padding: 14px 16px;
+  padding: var(--space-5);
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
   flex-shrink: 0;
-  transition: background-color 0.14s ease;
+  transition: background-color var(--dur-fast) ease;
 }
 .inbox-item:last-child { border-bottom: 0; }
 .inbox-item:hover { background: var(--surface-subtle); }
-.inbox-item.active { background: rgba(0, 113, 227, 0.06); }
-.inbox-item-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.inbox-item.active { background: var(--accent-soft); }
+.inbox-item-top { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .inbox-item-title {
   display: flex;
   align-items: flex-start;
-  gap: 7px;
-  font-size: 13.5px;
-  font-weight: 600;
+  gap: var(--space-3);
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-semibold);
   color: var(--text);
   line-height: 1.4;
 }
-.inbox-item.unread .inbox-item-title { font-weight: 650; }
+.inbox-item.unread .inbox-item-title { font-weight: var(--weight-semibold); }
 .unread-dot {
   width: 7px;
   height: 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent);
-  margin-top: 6px;
+  margin-top: var(--space-2);
   flex-shrink: 0;
 }
 .inbox-item-sum {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--text-muted);
   line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
 }
 .inbox-detail {
-  padding: 20px 24px;
+  padding: var(--space-5) var(--space-6);
   height: 100%;
   min-height: 0;
   display: flex;
@@ -214,28 +210,28 @@ onMounted(load)
 }
 .detail-head {
   flex-shrink: 0;
-  padding-bottom: 14px;
+  padding-bottom: var(--space-5);
   border-bottom: 1px solid var(--border-subtle);
 }
 .detail-body {
-  padding: 18px 0;
+  padding: var(--space-5) 0;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  font-size: 13.5px;
+  font-size: var(--font-size-13);
   line-height: 1.75;
   color: var(--text-secondary);
   white-space: pre-wrap;
 }
 .detail-foot {
   flex-shrink: 0;
-  padding-top: 14px;
+  padding-top: var(--space-5);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;
 }
-@media (max-width: 960px) {
+@media (width < 1200px) {
   .inbox-grid { grid-template-columns: 1fr; height: auto; }
   .inbox-list, .inbox-detail { height: auto; }
   .inbox-detail { min-height: 360px; }

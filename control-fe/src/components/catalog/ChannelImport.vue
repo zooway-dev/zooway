@@ -360,16 +360,16 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
 </script>
 
 <template>
-  <div v-if="active" style="display: flex; flex-direction: column; gap: 16px">
+  <div v-if="active" class="u-stack u-gap-5">
     <!-- Multi-Key Bulk Endpoint Generator -->
     <div v-if="hasPerm('catalog')" class="card">
       <div class="card-header import-header">
         <div>
-          <h3 style="display: inline-flex; align-items: center; gap: 6px">
-            <Layers :size="15" style="color: var(--accent)" />
+          <h3 class="u-inline-row-group">
+            <Layers :size="15" class="u-accent" />
             <span>{{ tr('按 API Key 批量创建接入点') }}</span>
           </h3>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
+          <div class="u-caption u-mt-1">
             {{ tr('选择供应商和底层型号，然后每行粘贴一把 API Key。每把密钥创建一个接入点。') }}
           </div>
         </div>
@@ -377,8 +377,8 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
           {{ multiKeyOpen ? tr('收起生成器') : tr('展开生成器') }}
         </ElButton>
       </div>
-      <div v-if="multiKeyOpen" id="multi-key-generator" class="card-body" style="display: flex; flex-direction: column; gap: 12px">
-        <div class="form-grid import-fields" style="--field-label-max: 168px">
+      <div v-if="multiKeyOpen" id="multi-key-generator" class="card-body u-stack u-gap-4">
+        <div class="form-grid import-fields">
           <div class="field">
             <label>{{ tr('目标供应商') }}</label>
             <CatalogPicker v-model="multiKeyForm.providerId" :items="selectedProviders" :load-page="findProviders"
@@ -446,7 +446,7 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
         <div class="input-hint">
           {{ tr('生成草稿只清空上方输入框。草稿仍含密钥，请勿分享。预检保留输入，确认导入时清空本次提交的密钥。') }}
         </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+        <div class="u-actions-group">
           <ElButton class="btn" :disabled="importBusy || !multiKeyCount" @click="generateMultiKeyImportJson">
             {{ tr('生成导入草稿') }}
           </ElButton>
@@ -467,17 +467,17 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
       <div class="card-header import-header">
         <div>
           <h3>{{ tr('批量导入渠道') }}</h3>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">
+          <div class="u-caption u-mt-1">
             {{ tr('粘贴 JSON 条目数组，支持 provider 与 endpoint。可用 config.managedApiKey 指定托管密钥。建议先执行预检（dryRun）。正式导入时，任一条失败则整批都不会生效。') }}
           </div>
         </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <div class="u-flex u-gap-3 u-wrap">
           <ElButton v-if="importJsonHasSecrets" class="btn btn-sm btn-ghost" @click="clearImportSecrets()">{{ tr('清空含密钥草稿') }}</ElButton>
           <ElButton class="btn" :disabled="importDisabled" @click="runImport(true)">{{ tr('预检') }}</ElButton>
           <ElButton class="btn btn-primary" :disabled="importDisabled" @click="runImport(false)">{{ tr('确认导入') }}</ElButton>
         </div>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+      <div class="card-body u-stack u-gap-4">
         <ElAlert v-if="importJsonHasSecrets" type="warning" :closable="false" show-icon>
           {{ tr('草稿含有明文密钥，请勿分享。预检保留草稿，确认导入或离开本页签时清空含密钥的草稿。') }}
         </ElAlert>
@@ -518,24 +518,24 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
           <ChevronLeft :size="16" />{{ tr('返回编辑') }}
         </ElButton>
         <div>
-          <h3 style="margin: 0; font-size: 15.5px">
-            <Compass :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />
+          <h3 class="u-m-0 u-size-16">
+            <Compass :size="15" class="u-align-icon u-mr-2 u-accent" />
             {{ tr('发现上游模型清单 ·') }} <span class="mono">{{ discoverProvider.id }}</span>
           </h3>
-          <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px">
+          <div class="u-caption u-mt-1">
             {{ tr('即使供应商还没有接入点，也可查询上游模型。勾选模型后可以生成导入草稿。') }}
           </div>
         </div>
         <ElButton v-if="!fromEditor" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" @click="emit('close')"><X :size="16" /></ElButton>
       </div>
       <div class="modal-body discovery-body" :aria-busy="discoverLoading" :inert="!!replacement || exporting">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
-          <div style="flex: 1 1 220px; min-width: 0">
+        <div class="u-actions-group u-between">
+          <div class="u-flex-field u-min-w-zero">
             <ElInput ref="searchInput" v-model="discoverSearch" clearable :aria-label="tr('按模型 ID 或 owned_by 搜索…')" :placeholder="tr('按模型 ID 或 owned_by 搜索…')">
               <template #prefix><Search :size="14" aria-hidden="true" /></template>
             </ElInput>
           </div>
-          <div style="display: flex; gap: 6px; flex-wrap: wrap">
+          <div class="u-flex u-gap-2 u-wrap">
             <ElButton class="btn btn-sm" :disabled="!canManage || discoverLoading || exporting" @click="executeDiscoverModels">
               <RefreshCw :size="13" :class="{ spin: discoverLoading }" />
               <span>{{ discoverLoading ? tr('拉取中…') : tr('重新发现') }}</span>
@@ -552,12 +552,12 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
             <span v-if="discoverResult.httpStatus">{{ tr('（HTTP {0}）', discoverResult.httpStatus) }}</span>{{ tr('：{0}', discoverResult.message || tr('上游未返回有效的模型清单')) }}
           </ElAlert>
           <template v-else>
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-secondary)">
+            <div class="u-actions-group u-size-12 u-secondary">
               <ElTag type="success" effect="light" size="small">HTTP {{ discoverResult.httpStatus || 200 }}</ElTag>
               <span>{{ tr('共发现') }} <strong>{{ (discoverResult.models || []).length }}</strong> {{ tr('个模型，当前筛选 {0} 个，已勾选', filteredDiscoveredModels.length) }} <strong>{{ discoverSelectedIds.length }}</strong> {{ tr('个') }}</span>
             </div>
 
-            <div class="table-wrap" :inert="discoverLoading" style="border: 1px solid var(--border); border-radius: 10px">
+            <div class="table-wrap u-framed" :inert="discoverLoading">
               <ElTable class="zw-table discovery-table" table-layout="auto" :data="filteredDiscoveredModels" row-key="id" row-class-name="discovery-row" @row-click="m => toggleDiscoverModel(m.id)"
                 :empty-text="tr('无匹配的发现模型。')">
                 <ElTableColumn width="36">
@@ -566,23 +566,23 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
                   </template>
                 </ElTableColumn>
                 <ElTableColumn :label="tr('模型 ID')">
-                  <template #default="{ row: m }"><div class="mono" style="font-weight: 600">{{ m.id }}</div></template>
+                  <template #default="{ row: m }"><div class="mono u-semibold">{{ m.id }}</div></template>
                 </ElTableColumn>
                 <ElTableColumn label="owned_by">
                   <template #default="{ row: m }">
-                    <div class="mono" style="font-size: 12px; color: var(--text-secondary)">{{ m.owned_by || '—' }}</div>
+                    <div class="mono u-size-12 u-secondary">{{ m.owned_by || '—' }}</div>
                   </template>
                 </ElTableColumn>
                 <ElTableColumn :label="tr('发布日期 (created)')">
                   <template #default="{ row: m }">
-                    <div class="num" style="font-size: 12px; color: var(--text-muted)">{{ formatUnixCreated(m.created) }}</div>
+                    <div class="num u-caption">{{ formatUnixCreated(m.created) }}</div>
                   </template>
                 </ElTableColumn>
               </ElTable>
             </div>
 
-            <div class="sub-box" style="display: flex; flex-direction: column; gap: 10px">
-              <div class="sub-box-title" style="margin: 0">{{ tr('导入草稿默认设置') }}</div>
+            <div class="sub-box u-stack u-gap-3">
+              <div class="sub-box-title u-m-0">{{ tr('导入草稿默认设置') }}</div>
               <div class="form-grid">
                 <div class="field">
                   <label>{{ tr('默认底层型号') }}</label>
@@ -618,9 +618,9 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
         <ElButton class="btn" @click="replacement = null">{{ tr('取消') }}</ElButton>
         <ElButton class="btn btn-primary" @click="acceptDraft(replacement)">{{ tr('确认并进入批量导入') }}<ArrowUpRight :size="14" /></ElButton>
       </div>
-      <div v-else class="modal-footer" style="justify-content: space-between; flex-wrap: wrap; gap: 8px">
-        <span style="font-size: 12px; color: var(--text-muted)">{{ tr('已勾选 {0} 个模型', discoverSelectedIds.length) }}</span>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+      <div v-else class="modal-footer u-between u-wrap u-gap-3">
+        <span class="u-caption">{{ tr('已勾选 {0} 个模型', discoverSelectedIds.length) }}</span>
+        <div class="u-flex u-gap-3 u-wrap">
           <ElButton v-if="!fromEditor" class="btn" @click="emit('close')">{{ tr('关闭') }}</ElButton>
           <ElButton
             class="btn btn-primary"
@@ -637,7 +637,7 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
 
 <style scoped src="./catalog.css"></style>
 <style scoped>
-.import-header { flex-wrap: wrap; gap: 12px; }
+.import-header { flex-wrap: wrap; gap: var(--space-4); }
 .discovery-body > * { flex-shrink: 0; }
 .discovery-body { min-height: min(250px, 40dvh); }
 .discovery-body .table-wrap[inert] { opacity: 0.65; }
@@ -645,12 +645,12 @@ defineExpose({ openDiscoverModels, loadImportChoices, resetDiscovery })
 .discovery-table :deep(.el-table__body) { table-layout: fixed; }
 .discovery-table :deep(.discovery-row) { cursor: pointer; }
 .discovery-table :deep(.cell) { white-space: normal; overflow-wrap: anywhere; }
-.discovery-table :deep(:is(th, td):first-child) { padding-inline: 8px; }
-.draft-confirm { flex-wrap: wrap; font-size: 13px; }
+.discovery-table :deep(:is(th, td):first-child) { padding-inline: var(--space-3); }
+.draft-confirm { flex-wrap: wrap; font-size: var(--font-size-13); }
 .import-header > :first-child { flex: 1 1 320px; min-width: 0; overflow-wrap: anywhere; }
 .import-header .btn { white-space: nowrap; }
-.input-hint { color: var(--text-secondary); font-size: 12px; line-height: 1.55; }
-.import-report { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.input-hint { color: var(--text-secondary); font-size: var(--font-size-12); line-height: 1.55; }
+.import-report { display: grid; gap: var(--space-3); grid-template-columns: minmax(0, 1fr); }
 .import-report > .el-tag { justify-self: start; white-space: normal; height: auto; }
 .import-report :deep(td) { overflow-wrap: anywhere; }
 .switch-label-text { font-size: inherit; cursor: pointer; }

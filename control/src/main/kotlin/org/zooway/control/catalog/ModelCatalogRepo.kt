@@ -234,15 +234,21 @@ internal class ModelCatalogRepo(private val db: JdbcTemplate) {
                     ) headers WHERE lower(name)=auth.header))
             ))""", Boolean::class.java, *listOfNotNull(provider, endpoint).toTypedArray())
         if (conflict == true) badInput(validationMessage("400.catalog.providerAuthConflict"))
+        db.checkRewriteBindings(scope, listOfNotNull(provider, endpoint))
     }
 
+    fun checkKeyHeaderBindings() = db.checkRewriteBindings("", emptyList())
+
     fun writeTransport(provider: Boolean, id: String, transport: RuntimeCatalog.Transport) {
-        // The credentials editor owns providerAuth. Replacing ordinary headers cannot set or clear it.
-        val sql = if (provider) """UPDATE catalog_provider SET last_update_time=clock_timestamp(),
-            outbound=(?::jsonb-'providerAuth') || CASE WHEN jsonb_exists(outbound,'providerAuth')
-                THEN jsonb_build_object('providerAuth',outbound->'providerAuth') ELSE '{}'::jsonb END WHERE id=? AND NOT deleted"""
-            else "UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), outbound=?::jsonb WHERE id=? AND NOT deleted"
-        if (db.update(sql, catalogJson.writeValueAsString(transport), id) == 0) missing()
+        // Each editor owns only the groups it sends. In particular neither editor owns providerAuth.
+        val changes = transportPatch(transport)
+        val update = if (provider) "UPDATE catalog_provider" else "UPDATE catalog_endpoint"
+        val sql = """$update SET last_update_time=clock_timestamp(),
+            outbound=(outbound - ?::text[]) || ?::jsonb WHERE id=? AND NOT deleted RETURNING outbound"""
+        val saved = db.query(sql, { row, _ -> catalogJson.readValue(row.getString(1), RuntimeCatalog.Transport::class.java) },
+            changes.keys.toTypedArray(), catalogJson.writeValueAsString(changes.filterValues { it != null }), id).singleOrNull() ?: missing()
+        val names = saved.upstreamHeaders().orEmpty().keys.toList() + saved.upstreamHeaderGenerators().orEmpty().keys
+        if (names.size > 64 || names.map(String::lowercase).distinct().size != names.size) badInput("Duplicate or too many headers")
         if (provider) checkProviderAuth(provider = id) else checkProviderAuth(endpoint = id)
         val binding = if (provider) "provider_id" else "id"
         db.update("UPDATE catalog_endpoint SET last_update_time=clock_timestamp(), $RECHECK_TRANSPORT WHERE $binding=? AND NOT deleted", id)

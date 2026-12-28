@@ -5,6 +5,8 @@ import org.zooway.control.accounts.access.ModelKeyHeaderService
 import org.zooway.control.accounts.store.TeamRepo
 import org.zooway.control.audit.OperatorAuditRepo
 import org.zooway.control.billing.wallet.WalletRepo
+import org.zooway.control.catalog.CatalogRevisionManager
+import org.zooway.control.catalog.ModelCatalogRepo
 import org.zooway.control.checkin.CheckinManager
 import org.zooway.control.checkin.CheckinRepo
 import org.zooway.control.checkin.CheckinUpdate
@@ -90,7 +92,7 @@ internal class SystemConfigTest {
         PostgresFixture.dml().use { pg ->
             val settings = SystemConfigRepo(pg.db)
             val site = SiteService(SiteManager(settings, OperatorAuditRepo(pg.db)), PersonalModelsQuery(pg.db))
-            val headers = ModelKeyHeaderService(settings)
+            val headers = ModelKeyHeaderService(settings, CatalogRevisionManager(pg.tx, ModelCatalogRepo(pg.db)))
             val links = ExternalDashboardSettingsService(settings)
             val probeKey = settings.probeKey()
             links.replace(listOf(ExternalDashboard("metrics", "Metrics", "grafana", "https://example.test/")))

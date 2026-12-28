@@ -4,6 +4,7 @@ import org.zooway.common.i18n.uiText
 import org.zooway.control.db.ControlListPage
 import org.zooway.control.db.controlRow
 import org.zooway.control.db.listPage
+import org.zooway.control.http.HistoryWindow
 import org.zooway.control.http.badInput
 import org.zooway.control.http.forbidden
 import org.zooway.control.http.missing
@@ -25,7 +26,7 @@ internal class RechargeQuery(private val db:JdbcTemplate) {
             forbidden(uiText("team.membership"))
     }
 
-    fun page(user:UUID?,team:UUID?,status:String?,channel:String?,number:Int,size:Int):Map<String,Any> {
+    fun page(user:UUID?,team:UUID?,status:String?,channel:String?,number:Int,size:Int,window:HistoryWindow? = null):Map<String,Any> {
         val page = ControlListPage(number,size)
         if (user!=null) requireMember(user,team ?: badInput(uiText("recharge.team")))
         if (page.offset>10000) badInput(uiText("recharge.page"))
@@ -34,6 +35,11 @@ internal class RechargeQuery(private val db:JdbcTemplate) {
         val args=mutableListOf<Any>()
         val clause=buildString {
             append(" FROM recharge_order WHERE NOT deleted")
+            if (window != null) {
+                append(" AND create_time>=? AND create_time<?")
+                args.add(window.fromSql)
+                args.add(window.toSql)
+            }
             if (team!=null) { append(" AND team_id=?"); args.add(team) }
             if (status!=null) { append(" AND status=?"); args.add(status) }
             if (channel!=null) { append(" AND channel=?"); args.add(channel) }

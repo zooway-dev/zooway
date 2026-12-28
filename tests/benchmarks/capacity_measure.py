@@ -71,6 +71,10 @@ def acceptance(score, mode, audit):
     checks = dict(completeSse=score["successful"] == count, httpDeadline=score["httpByDeadlineTPS"] >= cutoff,
                   httpTail=score["httpTailTPS"] >= cutoff, backlog=growth is not None and growth < .05,
                   walletsReleased=audit["frozenWallets"] == 0, noDeadlocks=audit["deadlocks"] == 0)
+    if "upstream" in score:
+        checks["completeResponses"] = checks.pop("completeSse")
+        checks["oneUpstreamPerRequest"] = score["oneUpstreamPerRequest"]
+        checks["uniqueRequestIds"] = score["uniqueRequestIds"]
     if mode == "off":
         checks["noLedgerWrites"] = audit["financialRowsUnchanged"]
     else:
@@ -91,7 +95,8 @@ async def timed_load(args, groups, pids, sql, pool, port, key, rate, seconds, di
         disk_guard(args)
         return sample(groups, pids, sql, args.output / "data")
     marks = [observe()]
-    load = asyncio.create_task(arrivals(pool, workers, port, key, rate, seconds, args.inflight, direct))
+    load = asyncio.create_task(arrivals(pool, workers, port, key, rate, seconds, args.inflight, direct,
+                                        getattr(args, "workload", None)))
     while not load.done():
         await asyncio.wait((load,), timeout=interval)
         marks.append(await asyncio.to_thread(observe))
@@ -126,12 +131,47 @@ def paid_score(score, sql, team, rows, label, mode, folder, tail):
     score.update(accounts=account, ledgerTailTPS=ledger_tail)
 
 
-def stage(args, groups, sql, team, procs, pool, port, key, label, rate, seconds, direct=False):
+def comparison_score(score, workload, good, mock):
+    from benchmarks.capacity_conversation import one_per_call
+    evidence = mock.command("chat_evidence", None)
+    fields = ["queueMs", "sentMs", "headersMs", "bodyMs", "bodyBytes"]
+    if workload.endswith("-sse"):
+        fields.append("ttftMs")
+    observed = {}
+    for name in fields:
+        values = [row[name] for row in good]
+        observed[name] = {f"p{p}": qvalue(values, p) if values else None for p in (50, 95, 99)}
+    score.update(upstream=evidence, oneUpstreamPerRequest=one_per_call(evidence, score["submitted"]),
+                 uniqueRequestIds=len({r["id"] for r in good if r["id"]}) == len(good),
+                 p95Ms=observed["bodyMs"]["p95"], p99Ms=observed["bodyMs"]["p99"],
+                 percentiles=observed)
+
+
+def gc_pauses(path, score):
+    # JDK 25 logs both start and end. Only completed pauses carry the duration in ms.
+    start = score["startUnix"] * 1000
+    end = start + score["seconds"] * 1000
+    pauses, full = [], 0
+    with path.open() as lines:
+        for line in lines:
+            if " Pause " not in line or not line.rstrip().endswith("ms"):
+                continue
+            stamp = int(line.split("ms]", 1)[0].rsplit("[", 1)[1])
+            if start <= stamp < end:
+                pauses.append(float(line.split()[-1][:-2]))
+                full += int(" Pause Full " in line)
+    return dict(count=len(pauses), full=full, totalMs=round(sum(pauses), 3), maxMs=max(pauses, default=0))
+
+
+def stage(args, groups, sql, team, procs, pool, port, key, label, rate, seconds, direct=False, mock=None):
     folder = args.output / label
     folder.mkdir()
     pids = {role: proc.pid for role, proc in procs.items()}
     paid = args.diagnostics != "off" and not direct
     initial = Decimal(sql(f"SELECT balance FROM billing_wallet WHERE team_id='{team}'")) if paid else None
+    workload = getattr(args, "workload", None)
+    if workload:
+        mock.command("expect_chat", rate * seconds)
     start, rows, marks = asyncio.run(timed_load(args, groups, pids, sql, pool, port, key, rate, seconds, direct))
     save(folder / "responses.json", rows)
     save(folder / "samples.json", marks)
@@ -139,17 +179,19 @@ def stage(args, groups, sql, team, procs, pool, port, key, label, rate, seconds,
     window = min(5, max(1, seconds // 12))
     tail = max(0, (math.ceil(seconds * .35 / window) - 1) * window) if paid else seconds / 2
     deadline, late = rates([r["finished"] for r in good], start, seconds, tail)
-    latencies = [(r["finished"] - r["sent"]) * 1000 for r in good]
+    latencies = [] if workload else [(r["finished"] - r["sent"]) * 1000 for r in good]
     during = [s for s in marks if start <= s["time"] <= start + seconds]
     score = dict(tps=rate, seconds=seconds, startUnix=start, submitted=len(rows), successful=len(good),
                  errors=dict(Counter(r["error"] for r in rows if not r["ok"])), httpByDeadlineTPS=deadline,
-                 httpTailTPS=late, ledgerTailTPS=None, p95Ms=qvalue(latencies, 95) if good else None,
-                 p99Ms=qvalue(latencies, 99) if good else None, backlogGrowthFraction=backlog_growth(marks, start, seconds),
+                 httpTailTPS=late, ledgerTailTPS=None, p95Ms=qvalue(latencies, 95) if latencies else None,
+                 p99Ms=qvalue(latencies, 99) if latencies else None, backlogGrowthFraction=backlog_growth(marks, start, seconds),
                  resources=resource_summary(during if len(during) >= 2 else marks))
+    if workload:
+        comparison_score(score, workload, good, mock)
     if paid:
         settle(sql, team, rows, initial, lambda: sample(groups, pids, sql, args.output / "data"), args.settle_seconds)
         paid_score(score, sql, team, rows, label, args.diagnostics, folder, tail)
-    print(f"{label}: {len(good)}/{len(rows)} SSE, cutoff={deadline:.2f}, tail={late:.2f}, ledger={score['ledgerTailTPS']}", flush=True)
+    print(f"{label}: {len(good)}/{len(rows)} {workload or 'SSE'}, cutoff={deadline:.2f}, tail={late:.2f}, ledger={score['ledgerTailTPS']}", flush=True)
     return score
 
 
@@ -159,10 +201,13 @@ def measure(args, groups, sql, team, key, port, procs, ports, token, mock):
                              mp_context=multiprocessing.get_context("spawn")) as pool:
         def run(label, rate, seconds, direct=False):
             return stage(args, groups, sql, team, procs, pool, mock.server_port if direct else port,
-                         key, label, rate, seconds, direct)
+                         key, label, rate, seconds, direct, mock)
         plan = warmup(args.warmup, args.tps)
         for label, rate, seconds in plan:
             warm = stages[label] = run(label, rate, seconds)
+            if getattr(args, "workload", None) and (not warm["oneUpstreamPerRequest"] or not warm["uniqueRequestIds"]
+                                                   or warm["successful"] != rate * seconds):
+                raise RuntimeError(f"Invalid comparison warmup {label}: {warm}")
             if (warm["successful"] < .99 * rate * seconds or warm["httpTailTPS"] < .9 * rate or
                     warm.get("accounts", {}).get("incompleteHttp200Ids") or
                     (label == plan[-1][0] and args.diagnostics != "off" and warm["ledgerTailTPS"] < .9 * rate)):

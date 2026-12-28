@@ -1,9 +1,11 @@
 <script setup>
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
 import EditorDialog from '../../../common-fe/src/components/EditorDialog.vue'
 import { locale, tr } from '../i18n/index.js'
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch, watchEffect } from 'vue'
 import { Activity, ArrowUpRight, Building2, Calculator, Copy, FileText, Gauge, GitFork, KeyRound, List, Plus, RefreshCw, Save, Search, Shield, SlidersHorizontal, Upload, UserCog, UserPlus, Wallet, X } from 'lucide-vue-next'
 import PostpaidSummary from '../components/PostpaidSummary.vue'
+import WalletEntryLookup from '../components/WalletEntryLookup.vue'
 import PersonalModelDefaults from '../components/PersonalModelDefaults.vue'
 import PricingPreview from '../components/PricingPreview.vue'
 import KeyImpactDialog from '../components/KeyImpactDialog.vue'
@@ -20,7 +22,7 @@ import MultiSeriesChart from '../../../common-fe/src/components/MultiSeriesChart
 import TimeRangePicker from '../../../common-fe/src/components/TimeRangePicker.vue'
 import ContextTip from '../../../common-fe/src/components/ContextTip.vue'
 import { adminSession, controlApi, fmtTime, hasAnyPerm, hasPerm } from '../api/client.js'
-import { freshEntry, entryKey, forgetEntry, loadEntry, postEntry, reviewEntry } from '../utils/walletEntry.js'
+import { entryDirection, entryKey, forgetEntry, freshEntry, loadEntry, postEntry, readEntryReference, reviewEntry } from '../utils/walletEntry.js'
 import { useControlPage } from '../api/useControlPage.js'
 import { contextRange } from '../utils/routeContext.js'
 import {
@@ -29,7 +31,7 @@ import {
 } from '../utils/format.js'
 import TeamDetailSections from '../components/TeamDetailSections.vue'
 import NewTeamTerms from '../components/NewTeamTerms.vue'
-import { expiredTeam, expiresLabel, expiryPayload, newTeamDraft, newTeamPayload, teamModeOptions } from '../utils/teamOps.js'
+import { creditChange, expiredTeam, expiresLabel, expiryPayload, newTeamDraft, newTeamPayload, teamModeOptions } from '../utils/teamOps.js'
 import { ElTable, ElTableColumn, withDetailRows, detailRowSpan, CURRENCY_OPTIONS, ElAlert, ElButton, ElCheckbox, ElDatePicker, ElDisclosure, ElInput, ElOption, ElSegmented, ElSelect, ElSwitch, ElTag, ElTooltip } from '../utils/ui.js'
 
 const props = defineProps({ initialFilter: { type: Object, default: () => ({}) } })
@@ -119,6 +121,17 @@ const memberError = ref('')
 const grantRevision = ref(0)
 const reserveModeForm = ref('inherit')
 const creditForm = reactive({ action: 'keep', creditLimit: '', creditCurrency: 'CNY' })
+const creditPreview = computed(() => {
+  const wallet = selectedWallet.value
+  if (wallet?.billingMode !== 'POSTPAID') return ''
+  if (creditForm.action === 'keep') {
+    if (wallet.previousCreditLimit == null) return ''
+    return tr('上次授信调整：{0}', creditChange(wallet.previousCreditLimit, wallet.creditLimit, wallet.creditCurrency))
+  }
+  const limit = creditForm.action === 'remove' ? '-1' : creditForm.creditLimit.trim()
+  if (creditForm.action !== 'remove' && !(compareDecimalStrings(limit, '0') >= 0)) return ''
+  return tr('本次授信调整：{0}', creditChange(wallet.creditLimit, limit, creditForm.creditCurrency))
+})
 const postpaidSummary = ref([])
 const postpaidCreditTipSections = computed(() => [
   {
@@ -1044,8 +1057,7 @@ async function savePostpaidCredit(confirmed = false) {
     const terms = { billingMode: 'POSTPAID', creditLimit: remove ? '-1' : checkedAmount(creditForm.creditLimit, 'credit') }
     if (!remove) terms.currency = checkedCurrency(creditForm.creditCurrency)
     if (remove) {
-      const previous = formatExactDecimal(selectedWallet.value.creditLimit, selectedWallet.value.creditCurrency)
-      const message = tr('确认取消团队「{0}」（{1}）的授信上限？后续后付调用将不再受此额度限制。', name, id) + ' ' + tr('原授信上限为 {0}。', previous)
+      const message = tr('确认取消团队「{0}」（{1}）的授信上限？后续后付调用将不再受此额度限制。', name, id) + '\n' + creditPreview.value
       if (!reviewed('credit', terms, message, confirmed)) return
     }
     await saveWalletTerms(terms, 'credit', remove ? tr('已取消授信上限') : tr('后付授信额度已更新'))
@@ -1061,21 +1073,21 @@ async function checkEntry() {
   const reference = form.reference
   const current = accountRevision
   entryLookup.value = true
+  form.error = ''
   entryNotice.value = ''
   try {
-    const result = await controlApi.listAdminWalletEntries(team.id, { reference, page: 1, size: 2 })
+    const rows = await readEntryReference(team.id, reference)
     if (current !== accountRevision || entryForm.value !== form || form.reference !== reference) return false
-    const rows = Array.isArray(result) ? result : result?.items
-    if (!Array.isArray(rows)) throw new Error(tr('请先核对流水。'))
-    const row = rows.find(r => r.kind === (form.prepaid ? 'funding' : 'receipt') && r.reference === reference)
+    const row = rows.find(r => r.kind === (form.prepaid ? 'funding' : 'receipt'))
     if (row) {
-      if (row.teamId && row.teamId !== team.id || row.currency !== form.currency ||
-          !form.reenter && (compareDecimalStrings(row.amount, form.amount) !== 0 || row.reason != null && row.reason !== form.reason.trim())) {
+      // Reload keeps only the reference. A default currency in a fresh form is not proof of the original payment.
+      if (!form.reenter && (row.currency !== form.currency || compareDecimalStrings(row.amount, form.amount) !== 0 ||
+          row.reason != null && row.reason !== form.reason.trim())) {
         walletReview.value = null
         entryNotice.value = tr('原流水 {0} 与输入内容不符，请核对账务记录。', reference)
         return false
       }
-      entryNotice.value = tr('已查到原流水 {0}，金额 {1}，无需再次入账。', reference, formatExactDecimal(row.amount, row.currency))
+      entryNotice.value = tr('{0}已入账，金额 {1}，凭证号 {2}。', entryDirection(row), formatExactDecimal(row.amount, row.currency), reference)
       forgetEntry(entryKey(team.id, selectedWallet.value), adminSession.pendingWalletEntries)
       entryForm.value = freshEntry(selectedWallet.value)
       walletReview.value = null
@@ -1115,15 +1127,17 @@ async function bookEntry(confirmed = false) {
   if (!form || !wallet || !team || walletBusy.value || !hasPerm('finance') || form.prepaid !== (wallet.billingMode === 'PREPAID')) return
   const current = accountRevision
   form.error = ''
+  if (!form.reference) entryNotice.value = ''
   try {
     if (form.reference && confirmed !== true && !await checkEntry()) return
     if (current !== accountRevision || form !== entryForm.value || !hasPerm('finance')) return
     const { payload, direction, verify } = reviewEntry(team, form)
     if (!reviewed('entry', payload, verify, confirmed)) return
     form.busy = true
-    if (!await postEntry(team, wallet, form, payload)) return
+    const reference = await postEntry(team, wallet, form, payload)
+    if (!reference) return
     if (current !== accountRevision || entryForm.value !== form) return
-    entryNotice.value = ''
+    entryNotice.value = tr('{0}已入账，金额 {1}，凭证号 {2}。', direction, formatExactDecimal(payload.amount, payload.currency), reference)
     emit('toast', tr('{0} · {1}已入账', teamLabel(team), direction))
     await refreshWallet()
     if (current === accountRevision && walletHistOpen.value) await loadWalletHistory()
@@ -1236,9 +1250,9 @@ const rateChartSeries = computed(() => {
   const items = rateHistory.value?.items || []
   if (!items.length) return []
   return [
-    { name: tr('RPM (折算/分)'), color: '#0071e3', values: items.map(b => b.rpm ?? b.requests ?? null) },
-    { name: tr('TPM (千 tokens)'), color: '#34c759', values: items.map(b => b.tpm != null && b.tpm >= 0 ? Number((b.tpm / 1000).toFixed(2)) : null) },
-    { name: tr('限流拒绝数'), color: '#ff3b30', values: items.map(b => (b.rejectedRpm ?? 0) + (b.rejectedTpm ?? 0)) },
+    { name: tr('RPM (折算/分)'), color: CHART_COLORS.blue, values: items.map(b => b.rpm ?? b.requests ?? null) },
+    { name: tr('TPM (千 tokens)'), color: CHART_COLORS.green, values: items.map(b => b.tpm != null && b.tpm >= 0 ? Number((b.tpm / 1000).toFixed(2)) : null) },
+    { name: tr('限流拒绝数'), color: CHART_COLORS.red, values: items.map(b => (b.rejectedRpm ?? 0) + (b.rejectedTpm ?? 0)) },
   ]
 })
 
@@ -1327,7 +1341,7 @@ watch([memberPage, memberPageSize], () => {
         <h1>{{ accountsPageMeta.title }}</h1>
         <p>{{ accountsPageMeta.subtitle }}</p>
       </div>
-      <div v-if="tab === 'teams' || tab === 'users' || tab === 'personalModels'" style="display: flex; gap: 8px; flex-shrink: 0">
+      <div v-if="tab === 'teams' || tab === 'users' || tab === 'personalModels'" class="u-flex u-gap-3 u-fixed">
         <ElButton class="btn" @click="tab === 'personalModels' ? personalModels?.refresh() : load()" :disabled="loading">
           <RefreshCw :size="14" :stroke-width="1.8" :class="{ spin: loading }" />
           <span>{{ tr('刷新') }}</span>
@@ -1349,8 +1363,8 @@ watch([memberPage, memberPageSize], () => {
           <h2><Building2 :size="15" /> {{ tr('团队与部门组织架构') }}</h2>
           <div class="sub">{{ tr('按上级部门查看组织层级与成本中心。内部部门只统计用量和采购成本，其他团队按各自的结算方式计费。') }}</div>
         </div>
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
-          <div class="tabs" style="margin: 0">
+        <div class="u-actions-group">
+          <div class="tabs u-m-0">
             <button class="tab-btn" :class="{ active: teamViewMode === 'list' }" type="button" @click="setTeamView('list')">
               <List :size="13" /> {{ tr('分页列表') }}
             </button>
@@ -1377,7 +1391,7 @@ watch([memberPage, memberPageSize], () => {
           :empty-text="adminSession.sitePreset === 'internal' ? tr('暂无部门或团队。') : tr('暂无签约团队。')">
           <ElTableColumn :label="tr('团队名称 / 组织信息')">
             <template #default="{ row: t }">
-              <div style="font-weight: 600; display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+              <div class="u-actions u-semibold u-gap-2">
                 <span>{{ t.name }}</span>
                 <ElTag :type="expiredTeam(t, now) ? 'danger' : t.expiresAt ? 'primary' : 'info'" effect="light" size="small">
                   {{ expiresLabel(t, adminSession.timeZone) }}
@@ -1405,18 +1419,18 @@ watch([memberPage, memberPageSize], () => {
                 :content="showContracts ? '' : tr('原有分组和访问、定价规则仍然生效。')"
                 :disabled="showContracts"
               >
-                <ElTag type="primary" effect="light" size="small" style="margin-right: 6px">
+                <ElTag type="primary" effect="light" size="small" class="u-mr-2">
                   {{ showContracts ? t.pricingGroup || t.groupId : tr('已分组') }}
                 </ElTag>
               </ElTooltip>
               <ElTag v-if="t.memberCount != null || t.members" type="info" effect="light" size="small" class="num">{{ tr('{0} 成员', t.memberCount ?? t.members.length) }}</ElTag>
-              <span v-if="!t.pricingGroup && !t.groupId && t.memberCount == null && !t.members" style="color: var(--text-muted)">—</span>
+              <span v-if="!t.pricingGroup && !t.groupId && t.memberCount == null && !t.members" class="u-muted">—</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('结算方式')">
             <template #default="{ row: t }">
               <ElTag :type="t.billingMode === 'PREPAID' ? 'primary' : 'info'" effect="light" size="small">{{ teamSettlementLabel(t) }}</ElTag>
-              <ElTag v-if="t.wallet?.currency" type="info" effect="light" size="small" class="mono" style="margin-left: 4px">{{ t.wallet.currency }}</ElTag>
+              <ElTag v-if="t.wallet?.currency" type="info" effect="light" size="small" class="mono u-ml-2">{{ t.wallet.currency }}</ElTag>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('管理操作')">
@@ -1431,16 +1445,16 @@ watch([memberPage, memberPageSize], () => {
       </div>
 
       <div v-else class="table-wrap">
-        <ElAlert v-if="orgTreeTruncated" type="warning" :closable="false" show-icon style="margin: 12px 16px 0; width: auto">
+        <ElAlert v-if="orgTreeTruncated" type="warning" :closable="false" show-icon class="u-inset-banner u-width-auto">
           {{ tr('组织树视图最多加载前 {0} 个部门（当前共 {1} 个），其余部门请切换至「分页列表」查阅。', orgTeams.length, orgTreeTotal) }}
         </ElAlert>
         <ElTable class="zw-table" table-layout="auto" :data="orgTreeRows" row-key="team.id"
           :empty-text="orgTreeLoading ? tr('正在加载组织树…') : tr('暂无组织节点。')">
           <ElTableColumn :label="tr('组织层级 / 部门名称')">
             <template #default="{ row }">
-              <div :style="{ paddingLeft: `${row.depth * 22}px`, display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }">
-                <span v-if="row.depth > 0" class="mono" style="color: var(--text-muted)">└─</span>
-                <span style="font-weight: 600">{{ row.team.name }}</span>
+              <div class="department-node u-actions u-gap-2" :style="{ '--depth': row.depth }">
+                <span v-if="row.depth > 0" class="mono u-muted">└─</span>
+                <span class="u-semibold">{{ row.team.name }}</span>
                 <ElTag :type="expiredTeam(row.team, now) ? 'danger' : 'info'" effect="light" size="small">{{ expiresLabel(row.team, adminSession.timeZone) }}</ElTag>
                 <ElTag v-if="row.childCount > 0" type="info" effect="light" size="small" class="num">{{ tr('{0} 子部门', row.childCount) }}</ElTag>
                 <ElTooltip :content="row.team.id" :disabled="!row.team.id">
@@ -1490,16 +1504,16 @@ watch([memberPage, memberPageSize], () => {
           :empty-text="tr('暂无用户。')">
           <ElTableColumn :label="tr('登录名 / 姓名')">
             <template #default="{ row: u }">
-              <div style="font-weight: 600">
+              <div class="u-semibold">
                 {{ u.login }}
-                <span v-if="u.displayName" style="font-weight: 400; color: var(--text-secondary); margin-left: 6px">{{ u.displayName }}</span>
+                <span v-if="u.displayName" class="u-regular u-secondary u-ml-2">{{ u.displayName }}</span>
               </div>
               <div class="mono sub">{{ u.id }}</div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('状态与凭据')">
             <template #default="{ row: u }">
-              <div style="display: flex; gap: 6px; flex-wrap: wrap">
+              <div class="u-flex u-gap-2 u-wrap">
                 <ElTag :type="u.status === 'disabled' ? 'danger' : 'success'" effect="light" size="small">
                   {{ u.status === 'disabled' ? tr('已停用') : tr('正常') }}
                 </ElTag>
@@ -1543,19 +1557,19 @@ watch([memberPage, memberPageSize], () => {
           </div>
         </div>
         <div class="filter-bar">
-          <div class="tabs" style="margin: 0">
+          <div class="tabs u-m-0">
             <button type="button" class="tab-btn" :disabled="orgImportBusy" :class="{ active: orgImportFormat === 'csv' }" @click="orgImportFormat = 'csv'">CSV</button>
             <button type="button" class="tab-btn" :disabled="orgImportBusy" :class="{ active: orgImportFormat === 'json' }" @click="orgImportFormat = 'json'">JSON</button>
           </div>
           <ElButton class="btn btn-sm" :disabled="orgImportBusy" @click="loadOrgSample('csv')">{{ tr('载入 CSV 示例') }}</ElButton>
           <ElButton class="btn btn-sm" :disabled="orgImportBusy" @click="loadOrgSample('json')">{{ tr('载入 JSON 示例') }}</ElButton>
-          <label class="btn btn-sm" style="cursor: pointer">
+          <label class="btn btn-sm u-clickable">
             {{ tr('选择文件') }}
-            <input type="file" accept=".csv,.json,text/csv,application/json" :disabled="orgImportBusy" style="display: none" @change="onOrgFileSelected" />
+            <input type="file" accept=".csv,.json,text/csv,application/json" :disabled="orgImportBusy" class="u-hidden" @change="onOrgFileSelected" />
           </label>
         </div>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+      <div class="card-body u-stack u-gap-4">
         <ElAlert v-if="internalSite" type="info" :closable="false" show-icon>
           {{ tr('新建内部部门时，在 team 行将 internalUse 设为 true。新部门只统计用量和采购成本，无需充值或设置售价。省略标记时新团队默认预付，既有团队保留原结算方式。') }}
         </ElAlert>
@@ -1571,7 +1585,7 @@ watch([memberPage, memberPageSize], () => {
         <ElAlert v-if="internalSite" type="warning" :closable="false" show-icon>
           {{ tr('请先预检并核对部门和成员。已向全部团队开放的模型也适用于符合条件的新部门，成员调用会产生采购成本。') }}
         </ElAlert>
-        <div style="display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px">
+        <div class="u-flex u-wrap u-end u-gap-3">
           <ElButton native-type="button" :disabled="!orgImportReady" @click="runOrgImport(true)">
             {{ orgImportBusy ? tr('处理中…') : tr('预检') }}
           </ElButton>
@@ -1579,7 +1593,7 @@ watch([memberPage, memberPageSize], () => {
             {{ orgImportBusy ? tr('提交中…') : tr('正式整批提交') }}
           </ElButton>
         </div>
-        <div v-if="orgImportResult" style="display: flex; flex-direction: column; gap: 10px">
+        <div v-if="orgImportResult" class="u-stack u-gap-3">
           <ElAlert :type="orgImportResult.dryRun ? 'info' : 'success'" :closable="false" show-icon>
             <strong>{{ orgImportResult.dryRun ? tr('预检通过（尚未保存）') : tr('正式导入已提交') }}</strong> {{ tr('· 共 {0} 行', orgImportResult.rowCount) }}
           </ElAlert>
@@ -1611,13 +1625,13 @@ watch([memberPage, memberPageSize], () => {
     <div v-else class="card">
       <div class="card-header">
         <div>
-          <h3 style="display: inline-flex; align-items: center; gap: 6px"><KeyRound :size="15" /><span>{{ tr('API Key 归属反查与 10 秒窗口速率追踪') }}</span></h3>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('用于线上报障或 429 限流排查：反查 Key 归属用户与团队，并查看最近 3 天内按 10 秒对齐的 RPM / TPM 曲线。') }}</div>
+          <h3 class="u-inline-row-group"><KeyRound :size="15" /><span>{{ tr('API Key 归属反查与 10 秒窗口速率追踪') }}</span></h3>
+          <div class="u-caption u-mt-1">{{ tr('用于线上报障或 429 限流排查：反查 Key 归属用户与团队，并查看最近 3 天内按 10 秒对齐的 RPM / TPM 曲线。') }}</div>
         </div>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
-        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-          <ElInput v-model="lookupKeyId" class="mono" style="width: 280px" :placeholder="tr('输入 Key ID（如 key-uuid）')" autocomplete="off" />
+      <div class="card-body u-stack u-gap-4">
+        <div class="u-actions-group">
+          <ElInput v-model="lookupKeyId" class="mono u-w-entity" :placeholder="tr('输入 Key ID（如 key-uuid）')" autocomplete="off" />
           <TimeRangePicker
             v-model="rateRange"
             align="left"
@@ -1636,7 +1650,7 @@ watch([memberPage, memberPageSize], () => {
 
         <ElAlert v-if="keyOwner" type="info" :closable="false" show-icon>
           <div class="key-owner-row">
-            <div style="display: flex; flex-wrap: wrap; gap: 14px">
+            <div class="u-flex u-wrap u-gap-4">
               <span><strong>{{ tr('Key ID：') }}</strong><code class="mono">{{ keyOwner.keyId || lookupKeyId }}</code></span>
               <span><strong>{{ tr('所属用户：') }}</strong>{{ keyOwner.login || '—' }} (<code class="mono">{{ keyOwner.userId || '—' }}</code>)</span>
               <span><strong>{{ tr('所属团队：') }}</strong>{{ keyOwner.diagnostic ? tr('系统诊断团队') : keyOwner.teamName || '—' }}
@@ -1648,15 +1662,15 @@ watch([memberPage, memberPageSize], () => {
                 <span class="sub">{{ keyOwner.revoked ? tr('此 Key 已撤销') : tr('仅双方都允许且模型已发布转换线路时才可转换。') }}</span>
               </span>
             </div>
-            <div style="display: flex; gap: 6px; flex-wrap: wrap">
+            <div class="u-flex u-gap-2 u-wrap">
               <ElButton class="btn btn-sm" @click="openOwnedTeamModal">{{ tr('打开团队设置 / 调限速') }}</ElButton>
               <ElButton v-if="hasPerm('audit')" class="btn btn-sm" @click="hasPerm('audit') && emit('navigate', 'observability', { teamId: keyOwner.teamId, ...resolveTimeRange(rateRange, { timeZone: adminSession.timeZone }) })">{{ tr('去全链路排查') }} <ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
             </div>
           </div>
         </ElAlert>
 
-        <div v-if="rateHistory" style="display: flex; flex-direction: column; gap: 12px">
-          <div style="font-size: 12px; color: var(--text-muted)">
+        <div v-if="rateHistory" class="u-stack u-gap-4">
+          <div class="u-caption">
             {{ tr('统计窗口：') }}<span class="mono">{{ fmtTime(rateHistory.from) }}</span> ~ <span class="mono">{{ fmtTime(rateHistory.to) }}</span>
             {{ tr('· 粒度 {0} 秒 · 共 {1} 个桶', rateHistory.bucketSeconds || 10, (rateHistory.items || []).length) }}
           </div>
@@ -1712,8 +1726,8 @@ watch([memberPage, memberPageSize], () => {
         <div class="modal-header team-header">
           <div class="team-heading">
             <h3>{{ teamLabel(selectedTeam) }} <ElTag v-if="selectedTeam.diagnostic" type="primary" effect="light" size="small">{{ tr('内置') }}</ElTag></h3>
-            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px">
-              <span class="mono" style="color: var(--text-muted)">{{ selectedTeam.id }}</span>
+            <div class="u-actions-group u-mt-1">
+              <span class="mono u-muted">{{ selectedTeam.id }}</span>
               <ElTag :type="expiredTeam(selectedTeam, now) ? 'danger' : 'primary'" effect="light" size="small">{{ expiresLabel(selectedTeam, adminSession.timeZone) }}</ElTag>
               <ElTag v-if="selectedTeam.costCenter" type="info" effect="light" size="small" class="mono">{{ tr('成本中心 {0}', selectedTeam.costCenter) }}</ElTag>
               <ElTag v-if="selectedTeam.orgDepth > 0" type="primary" effect="light" size="small">{{ tr('层级 L{0}', selectedTeam.orgDepth) }}</ElTag>
@@ -1752,7 +1766,7 @@ watch([memberPage, memberPageSize], () => {
                     :aria-label="tr('到期时间（{0}）', adminSession.timeZone)"
                     :disabled="savingExpiry"
                     :teleported="false"
-                    style="width: min(220px, 100%); --el-date-editor-width: min(220px, 100%)"
+                    class="u-date-filter"
                   />
                   <span class="field-focus-tip">{{ tr('时区：{0}', adminSession.timeZone) }}</span>
                 </div>
@@ -1775,8 +1789,8 @@ watch([memberPage, memberPageSize], () => {
           <ElAlert v-if="selectedTeam.internalUse" type="info" :closable="false" show-icon>{{ internalDepartmentLimits() }}</ElAlert>
           <section v-else-if="canReadWallet" class="card" data-team-section="wallet" tabindex="-1">
             <div class="card-header">
-              <h3 style="display: inline-flex; align-items: center; gap: 6px"><Wallet :size="15" :stroke-width="1.8" /><span>{{ tr('钱包与结算方式') }}</span></h3>
-              <div v-if="hasPerm('finance') && selectedWallet" style="display: flex; gap: 6px">
+              <h3 class="u-inline-row-group"><Wallet :size="15" :stroke-width="1.8" /><span>{{ tr('钱包与结算方式') }}</span></h3>
+              <div v-if="hasPerm('finance') && selectedWallet" class="u-flex u-gap-2">
                 <ElButton v-for="mode in ['PREPAID', 'POSTPAID']" :key="mode" class="btn btn-sm" :class="{ 'btn-primary': selectedWallet.billingMode === mode }"
                   :disabled="!!entryForm?.reference || walletBusy" @click="switchBillingMode(mode)">{{ mode === 'PREPAID' ? tr('预付') : tr('后付') }}</ElButton>
               </div>
@@ -1790,7 +1804,7 @@ watch([memberPage, memberPageSize], () => {
                 </div>
               </ElAlert>
             </div>
-            <div v-else class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+            <div v-else class="card-body u-stack u-gap-4">
               <ElAlert v-if="walletReview?.kind === 'mode'" type="warning" :closable="false" show-icon role="alert" class="wallet-review-alert">
                 <div class="wallet-review">
                   <span>{{ walletReview.message }}</span>
@@ -1799,14 +1813,14 @@ watch([memberPage, memberPageSize], () => {
                 </div>
               </ElAlert>
               <template v-if="selectedWallet.billingMode === 'PREPAID'">
-                <div class="num" style="display: flex; gap: 16px; flex-wrap: wrap">
+                <div class="num u-flex u-gap-5 u-wrap">
                   <span>{{ tr('币种：') }}<strong>{{ selectedWallet.currency }}</strong></span>
                   <span :title="formatExactDecimal(selectedWallet.balance, selectedWallet.currency)">{{ tr('余额：') }}<strong>{{ formatSummaryMoney(selectedWallet.balance, selectedWallet.currency) }}</strong></span>
                   <span :title="formatExactDecimal(selectedWallet.reserved, selectedWallet.currency)">{{ tr('冻结：') }}<strong>{{ formatSummaryMoney(selectedWallet.reserved, selectedWallet.currency) }}</strong></span>
-                  <span :title="formatExactDecimal(selectedWallet.available, selectedWallet.currency)">{{ tr('可用：') }}<strong style="color: var(--accent)">{{ formatSummaryMoney(selectedWallet.available, selectedWallet.currency) }}</strong></span>
+                  <span :title="formatExactDecimal(selectedWallet.available, selectedWallet.currency)">{{ tr('可用：') }}<strong class="u-accent">{{ formatSummaryMoney(selectedWallet.available, selectedWallet.currency) }}</strong></span>
                 </div>
                 <div v-if="hasPerm('finance')" class="wallet-fields">
-                  <label for="wallet-reserve-mode" style="font-size: 12.5px; color: var(--text-secondary)">{{ tr('预付冻结模式：') }}</label>
+                  <label for="wallet-reserve-mode" class="u-size-12 u-secondary">{{ tr('预付冻结模式：') }}</label>
                   <ElSelect
                     id="wallet-reserve-mode"
                     v-model="reserveModeForm"
@@ -1841,6 +1855,9 @@ watch([memberPage, memberPageSize], () => {
                   <ElButton class="btn" :disabled="walletBusy || !!entryForm?.reference || creditForm.action === 'keep' || (creditForm.action === 'set' && !creditForm.creditLimit.trim())" @click="savePostpaidCredit()">{{ tr('更新授信上限') }}</ElButton>
                   <ContextTip :title="tr('后付额度与调用规则')" :summary="tr('取消上限需再次确认。设定额度后将按可用授信做预算冻结。')" :sections="postpaidCreditTipSections" :width="420" />
                 </div>
+                <ElAlert v-if="creditPreview && walletReview?.kind !== 'credit'" type="info" :closable="false" show-icon role="status">
+                  <span class="num u-break-all">{{ creditPreview }}</span>
+                </ElAlert>
 
                 <ElAlert v-if="walletReview?.kind === 'credit'" type="warning" :closable="false" show-icon role="alert" class="wallet-review-alert">
                   <div class="wallet-review">
@@ -1856,7 +1873,7 @@ watch([memberPage, memberPageSize], () => {
               <form v-if="hasPerm('finance') && entryForm" class="wallet-entry" @submit.prevent="bookEntry()">
                 <ElAlert v-if="entryNotice" type="info" :closable="false" show-icon role="status">{{ entryNotice }}</ElAlert>
                 <ElAlert v-if="entryForm.reenter" type="warning" :closable="false" show-icon role="status">
-                  {{ tr('上次提交结果未确认。请先核对流水 {0}，如需重试，请重新填写原金额、币种和原因。登记另一笔请先重置。', entryForm.reference) }}
+                  {{ tr('上次提交结果未确认，请先回查原凭证号 {0}。如需重试，请重填原金额、币种和原因。', entryForm.reference) }}
                 </ElAlert>
                 <div class="wallet-fields">
                   <div class="field">
@@ -1873,15 +1890,15 @@ watch([memberPage, memberPageSize], () => {
                     <label for="wallet-entry-reason">{{ tr('原因') }}</label>
                     <ElInput id="wallet-entry-reason" v-model="entryForm.reason" required maxlength="1000" :disabled="walletBusy || (!!entryForm.reference && !entryForm.reenter)" :placeholder="tr('入账说明或银行流水号')" />
                   </div>
-                  <ElButton class="btn btn-primary" native-type="submit" :disabled="walletBusy || walletReview?.kind === 'entry'">
+                  <ElButton v-if="entryForm.reference" class="btn btn-primary" :disabled="walletBusy" @click="checkEntry">{{ tr('按原凭证回查') }}</ElButton>
+                  <ElButton class="btn" :class="{ 'btn-primary': !entryForm.reference }" native-type="submit" :disabled="walletBusy || walletReview?.kind === 'entry'">
                     {{ entryForm.busy ? tr('提交中…') : entryForm.reference ? tr('原号重试') : entryForm.prepaid ? tr('人工入账') : tr('登记回款') }}
                   </ElButton>
-                  <ElButton v-if="entryForm.reference" class="btn" :disabled="walletBusy" @click="checkEntry">{{ tr('核对原流水') }}</ElButton>
                   <ElButton class="btn" :disabled="walletBusy" @click="resetEntry()">{{ tr('重置') }}</ElButton>
                 </div>
                 <ElAlert v-if="walletReview?.kind === 'entry' || walletReview?.kind === 'reset'" type="warning" :closable="false" show-icon role="alert" class="wallet-review-alert">
                   <div class="wallet-review">
-                    <strong v-if="entryForm.reference">{{ tr('原流水号 {0}', entryForm.reference) }}</strong>
+                    <strong v-if="entryForm.reference">{{ tr('原凭证号 {0}', entryForm.reference) }}</strong>
                     <span>{{ walletReview.message }}</span>
                     <ElButton class="btn btn-sm" @click="walletReview = null">{{ walletReview.kind === 'reset' ? tr('保留原号') : tr('返回修改') }}</ElButton>
                     <ElButton v-if="walletReview.kind === 'reset'" class="btn btn-sm btn-danger" :disabled="walletBusy" @click="resetEntry(true)">{{ tr('确认重置') }}</ElButton>
@@ -1890,9 +1907,11 @@ watch([memberPage, memberPageSize], () => {
                 </ElAlert>
                 <ElAlert v-if="entryForm.error" type="error" :closable="false" show-icon role="alert" class="wallet-review-alert">
                   {{ entryForm.error }}
-                  <span v-if="entryForm.reference">{{ tr('请先核对流水 {0}。重试会复用此流水号和原始内容。', entryForm.reference) }}</span>
+                  <span v-if="entryForm.reference">{{ tr('请先回查原凭证号 {0}。重试会复用原号和原始内容。', entryForm.reference) }}</span>
                 </ElAlert>
               </form>
+
+              <WalletEntryLookup :key="selectedTeam.id" :team-id="selectedTeam.id" />
 
               <!-- Wallet Ledger & Reservations Toggle -->
               <div>
@@ -1900,8 +1919,8 @@ watch([memberPage, memberPageSize], () => {
                   {{ walletHistOpen ? tr('收起钱包流水与冻结明细') : tr('查看钱包流水与预付冻结明细') }}
                 </ElButton>
               </div>
-              <div v-if="walletHistOpen" id="wallet-history" style="display: flex; flex-direction: column; gap: 10px; border-top: 1px solid var(--border-subtle); padding-top: 10px">
-                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+              <div v-if="walletHistOpen" id="wallet-history" class="u-stack u-gap-3 u-top-divider u-pt-3">
+                <div class="u-actions-group">
                   <button class="tab-btn" :class="{ active: walletHistTab === 'entries' }" type="button" :disabled="!!holdReview" @click="walletHistTab = 'entries'">{{ tr('资金流水 ({0})', walletPages.entries.total) }}</button>
                   <button class="tab-btn" :class="{ active: walletHistTab === 'reservations' }" type="button" @click="walletHistTab = 'reservations'">{{ tr('预扣冻结 ({0})', walletPages.reservations.total) }}</button>
                   <TimeRangePicker
@@ -1942,12 +1961,12 @@ watch([memberPage, memberPageSize], () => {
                     :empty-text="tr('该时间段内无流水记录。')">
                     <ElTableColumn :label="tr('类型')">
                       <template #default="{ row: en }">
-                        <ElTag type="info" effect="light" size="small">{{ en.kind }}</ElTag>
+                        <ElTag type="info" effect="light" size="small">{{ entryDirection(en) }}</ElTag>
                       </template>
                     </ElTableColumn>
                     <ElTableColumn :label="tr('关联单号 / 请求')">
                       <template #default="{ row: en }">
-                        <div class="mono" style="font-size: 11.5px">
+                        <div class="mono u-size-12">
                           <button v-if="en.requestId && hasPerm('audit')" class="link-btn mono" type="button" @click="inspectWalletRequest(en)">{{ tr('全链路诊断 · {0}', en.requestId) }} <ArrowUpRight :size="14" aria-hidden="true" /></button>
                           <ElTooltip v-else-if="en.requestId" :content="tr('复制请求号')">
                             <button class="link-btn mono" type="button" @click="copyText(en.requestId)">{{ en.requestId }} <Copy :size="13" /></button>
@@ -1958,7 +1977,7 @@ watch([memberPage, memberPageSize], () => {
                     </ElTableColumn>
                     <ElTableColumn :label="tr('金额')">
                       <template #default="{ row: en }">
-                        <div class="num" style="white-space: nowrap">
+                        <div class="num u-nowrap">
                           <ElTooltip :content="formatExactDecimal(en.amount, en.currency || selectedWallet?.currency || 'CNY')">
                             <span>{{ formatChargeMoney(en.amount, en.currency || selectedWallet?.currency || 'CNY', { sentinelUnknown: false }) }}</span>
                           </ElTooltip>
@@ -1969,11 +1988,11 @@ watch([memberPage, memberPageSize], () => {
                       </template>
                     </ElTableColumn>
                     <ElTableColumn :label="tr('原因')">
-                      <template #default="{ row: en }"><div style="font-size: 12px">{{ en.reason || '—' }}</div></template>
+                      <template #default="{ row: en }"><div class="u-size-12">{{ en.reason || '—' }}</div></template>
                     </ElTableColumn>
                     <ElTableColumn :label="tr('时间')">
                       <template #default="{ row: en }">
-                        <div class="num" style="white-space: nowrap">{{ fmtTime(en.createTime || en.createdAt) }}</div>
+                        <div class="num u-nowrap">{{ fmtTime(en.createTime || en.createdAt) }}</div>
                       </template>
                     </ElTableColumn>
                   </ElTable>
@@ -1994,7 +2013,7 @@ watch([memberPage, memberPageSize], () => {
                           </ElAlert>
                         </template>
                         <template v-else>
-                          <div class="mono" style="font-size: 11.5px">
+                          <div class="mono u-size-12">
                             <button v-if="hasPerm('audit')" class="link-btn mono" type="button" @click="inspectWalletRequest(rs)">{{ tr('全链路诊断 · {0}', rs.requestId) }} <ArrowUpRight :size="14" aria-hidden="true" /></button>
                             <ElTooltip v-else :content="tr('复制请求号')">
                               <button class="link-btn mono" type="button" @click="copyText(rs.requestId)">{{ rs.requestId }} <Copy :size="13" /></button>
@@ -2023,7 +2042,7 @@ watch([memberPage, memberPageSize], () => {
                     <ElTableColumn :label="tr('操作')">
                       <template #default="{ row: { item: rs } }">
                         <ElButton v-if="rs.state === 'held' && hasPerm('finance')" class="btn btn-sm btn-danger" :disabled="walletBusy || walletHistLoading || !!holdReview" @click="reviewHold(rs)">{{ tr('释放冻结') }}</ElButton>
-                        <span v-else style="color: var(--text-muted)">—</span>
+                        <span v-else class="u-muted">—</span>
                       </template>
                     </ElTableColumn>
                   </ElTable>
@@ -2039,9 +2058,9 @@ watch([memberPage, memberPageSize], () => {
           <template #limits>
           <section class="card" data-team-section="limits" tabindex="-1">
             <div class="card-header">
-              <h3 style="display: inline-flex; align-items: center; gap: 6px"><Gauge :size="15" /><span>{{ selectedTeam.internalUse ? tr('部门限速') : tr('团队级 RPM / TPM 速率上限') }}</span></h3>
+              <h3 class="u-inline-row-group"><Gauge :size="15" /><span>{{ selectedTeam.internalUse ? tr('部门限速') : tr('团队级 RPM / TPM 速率上限') }}</span></h3>
             </div>
-            <div class="card-body" style="display: flex; flex-direction: column; gap: 8px">
+            <div class="card-body u-stack u-gap-3">
               <ElAlert v-if="!teamRatesKnown" type="warning" :closable="false" show-icon>{{ tr('读取失败，请检查当前权限或刷新。') }}</ElAlert>
               <div v-else class="team-rates">
                 <div class="field">
@@ -2068,9 +2087,9 @@ watch([memberPage, memberPageSize], () => {
             <div class="card-header">
               <h3>{{ selectedTeam.internalUse ? tr('部门成员与权限 ({0})', memberTotal) : tr('团队成员与权限 ({0})', memberTotal) }}</h3>
             </div>
-            <div class="card-body" style="display: flex; flex-direction: column; gap: 10px">
+            <div class="card-body u-stack u-gap-3">
               <p class="sub">{{ tr('{0}可查看本组 Key 清单和操作记录，管理业务池偏好和协议转换。增删成员、变更角色仍由运营后台办理。', memberAdminRole) }}</p>
-              <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+              <div class="u-actions-group">
                 <div class="member-choice">
                   <CatalogPicker :key="selectedTeam.id" v-model="addMemberUserId" :label="tr('选择门户用户')"
                     name-first :items="memberOptions" :load-page="memberPageOptions" :disabled="addingMember || !!newMemberTarget || !hasPerm('accounts')"
@@ -2108,25 +2127,25 @@ watch([memberPage, memberPageSize], () => {
                         <div v-if="impactMember === m.id" :id="'impact-' + m.id">
                           <KeyImpactDialog :team="selectedTeam" :user="m" @applied="impactApplied" @back="backFromPanel" @busy="impactBusy = $event" />
                         </div>
-                        <div v-if="editingMemberRateId === m.id" :id="'member-rate-' + m.id" style="background: var(--surface-subtle)">
+                        <div v-if="editingMemberRateId === m.id" :id="'member-rate-' + m.id" class="u-subtle">
                           <span v-if="memberRateLoading" role="status">{{ tr('加载中…') }}</span>
-                          <div v-else style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-                            <span style="font-size: 12px; font-weight: 600">{{ tr('{0} 限速：', m.login) }}</span>
-                            <ElInput v-model="memberRateForm.rpmLimit" class="num" type="number" min="-1" style="width: 140px" :placeholder="tr('RPM (空=不限)')" />
-                            <ElInput v-model="memberRateForm.tpmLimit" class="num" type="number" min="-1" style="width: 160px" :placeholder="tr('TPM (空=不限)')" />
+                          <div v-else class="u-actions-group">
+                            <span class="u-size-12 u-semibold">{{ tr('{0} 限速：', m.login) }}</span>
+                            <ElInput v-model="memberRateForm.rpmLimit" class="num u-w-short" type="number" min="-1" :placeholder="tr('RPM (空=不限)')" />
+                            <ElInput v-model="memberRateForm.tpmLimit" class="num u-w-term" type="number" min="-1" :placeholder="tr('TPM (空=不限)')" />
                             <ElButton class="btn btn-sm btn-primary" @click="saveMemberRates(m.id)">{{ tr('保存') }}</ElButton>
                             <ElButton class="btn btn-sm" @click="editingMemberRateId = ''">{{ tr('取消') }}</ElButton>
                           </div>
                         </div>
                       </template>
                       <template v-else>
-                        <div style="font-weight: 500">
+                        <div class="u-medium">
                           <div>
                             {{ m.login }}
-                            <span v-if="m.displayName" style="font-weight: 400; color: var(--text-secondary); margin-left: 4px">{{ m.displayName }}</span>
-                            <ElTag v-if="m.status" :type="m.status === 'disabled' ? 'danger' : 'success'" effect="light" size="small" style="margin-left: 6px">{{ m.status === 'disabled' ? tr('已停用') : tr('正常') }}</ElTag>
+                            <span v-if="m.displayName" class="u-regular u-secondary u-ml-2">{{ m.displayName }}</span>
+                            <ElTag v-if="m.status" :type="m.status === 'disabled' ? 'danger' : 'success'" effect="light" size="small" class="u-ml-2">{{ m.status === 'disabled' ? tr('已停用') : tr('正常') }}</ElTag>
                           </div>
-                          <div class="mono" style="font-size: 11px; color: var(--text-muted)">{{ m.id }}</div>
+                          <div class="mono u-caption">{{ m.id }}</div>
                         </div>
                       </template>
                     </template>
@@ -2146,8 +2165,8 @@ watch([memberPage, memberPageSize], () => {
                   </ElTableColumn>
                   <ElTableColumn :label="tr('成员限速 / 移出')">
                     <template #default="{ row: { item: m } }">
-                      <div style="white-space: nowrap">
-                        <ElButton class="btn btn-sm" style="margin-right: 6px" :aria-expanded="editingMemberRateId === m.id" :aria-controls="'member-rate-' + m.id" @click="openMemberRate(m)">
+                      <div class="u-nowrap">
+                        <ElButton class="btn btn-sm u-mr-2" :aria-expanded="editingMemberRateId === m.id" :aria-controls="'member-rate-' + m.id" @click="openMemberRate(m)">
                           <Gauge :size="12" /> <span>{{ tr('成员限速') }}</span>
                         </ElButton>
                         <ElButton v-if="hasPerm('accounts')" class="btn btn-sm btn-danger" :disabled="impactBusy || membersLoading" :aria-expanded="impactMember === m.id" :aria-controls="'impact-' + m.id" @click="inspectMember(m, $event)">{{ selectedTeam.internalUse ? tr('移出部门') : tr('移出团队') }}</ElButton>
@@ -2226,7 +2245,7 @@ watch([memberPage, memberPageSize], () => {
           </ElButton>
         </div>
         <div class="modal-body">
-          <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+          <div class="u-actions-group">
             <ElTag :type="userDetail.status === 'disabled' ? 'danger' : 'success'" effect="light" size="small">
               {{ userDetail.status === 'disabled' ? tr('已停用') : tr('正常使用中') }}
             </ElTag>
@@ -2239,7 +2258,7 @@ watch([memberPage, memberPageSize], () => {
             <span v-if="userDetail.disabledAt && !String(userDetail.disabledAt).startsWith('1970-')"> {{ tr('· 停用时间 {0}', fmtTime(userDetail.disabledAt)) }}</span>
           </ElAlert>
 
-          <form style="display: flex; flex-direction: column; gap: 10px" @submit.prevent="saveUserProfile">
+          <form class="u-stack u-gap-3" @submit.prevent="saveUserProfile">
             <div class="form-grid">
               <div class="field">
                 <label>{{ tr('展示姓名') }}</label>
@@ -2259,14 +2278,14 @@ watch([memberPage, memberPageSize], () => {
                 <ElInput v-model="userProfileForm.phone" class="mono" :placeholder="tr('如：{0}', '+8613800138000')" />
               </div>
             </div>
-            <div style="display: flex; justify-content: flex-end">
+            <div class="u-flex u-end">
               <ElButton class="btn btn-primary btn-sm" native-type="submit" :disabled="userBusy">
                 <Save :size="13" /> {{ userBusy ? tr('保存中…') : tr('保存资料') }}
               </ElButton>
             </div>
           </form>
 
-          <div style="border-top: 1px solid var(--border-subtle); padding-top: 12px; display: flex; flex-direction: column; gap: 8px">
+          <div class="u-stack u-top-divider u-pt-4 u-gap-3">
             <template v-if="userDetail.status !== 'disabled'">
               <ElAlert type="warning" :closable="false" show-icon>
                 {{ tr('停用账号将在同一事务内撤销该用户的门户与运营会话、普通与诊断 API Key 及路由亲和记录，并停用关联运营资格。') }}
@@ -2285,7 +2304,7 @@ watch([memberPage, memberPageSize], () => {
               <ElAlert type="info" :closable="false" show-icon>
                 {{ tr('恢复门户账号后，先前已撤销的会话与 API Key 仍保持失效；{0}', userDetail.operatorLinked ? tr('该用户关联的运营资格不会自动恢复，须由安全管理员单独恢复。') : tr('用户重新登录后可签发新 Key。')) }}
               </ElAlert>
-              <div style="display: flex; justify-content: flex-end">
+              <div class="u-flex u-end">
                 <ElButton class="btn btn-primary" :disabled="userBusy" @click="restoreUser">
                   {{ tr('恢复门户账号') }}
                 </ElButton>
@@ -2301,40 +2320,40 @@ watch([memberPage, memberPageSize], () => {
 </template>
 
 <style scoped>
-.team-conversion { margin: 10px 16px 0; }
+.department-node { padding-left: calc(var(--depth) * var(--space-6)); }
+.team-conversion { margin: var(--space-3) var(--space-5) 0; }
 .modal-body > .card { flex-shrink: 0; }
-.modal-header { flex-wrap: wrap; gap: 8px; }
+.modal-header { flex-wrap: wrap; gap: var(--space-3); }
 .modal-header > div { min-width: 0; overflow-wrap: anywhere; }
 .team-header { flex-wrap: nowrap; align-items: flex-start; }
 .team-heading { flex: 1 1 auto; min-width: 0; }
 .team-heading :is(.mono, .el-tag) { white-space: normal; overflow-wrap: anywhere; }
-.team-actions { display: flex; flex: none; align-items: center; gap: 8px; }
-.built-in-teams { margin: 12px 16px; width: auto; }
-.diagnostic-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.team-actions { display: flex; flex: none; align-items: center; gap: var(--space-3); }
+.built-in-teams { margin: var(--space-4) var(--space-5); width: auto; }
+.diagnostic-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
 .diagnostic-row :deep(.el-tag) { margin-right: auto; }
-.key-owner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-@media (max-width: 540px) {
+.key-owner-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4); }
+@media (width < 600px) {
   .team-actions .btn span { display: none; }
 }
-.expiry-fields { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+.expiry-fields { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); }
 .expiry-fields .field { width: 100%; margin: 0; }
 .expiry-fields input { max-width: 100%; }
-.expiry-actions { display: flex; align-items: center; gap: 8px; }
-.wallet-fields { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.team-search-input { width: 220px; }
+.expiry-actions { display: flex; align-items: center; gap: var(--space-3); }
+.wallet-fields { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
 .member-search-input { width: 220px; }
-.team-meta-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 3px; }
-.team-id-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-muted); padding: 0; }
-.team-id-chip:hover { color: var(--accent); }
+.team-meta-row { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-top: var(--space-1); }
+.team-id-chip { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-muted); padding: 0; }
+.team-id-chip:hover { color: var(--accent-soft-text); }
 .wallet-fields .num { width: 168px; }
 .wallet-fields .wallet-select { width: min(210px, 100%); }
 .wallet-state-select { width: min(170px, 100%); }
-.member-admin-switch { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; }
+.member-admin-switch { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); }
 .member-admin-switch label { cursor: pointer; }
 .wallet-fields .currency { width: 80px; }
 .wallet-fields .reason { flex: 1 1 180px; }
-.wallet-review-alert { margin-top: 8px; }
-.wallet-review { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; white-space: normal; overflow-wrap: anywhere; }
+.wallet-review-alert { margin-top: var(--space-3); }
+.wallet-review { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); white-space: normal; overflow-wrap: anywhere; }
 .wallet-review > span, .wallet-review > strong { flex: 1 0 100%; white-space: pre-line; }
 .wallet-review .btn, .wallet-fields .btn { white-space: normal; }
 .hold-review, .account-dialog :deep(.member-impact) {
@@ -2344,16 +2363,16 @@ watch([memberPage, memberPageSize], () => {
   white-space: normal;
 }
 .zw-table :deep(.returned-request td) { background: var(--surface-subtle); }
-.account-dialog .card-header, .account-dialog .modal-footer { flex-wrap: wrap; gap: 8px; }
+.account-dialog .card-header, .account-dialog .modal-footer { flex-wrap: wrap; gap: var(--space-3); }
 .member-choice { flex: 1 1 228px; min-width: 0; }
-.team-rates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.team-rates { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-3); }
 .team-rates .field { flex: 1 1 150px; }
 .team-rates .btn { margin-inline-start: auto; }
-.disable-account { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-start; gap: 8px; }
-.disable-reason { display: grid; flex: 1 1 288px; min-width: 0; gap: 4px; color: var(--text-secondary); font-size: 12px; }
+.disable-account { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-start; gap: var(--space-3); }
+.disable-reason { display: grid; flex: 1 1 288px; min-width: 0; gap: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-12); }
 form .wallet-fields { align-items: flex-end; }
-.wallet-fields label { font-size: 12px; color: var(--text-secondary); }
-@media (max-width: 520px) {
+.wallet-fields label { font-size: var(--font-size-12); color: var(--text-secondary); }
+@media (width < 600px) {
   .wallet-fields .field:has(input[inputmode="decimal"]), .wallet-fields .el-input.num { width: 100%; }
 }
 </style>

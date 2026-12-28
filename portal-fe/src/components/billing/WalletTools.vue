@@ -196,16 +196,16 @@ watch(() => props.active, active => {
 </script>
 
 <template>
-  <div v-if="active && (showCheckin || canManageLowBalance)" class="wallet-tools-grid"
-    :class="{ 'wallet-tools-single': !canManageLowBalance || !showCheckin }" style="margin-bottom: 16px">
+  <div v-if="active && (showCheckin || canManageLowBalance)" class="wallet-tools-grid u-mb-5"
+    :class="{ 'wallet-tools-single': !canManageLowBalance || !showCheckin }">
     <!-- Daily Check-in Bonus Card -->
     <section v-if="showCheckin" class="card wallet-tool-card">
       <div class="card-header">
-        <h2 style="display: inline-flex; align-items: center; gap: 6px">
-          <CalendarCheck2 :size="15" style="color: var(--accent)" />
+        <h2 class="u-inline-row-group">
+          <CalendarCheck2 :size="15" class="u-accent" />
           <span>{{ tr('每日签到送赠金') }}</span>
         </h2>
-        <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+        <div class="u-actions u-gap-2">
           <ElTag size="small" v-if="checkinData" :type="checkinData.enabled ? 'primary' : 'info'">
             <template v-if="checkinData.enabled">
               <ElTooltip :content="formatExactDecimal(checkinData.minAmount, checkinData.currency)"><span>{{ formatSummaryMoney(checkinData.minAmount, checkinData.currency) }}</span></ElTooltip>
@@ -221,8 +221,8 @@ watch(() => props.active, active => {
         <div v-if="checkinLoading && !checkinData" class="hint">{{ tr('正在读取签到状态…') }}</div>
         <template v-else-if="checkinData">
           <div class="checkin-status-row">
-            <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
-              <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+            <div class="u-stack u-gap-2 u-min-w-zero">
+              <div class="u-actions u-gap-2">
                 <ElTag size="small"
                   :type="checkinData.signedToday ? 'success' : (checkinData.enabled && checkinData.currencyMatches ? 'primary' : 'info')">
                   {{ checkinData.signedToday ? tr('今日已签到') : checkinData.enabled ? tr('今日待领取') : tr('活动未开启') }}
@@ -240,7 +240,7 @@ watch(() => props.active, active => {
               </div>
             </div>
             <ElButton
-              class="btn btn-primary" style="white-space: nowrap; flex-shrink: 0"
+              class="btn btn-primary u-nowrap u-fixed"
               :disabled="!checkinData.enabled || checkinData.signedToday || !checkinData.currencyMatches || checkinClaiming"
               @click="submitClaimCheckin">
               <CalendarCheck2 :size="14" />
@@ -257,12 +257,12 @@ watch(() => props.active, active => {
             @error="checkinError = $event"
           />
 
-          <ElAlert :closable="false" show-icon type="error" v-if="checkinError" style="margin: 0">{{ checkinError }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="checkinError" class="u-m-0">{{ checkinError }}</ElAlert>
 
           <div v-if="(checkinData.records || []).length" class="checkin-history">
             <div class="checkin-history-head">
-              <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary)">{{ tr('近 30 天签到记录（{0} 条）', [checkinData.records.length]) }}</span>
-              <ElButton link v-if="checkinData.records.length > 4" class="link-btn" style="font-size: 12px"
+              <span class="u-size-12 u-semibold u-secondary">{{ tr('近 30 天签到记录（{0} 条）', [checkinData.records.length]) }}</span>
+              <ElButton link v-if="checkinData.records.length > 4" class="link-btn u-size-12"
                 :aria-expanded="showCheckinHistory" aria-controls="checkin-history"
                 @click="showCheckinHistory = !showCheckinHistory">
                 {{ showCheckinHistory ? tr('收起') : tr('展开全部') }}
@@ -271,7 +271,7 @@ watch(() => props.active, active => {
             <div class="checkin-pills" id="checkin-history">
               <div v-for="rec in (showCheckinHistory ? checkinData.records : checkinData.records.slice(0, 4))" :key="rec.day" class="checkin-pill">
                 <span class="mono">{{ rec.day }}</span>
-                <ElTooltip :content="formatExactDecimal(rec.amount, rec.currency)"><strong class="num" style="color: var(--ok)">+{{ formatChargeMoney(rec.amount, rec.currency) }}</strong></ElTooltip>
+                <ElTooltip :content="formatExactDecimal(rec.amount, rec.currency)"><strong class="num u-ok">+{{ formatChargeMoney(rec.amount, rec.currency) }}</strong></ElTooltip>
                 <span class="hint">{{ tr('连签 {0}d', [rec.streak]) }}</span>
               </div>
             </div>
@@ -284,8 +284,8 @@ watch(() => props.active, active => {
     <!-- Low-Balance Alert Card (Prepaid Team Admin Only) -->
     <ElDisclosure v-if="canManageLowBalance" class="card wallet-tool-card alert-settings">
       <template #title>
-        <span style="display: inline-flex; align-items: center; gap: 6px">
-          <BellRing :size="15" style="color: var(--accent)" />
+        <span class="u-inline-row-group">
+          <BellRing :size="15" class="u-accent" />
           <span>{{ tr('低余额预警') }}</span>
           <span v-if="alertMeta">{{ alertMeta.enabled ? tr('已开启') : tr('未开启') }}</span>
         </span>
@@ -294,7 +294,7 @@ watch(() => props.active, active => {
         </ElTag>
       </template>
       <form class="card-body wallet-tool-body" @submit.prevent="saveLowBalanceAlert">
-        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap">
+        <div class="u-actions-group u-between">
           <label class="switch-inline-row">
             <ElSwitch v-model="alertForm.enabled" aria-describedby="balance-alert-help" />
             <span><strong>{{ tr('启用可用余额预警') }}</strong></span>
@@ -328,8 +328,8 @@ watch(() => props.active, active => {
         </div>
 
         <div class="field">
-          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap">
-            <label for="balance-webhook" style="margin: 0">{{ tr('Webhook 地址') }}</label>
+          <div class="u-actions-group u-between">
+            <label for="balance-webhook" class="u-m-0">{{ tr('Webhook 地址') }}</label>
             <ElTag size="small" :type="alertMeta?.webhookConfigured ? 'success' : 'info'">
               {{ alertMeta?.webhookConfigured ? tr('已配置 ({0})', [alertMeta.webhookMask || '****']) : tr('未配置') }}
             </ElTag>
@@ -348,14 +348,14 @@ watch(() => props.active, active => {
         <div v-if="alertMeta && (alertMeta.lastNotifiedAt || alertMeta.lastTestAt || alertMeta.lastDeliveryError)" class="alert-meta-strip">
           <span v-if="alertMeta.lastNotifiedAt">{{ tr('最近预警：{0}', [formatTime(alertMeta.lastNotifiedAt)]) }}</span>
           <span v-if="alertMeta.lastTestAt">{{ tr('最近测试：{0}', [formatTime(alertMeta.lastTestAt)]) }}</span>
-          <span v-if="alertMeta.lastDeliveryError" style="color: var(--danger)">{{ tr('错误：{0}', [alertMeta.lastDeliveryError]) }}</span>
+          <span v-if="alertMeta.lastDeliveryError" class="u-danger">{{ tr('错误：{0}', [alertMeta.lastDeliveryError]) }}</span>
         </div>
 
         <ElAlert :closable="false" show-icon v-if="alertTestResult"
-          :type="alertTestResult.status === 'delivered' ? 'success' : 'warning'" style="margin: 0"> {{ tr('测试预警已执行 · 状态') }} <strong>{{ alertTestResult.status }}</strong> · eventId <code class="mono">{{ alertTestResult.eventId }}</code>
+          :type="alertTestResult.status === 'delivered' ? 'success' : 'warning'" class="u-m-0"> {{ tr('测试预警已执行 · 状态') }} <strong>{{ alertTestResult.status }}</strong> · eventId <code class="mono">{{ alertTestResult.eventId }}</code>
           <template v-if="alertTestResult.error"> {{ tr('· 错误：') }} <code class="mono">{{ alertTestResult.error }}</code></template>
         </ElAlert>
-        <ElAlert :closable="false" show-icon type="error" v-if="alertError" style="margin: 0">{{ alertError }}</ElAlert>
+        <ElAlert :closable="false" show-icon type="error" v-if="alertError" class="u-m-0">{{ alertError }}</ElAlert>
 
         <div class="wallet-tool-foot">
           <ElButton class="btn btn-sm" :disabled="alertBusy" @click="sendLowBalanceTest">
@@ -373,11 +373,11 @@ watch(() => props.active, active => {
 </template>
 
 <style scoped>
-.alert-settings :deep(.el-collapse-item__header) { padding-inline: 16px; }
+.alert-settings :deep(.el-collapse-item__header) { padding-inline: var(--space-5); }
 .wallet-tools-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  gap: var(--space-5);
   align-items: stretch;
 }
 .wallet-tools-single {
@@ -391,88 +391,88 @@ watch(() => props.active, active => {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-4);
 }
 .wallet-tool-foot {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   justify-content: flex-end;
-  gap: 8px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 .checkin-status-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-4);
   flex-wrap: wrap;
 }
 .checkin-history {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .checkin-history-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .checkin-pills {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: var(--space-2);
 }
 .checkin-pill {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 6px 9px;
-  border-radius: 7px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 12px;
+  font-size: var(--font-size-12);
 }
 .alert-grid-2 {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
 }
 .switch-inline-row {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12.5px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
   cursor: pointer;
 }
 .clear-check {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12px;
+  gap: var(--space-2);
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
-  margin-top: 4px;
+  margin-top: var(--space-2);
   cursor: pointer;
 }
 .alert-meta-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 14px;
-  font-size: 11.5px;
+  gap: var(--space-2) var(--space-5);
+  font-size: var(--font-size-12);
   color: var(--text-muted);
 }
-@media (max-width: 1040px) {
+@media (width < 1200px) {
   .wallet-tools-grid {
     grid-template-columns: 1fr;
   }
 }
-@media (max-width: 640px) {
+@media (width < 600px) {
   .checkin-pills,
   .alert-grid-2 {
     grid-template-columns: 1fr;

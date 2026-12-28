@@ -2,6 +2,7 @@ package org.zooway.control.dashboard.storefront
 
 import org.zooway.control.accounts.idp.loginProvider
 import org.zooway.control.accounts.idp.socialPresets
+import org.zooway.control.billing.reports.PERSONAL_CREDITS
 import org.zooway.control.catalog.publication.AVAILABLE_ENDPOINTS
 import org.zooway.control.db.UNASSIGNED_UUID
 import java.sql.Timestamp
@@ -11,6 +12,14 @@ import org.springframework.stereotype.Component
 
 @Component
 internal class StorefrontQuery(private val db: JdbcTemplate) {
+    fun paymentEvidence(channel: String, version: Long, currency: String): Map<String, Any?>? =
+        db.queryForList("""SELECT c.id AS "orderId",c.team_id AS "teamId",c.create_time AS "creditedAt"
+            FROM $PERSONAL_CREDITS c JOIN recharge_offer f ON f.id=c.offer_id AND NOT f.deleted AND f.enabled
+                AND f.currency=c.currency AND c.amount BETWEEN f.amount AND f.max_amount
+                AND (c.channel<>'creem' OR f.mode='fixed' AND f.creem_product_id<>'' AND f.creem_product_id=c.creem_product_id)
+            WHERE c.channel=? AND c.channel_version=? AND c.currency=?
+            ORDER BY c.create_time DESC,c.id DESC LIMIT 1""", channel, version, currency).singleOrNull()
+
     fun personalSignIns(): Int {
         val ids = db.queryForList("""SELECT id FROM external_identity_provider WHERE NOT deleted AND enabled AND portal_enabled
             AND kind='oauth2' AND preset=ANY(?) AND jit_provision AND default_team_id='$UNASSIGNED_UUID'""",

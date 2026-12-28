@@ -1,5 +1,6 @@
 package org.zooway.control.billing.wallet
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import org.zooway.common.billing.WalletReservation
 import org.zooway.common.billing.estimateChatInputTokens
 import org.zooway.control.http.badInput
@@ -16,7 +17,8 @@ internal data class WalletFunding(val currency: String, val amount: BigDecimal, 
 
 internal data class WalletView(val billingMode: String, val currency: String?, val balance: BigDecimal?,
                               val reserved: BigDecimal?, val available: BigDecimal?, val creditLimit: BigDecimal? = null,
-                              val creditCurrency: String? = null, val creditUsed: BigDecimal? = null, val prepaidReserveMode: String = "inherit") {
+                              val creditCurrency: String? = null, val creditUsed: BigDecimal? = null, val prepaidReserveMode: String = "inherit",
+                              @get:JsonInclude(JsonInclude.Include.NON_NULL) val previousCreditLimit: String? = null) {
     val prepaid: Boolean get() = billingMode == "PREPAID"
     fun forDisplay() = if (!prepaid && creditLimit == null) copy(creditLimit = BigDecimal.ONE.negate()) else this
 }

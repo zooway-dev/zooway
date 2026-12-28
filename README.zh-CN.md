@@ -6,7 +6,7 @@
     </picture>
   </p>
   <p><strong>面向企业自建和对外收费 API 的开源 AI 网关</strong></p>
-  <p><a href="docs/benchmarks.zh-CN.md">Chat SSE 容量实测</a> · 纯转发 13,250 TPS · 预付租约与 PostgreSQL 扣款 3,300 TPS</p>
+  <p><a href="docs/benchmarks.zh-CN.md">Chat SSE 历史通过档</a> · 纯转发目标 13,250 TPS · 预付租约与 PostgreSQL 扣款目标 3,300 TPS</p>
   <p>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-1E4B7A.svg" alt="Apache-2.0"></a>
     <img src="https://img.shields.io/badge/JVM-Kotlin_%2F_JDK_21+-3474AD.svg" alt="Kotlin / JDK 21+">
@@ -41,18 +41,18 @@
 
 | 谁来使用 | 要核对的结果 |
 | --- | --- |
-| [公司内部员工](docs/deployment.zh-CN.md#operator-internal) | 给部门授权，查看员工用量和站点采购成本。员工无需充值。 |
-| [个人付费用户](docs/deployment.zh-CN.md#operator-b2c) | 检查注册、默认模型与价格，再核对实付订单、钱包入账和首笔调用扣款。 |
-| [签约客户](docs/deployment.zh-CN.md#operator-b2b) | 预览客户适用价，确认预付余额或授信，再核对客户成员的第一笔请求。 |
+| [公司内部员工](docs/deployment.zh-CN.md#operator-internal) | 手动同步目录前预览变动。给部门授权后，查看员工用量和站点采购成本。员工无需充值。 |
+| [个人付费用户](docs/deployment.zh-CN.md#operator-b2c) | 检查支付渠道能否下单，核对实付订单、钱包入账和首笔调用扣款。从经营首页直达异常订单和相关账单。 |
+| [签约客户](docs/deployment.zh-CN.md#operator-b2b) | 逐项检查主备线路的采购缺价，核对授信调整前后的额度，按原凭证号查充值或回款。 |
 
 [租户门户演示](https://zooway-dev.github.io/zooway/demo/portal/)和[运营后台演示](https://zooway-dev.github.io/zooway/demo/control/)在浏览器中使用示例数据。请勿在演示页输入真实凭据。实际调用请使用自己部署的站点。
 
 ## 快速开始
 
 > [!IMPORTANT]
-> 本文介绍 **v0.0.3**。安装器默认拉取最新的正式镜像。请在[发布页](https://github.com/zooway-dev/zooway/releases)核对与部署版本匹配的标签，或[从当前源码构建](#build-from-source)并在隔离环境体验。
+> 本文介绍 **v0.0.4**。安装器默认拉取最新的正式镜像。请在[发布页](https://github.com/zooway-dev/zooway/releases)核对与部署版本匹配的标签，或[从当前源码构建](#build-from-source)并在隔离环境体验。
 >
-> **已有运行中的站点？** 请先读[升级与回退指南](docs/upgrade.zh-CN.md)。切换版本前先摘流排空，备份 PostgreSQL、`.env` 和持久化数据，保留原凭据。
+> **已有运行中的站点？** 从 v0.0.3 升级可直接更换应用镜像，沿用 V2，无需数据库迁移。从 v0.0.2 升级仍需执行 V2。请按[升级与回退指南](docs/upgrade.zh-CN.md)摘流排空，备份 PostgreSQL、`.env` 和持久化数据，保留原凭据。
 
 ### 使用 Docker 安装新站
 
@@ -116,6 +116,7 @@ print(response.parse().choices[0].message.content)
 | 类别 | 覆盖范围 |
 | --- | --- |
 | 对话 | OpenAI Chat Completions 与 Responses、Anthropic Messages、Google Gemini。支持的线路可返回 JSON 或流式响应。 |
+| [出站策略](docs/configuration.zh-CN.md#outbound-policy) | 按实际出站协议改写请求字段、收紧输出上限。可按完整头名或受控前缀透传，如 `x-stainless-*` 请求头和 `x-ratelimit-*` 响应头，也可用内置生成器写入时间和标识。 |
 | 其他接口 | 向量、重排、语音合成和转写、图像与视频生成、实时语音 WebSocket、离线 Batch。可用供应商和计费单位随任务类型而定。 |
 | 国际上游 | OpenAI、Anthropic、Google Gemini、Amazon Bedrock、Google Vertex AI、Azure OpenAI、Microsoft Foundry、OpenRouter。 |
 | 国内与兼容上游 | 阿里云百炼、火山方舟、DeepSeek、月之暗面 Kimi、智谱 Z.AI、vLLM 和 SGLang 等兼容接口。 |
@@ -128,7 +129,7 @@ print(response.parse().choices[0].message.content)
 | 部署 | 场景 | 上下文\* | 通过目标 TPS | 失败目标 TPS | SSE P95/P99 ms | 说明 |
 | --- | --- | --- | ---: | ---: | ---: | --- |
 | 单机 | 纯转发 | `limited` | 11,250 | 11,500 | 82.2 / 125.4 | 单个 2 核 JVM |
-| **微服务** | **纯转发** | `limited` | **13,250** | 13,500 | **140.6 / 439.9** | **纯转发最高吞吐** |
+| **微服务** | **纯转发** | `limited` | **13,250** | 13,500 | **140.6 / 439.9** | **纯转发最高通过档** |
 | 单机 | 纯转发 | `auto` | 9,000 | 9,250 | 174.5 / 256.3 | 自动链路上下文 |
 | 微服务 | 纯转发 | `auto` | 10,750 | 11,000 | 149.5 / 286.1 | 自动上下文 · 0 Full GC |
 | 单机 | 实时扣款 | `auto` | 2,700 | 2,800 | 80.8 / 205.5 | 核销 324,000 笔 |
@@ -143,9 +144,11 @@ print(response.parse().choices[0].message.content)
 
 </details>
 
+另有两项独立测试，分别测量 [500 TPS 下 Messages → Chat 的延迟](docs/benchmarks.zh-CN.md#messages-chat)和[构建请求、上报日志的内存分配](docs/benchmarks.zh-CN.md#allocations)。两者均未测定系统吞吐上限。
+
 ## 界面预览
 
-门户与后台支持中英文，登录前即可切换。以下为 v0.0.3 界面，团队、价格与用量均为示例数据。点击图片可放大。
+门户与后台统一使用 Zooway 雾海蓝，弹窗和多列编辑表单的标签放在输入框上方。管理员可在右侧抽屉调整路由池候选顺序和权重。登录前即可切换中英文。点击图片可放大，团队、价格与用量均为示例数据。
 
 <table>
   <tr>
@@ -153,7 +156,7 @@ print(response.parse().choices[0].message.content)
     <th width="50%">运营后台 · 营收、采购与毛利</th>
   </tr>
   <tr>
-    <td><a href="assets/portal-model-detail-zh.png"><img src="assets/portal-model-detail-zh.png" width="400" alt="Kimi K3 的渠道别名、原生协议和示例单价"></a></td>
+    <td><a href="assets/portal-model-detail-zh.png"><img src="assets/portal-model-detail-zh.png" width="400" alt="Kimi K3 的渠道别名 bailian/kimi-k3、三种原生协议和人民币示例单价"></a></td>
     <td><a href="assets/control-cost-analytics-zh.png"><img src="assets/control-cost-analytics-zh.png" width="400" alt="对客营收、采购成本与毛利分析"></a></td>
   </tr>
   <tr>
@@ -171,7 +174,7 @@ print(response.parse().choices[0].message.content)
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-zh-dark.svg">
-    <img src="assets/architecture-zh.svg" alt="Zooway 系统架构：Gateway、Protocol、Control、PostgreSQL 15 与可选 Kafka、Elasticsearch、Prometheus" width="100%">
+    <img src="assets/architecture-zh.svg" alt="Zooway 系统架构，含 Gateway、Protocol、Control、PostgreSQL 15 与可选 Kafka、Elasticsearch、Prometheus" width="100%">
   </picture>
 </p>
 
@@ -221,5 +224,6 @@ Gateway 运行在 8080 时，可用 `npm --prefix portal-fe run dev` 在 5173 �
 - 通过 [GitHub Issues](https://github.com/zooway-dev/zooway/issues) 反馈问题与需求，在 [GitHub Discussions](https://github.com/zooway-dev/zooway/discussions) 讨论设计
 - [私密上报安全漏洞](SECURITY.md)
 - 私有部署、上游渠道定制与架构咨询请[联系维护者](mailto:roamingchou@gmail.com)
+- 友情链接: [LINUX DO](https://linux.do/)
 
 本项目采用 [Apache-2.0 许可证](LICENSE)。

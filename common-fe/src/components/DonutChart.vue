@@ -1,4 +1,5 @@
 <script setup>
+import { CHART_COLORS, CHART_PALETTE } from '../utils/palette.js'
 import { ElTooltip } from '../utils/ui.js'
 import { tr } from '../i18n.js'
 import { computed, ref } from 'vue'
@@ -15,7 +16,6 @@ const props = defineProps({
 })
 
 const hoveredKey = ref('')
-const palette = ['#0071e3', '#34c759', '#ff9500', '#5856d6', '#af52de', '#00a3c4', '#e11d48', '#10b981', '#f59e0b', '#64748b']
 
 const model = computed(() => {
   const valid = (props.items || []).filter(r => Number(r.value || 0) > 0)
@@ -24,13 +24,13 @@ const model = computed(() => {
     ...item,
     _key: item.key ?? item.label,
     pct: item.pct != null ? Number(item.pct) : (Number(item.value || 0) / total) * 100,
-    color: item.color || (idx < props.maxArcs ? palette[idx % palette.length] : '#94a3b8'),
+    color: item.color || (idx < props.maxArcs ? CHART_PALETTE[idx % CHART_PALETTE.length] : CHART_COLORS.neutral),
   }))
 
   const arcItems = list.slice(0, props.maxArcs)
   const restSum = list.slice(props.maxArcs).reduce((s, r) => s + Number(r.value || 0), 0)
   if (restSum > 0) {
-    arcItems.push({ _key: '__other__', label: tr('其他'), value: restSum, pct: (restSum / total) * 100, color: '#cbd5e1' })
+    arcItems.push({ _key: '__other__', label: tr('其他'), value: restSum, pct: (restSum / total) * 100, color: CHART_COLORS.neutral })
   }
 
   const cx = props.size / 2
@@ -51,7 +51,7 @@ const model = computed(() => {
   <div class="dn-layout">
     <div class="dn-box" :style="{ width: size + 'px', height: size + 'px' }">
       <svg :viewBox="`0 0 ${size} ${size}`" class="dn-svg">
-        <circle :cx="model.cx" :cy="model.cx" :r="model.r" fill="none" stroke="rgba(118,118,128,0.12)" :stroke-width="strokeWidth" />
+        <circle :cx="model.cx" :cy="model.cx" :r="model.r" fill="none" stroke="var(--segment-bg)" :stroke-width="strokeWidth" />
         <circle
           v-for="s in model.arcs"
           :key="s._key"
@@ -100,14 +100,14 @@ const model = computed(() => {
 </template>
 
 <style scoped>
-.dn-layout { display: flex; align-items: center; gap: 20px; min-width: 0; }
-@media (max-width: 560px) {
+.dn-layout { display: flex; align-items: center; gap: var(--space-5); min-width: 0; }
+@media (width < 600px) {
   .dn-layout { flex-direction: column; align-items: stretch; }
   .dn-box { margin: 0 auto; }
 }
 .dn-box { position: relative; flex-shrink: 0; }
 .dn-svg { width: 100%; height: 100%; display: block; overflow: visible; }
-.dn-arc { cursor: pointer; transition: stroke-width 150ms cubic-bezier(0.22, 1, 0.36, 1), opacity 150ms ease; }
+.dn-arc { cursor: pointer; transition: stroke-width var(--dur-fast) cubic-bezier(0.22, 1, 0.36, 1), opacity var(--dur-fast) ease; }
 .dn-center {
   position: absolute;
   inset: 0;
@@ -118,25 +118,25 @@ const model = computed(() => {
   text-align: center;
   pointer-events: none;
 }
-.dn-center strong { font-size: 15.5px; font-weight: 650; color: var(--text); line-height: 1.15; }
-.dn-center span { font-size: 11.5px; color: var(--text-muted); margin-top: 2px; }
-.dn-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
-.dn-scroll { max-height: 214px; overflow-y: auto; padding-right: 4px; }
+.dn-center strong { font-size: var(--font-size-16); font-weight: var(--weight-semibold); color: var(--text); line-height: 1.15; }
+.dn-center span { font-size: var(--font-size-12); color: var(--text-muted); margin-top: var(--space-1); }
+.dn-legend { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-2); }
+.dn-scroll { max-height: 214px; overflow-y: auto; padding-right: var(--space-2); }
 .dn-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding: 4px 6px;
-  border-radius: 6px;
-  font-size: 12.5px;
-  transition: background-color 140ms ease, opacity 140ms ease;
+  gap: var(--space-3);
+  padding: var(--space-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-12);
+  transition: background-color var(--dur-fast) ease, opacity var(--dur-fast) ease;
 }
 .dn-row.active { background: var(--surface-hover); }
 .dn-row.dimmed { opacity: 0.45; }
-.dn-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
-.dn-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
-.dn-val { display: inline-flex; align-items: baseline; gap: 8px; flex-shrink: 0; }
-.dn-pct { font-size: 11.5px; color: var(--text-muted); min-width: 38px; text-align: right; }
-.dn-empty { font-size: 12px; color: var(--text-muted); padding: 6px 2px; }
+.dn-name { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.dn-dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex-shrink: 0; }
+.dn-val { display: inline-flex; align-items: baseline; gap: var(--space-3); flex-shrink: 0; }
+.dn-pct { font-size: var(--font-size-12); color: var(--text-muted); min-width: 38px; text-align: right; }
+.dn-empty { font-size: var(--font-size-12); color: var(--text-muted); padding: var(--space-2) var(--space-1); }
 </style>

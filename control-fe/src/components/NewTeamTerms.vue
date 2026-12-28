@@ -75,7 +75,7 @@ const postpaidQuotaOptions = computed(() => [
           :placeholder="tr('选择日期')"
           :aria-label="tr('到期时间（{0}）', timeZone)"
           :teleported="false"
-          style="width: min(220px, 100%); --el-date-editor-width: min(220px, 100%)"
+          class="u-date-filter"
         />
         <span class="field-focus-tip">{{ tr('时区：{0}', timeZone) }}</span>
         <span class="hint">{{ tr('到期停止新调用，仍可登录查账。') }}</span>

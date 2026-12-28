@@ -38,7 +38,7 @@ watch(() => props.value, (url, _, cleanup) => {
 </template>
 
 <style scoped>
-.thumb { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border: 1px solid var(--border); background: var(--surface-subtle); border-radius: 7px; color: var(--text-muted); }
+.thumb { display: grid; place-items: center; flex: 0 0 40px; height: 40px; border: 1px solid var(--border); background: var(--surface-subtle); border-radius: var(--radius-sm); color: var(--text-muted); }
 .thumb img { width: 38px; height: 38px; object-fit: contain; }
-.preview-error { white-space: normal; font-size: 11px; line-height: 1.4; text-align: left; color: var(--danger); }
+.preview-error { white-space: normal; font-size: var(--font-size-12); line-height: 1.4; text-align: left; color: var(--danger); }
 </style>

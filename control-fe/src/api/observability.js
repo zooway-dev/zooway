@@ -1,3 +1,4 @@
+import { CHART_PALETTE } from '../../../common-fe/src/utils/palette.js'
 import { tr } from '../i18n/index.js'
 import { demoReadiness } from '../utils/storefront.js'
 import { demoBuild, uuid } from './http.js'
@@ -6,7 +7,6 @@ import { validateRepackHistory, validateStorageInventory, validateWeekCheck } fr
 const weekUrl = (week, action) => `/operations/storage/weeks/${encodeURIComponent(week)}/${action}`
 
 export function createObservabilityApi({ adminSession, liveRequest, liveDownload }, demo) {
-  const seriesColors = ['#0071e3', '#34c759', '#ff9500', '#5856d6', '#af52de', '#00a3c4', '#e11d48', '#10b981', '#f59e0b', '#64748b']
 
   function costQuery(filter) {
     const q = new URLSearchParams()
@@ -218,7 +218,7 @@ export function createObservabilityApi({ adminSession, liveRequest, liveDownload
       try {
         const data = await liveRequest(`/analytics/overview?${q.toString()}`)
         for (const field of ['non200ByModelSeries', 'modelTtftSeries', 'modelTokenSeries']) {
-          data[field]?.forEach((series, i) => { series.color ??= seriesColors[i % seriesColors.length] })
+          data[field]?.forEach((series, i) => { series.color ??= CHART_PALETTE[i % CHART_PALETTE.length] })
         }
         return { supported: true, data }
       } catch (e) {

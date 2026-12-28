@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { CheckCircle2, Globe, KeyRound, MessageSquarePlus, Palette, Plus, RefreshCw, Save, Shield, ShieldCheck, Upload, UserCheck, X } from 'lucide-vue-next'
 import { ALL_ADMIN_SCOPES, adminSession, controlApi, fmtTime, hasAnyPerm, hasPerm } from '../api/client.js'
 import MailDeliveryTest from '../components/MailDeliveryTest.vue'
+import { creditChange } from '../utils/teamOps.js'
 import TimeRangePicker from '../../../common-fe/src/components/TimeRangePicker.vue'
 import ContextTip from '../../../common-fe/src/components/ContextTip.vue'
 import PaginationBar from '../../../common-fe/src/components/PaginationBar.vue'
@@ -401,6 +402,12 @@ function formatAuditSummary(row) {
   const s = row.summary ?? row.detail
   if (s == null || s === '') return []
   if (typeof s === 'string') return [{ k: '', v: s }]
+  if (row.action === 'wallet.terms_updated' && s.creditLimit != null) {
+    const fields = [{ k: tr('授信上限'), v: creditChange(s.previousCreditLimit, s.creditLimit, s.currency) }]
+    if (s.billingMode) fields.push({ k: tr('结算方式'), v: s.billingMode === 'PREPAID' ? tr('预付') : tr('后付') })
+    if (s.prepaidReserveMode) fields.push({ k: tr('冻结模式'), v: s.prepaidReserveMode })
+    return fields
+  }
   if (typeof s === 'object') {
     return Object.entries(s).map(([k, v]) => ({
       k,
@@ -789,10 +796,10 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
     <section v-if="tab === 'operators'" class="card">
       <div class="card-header">
         <div>
-          <h2><UserCheck :size="15" style="color: var(--accent)" /> {{ tr('命名运维账号与 7 域权限') }}</h2>
+          <h2><UserCheck :size="15" class="u-accent" /> {{ tr('命名运维账号与 7 域权限') }}</h2>
           <div class="sub">{{ tr('每次后台操作实时校验当前权限；新建运维账号同事务关联门户用户与专属测试 Key。') }}</div>
         </div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <div class="u-flex u-gap-3 u-wrap">
           <ElButton class="btn btn-sm" :aria-busy="opLoading" :disabled="opLoading" @click="loadOperators"><RefreshCw :size="13" /> {{ tr('刷新') }}</ElButton>
           <ElButton size="small" type="primary" plain native-type="button" @click="invalidateImport(); importOpOpen = true"><Upload :size="13" /><span>{{ tr('批量导入运营账号') }}</span></ElButton>
           <ElButton class="btn btn-sm btn-primary" @click="createOpDialog?.showModal()"><Plus :size="13" /> {{ tr('新建运维账号') }}</ElButton>
@@ -803,10 +810,9 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           :empty-text="tr('暂无运维账号记录')">
           <ElTableColumn :label="tr('运维登录名 / User ID')">
             <template #default="{ row: op }">
-              <div style="font-weight: 600">{{ op.login }}</div>
+              <div class="u-semibold">{{ op.login }}</div>
               <div
-                class="mono"
-                style="font-size: 11px; color: var(--text-muted); max-width: 145px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap"
+                class="mono u-caption u-ellipsis u-limit-w-short"
                 :title="op.userId"
               >
                 {{ op.userId }}
@@ -815,8 +821,8 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           </ElTableColumn>
           <ElTableColumn :label="tr('账号状态')">
             <template #default="{ row: op }">
-              <div style="white-space: nowrap">
-                <div class="switch-label" style="white-space: nowrap">
+              <div class="u-nowrap">
+                <div class="switch-label u-nowrap">
                   <ElSwitch
                     :id="`op-status-${op.userId}`"
                     :model-value="op.enabled !== false"
@@ -847,10 +853,10 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
     <section v-else-if="tab === 'audit'" class="card">
       <div class="card-header">
         <div>
-          <h2><Shield :size="15" style="color: var(--accent)" /> {{ tr('操作审计日志') }}</h2>
+          <h2><Shield :size="15" class="u-accent" /> {{ tr('操作审计日志') }}</h2>
           <div class="sub">{{ tr('永久保留运营操作、门户关键操作和目录同步记录。每次可查 93 天，含关键词时可查 7 天。') }}</div>
         </div>
-        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+        <div class="u-actions-group">
           <TimeRangePicker
             v-model="auditRange"
             align="left"
@@ -861,7 +867,7 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
         </div>
       </div>
       <form class="card-pad audit-filter-panel" @submit.prevent="loadAudit(true)">
-        <div class="audit-filter-grid form-grid-3">
+        <div class="audit-filter-grid filter-grid">
           <div class="field af-sm">
             <label for="audit-actor-type">{{ tr('操作者类型') }}</label>
             <ElSelect
@@ -923,28 +929,28 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           :empty-text="tr('选定区间内暂无审计记录')">
           <ElTableColumn :label="tr('ID / 时间')">
             <template #default="{ row }">
-              <div style="white-space: nowrap">
-                <div class="mono num" style="font-weight: 600">#{{ row.id }}</div>
+              <div class="u-nowrap">
+                <div class="mono num u-semibold">#{{ row.id }}</div>
                 <div class="num sub">{{ fmtTime(row.createdAt || row.time) }}</div>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('操作人 / 来源 IP')">
             <template #default="{ row }">
-              <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap">
+              <div class="u-actions u-gap-2">
                 <ElTag :type="actorTypeBadge(row.actorType).tagType" effect="light" size="small">{{ actorTypeBadge(row.actorType).label }}</ElTag>
-                <span style="font-weight: 500; word-break: break-word">{{ row.login || row.operatorLogin || '—' }}</span>
+                <span class="u-medium u-break-word">{{ row.login || row.operatorLogin || '—' }}</span>
               </div>
-              <div class="mono sub" style="word-break: break-all">
+              <div class="mono sub u-break-all">
                 {{ row.sourceIp || '' }}
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('动作与结果')" min-width="220">
             <template #default="{ row }">
-              <div style="word-break: break-word">
-                <div style="display: flex; align-items: center; gap: 5px; flex-wrap: wrap">
-                  <span class="mono" style="font-weight: 600; font-size: 11.5px">{{ row.action || '—' }}</span>
+              <div class="u-break-word">
+                <div class="u-actions u-gap-2">
+                  <span class="mono u-semibold u-size-12">{{ row.action || '—' }}</span>
                   <ElTag v-if="row.status != null" :type="auditStatusBadge(row.status).tagType" effect="light" size="small">{{ auditStatusBadge(row.status).label }}</ElTag>
                 </div>
                 <div v-if="row.method || row.route" class="mono sub audit-route">{{ row.method }} {{ row.route }}</div>
@@ -953,9 +959,9 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           </ElTableColumn>
           <ElTableColumn :label="tr('目标 / 团队')">
             <template #default="{ row }">
-              <div style="word-break: break-all">
-                <div class="mono" style="font-size: 11.5px">
-                  <ElTag v-if="row.targetType" type="info" effect="light" size="small" style="margin-right: 4px">{{ row.targetType }}</ElTag>
+              <div class="u-break-all">
+                <div class="mono u-size-12">
+                  <ElTag v-if="row.targetType" type="info" effect="light" size="small" class="u-mr-2">{{ row.targetType }}</ElTag>
                   <span>{{ row.targetId || row.resource || row.target || '—' }}</span>
                 </div>
                 <div v-if="row.teamId" class="mono sub">{{ tr('团队：…{0}', String(row.teamId).slice(-12)) }}</div>
@@ -964,20 +970,20 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           </ElTableColumn>
           <ElTableColumn :label="tr('变更摘要 / Request ID')">
             <template #default="{ row }">
-              <div style="font-size: 11.5px; min-width: 170px">
+              <div class="u-size-12 u-min-w-term">
                 <div v-if="formatAuditSummary(row).length" class="summary-chips">
                   <span v-for="(kv, idx) in formatAuditSummary(row)" :key="idx" class="summary-chip mono">
                     <template v-if="kv.k"><strong>{{ kv.k }}:</strong> </template>{{ kv.v }}
                   </span>
                 </div>
                 <span v-else class="sub">—</span>
-                <div v-if="row.requestId" class="mono sub" style="margin-top: 3px; word-break: break-all">{{ row.requestId }}</div>
+                <div v-if="row.requestId" class="mono sub u-mt-1 u-break-all">{{ row.requestId }}</div>
               </div>
             </template>
           </ElTableColumn>
         </ElTable>
       </div>
-      <div v-if="auditHasMore" style="padding: 12px 16px; border-top: 1px solid var(--border-subtle); text-align: center">
+      <div v-if="auditHasMore" class="u-section-footer u-text-center">
         <ElButton class="btn btn-sm" :disabled="auditLoading" @click="loadAudit(false)">{{ tr('加载更早记录') }}</ElButton>
       </div>
     </section>
@@ -987,24 +993,24 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
       <form @submit.prevent="saveSiteSettings">
         <div class="card-header">
           <div>
-            <h2 style="display: inline-flex; align-items: center; gap: 6px">
-              <Palette :size="15" style="color: var(--accent)" />
+            <h2 class="u-inline-row-group">
+              <Palette :size="15" class="u-accent" />
               <span>{{ tr('站点白标与品牌配置') }}</span>
             </h2>
             <div class="sub">{{ tr('站名和品牌在两端生效。租户手册仅影响门户，管理员手册保持不变。') }}</div>
           </div>
-          <div style="display: flex; gap: 8px">
+          <div class="u-flex u-gap-3">
             <ElButton class="btn btn-sm" :aria-busy="siteLoading" :disabled="siteLoading || siteSaving || resizingImage" @click="loadSiteSettings"><RefreshCw :size="13" /> {{ tr('刷新') }}</ElButton>
           </div>
         </div>
-        <div class="card-body" style="display: flex; flex-direction: column; gap: 14px; max-width: 820px">
+        <div class="card-body u-stack u-gap-4 u-limit-w-editor">
           <div class="brand-preview-bar">
             <div class="brand-preview-icon">
               <img v-if="siteForm.logoUrl && (siteForm.logoUrl.startsWith('http://') || siteForm.logoUrl.startsWith('https://') || (siteForm.logoUrl.startsWith('/') && !siteForm.logoUrl.startsWith('//')))" :src="siteForm.logoUrl" :alt="tr('Logo 预览')" />
               <Shield v-else :size="16" />
             </div>
-            <div style="min-width: 0">
-              <div style="font-weight: 650; font-size: 14.5px">{{ siteForm.siteName || 'Zooway' }}</div>
+            <div class="u-min-w-zero">
+              <div class="u-semibold u-size-14">{{ siteForm.siteName || 'Zooway' }}</div>
               <div class="sub">{{ siteForm.siteSubtitle || tr('开发者控制台 / 运营后台') }}</div>
             </div>
           </div>
@@ -1074,17 +1080,17 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
       <form @submit.prevent="saveTurnstileSettings">
         <div class="card-header">
           <div>
-            <h2 style="display: inline-flex; align-items: center; gap: 6px">
-              <ShieldCheck :size="15" style="color: var(--accent)" />
+            <h2 class="u-inline-row-group">
+              <ShieldCheck :size="15" class="u-accent" />
               <span>{{ tr('Cloudflare Turnstile 人机验证') }}</span>
             </h2>
             <div class="sub">{{ tr('按业务场景开关人机验证；关闭时门户零外部脚本加载。验证密钥加密托管存储，页面仅展示掩码与版本。') }}</div>
           </div>
-          <div style="display: flex; gap: 8px">
+          <div class="u-flex u-gap-3">
             <ElButton class="btn btn-sm" :aria-busy="turnstileLoading" :disabled="turnstileLoading" @click="loadTurnstileSettings"><RefreshCw :size="13" /> {{ tr('刷新') }}</ElButton>
           </div>
         </div>
-        <div class="card-body form-grid" style="row-gap: 14px; max-width: 820px">
+        <div class="card-body form-grid u-row-gap-4 u-limit-w-editor">
           <div class="switch-row-box form-wide">
             <label for="ts-enabled" class="switch-row-label"><strong>{{ tr('启用 Turnstile 人机验证') }}</strong>{{ tr('（启用前须先配置 Site Key 与 Secret Key）') }}</label>
             <ElSwitch id="ts-enabled" v-model="turnstileForm.enabled" :aria-label="tr('启用 Turnstile 人机验证')" />
@@ -1107,34 +1113,36 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
               :disabled="turnstileForm.clearSecretKey"
               :placeholder="tr('输入新密钥覆盖，留空保留')"
             />
-            <span class="field-focus-tip">{{ tr('仅用于写入，不回显明文；留空保留原值') }}</span>
-            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 2px">
-              <ElTag :type="turnstileMeta.secretKeyConfigured ? 'success' : 'info'" effect="light" size="small">
-                {{ turnstileMeta.secretKeyConfigured ? tr('已配置 {0}{1}', turnstileMeta.secretKeyMask || '****', turnstileMeta.secretKeyVersion ? ` (${turnstileMeta.secretKeyVersion})` : '') : tr('未配置') }}
-              </ElTag>
-              <ElCheckbox
-                v-if="turnstileMeta.secretKeyConfigured"
-                v-model="turnstileForm.clearSecretKey"
-                class="switch-label"
-                @change="checked => { if (checked) turnstileForm.secretKey = '' }"
-              >
-                {{ tr('清除已托管的 Secret Key') }}
-              </ElCheckbox>
+            <div class="field-feedback">
+              <span class="field-focus-tip">{{ tr('仅用于写入，不回显明文；留空保留原值') }}</span>
+              <div class="u-actions-group">
+                <ElTag :type="turnstileMeta.secretKeyConfigured ? 'success' : 'info'" effect="light" size="small">
+                  {{ turnstileMeta.secretKeyConfigured ? tr('已配置 {0}{1}', turnstileMeta.secretKeyMask || '****', turnstileMeta.secretKeyVersion ? ` (${turnstileMeta.secretKeyVersion})` : '') : tr('未配置') }}
+                </ElTag>
+                <ElCheckbox
+                  v-if="turnstileMeta.secretKeyConfigured"
+                  v-model="turnstileForm.clearSecretKey"
+                  class="switch-label"
+                  @change="checked => { if (checked) turnstileForm.secretKey = '' }"
+                >
+                  {{ tr('清除已托管的 Secret Key') }}
+                </ElCheckbox>
+              </div>
             </div>
           </div>
 
           <fieldset class="form-wide protected-actions">
             <legend>{{ tr('保护场景开关') }}</legend>
             <div class="switch-row-box">
-              <div class="field switch-label">
+              <div class="field">
                 <label for="ts-protect-signup">{{ tr('邮箱注册发码') }}</label>
                 <ElSwitch id="ts-protect-signup" v-model="turnstileForm.protectSignup" />
               </div>
-              <div class="field switch-label">
+              <div class="field">
                 <label for="ts-protect-reset">{{ tr('找回密码发码') }}</label>
                 <ElSwitch id="ts-protect-reset" v-model="turnstileForm.protectPasswordReset" />
               </div>
-              <div class="field switch-label">
+              <div class="field">
                 <label for="ts-protect-checkin">{{ tr('每日签到领取') }}</label>
                 <ElSwitch id="ts-protect-checkin" v-model="turnstileForm.protectCheckin" />
               </div>
@@ -1162,8 +1170,8 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
     <section v-else-if="tab === 'headers'" class="card">
       <div class="card-header">
         <div>
-          <h2 style="display: inline-flex; align-items: center; gap: 6px">
-            <KeyRound :size="15" style="color: var(--accent)" />
+          <h2 class="u-inline-row-group">
+            <KeyRound :size="15" class="u-accent" />
             <span>{{ tr('公开入口 Model Key 认证头配置') }}</span>
             <ContextTip
               :title="tr('requiredHeaders 与 additionalHeaders 区别')"
@@ -1202,11 +1210,11 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
     <section v-else-if="tab === 'baseUrl'" class="card">
       <div class="card-header">
         <div>
-          <h2><Globe :size="15" style="color: var(--accent)" /> {{ tr('公开模型 API 展示基址') }}</h2>
+          <h2><Globe :size="15" class="u-accent" /> {{ tr('公开模型 API 展示基址') }}</h2>
           <div class="sub">{{ tr('用于门户模型广场、API Keys 接入向导及总览快速接入代码片段（后台与门户 Playground 自身调用仍固定同源）。') }}</div>
         </div>
       </div>
-      <div class="card-body form-stack" style="row-gap: 14px; max-width: 720px">
+      <div class="card-body form-stack u-row-gap-4 u-limit-w-content">
         <div class="field">
           <label>{{ tr('模型 API 地址') }}</label>
           <div class="field-action">
@@ -1239,11 +1247,11 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
     <section v-else-if="tab === 'prefixes'" class="card">
       <div class="card-header">
         <div>
-          <h2><MessageSquarePlus :size="15" style="color: var(--accent)" /> {{ tr('出站系统提示词前缀注入') }}</h2>
+          <h2><MessageSquarePlus :size="15" class="u-accent" /> {{ tr('出站系统提示词前缀注入') }}</h2>
           <div class="sub">{{ tr('支持按') }} <code class="mono">global</code> / <code class="mono">team</code> / <code class="mono">user</code> / <code class="mono">public_model</code> / <code class="mono">endpoint</code> {{ tr('分层注入系统提示词前缀。') }}</div>
         </div>
       </div>
-      <div class="card-body" style="display: flex; flex-direction: column; gap: 16px">
+      <div class="card-body u-stack u-gap-5">
         <form class="prefix-editor form-grid" @submit.prevent="savePrefix">
           <div class="field">
             <label for="prefix-scope">{{ tr('作用域') }}</label>
@@ -1291,7 +1299,7 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
             </ElTableColumn>
             <ElTableColumn :label="tr('前置内容')">
               <template #default="{ row }">
-                <div style="font-size: 12.5px; max-width: 520px; white-space: pre-wrap">{{ row.prefix }}</div>
+                <div class="u-size-12 u-limit-w-reading u-pre-wrap">{{ row.prefix }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('操作')">
@@ -1309,12 +1317,12 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
     <ElDialog
       v-model="importOpOpen"
       :title="tr('批量导入运营账号')"
-      width="720px"
+      width="var(--dialog-md)"
       class="zw-dialog"
       :before-close="handleImportBeforeClose"
       append-to-body
     >
-      <div class="modal-body" style="padding: 0">
+      <div class="modal-body u-p-0">
         <ElAlert type="info" :closable="false" show-icon>
           {{ tr('支持同时批准 SSO 绑定。') }} {{ tr('单批 1～200 行、≤ 1 MiB。CSV 多项权限用') }} <code class="mono">|</code> {{ tr('分隔；免后台本地密码时传') }} <code class="mono">localPasswordEnabled=false</code> + <code class="mono">providerId,externalSubject,adminLoginApproved=true</code>{{ tr('。先预检再提交，单行出错整批回滚。') }}
         </ElAlert>
@@ -1322,14 +1330,14 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           <ElSegmented v-model="opImportFormat" size="small" :options="[{ value: 'json', label: 'JSON' }, { value: 'csv', label: 'CSV' }]" :aria-label="tr('类型')" />
           <ElButton size="small" native-type="button" @click="loadOpSample('json')">{{ tr('载入 SSO JSON 示例') }}</ElButton>
           <ElButton size="small" native-type="button" @click="loadOpSample('csv')">{{ tr('载入 SSO CSV 示例') }}</ElButton>
-          <label class="el-button el-button--small" style="cursor: pointer; margin: 0">
+          <label class="el-button el-button--small u-clickable u-m-0">
             {{ tr('选择文件') }}
-            <input type="file" accept=".json,.csv,application/json,text/csv" style="display: none" @change="onOpFileSelected" />
+            <input type="file" accept=".json,.csv,application/json,text/csv" class="u-hidden" @change="onOpFileSelected" />
           </label>
         </div>
         <ElAlert v-if="proposedImport" type="warning" :closable="false" show-icon role="group">
           <div class="import-confirm">
-            <span style="overflow-wrap:anywhere">{{ tr('用「{0}」替换当前导入草稿？', proposedImport.name) }}</span>
+            <span class="u-anywhere">{{ tr('用「{0}」替换当前导入草稿？', proposedImport.name) }}</span>
             <ElButton size="small" native-type="button" @click="proposedImport = null">{{ tr('取消') }}</ElButton>
             <ElButton size="small" type="primary" native-type="button" @click="replaceImport(proposedImport)">{{ tr('替换草稿') }}</ElButton>
           </div>
@@ -1341,7 +1349,7 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           :rows="9"
           :placeholder="opImportFormat === 'json' ? tr('输入 JSON 数组或 { &quot;items&quot;: [...] }') : 'login,permissions,localPasswordEnabled,providerId,externalSubject,adminLoginApproved'"
         />
-        <div v-if="opImportResult" style="display: flex; flex-direction: column; gap: 8px">
+        <div v-if="opImportResult" class="u-stack u-gap-3">
           <ElAlert :type="opImportResult.dryRun ? 'info' : 'success'" :closable="false" show-icon>
             <strong>{{ opImportResult.dryRun ? tr('预检通过（尚未保存）') : tr('批量导入成功') }}</strong> {{ tr('· 共 {0} 条', opImportResult.rowCount) }}
           </ElAlert>
@@ -1389,7 +1397,7 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           </div>
           <div class="field">
             <label>{{ tr('关联门户账号方式') }}</label>
-            <div class="tabs" style="margin: 0">
+            <div class="tabs u-m-0">
               <button type="button" class="tab-btn" :class="{ active: opForm.portalMode === 'new' }" @click="opForm.portalMode = 'new'">{{ tr('同时新建门户用户') }}</button>
               <button type="button" class="tab-btn" :class="{ active: opForm.portalMode === 'existing' }" @click="opForm.portalMode = 'existing'">{{ tr('绑定已有门户用户') }}</button>
             </div>
@@ -1406,7 +1414,7 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
           </div>
           <div class="field">
             <label>{{ tr('初始权限域') }}</label>
-            <div style="display: flex; flex-wrap: wrap; gap: 8px">
+            <div class="u-flex u-wrap u-gap-3">
               <ElCheckbox
                 v-for="s in ALL_ADMIN_SCOPES"
                 :key="s"
@@ -1430,28 +1438,28 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
 </template>
 
 <style scoped>
-.site-scenario { margin-top: 16px; }
-.import-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.settings-sub-tabs { display: inline-flex; flex-wrap: wrap; align-self: flex-start; max-width: 100%; margin-bottom: 14px; }
-.operators-table :deep(:is(th, td).el-table__cell) { padding: 8px 6px; font-size: 12px; }
+.site-scenario { margin-top: var(--space-5); }
+.import-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.settings-sub-tabs { display: inline-flex; flex-wrap: wrap; align-self: flex-start; max-width: 100%; margin-bottom: var(--space-5); }
+.operators-table :deep(:is(th, td).el-table__cell) { padding: var(--space-3) var(--space-2); font-size: var(--font-size-12); }
 .operators-table :deep(.scope-col .cell) { white-space: nowrap; }
-.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
-@media (max-width: 820px) { .grid-2 { grid-template-columns: 1fr; } }
+.grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); }
+@media (width < 840px) { .grid-2 { grid-template-columns: 1fr; } }
 .brand-preview-bar {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 14px;
-  border-radius: 10px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
 }
 .brand-preview-icon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  background: linear-gradient(180deg, #1d1d1f 0%, #3a3a3c 100%);
-  color: #fff;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(180deg, var(--text) 0%, var(--text-secondary) 100%);
+  color: var(--surface);
   display: grid;
   place-items: center;
   overflow: hidden;
@@ -1467,59 +1475,58 @@ watch([opPage, opPageSize], () => { if (tab.value === 'operators') loadOperators
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  border-radius: 10px;
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 13px;
+  font-size: var(--font-size-13);
 }
 .switch-row-label {
   flex: 1;
   min-width: 0;
   cursor: pointer;
 }
-.switch-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; }
+.switch-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); cursor: pointer; }
 .switch-label > label { cursor: pointer; }
 .protected-actions { min-width: 0; margin: 0; padding: 0; border: 0; }
-.protected-actions legend { padding: 0; margin-bottom: 5px; color: var(--text-secondary); font-size: 12px; font-weight: 500; }
-.protected-actions .switch-row-box { justify-content: flex-start; gap: 8px 18px; flex-wrap: wrap; }
-.protected-actions .switch-label { flex-direction: row; }
-.prefix-editor { padding: 14px; border-radius: 10px; background: var(--surface-subtle); border: 1px solid var(--border-subtle); row-gap: 10px; }
-.perm-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--surface-subtle); font-size: 12px; cursor: pointer; }
-.perm-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.protected-actions legend { padding: 0; margin-bottom: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-12); font-weight: var(--weight-medium); }
+.protected-actions .switch-row-box { justify-content: flex-start; gap: var(--space-3) var(--space-5); flex-wrap: wrap; }
+.prefix-editor { padding: var(--space-5); border-radius: var(--radius-md); background: var(--surface-subtle); border: 1px solid var(--border-subtle); row-gap: var(--space-3); }
+.perm-chip { display: inline-flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--surface-subtle); font-size: var(--font-size-12); cursor: pointer; }
+.perm-chip.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-soft-text); font-weight: var(--weight-semibold); }
 .audit-route { word-break: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .audit-table :deep(:is(th, td).el-table__cell) {
-  padding: 9px 10px;
+  padding: var(--space-3);
 }
 .audit-filter-panel {
   border-bottom: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 .audit-filter-grid .field { flex: 0 0 auto; min-width: 0; margin: 0; }
 .audit-filter-grid .af-sm :deep(.el-select),
 .audit-filter-grid .af-sm :deep(.el-input) { width: 152px; }
 .audit-filter-grid .af-md :deep(.el-input) { width: 176px; }
 .audit-filter-grid .af-lg :deep(.el-input) { width: 210px; }
-.audit-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; flex-shrink: 0; }
-.card-form-footer { display: flex; justify-content: flex-end; gap: 8px; padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.audit-actions { display: flex; align-items: center; gap: var(--space-3); margin-left: auto; flex-shrink: 0; }
+.card-form-footer { display: flex; justify-content: flex-end; gap: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--border-subtle); }
 .summary-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: var(--space-2);
 }
 .summary-chip {
   display: inline-block;
-  padding: 2px 6px;
-  border-radius: 5px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 11px;
+  font-size: var(--font-size-12);
   word-break: break-all;
 }
-@media (max-width: 720px) {
+@media (width < 840px) {
   .audit-filter-grid .af-sm,
   .audit-filter-grid .af-md,
   .audit-filter-grid .af-lg { flex: 1 1 100%; width: 100%; }

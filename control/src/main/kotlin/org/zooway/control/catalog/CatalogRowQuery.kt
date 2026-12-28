@@ -42,7 +42,7 @@ internal fun catalogRow(row: ResultSet): Map<String, Any?> = buildMap {
         }
         if (name == "outbound") {
             val transport = row.getString(column)?.let(catalogJson::readTree)
-            for (field in listOf("upstreamHeaders", "upstreamHeaderGenerators", "proxy", "usageFormat", "forbiddenRules")) put(field, transport?.get(field))
+            for (field in listOf("upstreamHeaders", "upstreamHeaderGenerators", "proxy", "usageFormat", "forbiddenRules", "rewrite")) put(field, transport?.get(field))
             transport?.get("providerAuth")?.let { put("providerAuth", it) }
             continue
         }

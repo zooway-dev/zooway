@@ -71,12 +71,12 @@ watchEffect(() => {
 
 <style scoped>
 .text-rates {
-  padding: 14px;
-  border-radius: 10px;
+  padding: var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
 }
-.text-rates .sub { margin: 4px 0 0; }
+.text-rates .sub { margin: var(--space-2) 0 0; }
 </style>

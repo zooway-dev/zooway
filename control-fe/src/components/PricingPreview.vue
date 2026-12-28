@@ -4,7 +4,8 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, useId, watch } fro
 import { Calculator, ChevronLeft, X } from 'lucide-vue-next'
 import { adminSession, controlApi, fmtTime, hasAnyPerm, hasPerm } from '../api/client.js'
 import { formatExactDecimal, formatNativeMetric, parseDecimalString } from '../utils/format.js'
-import { quoteModes } from '../utils/pricingCard.js'
+import { missingRateNames, quoteModes } from '../utils/pricingCard.js'
+import { routeLabel } from './catalog/catalogOptions.js'
 import HistoryFilter from './catalog/HistoryFilter.vue'
 import { canSearchTeams, publicationPage, teamPage } from './catalog/routingChoices.js'
 import { teamLabel as displayTeam } from '../utils/teamLabel.js'
@@ -195,7 +196,7 @@ function caption(result, index) {
   <ElButton v-if="canPreview && !embedded" class="btn btn-soft" @click="open">
     <Calculator aria-hidden="true" :size="15" />{{ tr('生效权限与报价试算') }}
   </ElButton>
-  <component :is="embedded ? 'section' : EditorDialog" ref="dialog" class="quote-modal" :class="embedded ? 'quote-inline' : 'modal'" :aria-labelledby="uid" @close="invalidate" @cancel="closePreview">
+  <component :is="embedded ? 'section' : EditorDialog" ref="dialog" class="quote-modal" :class="embedded ? 'quote-inline' : 'modal modal-lg'" :aria-labelledby="uid" @close="invalidate" @cancel="closePreview">
     <div class="step-reveal" :class="{ 'modal-inner': !embedded }">
       <header class="modal-header">
         <ElButton v-if="embedded" class="btn btn-ghost btn-sm modal-back" @click="closePreview">
@@ -307,9 +308,10 @@ function caption(result, index) {
                   <b>{{ protocol.api }}</b><span v-if="protocol.poolId" class="sub"> {{ packages.routing ? tr('· 业务池 {0}', protocol.poolId) : tr('· 已选择业务池') }}</span>
                   <div v-for="reason in protocol.reasons" :key="reason" class="problem">{{ reason }}</div>
                   <div v-for="(endpoint, rank) in protocol.endpoints" :key="endpoint.endpointId" class="quote-endpoint">
-                    <div>
+                    <div class="u-inline-row-group u-wrap">
                       <ElTag type="info" effect="light" size="small">{{ rankLabel(protocol.endpoints, rank) }}</ElTag>
                       <code v-if="packages.routing">{{ endpoint.endpointId }}</code>
+                      <span v-if="endpoint.missingPurchaseRates?.length">{{ routeLabel(endpoint) }}</span>
                       <ElTag v-if="endpoint.conversion" type="primary" effect="light" size="small">{{ tr('需 Key 开启协议转换') }}</ElTag>
                     </div>
                     <div v-if="packages.contracts && !simple && model.mode !== 'INTERNAL'" class="sub">
@@ -319,15 +321,18 @@ function caption(result, index) {
                       <div v-if="endpoint.priceSource === 'DEFAULT_ZERO' && form.meter === 'access'" class="sub">{{ tr('采购成本待补') }}</div>
                       <div v-if="model.mode !== 'INTERNAL' && endpoint.saleMode !== 'COST_PLUS' && !endpoint.saleCardId" class="sub">{{ tr('对客价格待补') }}</div>
                     </template>
+                    <div v-if="endpoint.missingPurchaseRates?.length" class="problem">
+                      {{ tr('缺少采购单价 · {0}', missingRateNames(endpoint.missingPurchaseRates)) }}
+                    </div>
                     <dl v-if="form.meter !== 'access'">
-                      <div><dt>{{ tr('采购成本') }}</dt><dd>{{ endpoint.priceSource === 'DEFAULT_ZERO' ? tr('成本未知') : money(endpoint.purchaseAmount, endpoint.purchaseCurrency) }}</dd></div>
+                      <div><dt>{{ tr('采购成本') }}</dt><dd>{{ endpoint.priceSource === 'DEFAULT_ZERO' || endpoint.purchaseReady === false ? tr('成本未知') : money(endpoint.purchaseAmount, endpoint.purchaseCurrency) }}</dd></div>
                       <div v-if="model.mode !== 'INTERNAL'"><dt>{{ tr('对客应付') }}</dt><dd>{{ money(endpoint.saleAmount, endpoint.currency) }}</dd></div>
                       <div v-if="model.mode !== 'INTERNAL'"><dt>{{ tr('预计毛利') }}</dt><dd>{{ money(endpoint.grossProfit, endpoint.currency) }}</dd></div>
                     </dl>
                     <div v-if="endpoint.admissionIssues?.length" class="problem">
                       <strong>{{ tr('无法预授权') }}</strong> · {{ endpoint.admissionIssues.join(tr('、')) }}
                     </div>
-                    <div v-for="reason in endpoint.reasons.filter(item => !endpoint.admissionIssues?.includes(item))" :key="reason" class="problem">{{ reason }}</div>
+                    <div v-for="reason in endpoint.reasons.filter(item => !endpoint.admissionIssues?.includes(item) && item !== endpoint.purchaseRateReason)" :key="reason" class="problem">{{ reason }}</div>
                   </div>
                 </div>
               </div>
@@ -340,33 +345,30 @@ function caption(result, index) {
 </template>
 
 <style scoped>
-:global(.zw-editor.el-dialog.quote-modal) { width: min(1060px, calc(100vw - 28px)); }
 .quote-inline { flex-shrink: 0; border-bottom: 1px solid var(--border-subtle); }
 .quote-inline .modal-body { overflow: visible; }
 .quote-results[aria-busy="true"] { opacity: 0.65; }
-.quote-inline .modal-header { gap: 8px; overflow-wrap: anywhere; }
+.quote-inline .modal-header { gap: var(--space-3); overflow-wrap: anywhere; }
 .quote-modal .modal-body > * { flex: none; }
-.quote-modal .tabs { margin-bottom: 12px; flex-wrap: wrap; }
+.quote-modal .tabs { margin-bottom: var(--space-4); flex-wrap: wrap; }
 .quote-grid { min-width: 0; }
-.quote-grid .field { min-width: 0; font-size: 12px; color: var(--text-secondary); }
+.quote-grid .field { min-width: 0; font-size: var(--font-size-12); color: var(--text-secondary); }
 .quote-grid .el-input { width: 100%; min-width: 0; }
-.quote-grid :deep(.el-date-editor) { width: min(220px, 100%); --el-date-editor-width: min(220px, 100%); }
-.quote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
-.quote-results, .quote-pair { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+.quote-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-top: var(--space-4); }
+.quote-results, .quote-pair { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 .compare .quote-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.quote-head, .quote-endpoint { padding: 12px; background: var(--surface-subtle); border-radius: 10px; }
-.quote-model { font-size: 13px; line-height: 1.65; }
+.quote-head, .quote-endpoint { padding: var(--space-4); background: var(--surface-subtle); border-radius: var(--radius-md); }
+.quote-model { font-size: var(--font-size-13); line-height: 1.65; }
 .quote-model > strong { display: block; }
-h4 { font-size: 15px; margin: 0 0 8px; border-top: 1px solid var(--border-subtle); padding-top: 14px; }
-.quote-api { margin-top: 10px; }
-.quote-endpoint { margin-top: 6px; }
-.quote-endpoint code { margin-inline-start: 6px; }
-dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 8px 0 0; }
-dt { font-size: 12px; color: var(--text-secondary); }
-dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
-.problem { color: var(--warn); margin-top: 4px; }
-@media (max-width: 720px) {
+h4 { font-size: var(--font-size-16); margin: 0 0 var(--space-3); border-top: 1px solid var(--border-subtle); padding-top: var(--space-5); }
+.quote-api { margin-top: var(--space-3); }
+.quote-endpoint { margin-top: var(--space-2); }
+dl { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); margin: var(--space-3) 0 0; }
+dt { font-size: var(--font-size-12); color: var(--text-secondary); }
+dd { margin: 0; font-weight: var(--weight-semibold); font-variant-numeric: tabular-nums; }
+.problem { color: var(--warn); margin-top: var(--space-2); }
+@media (width < 840px) {
   .compare .quote-pair, dl { grid-template-columns: minmax(0, 1fr); }
-  dl > div { display: flex; justify-content: space-between; gap: 12px; }
+  dl > div { display: flex; justify-content: space-between; gap: var(--space-4); }
 }
 </style>

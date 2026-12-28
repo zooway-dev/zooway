@@ -220,9 +220,9 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
 <template>
   <!-- 6. Async Tasks Tab -->
   <div v-if="tab === 'tasks'" class="card">
-    <div class="card-header" style="flex-wrap: wrap; gap: 8px">
+    <div class="card-header u-wrap u-gap-3">
       <h2>{{ tr('异步任务列表 (Batch / Media)') }}</h2>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+      <div class="u-actions-group">
         <TimeRangePicker
           v-model="taskRange"
           align="left"
@@ -232,7 +232,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
         />
         <ElSelect
           v-model="taskStatusFilter"
-          style="width: 196px"
+          class="u-w-value"
           popper-class="zw-select-popper"
           :empty-values="[null, undefined]"
           :placeholder="tr('全部状态')"
@@ -267,7 +267,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
             </form>
             <template v-else>
               <div class="id-row">
-                <span class="mono id-ellipsis task-id-ell" style="font-weight: 600" :title="t.id">{{ t.id }}</span>
+                <span class="mono id-ellipsis task-id-ell u-semibold" :title="t.id">{{ t.id }}</span>
                 <ElButton
                   class="btn btn-ghost btn-sm btn-icon copy-inline-btn"
                   :aria-label="tr('复制完整任务 ID：{0}', t.id)"
@@ -300,34 +300,34 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
         </ElTableColumn>
         <ElTableColumn :label="tr('任务状态')">
           <template #default="{ row: { item: t } }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <ElTag :type="t.taskStatus === 'succeeded' ? 'success' : t.taskStatus === 'failed' ? 'danger' : 'warning'" effect="light" size="small">{{ taskLabels[t.taskStatus] || t.taskStatus }}</ElTag>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="canReadBilling ? tr('计量 / 并发状态') : tr('并发状态')">
           <template #default="{ row: { item: t } }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <ElTag v-if="canReadBilling" type="info" effect="light" size="small">{{ meterLabel(t) }}</ElTag>
-              <ElTag v-if="t.concurrencyReleased" type="success" effect="light" size="small" style="margin-left: 4px">{{ tr('名额已释放') }}</ElTag>
-              <ElTag v-else-if="t.concurrencyHeld" type="warning" effect="light" size="small" style="margin-left: 4px">{{ tr('占位中') }}</ElTag>
+              <ElTag v-if="t.concurrencyReleased" type="success" effect="light" size="small" class="u-ml-2">{{ tr('名额已释放') }}</ElTag>
+              <ElTag v-else-if="t.concurrencyHeld" type="warning" effect="light" size="small" class="u-ml-2">{{ tr('占位中') }}</ElTag>
               <span v-else-if="!canReadBilling">{{ tr('未占位') }}</span>
             </div>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('重试次数')">
           <template #default="{ row: { item: t } }">
-            <span class="num" style="white-space: nowrap">{{ t.submissionRetries ?? 0 }}</span>
+            <span class="num u-nowrap">{{ t.submissionRetries ?? 0 }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('创建时间')">
           <template #default="{ row: { item: t } }">
-            <span class="num" style="white-space: nowrap">{{ fmtTime(t.createdAtMs || t.createdAt) }}</span>
+            <span class="num u-nowrap">{{ fmtTime(t.createdAtMs || t.createdAt) }}</span>
           </template>
         </ElTableColumn>
         <ElTableColumn :label="tr('操作')">
           <template #default="{ row: { item: t } }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <div class="row-actions">
                 <ElButton class="btn btn-sm" @click="openTaskAttempts(t)">
                   <History :size="13" /> <span>{{ tr('尝试历史') }}</span>
@@ -348,11 +348,11 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
   <!-- 7. Batch Detail & Recheck Tab -->
   <div v-else-if="tab === 'batches' && canReadBilling" class="card">
     <div class="card-header">
-      <h2 style="display: inline-flex; align-items: center; gap: 6px"><Layers :size="15" /><span>{{ tr('批处理任务详情与补查') }}</span></h2>
+      <h2 class="u-inline-row-group"><Layers :size="15" /><span>{{ tr('批处理任务详情与补查') }}</span></h2>
     </div>
-    <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
-      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
-        <ElInput v-model="batchIdInput" class="mono" style="width: 300px" aria-label="Batch ID" :placeholder="tr('输入 Batch ID（如 batch_xxxx）')" @keydown.enter="queryBatch" />
+    <div class="card-body u-stack u-gap-4">
+      <div class="u-actions-group">
+        <ElInput v-model="batchIdInput" class="mono u-w-search" aria-label="Batch ID" :placeholder="tr('输入 Batch ID（如 batch_xxxx）')" @keydown.enter="queryBatch" />
         <ElButton class="btn btn-primary" :disabled="batchBusy || !batchId" @click="queryBatch">{{ tr('查询详情') }}</ElButton>
         <ElButton class="btn" :disabled="batchBusy || !hasPerm('finance') || !batchId" @click="triggerBatchRecheck">
           <RotateCw :size="13" /> <span>{{ tr('触发上游补查') }}</span>
@@ -360,12 +360,12 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
       </div>
       <div v-if="batchIdInput.trim() && !batchId" role="alert">{{ tr('Batch ID 最多 72 个字符，只能包含英文字母、数字、连字符或下划线。') }}</div>
       <div v-if="batchDetail" class="sub-box">
-        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px">
-          <span class="mono" style="font-weight: 600">{{ batchDetail.id || batchIdInput }}</span>
+        <div class="u-actions-group u-mb-3">
+          <span class="mono u-semibold">{{ batchDetail.id || batchIdInput }}</span>
           <ElTag v-if="batchStatus" type="primary" effect="light" size="small">{{ batchStatus }}</ElTag>
           <ElTag v-if="batchEndpoint" type="info" effect="light" size="small" class="mono">{{ batchEndpoint }}</ElTag>
         </div>
-        <pre class="code-block" style="margin: 0"><code>{{ JSON.stringify(batchDetail, null, 2) }}</code></pre>
+        <pre class="code-block u-m-0"><code>{{ JSON.stringify(batchDetail, null, 2) }}</code></pre>
       </div>
     </div>
   </div>
@@ -376,7 +376,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
       <div class="modal-header">
         <div>
           <h3>{{ tr('异步任务尝试历史') }}</h3>
-          <div class="mono" style="font-size: 12px; color: var(--text-muted)">{{ attemptsTarget }}</div>
+          <div class="mono u-caption">{{ attemptsTarget }}</div>
         </div>
         <ElButton :aria-label="tr('关闭')" class="btn btn-ghost btn-sm btn-icon" @click="attemptsDialog?.close()"><X :size="16" /></ElButton>
       </div>
@@ -410,7 +410,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
             </ElTableColumn>
             <ElTableColumn v-if="canReadBilling" :label="tr('上游说明')">
               <template #default="{ row: a }">
-                <span style="font-size: 12px">{{ a.provider_message || a.providerMessage || '—' }}</span>
+                <span class="u-size-12">{{ a.provider_message || a.providerMessage || '—' }}</span>
               </template>
             </ElTableColumn>
           </ElTable>
@@ -422,7 +422,7 @@ defineExpose({ load: taskList.load, loading: taskList.loading, taskTotal, taskRa
 
 <style scoped>
 .id-ellipsis.task-id-ell { max-width: 175px; }
-.task-trace, .task-release { display: flex; align-items: center; gap: 8px; }
+.task-trace, .task-release { display: flex; align-items: center; gap: var(--space-3); }
 .task-release { position: sticky; left: 0; max-width: min(740px, calc(100vw - 90px)); flex-wrap: wrap; white-space: normal; }
 .task-release .field { flex: 1 0 100%; }
 </style>

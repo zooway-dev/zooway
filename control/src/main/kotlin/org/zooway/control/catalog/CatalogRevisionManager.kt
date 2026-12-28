@@ -14,6 +14,14 @@ internal class CatalogRevisionManager(private val tx: TransactionTemplate, priva
         action().also { if (it) repo.advanceRevision() }
     }
 
+    // Alias and transport edits can otherwise both pass checks against the previous committed values.
+    // Serialize these two short Control writes on the same revision row. An alias edit only refreshes access.
+    fun updateKeyHeaders(write: () -> Unit) = tx.executeWithoutResult {
+        repo.lockRevision()
+        write()
+        repo.checkKeyHeaderBindings()
+    }
+
     /** Each row can report its own error. The revision, prices, credentials and audit still commit as one edit. */
     fun importChannels(dryRun: Boolean, rows: List<ImportResult>, expectedRevision: Long?, audit: () -> Unit,
                        applyRow: (ImportResult) -> ImportResult): ImportReport = tx.execute { status ->

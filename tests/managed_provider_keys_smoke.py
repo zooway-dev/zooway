@@ -184,6 +184,8 @@ class ManagedProviderKeysSmoke(unittest.TestCase):
         call(gateway, "PUT", transport + ENDPOINT, self.admin, {"upstreamHeaders": {"api-key": "assigned"}}, expect=204)
         self.put(gateway, PROVIDER, {"providerAuth": custom}, expect=400)
         call(gateway, "PUT", transport + ENDPOINT, self.admin, {}, expect=204)
+        self.put(gateway, PROVIDER, {"providerAuth": custom}, expect=400)
+        call(gateway, "PUT", transport + ENDPOINT, self.admin, {"upstreamHeaders": {}}, expect=204)
         self.put(gateway, PROVIDER, {"providerAuth": custom})
         for target in (PROVIDER, ENDPOINT):
             call(gateway, "PUT", transport + target, self.admin,

@@ -52,13 +52,13 @@ watch([() => props.active, refPage, refPageSize], () => {
 
 <template>
   <template v-if="active">
-    <div class="kpi-grid-3" style="margin-bottom: 16px">
+    <div class="kpi-grid-3 u-mb-5">
       <div class="kpi-card">
         <div class="kpi-label">
-          <span style="display: inline-flex; align-items: center; gap: 5px"><Share2 :size="14" :stroke-width="1.8" /><span>{{ tr('我的专属邀请码') }}</span></span>
+          <span class="u-inline-row-group"><Share2 :size="14" :stroke-width="1.8" /><span>{{ tr('我的专属邀请码') }}</span></span>
         </div>
         <ElTooltip :content="referralData?.inviteCode || ''"><div class="kpi-value mono invite-code-val">{{ referralData?.inviteCode || '—' }}</div></ElTooltip>
-        <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px">
+        <div class="u-flex u-gap-2 u-wrap u-mt-3">
           <ElButton class="btn btn-sm" :disabled="!referralData?.inviteCode"
             @click="emit('copy', referralData.inviteCode, tr('邀请码'))">
             <Copy :size="12" />
@@ -73,7 +73,7 @@ watch([() => props.active, refPage, refPageSize], () => {
       </div>
       <div class="kpi-card">
         <div class="kpi-label">
-          <span style="display: inline-flex; align-items: center; gap: 5px"><Users :size="14" :stroke-width="1.8" /><span>{{ tr('累计邀请人数') }}</span></span>
+          <span class="u-inline-row-group"><Users :size="14" :stroke-width="1.8" /><span>{{ tr('累计邀请人数') }}</span></span>
         </div>
         <div class="kpi-value num">{{ formatInt(referralData?.invitedCount ?? 0) }}</div>
         <div class="kpi-sub">{{ tr('好友通过邀请链接用邮箱或社交账号注册后，系统会自动关联邀请关系。') }}</div>
@@ -86,7 +86,7 @@ watch([() => props.active, refPage, refPageSize], () => {
             <ElTooltip :content="formatExactDecimal(item.amount, item.currency)"><strong class="num">{{ formatSummaryMoney(item.amount, item.currency) }}</strong></ElTooltip>
           </div>
         </div>
-        <div v-else class="kpi-value num" style="font-size: 20px; color: var(--text-muted)">{{ tr('暂无返佣') }}</div>
+        <div v-else class="kpi-value num u-size-20 u-muted">{{ tr('暂无返佣') }}</div>
         <div class="kpi-sub">{{ tr('返佣自动入账至已登记的同币种个人预付钱包') }}</div>
       </div>
     </div>
@@ -95,7 +95,7 @@ watch([() => props.active, refPage, refPageSize], () => {
       <div class="card-header">
         <div>
           <h2>{{ tr('邀请返佣明细') }}</h2>
-          <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px">{{ tr('展示被邀请好友充值触发的返佣入账与跳过记录。') }}</div>
+          <div class="u-caption u-mt-1">{{ tr('展示被邀请好友充值触发的返佣入账与跳过记录。') }}</div>
         </div>
         <ElButton class="btn btn-sm" :disabled="referralLoading" @click="loadReferrals">
           <RefreshCw :size="13" :class="{ spin: referralLoading }" />
@@ -116,7 +116,7 @@ watch([() => props.active, refPage, refPageSize], () => {
           <ElTableColumn :label="tr('返佣金额')">
             <template #default="{ row: r }">
               <ElTooltip :content="formatExactDecimal(r.amount, r.currency)">
-                <div class="num" style="white-space: nowrap; font-weight: 600">
+                <div class="num u-nowrap u-semibold">
                   {{ formatChargeMoney(r.amount, r.currency) }}
                 </div>
               </ElTooltip>
@@ -124,7 +124,7 @@ watch([() => props.active, refPage, refPageSize], () => {
           </ElTableColumn>
           <ElTableColumn :label="tr('状态')">
             <template #default="{ row: r }">
-              <div style="white-space: nowrap">
+              <div class="u-nowrap">
                 <ElTag size="small" :type="r.status === 'credited' ? 'success' : 'warning'">
                   {{ r.status === 'credited' ? tr('已入账') : r.status === 'skipped' ? tr('已跳过') : r.status }}
                 </ElTag>
@@ -133,14 +133,14 @@ watch([() => props.active, refPage, refPageSize], () => {
           </ElTableColumn>
           <ElTableColumn :label="tr('说明 / 跳过原因')">
             <template #default="{ row: r }">
-              <div style="font-size: 12.5px">
+              <div class="u-size-12">
                 <ElTooltip v-if="r.status === 'skipped'" :content="r.reason"><span>{{ formatReferralSkipReason(r.reason) }}</span></ElTooltip>
-                <span v-else style="color: var(--text-muted)">{{ tr('已自动计入个人预付钱包') }}</span>
+                <span v-else class="u-muted">{{ tr('已自动计入个人预付钱包') }}</span>
               </div>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('时间')">
-            <template #default="{ row: r }"><div class="num" style="white-space: nowrap">{{ formatTime(r.createTime) }}</div></template>
+            <template #default="{ row: r }"><div class="num u-nowrap">{{ formatTime(r.createTime) }}</div></template>
           </ElTableColumn>
           <template #empty><span v-if="!referralLoading">{{ tr('暂无邀请返佣明细，分享上方邀请链接给好友即可开始获得返佣。') }}</span></template>
         </ElTable>
@@ -163,7 +163,7 @@ watch([() => props.active, refPage, refPageSize], () => {
 .order-id-ell { max-width: 150px; }
 .team-id-ell { max-width: 128px; }
 .invite-code-val {
-  font-size: 14.5px;
+  font-size: var(--font-size-14);
   line-height: 1.45;
   letter-spacing: 0.02em;
   white-space: normal;
@@ -173,17 +173,17 @@ watch([() => props.active, refPage, refPageSize], () => {
 .ref-currency-list {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 8px 0 4px;
+  gap: var(--space-3);
+  margin: var(--space-3) 0 var(--space-2);
 }
 .ref-currency-chip {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  border-radius: 8px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   border: 1px solid var(--border-subtle);
-  font-size: 14px;
+  font-size: var(--font-size-14);
 }
 </style>

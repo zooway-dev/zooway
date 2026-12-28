@@ -2,7 +2,7 @@
 
 English · [简体中文](configuration.zh-CN.md) · [Deploy & first setup](deployment.md) · [Documentation](README.md)
 
-First-time installation generates four core secrets in your deployment folder. Open the directory for your [deployment mode](deployment.md#quick-install), edit `.env`, and run `docker compose up -d --wait` to apply changes.
+Installation stores four core secrets in `.env` in your [deployment directory](deployment.md#quick-install). After changing environment variables, run `docker compose up -d --wait` with the original project name and Compose files. Configure [chat rewrites](#outbound-policy) in the v0.0.4 admin console. They take effect when the catalog syncs.
 
 ## Quick jump by scenario
 
@@ -14,16 +14,17 @@ First-time installation generates four core secrets in your deployment folder. O
 | Per-request holds or prepaid leases, media and voice limits | [Billing, prepaid leases & multimodal quotas](#billing-and-media) |
 | Disable prompt capture, plug in Elasticsearch or Prometheus | [Prompt retention, log collection & observability](#observability) |
 | When key and customer concurrency changes take effect, trusted proxies | [Microservices & gateway routing](#microservices-and-routing) |
-| Stateless multi-replica billing via shared NFS slots or Kafka | [Multi-replica billing transport: NFS & Kafka](#scale-out-storage) |
+| Adjust chat parameters, generate values and forward selected headers | [Outbound policies and chat rewrites](#outbound-policy) |
+| Stateless multi-replica billing via shared NFS slots or Kafka | [Multi-replica billing with NFS and Kafka](#scale-out-storage) |
 | Fallback upstream API keys & cloud auth via env vars | [Upstream provider env fallbacks](#provider-env) |
 | Heap sizing, peak forwarding throughput, Netty HTTP pools | [Performance, HTTP pools & JVM tuning](#performance-and-jvm) |
 | Copy-ready `.env` templates | [Common `.env` recipes](#env-recipes) |
 
 > [!NOTE]
-> **Scope legend**: `Compose` = installer or Docker Compose orchestration only; `Gateway` / `Protocol` / `Control` = target backend service (in all-in-one mode, set on the single `app` container); `All nodes` = must match across Gateway, Protocol, and Control.
+> The **Scope** column shows which component reads a variable. `Compose` is for installation or orchestration only. Set service variables on `Gateway`, `Protocol` or `Control` as indicated, or on `app` in all-in-one mode. `All nodes` means the three services must agree.
 
 > [!TIP]
-> **Compose pass-through**: common settings are pre-wired in the default `compose.yaml` `environment:` lists so editing `.env` applies them directly. For advanced settings not pre-wired (such as enterprise IdP secret refs or custom pool overrides), add them in a local `compose.override.yaml` or inject them directly in Kubernetes / bare-metal deployments.
+> The default `compose.yaml` lists common variables under `environment`. Add other variables, such as enterprise identity provider secrets or custom pool settings, to `compose.override.yaml` in the same directory. For Kubernetes or bare-metal deployments, inject them directly.
 
 ---
 
@@ -65,7 +66,7 @@ First-time installation generates four core secrets in your deployment folder. O
 | `CONTROL_ACCOUNTS_SERVICE_TOKEN` | `All nodes` | **Required in cluster** | Shared internal service token (32–512 printable ASCII chars) for Gateway, Protocol and Control private calls. |
 | `PROTOCOL_GATEWAY_TOKEN` | `Gateway` / `Protocol` | Inherits `CONTROL_ACCOUNTS_SERVICE_TOKEN` | Optional dedicated token for Gateway-to-Protocol delegation calls. |
 | `CONTROL_CATALOG_SERVICE_TOKEN` | `All nodes` | Inherits `CONTROL_ACCOUNTS_SERVICE_TOKEN` | Optional dedicated token for catalog sync calls (verified by Control and sent by Gateway/Protocol). |
-| `ZOOWAY_CREDENTIAL_KEY` | `Control` / `Protocol` | **Required for managed keys** | AES-GCM master key (e.g. `v1:<base64>`) protecting console-managed upstream API keys. Back up securely; supports multi-version rotation. |
+| `ZOOWAY_CREDENTIAL_KEY` | `Control` / `Protocol` | **Required for managed keys** | AES-GCM master key (e.g. `v1:<base64>`) protecting console-managed upstream API keys. Keep a secure backup. Multiple key versions are supported for rotation. |
 | `CONTROL_ALERT_ENCRYPTION_KEY` | `Control` | Empty | Optional encryption key for stored alert webhook secrets. |
 | `CONTROL_INITIAL_ADMIN_PASSWORD`, `CONTROL_INITIAL_PORTAL_PASSWORD` | `Control` | Empty | Automated setup can supply just the temporary admin password. Change it at first sign-in. Set a separate portal password during setup or later in the admin console. |
 
@@ -83,8 +84,8 @@ First-time installation generates four core secrets in your deployment folder. O
 | `CONTROL_OIDC_STARTS_PER_MINUTE` | `Control` | `120` | Per-source OIDC/OAuth login initiation rate limit per minute. |
 | `ZOOWAY_IDP_ALLOWED_ORIGINS` | `Control` | Empty | Comma-separated allowlist of exact `https://` or `ldaps://` origins for enterprise OIDC/OAuth/LDAPS identity providers. |
 | `ZOOWAY_IDP_PRIVATE_ADDRESSES` | `Control` | Empty | Comma-separated exact private IP allowlist when connecting to internal enterprise identity providers (private/metadata IPs are blocked by default against SSRF). |
-| `ZOOWAY_IDP_SECRET_*`, `ZOOWAY_IDP_SECRET_SCIM_*` | `Control` | Custom env var names | Environment variable families holding enterprise IdP client secrets (`ZOOWAY_IDP_SECRET_*`) and SCIM sync bearer tokens (`ZOOWAY_IDP_SECRET_SCIM_*`); the console stores only the env var name reference. |
-| `CONTROL_SIGNUP_SMTP_HOST` | `Control` | Empty (disabled) | SMTP server hostname; enables portal self-serve email signup and password recovery. |
+| `ZOOWAY_IDP_SECRET_*`, `ZOOWAY_IDP_SECRET_SCIM_*` | `Control` | Custom env var names | Environment variable families holding enterprise IdP client secrets (`ZOOWAY_IDP_SECRET_*`) and SCIM sync bearer tokens (`ZOOWAY_IDP_SECRET_SCIM_*`). The console stores only the variable name. |
+| `CONTROL_SIGNUP_SMTP_HOST` | `Control` | Empty (disabled) | SMTP hostname for portal email signup and password recovery. |
 | `CONTROL_SIGNUP_SMTP_PORT` | `Control` | `587` | SMTP server port. |
 | `CONTROL_SIGNUP_SMTP_SECURITY` | `Control` | `starttls` (`starttls` \| `tls` \| `plain`) | SMTP encryption mode (`starttls` for port 587, `tls` for port 465). |
 | `CONTROL_SIGNUP_SMTP_FROM` | `Control` | Empty | Sender `From` email address. |
@@ -135,22 +136,22 @@ First-time installation generates four core secrets in your deployment folder. O
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
-| `CONTROL_OBSERVABILITY_MODE` | `All nodes` | `control` (`control` \| `elk` \| `elk-prometheus`) | `control` = store bodies & analytics in PG; `elk` = store bodies & audit in ES; `elk-prometheus` = ES for logs/bodies plus Prometheus for time-series charts. |
-| `CONTROL_INFERENCE_CAPTURE` | `All nodes` | `answer` (`answer` \| `raw-frames` \| `full` \| `errors-only` \| `none`) | Payload archive mode: `answer` saves requests and assembled answers; `raw-frames`/`full` keeps per-frame SSE; `errors-only` records failures only; `none` disables new body/media capture. |
-| `CONTROL_TRACE_CAPTURE` | `All nodes` | Follows billing mode (`full` \| `errors-only` \| `none`) | Trace detail capture; defaults to `full`, `errors-only`, `none` for billing modes `full`, `usage-only`, `off`. |
+| `CONTROL_OBSERVABILITY_MODE` | `All nodes` | `control` (`control` \| `elk` \| `elk-prometheus`) | `control` stores bodies and analytics in PostgreSQL. `elk` stores bodies and traces in Elasticsearch. `elk-prometheus` uses Elasticsearch for logs and bodies and Prometheus for time series. |
+| `CONTROL_INFERENCE_CAPTURE` | `All nodes` | `answer` (`answer` \| `raw-frames` \| `full` \| `errors-only` \| `none`) | `answer` saves requests and assembled answers. `raw-frames` and `full` keep SSE frames. `errors-only` records failures only. `none` disables new body and media capture. |
+| `CONTROL_TRACE_CAPTURE` | `All nodes` | Follows billing mode (`full` \| `errors-only` \| `none`) | Trace capture defaults to `full`, `errors-only` or `none` for billing modes `full`, `usage-only` and `off` respectively. |
 | `CONTROL_INFERENCE_RETENTION` | `Control` | `30d` | Retention window for captured prompts, answers and media archives (`1d`, `7d`, `30d`, etc.). |
 | `CONTROL_REQUEST_HISTORY_RETENTION` | `Control` | `30d` (at least body retention) | Retention for per-request summary rows in PG (`>= 1d`). |
-| `CONTROL_INFERENCE_KEYWORD_SEARCH` | `All nodes` | `true` (`true` \| `false`) | Enable full-text phrase indexing on prompts and outbound deltas; set `false` to reduce index size. |
+| `CONTROL_INFERENCE_KEYWORD_SEARCH` | `All nodes` | `true` (`true` \| `false`) | Enable full-text phrase indexing on prompts and outbound deltas. Set `false` to reduce index size. |
 | `ZOOWAY_INFERENCE_GZIP` | `Gateway` / `Protocol` | `true` (`true` \| `false`) | Gzip-compress body chunks `>= 1 KiB` in local JSONL spools. |
-| `ZOOWAY_LOG_REPORT_MODE` | `All nodes` | `push` (`push` \| `pull`) | `push` sends billing & diagnostics directly to Control; `pull` still pushes billing to Control while writing traces/bodies into `pull/` for Filebeat/Logstash -> ES. |
+| `ZOOWAY_LOG_REPORT_MODE` | `All nodes` | `push` (`push` \| `pull`) | `push` sends billing and diagnostics directly to Control. `pull` still sends billing to Control but writes traces and bodies to `pull/` for Filebeat and Logstash to ship to Elasticsearch. |
 | `ZOOWAY_LOG_DIR` | `Gateway` / `Protocol` | `./logs` (`/var/lib/zooway/logs` in Docker) | Local JSONL spool root directory. |
 | `ZOOWAY_LOG_REPORT_URL`, `ZOOWAY_LOG_REPORT_TOKEN` | `Gateway` / `Protocol` | Inherits Control URL & service token | Optional dedicated endpoint URL and credential for log/billing reporting. |
 | `ZOOWAY_LOG_REPORT_BILLING_SHARDS` | `Gateway` / `Protocol` | `4` (`1..16`) | Parallel billing spool shards and upload threads per JVM. |
-| `ZOOWAY_BILLING_SPOOL_CAPACITY`, `ZOOWAY_BILLING_SPOOL_STALL_MS` | `Gateway` / `Protocol` | `4096` (`3..65536`) / `5000` | Local billing spool reservation capacity and single-write stall threshold in ms; rejects new traffic with 503 when saturated to prevent billing loss. |
+| `ZOOWAY_BILLING_SPOOL_CAPACITY`, `ZOOWAY_BILLING_SPOOL_STALL_MS` | `Gateway` / `Protocol` | `4096` (`3..65536`) / `5000` | Local billing spool reservation capacity and single-write stall threshold in ms. At capacity, new requests receive HTTP 503 to avoid losing billing records. |
 | `ZOOWAY_LOG_REPORT_INTERVAL`, `ZOOWAY_LOG_REPORT_SHUTDOWN_TIMEOUT` | `Gateway` / `Protocol` | `1s` / `30s` | Upload batch flush interval and max graceful-shutdown drain wait. |
 | `ZOOWAY_LOG_LOCAL_RETENTION`, `ZOOWAY_ORPHAN_RETENTION` | `Gateway` / `Protocol` | `1d` / `1d` | Local retention for acknowledged segments and orphaned restart directories. |
 | `ZOOWAY_LOG_MAX_FILE_SIZE` | `Gateway` / `Protocol` | `100MB` | Per-file JSONL rotation threshold. |
-| `ZOOWAY_DIAGNOSTIC_MAX_BYTES`, `ZOOWAY_LOG_MIN_FREE_BYTES` | `Gateway` / `Protocol` | `4GB` / `256MB` | Per-instance diagnostic disk cap (evicts oldest diagnostic files first; billing untouched) and minimum free disk space guard. |
+| `ZOOWAY_DIAGNOSTIC_MAX_BYTES`, `ZOOWAY_LOG_MIN_FREE_BYTES` | `Gateway` / `Protocol` | `4GB` / `256MB` | Per-instance diagnostic disk cap (oldest diagnostics evicted first, billing untouched) and minimum free disk space guard. |
 | `ZOOWAY_INFERENCE_QUEUE_SIZE`, `ZOOWAY_USAGE_QUEUE_SIZE` | `Gateway` / `Protocol` | `1024` / `4096` | Async writer queue capacity for inference bodies and `usage-only` events. |
 | `CONTROL_LOCAL_OBSERVABILITY_ENABLED`, `CONTROL_LOCAL_OBSERVABILITY_DIR`, `CONTROL_LOCAL_OBSERVABILITY_POLL_INTERVAL`, `CONTROL_LOCAL_OBSERVABILITY_MAX_EVENTS`, `CONTROL_LOCAL_OBSERVABILITY_MAX_BYTES` | `Control` | `false` / `./logs` / `5s` / `10000` / `16MB` | Optional Control local-volume log tailer for single-host diagnostics (keep `false` in normal production). |
 | `CONTROL_ELASTICSEARCH_URL` | `Control` | Empty | Elasticsearch cluster base URL (required for `elk` / `elk-prometheus`). |
@@ -186,15 +187,15 @@ The same window applies to customer concurrency even with `strict` billing. Gate
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
-| `GATEWAY_CONTROL_MODE` | `Gateway` | `embedded` (`embedded` \| `remote`) | `embedded` starts Control in-JVM; `remote` calls standalone Control over private HTTP. |
+| `GATEWAY_CONTROL_MODE` | `Gateway` | `embedded` (`embedded` \| `remote`) | `embedded` starts Control in-JVM. `remote` calls standalone Control over private HTTP. |
 | `GATEWAY_CONTROL_BASE_URL` | `Gateway` | Empty | Standalone Control private base URL, e.g. `http://control:8081`. |
 | `GATEWAY_ACCOUNTS_CONTROL_URL` | `Gateway` | Empty | Legacy alias. In remote mode the first nonblank URL wins in this order — `GATEWAY_CONTROL_BASE_URL`, `GATEWAY_ACCOUNTS_CONTROL_URL`, `CONTROL_BASE_URL`. |
-| `GATEWAY_PROTOCOL_MODE` | `Gateway` | `embedded` (`embedded` \| `remote`) | `embedded` invokes Protocol in-JVM; `remote` delegates over private HTTP/WS. |
+| `GATEWAY_PROTOCOL_MODE` | `Gateway` | `embedded` (`embedded` \| `remote`) | `embedded` invokes Protocol in-JVM. `remote` delegates over private HTTP/WS. |
 | `GATEWAY_PROTOCOL_BASE_URL` | `Gateway` | `http://127.0.0.1:8082` | Standalone Protocol private base URL, e.g. `http://protocol:8082`. |
 | `CONTROL_BASE_URL` | `Protocol` / `Gateway` | Empty | Private Control base URL used by standalone Protocol or Gateway. |
 | `GATEWAY_RATE_CALLBACK_URL` | `Gateway` | Empty | HTTP(S) origin of this Gateway instance for distributed realtime token-rate callbacks. |
 | `ZOOWAY_INSTANCE_ID` | Per instance | `<hostname>-<PID>` | Set a distinct ID for each instance for spool directories, recovery and node monitoring. |
-| `SERVER_ADDRESS` | `Protocol` / `Gateway` | `127.0.0.1` | Bind address; set `0.0.0.0` inside containers/K8s. |
+| `SERVER_ADDRESS` | `Protocol` / `Gateway` | `127.0.0.1` | Bind address. Set `0.0.0.0` in containers and Kubernetes. |
 | `GATEWAY_ACCOUNTS_TRUSTED_PROXIES` | `Gateway` | Empty | Comma-separated proxy IPs or CIDRs. Trust the built-in Nginx hop (`127.0.0.1/32`) and only the proxies that actually forward traffic to it. Each trusted hop must append its peer to `X-Forwarded-For`. Gateway reads the chain from the right and checks the first untrusted address against the key’s IP allowlist. |
 | `GATEWAY_ACCOUNTS_SNAPSHOT_TTL`, `GATEWAY_ACCOUNTS_WEB_SESSION_TTL`, `GATEWAY_AFFINITY_CACHE_TTL` | `Gateway` | `30s` / `30s` / `5s` | Account snapshot cache, web session cache and sticky upstream affinity cache TTLs. |
 | `GATEWAY_ACCOUNTS_REFRESH_INTERVAL`, `GATEWAY_DIAGNOSTIC_METADATA_TIMEOUT` | `Gateway` | Half the snapshot TTL (`15s` by default) / `5s` | The account snapshot refresh interval must be positive and shorter than the TTL. The second setting limits diagnostic metadata lookup time. |
@@ -202,21 +203,82 @@ The same window applies to customer concurrency even with `strict` billing. Gate
 | `GATEWAY_PROVIDER_CONCURRENCY_POD_NAME`, `GATEWAY_CUSTOMER_CONCURRENCY_POD_NAME` | `Gateway` | `HOSTNAME` | Pod identity for distributed concurrency quota allocation. |
 | `GATEWAY_PROVIDER_CONCURRENCY_REFRESH_INTERVAL`, `GATEWAY_PROVIDER_CONCURRENCY_TIMEOUT`, `GATEWAY_PROVIDER_CONCURRENCY_BUSY_BACKOFF` | `Gateway` | `1m` / `1s` / `1s` | Provider quota lease refresh, RPC timeout and busy backoff interval. |
 | `PROTOCOL_MAX_NON_STREAM_RESPONSE_SIZE`, `PROTOCOL_BATCH_MAX_LINE_BYTES` | `Protocol` / `Gateway` | `8MB` / `8388608` (8 MiB) | Maximum buffered size for non-streaming upstream responses and max JSONL line bytes for offline Batch uploads. |
-| `GATEWAY_CHAT_MODEL` | `Gateway` | Empty (all published models) | Optional single-model filter; when set to a published model ID, Gateway only exposes and routes that model (useful for dedicated single-model nodes or canary isolation). |
-| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | Empty | Comma-separated list of variables allowed in outbound header templates. For a custom OpenAI-compatible provider, configure a key header in the provider's authentication settings. It sends the managed or environment key directly. Keep that header out of templates. To use no authentication, clear both provider and endpoint keys. |
+| `GATEWAY_CHAT_MODEL` | `Gateway` | Empty (all published models) | Set a public model ID to expose and route only that model on this Gateway. Useful for dedicated nodes and canary deployments. |
+| `PROTOCOL_ALLOWED_HEADER_ENV` | `Protocol` | Empty | Comma-separated list of variables allowed in traditional custom outbound headers. [Chat rewrite](#outbound-policy) templates cannot read environment variables. For a custom OpenAI-compatible provider, configure a key header in the provider's authentication settings. It sends the managed or environment key directly. Keep that header out of templates. To use no authentication, clear both provider and endpoint keys. |
 | `PROTOCOL_AZURE_` | Protocol or embedded Gateway | Reserved prefix | Configure the same `protocol.azure.identities` list on every execution instance. Each entry binds an exact public Azure resource `host` to an `alias`. Use `type: application` with `tenant-id`, `client-id` and `secret-env` for Entra. Use `type: managed` on Azure VMs, adding `client-id` for a user-assigned identity. Resource API keys need no identity entries. Clear provider and endpoint keys before selecting an identity. |
 | `ZOOWAY_AZURE_SECRET_` | Protocol or embedded Gateway | Reserved prefix | Set an Entra application secret in a dedicated variable such as `ZOOWAY_AZURE_SECRET_INTERNAL` and put only its name in `secret-env`. Neither reserved prefix is available for ordinary upstream credentials or custom headers. Restart every execution instance after rotation. |
 
 ---
 
+<a id="outbound-policy"></a>
+## Outbound policies and chat rewrites
+
+If a client sends Messages and a published conversion route sends OpenAI Chat to the provider, configure the **OpenAI Chat body**. The original request must still pass Messages validation. Native capability checks, Gemini `countTokens`, Batch and other non-chat APIs skip these rewrites.
+
+1. Upgrade every node to v0.0.4. With `catalog` permission, open **Outbound policies**. Put shared rules in **Provider outbound defaults**. To try one route first, open **Effective endpoint settings**, edit the endpoint and expand **Chat rewrites**.
+2. Under **Rewrite target**, choose a protocol's request body, **Request headers → provider** or **Response headers → client**. For each endpoint group, select **Inherit from provider**, **Custom** to replace the entire group, or **Off** to skip even future provider defaults.
+3. Select **Add rule**. For Chat, use **Fill if missing** to set `temperature` to the number `0.3`, then **Cap output** at 2,048 tokens. A request with `temperature=0` and a limit of 128 keeps both values.
+4. Confirm the provider accepts these parameters, check the affected routes and select **Save outbound settings**. After the catalog syncs, [send a regular chat request](quickstart-api.md#first-request) with an authorized test key. Check charges by gateway request ID and, if capture is enabled, inspect the outbound body. The test may incur charges. The static configuration export excludes chat rewrites.
+
+| Protocol sent upstream | Body rule group | Limit used by `capOutput` |
+| --- | --- | --- |
+| OpenAI Chat | `openai-chat` | One cap for `max_tokens` and `max_completion_tokens` |
+| OpenAI Responses | `openai-responses` | `max_output_tokens`, keeping `store=false` |
+| Anthropic Messages | `anthropic-messages` | `max_tokens` |
+| Google Gemini | `google-gemini` | `generationConfig.maxOutputTokens` |
+
+**Processing order depends on the operation.** First, `delete` removes fields. The remaining input goes through the applicable protocol, prepaid and model checks. After built-in compatibility handling, `set` overwrites a value. `default` fills only absent or `null` values, preserving `0`, `false` and empty strings. Final checks enforce the output and funding limits. `capOutput` accepts only positive integers and can only reduce the limit. The original hold stays in place until settlement against actual usage.
+
+**Protected fields** include the model, messages, system prompts, tools, streaming and usage switches, candidate count and reasoning budget. Attempts to rewrite them are rejected. Unlisted vendor extensions go upstream as configured. Check their cost before adding them and avoid parameters that trigger extra charges.
+
+### Choose headers and dynamic values
+
+- **Forward** matches full header names case-insensitively. Leave the source blank to keep the name, or specify an exact source to rename it. A request `User-Agent` can only keep its name. To forward a family, send `x-stainless-*` to the provider or return `x-ratelimit-*` to the client. Use a fixed prefix of at least three characters ending in a hyphen. Add a single `*` at the end. Prefix rules must keep the original names. A bare wildcard, overlaps and conflicts with configured headers are rejected.
+- **Choose only information safe to share.** Authentication headers and aliases, cookies, hop-by-hop fields, internal identifiers and globally blocked headers are protected. Keep secrets and personal information out of rules. Each direction allows up to 32 expanded fields and 4,096 bytes including internal framing. Each value must contain 1–2,048 printable ASCII characters. Duplicate, invalid or oversized matching client headers prevent dispatch. Invalid optional response headers are skipped.
+- **Set** a literal value, use a built-in generator or choose a text template. Sources include Unix seconds or milliseconds, UTC time, UUIDs, public model names, request IDs and attempt IDs. Unix time generators produce integers in the body. Header values are text. Use `${random_hex:16}` for 16 hexadecimal digits or `${time:Asia/Shanghai:yyyyMMddHHmmss}` for a local timestamp. Templates produce text and allow up to 16 placeholders. Nesting, expressions and environment variables are unsupported. Response headers cannot reference the internal attempt ID.
+- **On failover**, the new route applies its rules to the original request. An attempt shares one timestamp and reuses IDs from the same generator. Each new attempt generates fresh values and keeps the gateway request ID. For both regular responses and SSE, only the successful route's selected headers reach the client. Use a separate name for a provider request ID. The gateway's `X-Request-Id` cannot be overwritten.
+
+### Save the same rules with the management API
+
+Read `GET /admin/v1/api/catalog/{kind}/{id}` first, using `providers` or `endpoints` for `kind`. Pass the returned `data.catalogRevision` as `{revision}` in `PUT /admin/v1/api/outbound/{kind}/{id}?expectedRevision={revision}`. If versions conflict, reload and review before saving again.
+
+`PUT /admin/v1/api/outbound/*` updates only the top-level groups you supply. Sending `{}` preserves all groups. Sending `{"upstreamHeaders":{}}` clears only the fixed outbound headers at this level. It leaves header generators and chat rewrites intact.
+
+When you include `rewrite`, send the complete object for this provider or endpoint. This example forwards SDK headers, adds a trace ID and returns selected upstream headers.
+
+```json
+{
+  "rewrite": {
+    "body": {
+      "openai-chat": [
+        {"op": "default", "path": "temperature", "value": 0.3},
+        {"op": "capOutput", "path": "max_tokens", "value": 2048}
+      ]
+    },
+    "requestHeaders": [
+      {"name": "x-stainless-*"},
+      {"name": "X-Client-Trace", "template": "req_${request_id}"}
+    ],
+    "responseHeaders": [
+      {"name": "x-ratelimit-*"},
+      {"name": "X-Upstream-Request-Id", "from": "X-Request-Id"}
+    ]
+  }
+}
+```
+
+Omitting `rewrite` preserves the current configuration. Submit `{"rewrite":{}}` to clear all rewrites at this level. An endpoint inherits groups omitted inside `rewrite`. An empty array `[]` disables that group. The `rewrite` object allows up to 64 KiB and each group up to 32 rules. Write only scalar values in the body. Use dot-separated paths up to four levels deep, without array indexes, duplicates or a parent and child in the same group.
+
+---
+
 <a id="scale-out-storage"></a>
-## Multi-replica billing transport: NFS & Kafka
+## Multi-replica billing with NFS and Kafka
 
 Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Stateless Kubernetes `Deployment` clusters can choose **shared NFS slots** or **Kafka**.
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
-| `ZOOWAY_STORAGE_MODE` | `All nodes` | `local` (`local` \| `nfs-slot` \| `mq`) | `local` = local disk + HTTP push; `nfs-slot` = shared NFS recovery slots + HTTP push; `mq` = async Kafka bus (disables local JSONL files). |
+| `ZOOWAY_STORAGE_MODE` | `All nodes` | `local` (`local` \| `nfs-slot` \| `mq`) | `local` writes to local disk and pushes over HTTP. `nfs-slot` uses shared NFS slots for recovery and pushes over HTTP. `mq` uses Kafka asynchronously and disables local JSONL files. |
 
 ### Shared NFS slot mode (`ZOOWAY_STORAGE_MODE=nfs-slot`)
 
@@ -276,11 +338,11 @@ Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Sta
 
 | Variable | Scope | Default / Values | Purpose |
 | --- | --- | --- | --- |
-| `ZOOWAY_DEFAULT_HEAP` | `Compose` / entrypoint | `1536m` (B co-located) / `2560m` (A external PG & C microservices) | Convenience override for the fixed equal heap (`-Xms` and `-Xmx`); automatically yields to explicit heap flags in `ZOOWAY_JVM_OPTS` or `JAVA_TOOL_OPTIONS`. |
+| `ZOOWAY_DEFAULT_HEAP` | `Compose` / entrypoint | `1536m` (B co-located) / `2560m` (A external PG & C microservices) | Set a fixed heap with equal `-Xms` and `-Xmx`. Explicit heap flags in `ZOOWAY_JVM_OPTS` or `JAVA_TOOL_OPTIONS` take precedence. |
 | `ZOOWAY_JVM_OPTS` | `Compose` / entrypoint | G1GC, CompactObjectHeaders, `G1HeapRegionSize=4m`, AOT and a fixed heap | Passing only `-Xms` or `-Xmx` lets the JVM size the other. Another GC, explicit AOT flags or legacy CDS options (`-Xshare:*`, `-XX:SharedArchiveFile`, `-XX:ArchiveClassesAtExit`, `-XX:DumpLoadedClassList`, `-XX:SharedClassListFile`) disable the bundled AOT defaults. |
 | `ZOOWAY_GATEWAY_JVM_OPTS`, `ZOOWAY_PROTOCOL_JVM_OPTS`, `ZOOWAY_CONTROL_JVM_OPTS` | `Compose` cluster | Inherits `ZOOWAY_JVM_OPTS` | Per-service JVM flag overrides in microservice mode. |
 | `JAVA_TOOL_OPTIONS` | `All nodes` | Empty | Standard JVM options for agents and diagnostics. The entrypoint checks the same heap, GC and CDS/AOT flags here. |
-| `SPRING_REACTOR_CONTEXT_PROPAGATION` | `Gateway` / `Protocol` | `auto` (`auto` \| `limited`) | `auto` propagates MDC/tracing across reactive operators; set `limited` for peak pure-forwarding throughput. |
+| `SPRING_REACTOR_CONTEXT_PROPAGATION` | `Gateway` / `Protocol` | `auto` (`auto` \| `limited`) | `auto` propagates MDC and tracing across reactive operators. For pure forwarding, benchmark `limited` on your own workload. |
 | `SERVER_TOMCAT_THREADS_MAX` | `Control` | Spring Boot default `200` | Max Tomcat worker threads on Control. |
 | `ZOOWAY_HTTP_LISTEN_BACKLOG` | `Gateway` / `Protocol` | `8192` | Netty TCP `SO_BACKLOG` listen queue size. |
 | `ZOOWAY_HTTP_PROVIDER_MAX_CONNECTIONS`, `ZOOWAY_HTTP_PROVIDER_MAX_PENDING`, `ZOOWAY_HTTP_PROVIDER_ACQUIRE_TIMEOUT`, `ZOOWAY_HTTP_PROVIDER_MAX_IDLE` | `Protocol` | `6144` / `2048` / `3s` / `60s` | Outbound Netty HTTP pool toward upstream providers. |
@@ -295,7 +357,7 @@ Single-host and Kubernetes `StatefulSet` deployments use `local` by default. Sta
 ## Common `.env` recipes
 
 <a id="recipe-enterprise-host"></a>
-### Recipe A1: Enterprise self-hosted · Single host / bare-metal (external PG / RDS, no body capture, 2560m heap)
+### Recipe A1 · Enterprise self-hosted · Single host / bare-metal (external PG / RDS, no body capture, 2560m heap)
 
 Keep the existing external database password and site secrets. When launching with `java -jar` directly, add `-Xms2560m -Xmx2560m` before `-jar`. Only the image entrypoint reads `ZOOWAY_DEFAULT_HEAP`.
 
@@ -309,9 +371,9 @@ ZOOWAY_DEFAULT_HEAP=2560m
 ```
 
 <a id="recipe-enterprise-k8s"></a>
-### Recipe A2: Enterprise self-hosted · Kubernetes stateless replicas (external PG + shared NFS slots)
+### Recipe A2 · Enterprise self-hosted · Kubernetes stateless replicas (external PG + shared NFS slots)
 
-For stateless Kubernetes `Deployment` replicas sharing one RWX NFS mount (e.g. `/nfs/billing`): enable `ZOOWAY_STORAGE_MODE=nfs-slot` so healthy Pods automatically recover unacknowledged billing tails if a Pod restarts; inject database passwords and secrets via Kubernetes Secrets.
+Mount the same RWX NFS volume (for example `/nfs/billing`) on all Kubernetes `Deployment` replicas. Set `ZOOWAY_STORAGE_MODE=nfs-slot` so healthy Pods can recover unacknowledged billing records from a failed Pod. Inject database passwords and keys through Kubernetes Secrets.
 
 ```dotenv
 TZ=Asia/Shanghai
@@ -356,7 +418,7 @@ GATEWAY_ACCOUNTS_TRUSTED_PROXIES=127.0.0.1/32,192.0.2.10/32
 ```
 
 <a id="recipe-observability"></a>
-### Recipe C: Elasticsearch + Prometheus observability
+### Recipe C · Elasticsearch + Prometheus observability
 
 Use reachable Elasticsearch and Prometheus instances. For standalone Compose, the [monitoring overlay](../deploy/monitoring/compose.yaml) passes `ZOOWAY_METRICS_TOKEN` to the app. A `.env` entry alone has no effect with the base file.
 

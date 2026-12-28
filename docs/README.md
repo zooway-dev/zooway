@@ -2,7 +2,7 @@
 
 English · [简体中文](README.zh-CN.md) · [GitHub Repository](../README.md)
 
-Zooway lets you share models across departments or sell API access to customers. Start with your role below. These guides cover v0.0.3. If you run another version, use the documentation at the matching [release tag](https://github.com/zooway-dev/zooway/releases).
+Zooway lets you share models across departments or sell API access to customers. These guides cover **v0.0.4**. If you run another version, use the documentation at the matching [release tag](https://github.com/zooway-dev/zooway/releases).
 
 ## Set up or upgrade a site
 
@@ -10,8 +10,9 @@ Zooway lets you share models across departments or sell API access to customers.
 | --- | --- |
 | Start a new site | [Deploy & first setup](deployment.md) — Install with Docker, create the first admin account and keep the setup token private. |
 | Get a reply from a provider | [Setup wizard](deployment.md#quick-upstream) — Fetch model names, then optionally send a short test message at the site's expense. |
-| Give people access | [Publish and deliver a model](deployment.md#publish-and-deliver) — Choose a public name and protocols, check who can use them and verify access with a member. |
-| Upgrade an existing site | [Upgrade & rollback](upgrade.md) — Drain traffic, back up the database and credentials, and check existing keys and bills before reopening. |
+| Adapt a route to a provider | [Outbound policies](configuration.md#outbound-policy) — Set request fields by upstream protocol, generate timestamps and IDs, and choose which headers to forward in each direction. |
+| Give people access | [Publish and deliver a model](deployment.md#publish-and-deliver) — Choose a public name and protocols, check for missing purchase rates by item and verify access with a member. |
+| Upgrade an existing site | [Upgrade & rollback](upgrade.md) — From v0.0.3, keep V2 with no database migration. From v0.0.2, apply V2. Drain traffic and back up the site in both cases. |
 | Configure production | [Environment variables](configuration.md) — Find settings for your deployment, including credentials, logging and storage. |
 | Investigate a bill | [Trace one request](deployment.md#operator-bill) — Compare one customer charge with the cost of each upstream attempt, including retries. |
 
@@ -19,9 +20,9 @@ Zooway lets you share models across departments or sell API access to customers.
 
 | Audience | What to verify |
 | --- | --- |
-| Employees | [Department usage](deployment.md#operator-internal) — Add an employee, grant the department access and check that employee's usage without charging them. |
-| Paying individuals | [Self-service signup and top-ups](deployment.md#operator-b2c) — Check a new user's price and access, confirm a paid order reached their wallet and verify the first debit. |
-| Contract customers | [Customer delivery](deployment.md#operator-b2b) — Check the customer's effective price, prepaid funds or credit limit, then verify a member's request. |
+| Employees | [Department usage](deployment.md#operator-internal) — Preview changes before a manual directory sync, grant department access and verify employee usage without charging employees. |
+| Paying individuals | [Self-service signup and top-ups](deployment.md#operator-b2c) — Check saved settings, order readiness and verified wallet credit separately. Trace a payment or call failure from the dashboard. |
+| Contract customers | [Customer delivery](deployment.md#operator-b2b) — Verify the customer's rates, compare credit limits before and after a change and find a top-up or payment by its original reference. |
 
 ## Use a model
 
@@ -39,8 +40,8 @@ Zooway lets you share models across departments or sell API access to customers.
 
 | Topic | Guide |
 | --- | --- |
-| Capacity and latency | [Capacity benchmarks](benchmarks.md) — Compare forwarding and live billing tests with a simulated upstream, and reproduce the measurements. |
-| Development status | [Product roadmap](roadmap.md) — Explore v0.0.3 and see what is being considered for future releases. |
+| Capacity and latency | [Capacity benchmarks](benchmarks.md) — Review historical prepaid lease results, memory allocation measurements and a native Chat vs. Messages → Chat latency comparison. |
+| Development status | [Product roadmap](roadmap.md) — Explore v0.0.4 and see what is under consideration for v0.0.5 and later. |
 | Public feedback | [GitHub Issues](https://github.com/zooway-dev/zooway/issues) — Report a bug or describe a feature you need. |
 | Deployment help | [Contact maintainers](mailto:roamingchou@gmail.com) — Ask about private deployments, custom providers or performance tuning. |
 | Security disclosures | [Security policy](../SECURITY.md) — Report vulnerabilities privately. |

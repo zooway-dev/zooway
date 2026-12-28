@@ -4,7 +4,7 @@ import { locale, tr, useMessage } from '../i18n/index.js'
 import LanguageSwitch from './LanguageSwitch.vue'
 import KeySummary from './KeySummary.vue'
 import PortalEntitySelect from './PortalEntitySelect.vue'
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import { ArrowUpRight, BookOpen, Check, Copy, KeyRound, Terminal, X } from 'lucide-vue-next'
 import { portalApi, session } from '../api/client.js'
 import { accessCheck, agyWires, authorizedModels, clientConfig, clientOptions, ClientSetupError, keyPlaceholder, protocolFor } from '../utils/clientSetup.js'
@@ -20,6 +20,7 @@ const props = defineProps({
   now: Number,
 })
 const emit = defineEmits(['choice', 'create', 'refresh', 'close', 'navigate'])
+const modelId = useId()
 const createButton = ref(null)
 const heading = ref(null)
 const loading = ref(false)
@@ -245,9 +246,9 @@ defineExpose({ open, focusCreate: () => (createButton.value?.ref || heading.valu
               :class="{ 'btn-primary': client === item.id }" :aria-pressed="client === item.id" @click="choose(item.id)">{{ item.name }}</ElButton>
           </div>
           <div v-if="compatible.length && (current || !preferred)" class="field">
-            <span>{{ tr('授权模型') }} <ElTag size="small" type="info">{{ protocol }}</ElTag></span>
-            <strong v-if="preferred" class="mono selected-model">{{ selected }}</strong>
-            <PortalEntitySelect v-else :model-value="selected" @update:model-value="chooseModel" class="mono"
+            <label :for="modelId">{{ tr('授权模型') }} <ElTag size="small" type="info">{{ protocol }}</ElTag></label>
+            <output v-if="preferred" :id="modelId" class="mono selected-model"><strong>{{ selected }}</strong></output>
+            <PortalEntitySelect v-else :id="modelId" :model-value="selected" @update:model-value="chooseModel" class="mono"
               :items="options" :label="tr('选择授权模型')" :hint="tr('搜索公开模型名或渠道别名')" />
           </div>
           <ElAlert :closable="false" show-icon type="warning" v-else-if="models.some(m => protocolFor(client, m))">
@@ -315,17 +316,17 @@ defineExpose({ open, focusCreate: () => (createButton.value?.ref || heading.valu
 <style scoped>
 .setup-panel { min-height: min(420px, 65dvh); }
 .setup-panel .modal-body { min-height: 0; overflow: auto; }
-.setup-panel h3, .copy-bar, .clients { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.copy-bar { justify-content: space-between; font-size: 13px; margin-bottom: 8px; }
+.setup-panel h3, .copy-bar, .clients { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.copy-bar { justify-content: space-between; font-size: var(--font-size-13); margin-bottom: var(--space-3); }
 .copy-bar strong, .selected-model { overflow-wrap: anywhere; }
 .setup-panel p, .setup-panel pre { margin: 0; }
-.setup-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.setup-panel pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--font-size-12); }
 .setup-panel .field { min-width: 0; }
 .setup-panel select { max-width: 100%; }
 .setup-panel .modal-body { overflow-wrap: anywhere; }
 .setup-panel .modal-body > * { flex-shrink: 0; }
-.key-choice { padding: 12px; background: var(--surface-subtle); border-radius: var(--radius-md); font-size: 13px; }
-.key-choice :deep(.key-summary), .key-choice .hint { margin-top: 8px; }
-.access-check { font-size: 13px; }
-.access-check > * + * { margin-top: 8px; }
+.key-choice { padding: var(--space-4); background: var(--surface-subtle); border-radius: var(--radius-md); font-size: var(--font-size-13); }
+.key-choice :deep(.key-summary), .key-choice .hint { margin-top: var(--space-3); }
+.access-check { font-size: var(--font-size-13); }
+.access-check > * + * { margin-top: var(--space-3); }
 </style>

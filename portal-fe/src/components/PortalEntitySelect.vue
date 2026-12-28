@@ -29,7 +29,7 @@ function choose(id) {
 </script>
 
 <template>
-  <ElSelect filterable default-first-option :disabled="disabled || !items.length" :model-value="chosen?.id"
+  <ElSelect class="entity-select" filterable default-first-option :disabled="disabled || !items.length" :model-value="chosen?.id"
     :empty-values="[null, undefined]" :aria-label="label" :placeholder="placeholder || hint" :no-match-text="tr('没有匹配项')"
     :filter-method="text => query = text" @visible-change="query = ''" @update:model-value="choose"
     popper-class="portal-entity-options">
@@ -44,13 +44,27 @@ function choose(id) {
 </template>
 
 <style scoped>
-.entity-caption { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
-.entity-detail { font-size: 12px; font-weight: normal; color: var(--text-muted); }
+/* Keep the filter input and selection in one cell. The default absolutely
+   positioned caption cannot grow the control for long masked Key names. */
+.entity-select :deep(.el-select__selection) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.entity-select :deep(.el-select__selected-item) { grid-area: 1 / 1; }
+.entity-select :deep(.el-select__placeholder:not(.is-transparent)) {
+  position: static;
+  transform: none;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.entity-caption { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); }
+.entity-detail { font-size: var(--font-size-12); font-weight: var(--weight-regular); color: var(--text-muted); }
 :global(.portal-entity-options .el-select-dropdown__item) {
   min-width: min(300px, calc(100vw - 40px));
   max-width: min(500px, calc(100vw - 32px));
   height: auto;
-  padding-block: 7px;
+  padding-block: var(--space-3);
   line-height: 1.5;
   white-space: normal;
   overflow-wrap: anywhere;

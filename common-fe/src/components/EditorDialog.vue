@@ -1,17 +1,22 @@
 <script setup>
 import { computed, nextTick, ref, useAttrs, watchPostEffect } from 'vue'
-import { ElDialog } from '../utils/ui.js'
+import { ElDialog, ElDrawer } from '../utils/ui.js'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps({ onCancel: Function })
+const props = defineProps({
+  onCancel: Function,
+  drawer: Boolean,
+  size: { type: String, default: 'md', validator: (size, props) => size === 'md' || size === 'lg' || (!props.drawer && size === 'sm') },
+})
 const emit = defineEmits(['close'])
 const attrs = useAttrs()
 // SSR has no overlay host. Render the same editor fields for server-side checks.
 const server = import.meta.env.SSR
-const base = ref(null)
+// Both overlays mount their slot lazily. Only ElDialog exposes its content ref.
+const content = ref(null)
 const open = ref(false)
-const element = computed(() => base.value?.dialogContentRef?.$el)
-const body = computed(() => element.value?.querySelector(':scope > .el-dialog__body'))
+const body = computed(() => content.value?.parentElement)
+const element = computed(() => body.value?.closest('.zw-editor'))
 
 let opening = false
 function showModal() {
@@ -20,6 +25,12 @@ function showModal() {
   open.value = true
 }
 function close() { open.value = false }
+function afterLeave() {
+  if (open.value) return
+  element.value?.removeAttribute('data-editor-open')
+  element.value?.removeAttribute('data-page-gutter')
+  emit('close')
+}
 function cancel() {
   // Editors own the decision to go back a step, keep a busy form, or close.
   if (props.onCancel) props.onCancel()
@@ -43,8 +54,8 @@ function captureEscape(event) {
   if (event.target?.matches?.('.el-select__input[aria-expanded="false"]')) escape(event)
 }
 function preserveEditorFocus(event) {
-  // A form can focus its first field on nextTick before ElDialog focuses the container.
-  if (!opening) return
+  // The focus trap can run after the form has focused its first input.
+  if (!opening || (event.target !== element.value && !event.target.matches('.el-drawer__sr-focus'))) return
   opening = false
   const field = event.relatedTarget
   if (body.value?.contains(field)) field.focus()
@@ -57,9 +68,22 @@ function recoverFocus(event) {
   })
 }
 
-// Element Plus places the modal role on the overlay, one level above the editor.
+// Keep the marker through leave, unless another editor takes over during the fade.
+// The root box stays narrower by the reserved gutter even when clientWidth grows.
+function markOpen(editor) {
+  const root = editor.ownerDocument.documentElement
+  const hasGutter = root.getBoundingClientRect().width < window.innerWidth
+  root.querySelector('.zw-editor-overlay.is-leaving .zw-editor[data-editor-open]')?.removeAttribute('data-editor-open')
+  editor.toggleAttribute('data-page-gutter', hasGutter)
+  editor.setAttribute('data-editor-open', 'true')
+}
+
 watchPostEffect(() => {
-  const overlay = element.value?.closest('[role="dialog"]')
+  const editor = element.value
+  if (!editor) return
+  if (open.value && !editor.hasAttribute('data-editor-open')) markOpen(editor)
+  // ElDialog places the modal role on the overlay. ElDrawer owns the role directly.
+  const overlay = editor.closest('[role="dialog"]')
   if (!overlay) return
   for (const name of ['aria-label', 'aria-labelledby']) {
     if (attrs[name]) overlay.setAttribute(name, attrs[name])
@@ -71,11 +95,15 @@ defineExpose({ open, showModal, close, body, querySelector: selector => element.
 
 <template>
   <div v-if="server" v-bind="$attrs" role="dialog" class="zw-editor"><slot /></div>
-  <ElDialog v-else ref="base" v-bind="$attrs" :model-value="open" class="zw-editor" :data-editor-open="open || undefined"
-    modal-class="zw-editor-overlay" append-to-body align-center :show-close="false" :before-close="cancel"
+  <component v-else :is="drawer ? ElDrawer : ElDialog" v-bind="$attrs" :model-value="open"
+    class="zw-editor" :class="{ 'modal-sm': size === 'sm', 'modal-lg': !drawer && size === 'lg' }"
+    :size="drawer ? (size === 'lg' ? 'var(--drawer-lg)' : 'var(--drawer-md)') : undefined"
+    :with-header="drawer ? false : undefined" tabindex="-1"
+    :modal-class="{ 'zw-editor-overlay': true, 'is-leaving': !open }" append-to-body align-center
+    :lock-scroll="false" :show-close="false" :before-close="cancel"
     :close-on-press-escape="false" @keydown.esc.capture="captureEscape" @keydown.esc="escape"
-    @focusin.self="preserveEditorFocus" @focusout="recoverFocus"
-    @opened="opening = false" @closed="!open && emit('close')">
-    <slot />
-  </ElDialog>
+    @focusin="preserveEditorFocus" @focusout="recoverFocus"
+    @opened="opening = false" @closed="afterLeave">
+    <div ref="content" class="zw-editor-content"><slot /></div>
+  </component>
 </template>

@@ -2,6 +2,7 @@ package org.zooway.control.directory.sync
 
 import org.zooway.common.id.UuidV7
 import org.zooway.control.accounts.Contacts
+import org.zooway.control.accounts.credentialDigest
 import org.zooway.control.accounts.idp.IdentityBindingManager
 import org.zooway.control.accounts.idp.IdentityProviderQuery
 import org.zooway.control.accounts.management.OrganizationTeamManager
@@ -48,54 +49,50 @@ internal class DirectoryChangeService(
 ) {
     private data class Owner(val id: UUID, val created: Boolean = false)
 
-    private fun unownedDisables(source: DirectorySource, snapshot: DirectorySnapshot, people: List<DirectoryObject>): Map<String,String> {
-        if (!source.authoritative) return emptyMap()
-        val owned = people.filterNot { it.awaitingDisableReview }.mapTo(mutableSetOf()) { it.externalId }
-        val subjects = snapshot.users.filter { !it.active && it.subject !in owned &&
-            (source.kind != "scim" || !it.subject.startsWith(LOCAL_SCIM_ID)) }.map { it.subject }.toSet()
-        return objects.existingOwners(source.providerId,subjects)
-    }
+    fun plan(source: DirectorySource, input: DirectorySnapshot): DirectoryDiff =
+        prepare(source,input,confirmed=false,applyingPreview=false).diff
 
-    fun plan(source: DirectorySource, input: DirectorySnapshot): DirectoryDiff {
-        objects.checkMappedDepartments(source.id,input.unreadMappedDepartments)
-        val people = objects.all(source.id,"user")
-        val unowned = unownedDisables(source,input,people)
-        val snapshot = input.withPreviousCloudUsers(source,people,unowned.keys)
-        snapshot.orderedGroups()
-        return directoryDiff(source, snapshot, people, objects.all(source.id,"group"), objects.ownerStates(source),
-            unowned,json)
-    }
-
-    fun apply(source: DirectorySource, input: DirectorySnapshot, confirmMissing: Boolean = false,
-              beforeApply: (DirectoryDiff) -> Unit = {}): DirectoryDiff {
+    private fun prepare(source: DirectorySource, input: DirectorySnapshot, confirmed: Boolean,
+                        applyingPreview: Boolean): DirectoryPlan {
         objects.checkMappedDepartments(source.id,input.unreadMappedDepartments)
         val groups = objects.all(source.id, "group")
         val people = objects.all(source.id, "user")
-        val unowned = unownedDisables(source,input,people)
+        val previous = people.associateBy { it.externalId }
+        val incoming = input.users.asSequence().filter { previous[it.subject]?.awaitingDisableReview != false &&
+            (source.kind != "scim" || !it.subject.startsWith(LOCAL_SCIM_ID)) }.map { it.subject }.toSet()
+        val bound = objects.existingOwners(source.providerId,incoming)
+        val unowned = if (!source.authoritative) emptyMap() else input.users.filter { !it.active && it.subject in bound }
+            .associate { it.subject to bound.getValue(it.subject).authorization }
         val snapshot = input.withPreviousCloudUsers(source,people,unowned.keys)
         val order = snapshot.orderedGroups()
-        val owners = objects.ownerStates(source)
-        val diff = directoryDiff(source, snapshot, people, groups, owners, unowned,json,confirmMissing)
+        val owners = bound + objects.ownerStates(source)
+        val diff = directoryDiff(source,snapshot,people,groups,owners,unowned,json,confirmed)
+        val plan = directoryPlan(source,order,snapshot.users,previous,groups,owners,diff)
+        val affected = plan.affectedSubjects.mapNotNullTo(mutableSetOf()) { owners[it]?.id }
+        if (applyingPreview) accounts.lockDirectoryMembershipOwners(affected)
+        val grants = objects.grantStates(source.providerId,affected)
+        val linked = objects.linkedDepartments(source.providerId,plan.edits.mapTo(mutableSetOf()) { it.externalId })
+        // Bind real team roles and exact source IDs, not just the redacted categories shown to administrators.
+        val digest = credentialDigest(json.writeValueAsString(listOf(diff.digest,grants,linked.toSortedMap())))
+        val changes = plan.impacts(source,owners,grants,linked.keys,snapshot.scopeGrants)
+        return plan.copy(diff=diff.copy(digest=digest,changes=changes))
+    }
+
+    fun apply(source: DirectorySource, input: DirectorySnapshot, confirmMissing: Boolean = false,
+              applyingPreview: Boolean = confirmMissing, beforeApply: (DirectoryDiff) -> Unit = {}): DirectoryDiff {
+        val plan = prepare(source,input,confirmMissing,applyingPreview)
+        val diff = plan.diff
         beforeApply(diff)
         if (diff.tripped && !confirmMissing) return diff
-        val missingGroups = groups.map { it.externalId }.toSet() - order.map { it.externalId }.toSet()
-        val old = people.associateBy { it.externalId }
-        val previousGroups = groups.associate { it.externalId to it.group() }
-        val uncertain = diff.membershipCandidates.groupBy({ it.subject },{ it.department })
-        order.filter { previousGroups[it.externalId] != it }.forEach { upsertGroup(source, it) }
-        for (person in snapshot.users) {
-            // Losing the whole OU from the visible tree is not evidence that a member left it.
-            val previous = old[person.subject]?.person()
-            val wanted = person.effectiveMemberships(owners[person.subject],previous,missingGroups,uncertain[person.subject].orEmpty(),confirmMissing)
-            val mustDisable = !person.active && source.authoritative && owners[person.subject]?.active == true &&
-                (person.subject !in unowned || confirmMissing)
-            if (wanted != previous || mustDisable)
-                writeUser(source, wanted, explicitDisable=true, approvedDisable=confirmMissing && person.subject in unowned)
+        plan.edits.forEach { upsertGroup(source, it) }
+        for (update in plan.people) {
+            val wanted = update.write(confirmMissing) ?: continue
+            writeUser(source, wanted, explicitDisable=true, approvedDisable=confirmMissing && update.reviewDisable)
         }
         if (confirmMissing) {
             diff.missingCandidates.forEach { deleteUser(source, it.subject) }
             // Teams and financial history survive. Only the source's mappings and grants are retired.
-            missingGroups.forEach { removeGroup(source, it) }
+            plan.removed.forEach { removeGroup(source, it) }
             mappings.clearRetiredScopes(source.id,diff.missingScopes)
         }
         return diff
@@ -213,7 +210,7 @@ internal class DirectoryChangeService(
     fun deleteUser(source: DirectorySource, subject: String) {
         val old = objects.byExternal(source.id,"user",subject) ?: missing()
         val status = accounts.lockStatus(old.id)
-        if (source.authoritative && !old.awaitingDisableReview && status == "active") disableFromDirectory(old.id, source.id)
+        if (old.disablesOwner(source,status == "active")) disableFromDirectory(old.id, source.id)
         changeMemberships(source.id, old.id, old.person().groups, emptySet())
         mappings.retire(source.id,"user",subject)
     }

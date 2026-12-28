@@ -108,7 +108,7 @@ async function save() {
 </template>
 
 <style scoped>
-.account-label { display: inline-flex; align-items: center; min-width: 0; gap: 5px; color: var(--text); }
+.account-label { display: inline-flex; align-items: center; min-width: 0; gap: var(--space-2); color: var(--text); }
 .portal-link { display: inline-flex; align-items: center; height: 28px; text-decoration: none; white-space: nowrap; }
 .portal-link:hover { text-decoration: none; }
 </style>

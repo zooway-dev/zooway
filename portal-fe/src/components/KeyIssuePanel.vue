@@ -458,18 +458,18 @@ defineExpose({ open, openCreate, closeCreate, reset })
         @click="closeCreate">
         <ChevronLeft :size="16" />{{ tr('返回接入配置') }}
       </ElButton>
-      <h3 ref="resultHeading" tabindex="-1"><KeyRound :size="16" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />{{ issuedSecret ? tr('API Key 签发成功 · 一键接入') : tr('新建 API Key 与安全护栏') }}</h3>
+      <h3 ref="resultHeading" tabindex="-1"><KeyRound :size="16" class="u-align-icon u-mr-2 u-accent" />{{ issuedSecret ? tr('API Key 签发成功 · 一键接入') : tr('新建 API Key 与安全护栏') }}</h3>
       <LanguageSwitch />
       <ElButton v-if="!startedInSetup || issuedSecret" class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')"
         :disabled="issuing" @click="closeCreate"><X :size="16" /></ElButton>
     </div>
 
     <div v-if="issuedSecret" class="modal-body issued-result step-reveal" :inert="!!confirmAction">
-      <ElAlert :closable="false" show-icon type="warning" v-if="canConfigure" style="margin: 0"> {{ tr('请先妥善保存 API Key，关闭后无法再次查看。复制并去试调会关闭此窗口，请在下一页手动粘贴。') }} </ElAlert>
+      <ElAlert :closable="false" show-icon type="warning" v-if="canConfigure" class="u-m-0"> {{ tr('请先妥善保存 API Key，关闭后无法再次查看。复制并去试调会关闭此窗口，请在下一页手动粘贴。') }} </ElAlert>
       <ElAlert :closable="false" show-icon type="warning" v-else>{{ tr('请先妥善保存 API Key，关闭后无法再次查看。') }}</ElAlert>
       <ElAlert :closable="false" show-icon type="error" v-if="copyFailed" role="alert">{{ tr('复制失败，请选中下方完整密钥手动复制并保存。') }}</ElAlert>
       <div class="secret-box">
-        <code class="mono" style="word-break: break-all">{{ issuedSecret.apiKey }}</code>
+        <code class="mono u-break-all">{{ issuedSecret.apiKey }}</code>
         <ElButton class="btn btn-sm btn-primary" :disabled="copyBusy" @click="copyIssued(false)">
           <Copy :size="13" /> {{ tr('复制 Key') }} </ElButton>
       </div>
@@ -595,7 +595,7 @@ defineExpose({ open, openCreate, closeCreate, reset })
           <small id="key-tag-hint" class="hint" :style="invalidTag ? { color: 'var(--danger)' } : null">{{ tr('只允许 1～16 位小写字母、数字和连字符，首尾不能是连字符。') }}</small>
           <small v-if="!invalidTag" class="hint">{{ tr('格式预览') }} <code class="mono">{{ tr('{0}<43 位随机串>', [keyPrefix(form.keyTag)]) }}</code></small>
         </div>
-        <div style="display: flex; gap: 16px; flex-wrap: wrap; align-items: center; padding-top: 4px">
+        <div class="u-actions u-gap-5 u-pt-2">
           <label class="switch-label"><ElSwitch v-model="form.retryEnabled" /><span>{{ tr('开启有序故障重试') }}</span></label>
           <label class="switch-label" :style="{ opacity: form.retryEnabled ? 1 : 0.48 }">
             <ElSwitch v-model="form.affinityEnabled" :disabled="!form.retryEnabled" /><span>{{ tr('开启渠道亲和') }}</span>
@@ -658,33 +658,33 @@ defineExpose({ open, openCreate, closeCreate, reset })
 </template>
 
 <style scoped>
-.switch-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.switch-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); cursor: pointer; white-space: nowrap; }
 .switch-label > span { white-space: nowrap; }
 .deadline { color: var(--warn); }
 .modal-body > * { flex-shrink: 0; }
 .issued-result > p { margin: 0; }
 .secret-box .btn { flex: none; white-space: nowrap; }
-.issued-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.issued-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); padding-top: var(--space-4); border-top: 1px solid var(--border); font-size: var(--font-size-13); overflow-wrap: anywhere; }
 .issued-setup p { margin: 0; }
-.setup-head, .setup-field, .confirm-config { display: flex; align-items: center; gap: 8px; }
+.setup-head, .setup-field, .confirm-config { display: flex; align-items: center; gap: var(--space-3); }
 .setup-head { flex-wrap: wrap; justify-content: space-between; }
 .setup-head > .mono { flex: 1 1 180px; }
 .setup-head > .btn { flex: none; }
 .setup-field span { color: var(--text-secondary); }
 .setup-field code { flex: 1; min-width: 0; text-align: start; }
 .confirm-config { cursor: pointer; }
-.target-line, .scope-toggle { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.target-line, .scope-toggle { display: flex; align-items: center; gap: var(--space-3); font-size: var(--font-size-13); }
 .target-line { flex-wrap: wrap; overflow-wrap: anywhere; color: var(--accent-soft-text); }
 .scope-toggle { cursor: pointer; }
 .scope-toggle .el-switch { flex-shrink: 0; }
-.settings-block { font-size: 13px; }
-.settings-block :deep(.el-collapse-item__content) { display: grid; gap: 12px; grid-template-columns: minmax(0, 1fr); }
-.scope-summary { display: grid; gap: 6px; color: var(--text-secondary); font-size: 13px; overflow-wrap: anywhere; }
-.advanced-settings small { font-size: 12px; overflow-wrap: anywhere; }
-@media (max-width: 720px) {
-  .issued-result { gap: 10px; padding: 16px; }
-  .modal-footer .btn { height: auto; min-height: 44px; white-space: normal; }
-  .issued-setup .btn { height: auto; min-height: 44px; white-space: normal; }
+.settings-block { font-size: var(--font-size-13); }
+.settings-block :deep(.el-collapse-item__content) { display: grid; gap: var(--space-4); grid-template-columns: minmax(0, 1fr); }
+.scope-summary { display: grid; gap: var(--space-2); color: var(--text-secondary); font-size: var(--font-size-13); overflow-wrap: anywhere; }
+.advanced-settings small { font-size: var(--font-size-12); overflow-wrap: anywhere; }
+@media (width < 840px) {
+  .issued-result { gap: var(--space-3); padding: var(--space-5); }
+  .modal-footer .btn { height: auto; min-height: var(--touch-control-height); white-space: normal; }
+  .issued-setup .btn { height: auto; min-height: var(--touch-control-height); white-space: normal; }
   .setup-field { flex-wrap: wrap; }
   .setup-field span { width: 100%; }
 }
@@ -692,24 +692,24 @@ defineExpose({ open, openCreate, closeCreate, reset })
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 12px 14px;
-  border-radius: 10px;
-  background: #f6f7f9;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
+  background: var(--bg);
   border: 1px solid var(--border);
 }
 .issue-panel { overflow-wrap: anywhere; }
 .issue-panel h3:focus { outline: none; }
 .issue-panel .create-body > p { margin: 0; }
-.issue-warning { flex: none; margin: 0; padding: 10px 22px; max-height: 28dvh; overflow: auto; font-size: 13px; color: var(--warn); }
-.issue-confirm strong { flex: 1 0 100%; color: var(--warn); font-size: 13px; }
+.issue-warning { flex: none; margin: 0; padding: var(--space-3) var(--space-6); max-height: 28dvh; overflow: auto; font-size: var(--font-size-13); color: var(--warn); }
+.issue-confirm strong { flex: 1 0 100%; color: var(--warn); font-size: var(--font-size-13); }
 .setup-head .el-select { max-width: 100%; width: auto; }
 .setup-head > * { min-width: 0; }
-@media (max-width: 480px) {
-  .modal-header, .modal-body, .modal-footer { padding: 12px 14px; }
-  .modal-header h3 { font-size: 14px; }
-  .modal-footer { gap: 6px; }
-  .secret-box { flex-wrap: wrap; gap: 8px; }
+@media (width < 600px) {
+  .modal-header, .modal-body, .modal-footer { padding: var(--space-4) var(--space-5); }
+  .modal-header h3 { font-size: var(--font-size-14); }
+  .modal-footer { gap: var(--space-2); }
+  .secret-box { flex-wrap: wrap; gap: var(--space-3); }
   .issue-confirm .btn { flex: 1 1 auto; }
 }
 </style>

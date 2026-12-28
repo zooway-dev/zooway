@@ -1,4 +1,5 @@
 <script setup>
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
 import { ElAlert, ElButton, ElCheckbox, ElInput, ElTable, ElTableColumn, ElTag, ElTooltip } from '../../../common-fe/src/utils/ui.js'
 import { locale, tr, useMessage } from '../i18n/index.js'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -92,7 +93,7 @@ const activeChartConfig = computed(() => {
   const pts = series.value
   if (chartMode.value === 'traffic' || !Array.isArray(analytics.value?.byModel)) {
     return {
-      series: [{ key: 'total', label: tr('总调用量'), color: '#0071e3', values: pts.map(p => (p.total == null || p.total < 0 ? null : Number(p.total))) }],
+      series: [{ key: 'total', label: tr('总调用量'), color: CHART_COLORS.blue, values: pts.map(p => (p.total == null || p.total < 0 ? null : Number(p.total))) }],
       unit: '',
       areaSingle: true,
     }
@@ -104,7 +105,7 @@ const activeChartConfig = computed(() => {
     return { series: analytics.value?.modelTtftSeries || [], unit: 'ms', areaSingle: false }
   }
   return {
-    series: [{ key: 'tokensM', label: tr('Token 消耗 (M)'), color: '#5856d6', values: pts.map(p => (p.tokensM == null || Number(p.tokensM) < 0 ? null : Number(p.tokensM))) }],
+    series: [{ key: 'tokensM', label: tr('Token 消耗 (M)'), color: CHART_COLORS.geekblue, values: pts.map(p => (p.tokensM == null || Number(p.tokensM) < 0 ? null : Number(p.tokensM))) }],
     unit: 'M',
     areaSingle: true,
   }
@@ -243,11 +244,11 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
     <ClientSetupDrawer ref="createKey" :team="team" @refresh="load" @navigate="emit('navigate', $event)"
       @open-playground="emit('open-playground', $event)" @toast="(...args) => emit('toast', ...args)" />
     <div class="page-head">
-      <div style="flex: 1; min-width: 280px">
+      <div class="u-grow u-min-w-entity">
         <h1>{{ tr('监控与调用统计') }}</h1>
         <p>{{ tr('按您个人归属的 API Key 实时观测调用量、200/4xx/5xx 状态码、分模型首响 TTFT、Token 消耗与慢请求明细。') }}</p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex-shrink: 0">
+      <div class="u-actions-group u-fixed">
         <TimeRangePicker
           v-model="timeRange"
           :presets="monitorPresets"
@@ -265,7 +266,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
     <section class="card scope-card">
       <div class="scope-top">
         <div class="scope-badge">
-          <ShieldCheck :size="15" style="color: var(--ok); flex-shrink: 0" />
+          <ShieldCheck :size="15" class="u-ok u-fixed" />
           <span> {{ tr('数据权限范围：仅统计账号') }} <strong class="mono">{{ session.user?.login }}</strong> {{ tr('在「') }} <strong>{{ team.name }}</strong> {{ tr('」名下归属的') }} <strong>{{ ownedKeys.length }}</strong> {{ tr('把 API Key（已选') }} <strong>{{ effectiveKeyCount }}</strong> {{ tr('把）；服务端按 Key 归属强隔离，不包含其他成员 Key 及内部上游路由信息。') }} </span>
         </div>
       </div>
@@ -291,7 +292,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
     </section>
 
     <ElAlert :closable="false" show-icon type="warning" v-if="readError" role="alert">{{ readError }}</ElAlert>
-    <ElAlert :closable="false" show-icon type="warning" v-else-if="!supported" style="margin-bottom: 16px">
+    <ElAlert :closable="false" show-icon type="warning" v-else-if="!supported" class="u-mb-5">
       {{ tr('当前实时后端尚未开放租户侧监控接口') }}
       <code class="mono">GET /account/teams/{team}/analytics/overview</code>
     </ElAlert>
@@ -299,10 +300,10 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
     <!-- Empty State when User Owns 0 Keys in Active Team -->
     <div v-else-if="loading" class="empty-state" role="status">{{ tr('读取中…') }}</div>
     <div v-else-if="!ownedKeys.length" class="card empty-state">
-      <KeyRound :size="28" style="color: var(--text-muted); margin-bottom: 8px" />
-      <p style="margin: 0 0 6px; font-weight: 600">{{ tr('您在「{0}」尚未创建归属本人的 API Key', [team.name]) }}</p>
-      <p style="margin: 0 0 14px; font-size: 13px; color: var(--text-muted)"> {{ tr('基于数据权限隔离策略，您仅可查看归属自己名下 API Key 的调用统计与错误日志。') }} </p>
-      <div v-if="issueModels.length" class="filter-bar" style="justify-content: center">
+      <KeyRound :size="28" class="u-muted u-mb-3" />
+      <p class="u-after-label u-semibold">{{ tr('您在「{0}」尚未创建归属本人的 API Key', [team.name]) }}</p>
+      <p class="u-after-block u-size-13 u-muted"> {{ tr('基于数据权限隔离策略，您仅可查看归属自己名下 API Key 的调用统计与错误日志。') }} </p>
+      <div v-if="issueModels.length" class="filter-bar u-center">
         <PortalEntitySelect :items="issueModels" v-model="issueModel" :label="tr('选择授权模型')" :placeholder="tr('选择授权模型')"
           :hint="tr('搜索公开模型名或渠道别名')" />
         <ElButton class="btn btn-primary" :disabled="!team.models.includes(issueModel)"
@@ -316,26 +317,26 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <!-- 4 Customer KPIs -->
       <div class="kpi-grid">
         <div class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('我的 Key 总调用 ({0})', [resolvedRange.label]) }}</span><Activity :size="15" style="color: var(--accent)" /></div>
+          <div class="kpi-label"><span>{{ tr('我的 Key 总调用 ({0})', [resolvedRange.label]) }}</span><Activity :size="15" class="u-accent" /></div>
           <div class="kpi-value num">{{ formatInt(summary.totalRequests) }}</div>
           <div class="kpi-sub num">{{ tr('平均 {0} QPS · 覆盖 {1} 把 Key', [summary.qpsAvg != null && Number(summary.qpsAvg) >= 0 ? Number(summary.qpsAvg).toLocaleString(locale, { maximumFractionDigits: 3 }) : tr('未知'), effectiveKeyCount]) }}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('请求成功率 / 状态码') }}</span><CheckCircle2 :size="15" style="color: var(--ok)" /></div>
-          <div class="kpi-value num" style="color: var(--ok)">{{ fmtPct(summary.successRate) }}</div>
+          <div class="kpi-label"><span>{{ tr('请求成功率 / 状态码') }}</span><CheckCircle2 :size="15" class="u-ok" /></div>
+          <div class="kpi-value num u-ok">{{ fmtPct(summary.successRate) }}</div>
           <div class="kpi-sub num">
             2xx {{ formatInt(summary.count2xx) }} ·
-            <span style="color: var(--warn)">4xx {{ formatInt(summary.count4xx) }}</span> ·
-            <span style="color: var(--danger)">5xx {{ formatInt(summary.count5xx) }}</span>
+            <span class="u-warn">4xx {{ formatInt(summary.count4xx) }}</span> ·
+            <span class="u-danger">5xx {{ formatInt(summary.count5xx) }}</span>
           </div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('端到端 P95 / 首响 TTFT') }}</span><Timer :size="15" style="color: var(--info)" /></div>
+          <div class="kpi-label"><span>{{ tr('端到端 P95 / 首响 TTFT') }}</span><Timer :size="15" class="u-info" /></div>
           <div class="kpi-value num">{{ fmtMs(summary.p95Ms) }}</div>
           <div class="kpi-sub num">{{ tr('流式平均首响 {0}', [fmtMs(summary.avgTtftMs)]) }}</div>
         </div>
         <div v-if="'totalTokens' in summary" class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('Token 消耗{0}', [!team.internalUse && summary.estimatedCost != null ? tr(' / 期间估算') : '']) }}</span><Zap :size="15" style="color: var(--warn)" /></div>
+          <div class="kpi-label"><span>{{ tr('Token 消耗{0}', [!team.internalUse && summary.estimatedCost != null ? tr(' / 期间估算') : '']) }}</span><Zap :size="15" class="u-warn" /></div>
           <div class="kpi-value num">{{ fmtTokens(summary.totalTokens) }}</div>
           <div class="kpi-sub num"> {{ tr('缓存命中 {0}', [fmtPct(summary.cacheHitRate)]) }} <ElTooltip v-if="!team.internalUse && summary.estimatedCost != null" :content="formatExactDecimal(summary.estimatedCost, 'CNY')"><span> {{ tr('· 估算 {0}', [formatSummaryMoney(summary.estimatedCost)]) }}</span></ElTooltip>
           </div>
@@ -346,8 +347,8 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <div class="analytics-grid">
         <section class="card">
           <div class="card-header">
-            <h2><TrendingUp :size="15" style="color: var(--accent)" /> {{ tr('调用与异常波动趋势') }}</h2>
-            <div v-if="Array.isArray(analytics.byModel)" class="tabs" style="margin: 0">
+            <h2><TrendingUp :size="15" class="u-accent" /> {{ tr('调用与异常波动趋势') }}</h2>
+            <div v-if="Array.isArray(analytics.byModel)" class="tabs u-m-0">
               <ElButton link class="tab-btn" :class="{ active: chartMode === 'traffic' }" @click="chartMode = 'traffic'">{{ tr('调用量') }}</ElButton>
               <ElButton link class="tab-btn" :class="{ active: chartMode === 'non200' }" @click="chartMode = 'non200'">{{ tr('模型 × 非 200') }}</ElButton>
               <ElButton link class="tab-btn" :class="{ active: chartMode === 'ttft' }" @click="chartMode = 'ttft'">{{ tr('分模型 TTFT') }}</ElButton>
@@ -368,7 +369,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
 
         <section class="card">
           <div class="card-header">
-            <h2><BarChart3 :size="15" style="color: var(--info)" /> {{ tr('响应状态分布') }}</h2>
+            <h2><BarChart3 :size="15" class="u-info" /> {{ tr('响应状态分布') }}</h2>
           </div>
           <div class="card-body">
             <div class="status-bar-track">
@@ -398,8 +399,8 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <div class="share-grid">
         <section class="card">
           <div class="card-header">
-            <h2><PieChart :size="15" style="color: var(--accent)" /> {{ tr('模型消耗占比') }}</h2>
-            <div class="tabs" style="margin: 0">
+            <h2><PieChart :size="15" class="u-accent" /> {{ tr('模型消耗占比') }}</h2>
+            <div class="tabs u-m-0">
               <ElButton link class="tab-btn" :class="{ active: shareMetric === 'tokens' }"
                 @click="shareMetric = 'tokens'">{{ tr('按 Token') }}</ElButton>
               <ElButton link class="tab-btn" :class="{ active: shareMetric === 'requests' }"
@@ -418,34 +419,34 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
 
         <section class="card">
           <div class="card-header">
-            <h2><KeyRound :size="15" style="color: var(--warn)" /> {{ tr('我的 API Key 调用对比') }}</h2>
+            <h2><KeyRound :size="15" class="u-warn" /> {{ tr('我的 API Key 调用对比') }}</h2>
           </div>
           <div class="table-wrap">
             <ElTable class="zw-table key-cmp-table" table-layout="auto" :data="keyRows" row-key="id">
               <ElTableColumn label="API Key">
                 <template #default="{ row: k }">
-                  <div style="font-weight: 600; white-space: nowrap">{{ k.name }}</div>
-                  <div class="mono" style="font-size: 12px; color: var(--text-muted)">{{ k.prefix }}</div>
+                  <div class="u-semibold u-nowrap">{{ k.name }}</div>
+                  <div class="mono u-caption">{{ k.prefix }}</div>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="tr('调用量')">
-                <template #default="{ row: k }"><div class="num" style="font-weight: 600; white-space: nowrap">{{ formatInt(k.requests) }}</div></template>
+                <template #default="{ row: k }"><div class="num u-semibold u-nowrap">{{ formatInt(k.requests) }}</div></template>
               </ElTableColumn>
               <ElTableColumn :label="tr('成功率 / 异常')">
                 <template #default="{ row: k }">
-                  <div class="num" style="white-space: nowrap">
+                  <div class="num u-nowrap">
                     <ElTag size="small" type="success">{{ fmtPct(k.successRate) }}</ElTag>
-                    <div style="font-size: 11.5px; margin-top: 3px">
-                      <span style="color: var(--warn)">4xx {{ k.s4xx }}</span> · <span style="color: var(--danger)">5xx {{ k.s5xx }}</span>
+                    <div class="u-size-12 u-mt-1">
+                      <span class="u-warn">4xx {{ k.s4xx }}</span> · <span class="u-danger">5xx {{ k.s5xx }}</span>
                     </div>
                   </div>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="team.internalUse ? tr('Token 消耗') : tr('Tokens / 估算')">
                 <template #default="{ row: k }">
-                  <div class="num" style="white-space: nowrap">
-                    <ElTooltip v-if="!team.internalUse && k.cost != null" :content="formatExactDecimal(k.cost, 'CNY')"><div style="font-weight: 600">{{ formatSummaryMoney(k.cost) }}</div></ElTooltip>
-                    <div style="font-size: 12px; color: var(--text-muted)">{{ fmtTokens(k.tokens) }}</div>
+                  <div class="num u-nowrap">
+                    <ElTooltip v-if="!team.internalUse && k.cost != null" :content="formatExactDecimal(k.cost, 'CNY')"><div class="u-semibold">{{ formatSummaryMoney(k.cost) }}</div></ElTooltip>
+                    <div class="u-caption">{{ fmtTokens(k.tokens) }}</div>
                   </div>
                 </template>
               </ElTableColumn>
@@ -455,9 +456,9 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       </div>
 
       <!-- Row 4: Per-Model Detailed Breakdown -->
-      <section class="card" style="margin-bottom: 16px">
+      <section class="card u-mb-5">
         <div class="card-header">
-          <h2><Cpu :size="15" style="color: var(--accent)" /> {{ tr('分模型调用与耗时明细') }}</h2>
+          <h2><Cpu :size="15" class="u-accent" /> {{ tr('分模型调用与耗时明细') }}</h2>
         </div>
         <div class="filter-bar table-filters">
           <ElInput v-model="modelQuery" :prefix-icon="Search" clearable :placeholder="tr('搜索公开模型…')" :aria-label="tr('搜索公开模型…')" />
@@ -465,11 +466,11 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
         <div class="table-wrap filtered-table">
           <ElTable class="zw-table" table-layout="auto" :data="pagedModels" row-key="publicModel">
             <ElTableColumn :label="tr('公开模型')">
-              <template #default="{ row: m }"><div class="mono" style="font-weight: 600">{{ m.publicModel }}</div></template>
+              <template #default="{ row: m }"><div class="mono u-semibold">{{ m.publicModel }}</div></template>
             </ElTableColumn>
             <ElTableColumn :label="tr('调用量占比')">
               <template #default="{ row: m }">
-                <div style="min-width: 170px">
+                <div class="u-min-w-term">
                   <div class="bar-cell num">
                     <span class="bar-val">{{ formatInt(m.requests) }}</span>
                     <div class="bar-track"><div class="bar-fill" :style="{ width: ((m.requests / maxModelReqs) * 100).toFixed(1) + '%' }" /></div>
@@ -483,18 +484,18 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
             <ElTableColumn label="4xx / 5xx">
               <template #default="{ row: m }">
                 <div class="num">
-                  <span style="color: var(--warn)">{{ m.s4xx }}</span> / <span style="color: var(--danger)">{{ m.s5xx }}</span>
+                  <span class="u-warn">{{ m.s4xx }}</span> / <span class="u-danger">{{ m.s5xx }}</span>
                 </div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('P95 / 首响')">
-              <template #default="{ row: m }"><div class="num">{{ fmtMs(m.p95Ms) }} <span style="color: var(--text-muted)">/ {{ fmtMs(m.ttftMs) }}</span></div></template>
+              <template #default="{ row: m }"><div class="num">{{ fmtMs(m.p95Ms) }} <span class="u-muted">/ {{ fmtMs(m.ttftMs) }}</span></div></template>
             </ElTableColumn>
             <ElTableColumn label="Tokens">
               <template #default="{ row: m }"><div class="num">{{ fmtTokens(m.tokens) }}</div></template>
             </ElTableColumn>
             <ElTableColumn v-if="!team.internalUse" :label="tr('估算消费')">
-              <template #default="{ row: m }"><ElTooltip :content="formatExactDecimal(m.cost, 'CNY')"><div class="num" style="font-weight: 600">{{ formatChargeMoney(m.cost) }}</div></ElTooltip></template>
+              <template #default="{ row: m }"><ElTooltip :content="formatExactDecimal(m.cost, 'CNY')"><div class="num u-semibold">{{ formatChargeMoney(m.cost) }}</div></ElTooltip></template>
             </ElTableColumn>
             <template #empty>{{ tr('无匹配模型调用记录') }}</template>
           </ElTable>
@@ -505,8 +506,8 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
       <!-- Row 5: Customer Slow / Error Requests (with Request ID copy, zero internal upstream info) -->
       <section class="card">
         <div class="card-header">
-          <h2><AlertTriangle :size="15" style="color: var(--warn)" /> {{ tr('慢请求与异常请求') }}</h2>
-          <ElCheckbox style="display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); cursor: pointer"
+          <h2><AlertTriangle :size="15" class="u-warn" /> {{ tr('慢请求与异常请求') }}</h2>
+          <ElCheckbox class="u-inline-row-group u-size-12 u-secondary u-clickable"
             v-model="slowOnlyError">
             <span>{{ tr('仅看非 200 异常') }}</span>
           </ElCheckbox>
@@ -515,7 +516,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
           <ElTable class="zw-table" table-layout="auto" :data="pagedSlow" row-key="requestId">
             <ElTableColumn label="X-Request-Id">
               <template #default="{ row: r }">
-                <div class="mono" style="font-weight: 600; font-size: 12px">
+                <div class="mono u-semibold u-size-12">
                   <ElTooltip :content="tr('前往推理与归档查看完整事件详情')">
                     <ElButton link class="link-btn mono"
                     @click="emit('inspect-inference', r.requestId, { model: r.publicModel, from: resolvedRange.from, to: resolvedRange.to })">{{ r.requestId }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
@@ -525,14 +526,14 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
             </ElTableColumn>
             <ElTableColumn :label="tr('调用 API Key')">
               <template #default="{ row: r }">
-                <div style="font-weight: 550">{{ r.keyName }}</div>
-                <div class="mono" style="font-size: 11px; color: var(--text-muted)">{{ r.keyPrefix }}</div>
+                <div class="u-semibold">{{ r.keyName }}</div>
+                <div class="mono u-caption">{{ r.keyPrefix }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('公开模型')">
               <template #default="{ row: r }">
                 <span class="mono">{{ r.publicModel }}</span>
-                <ElTag size="small" type="info" style="margin-left: 6px">{{ r.stream == null ? '—' : r.stream ? 'SSE' : 'JSON' }}</ElTag>
+                <ElTag size="small" type="info" class="u-ml-2">{{ r.stream == null ? '—' : r.stream ? 'SSE' : 'JSON' }}</ElTag>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('状态')">
@@ -545,20 +546,20 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
             </ElTableColumn>
             <ElTableColumn :label="tr('总耗时')">
               <template #default="{ row: r }">
-                <div class="num" style="font-weight: 650" :style="{ color: r.durationMs >= 8000 ? 'var(--danger)' : r.durationMs >= 0 ? 'var(--warn)' : 'var(--text-muted)' }">
+                <div class="num u-semibold" :style="{ color: r.durationMs >= 8000 ? 'var(--danger)' : r.durationMs >= 0 ? 'var(--warn)' : 'var(--text-muted)' }">
                   {{ fmtMs(r.durationMs) }}
                 </div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('发生时间')">
-              <template #default="{ row: r }"><div class="num" style="color: var(--text-muted)">{{ formatTime(r.occurredAt) }}</div></template>
+              <template #default="{ row: r }"><div class="num u-muted">{{ formatTime(r.occurredAt) }}</div></template>
             </ElTableColumn>
             <ElTableColumn :label="tr('操作')">
               <template #default="{ row: r }">
-                <div style="white-space: nowrap">
+                <div class="u-nowrap">
                   <ElButton class="btn btn-sm"
                     @click="emit('inspect-inference', r.requestId, { model: r.publicModel, from: resolvedRange.from, to: resolvedRange.to })">{{ tr('查看推理详情') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
-                  <ElButton class="btn btn-sm btn-ghost btn-icon" style="margin-left: 4px"
+                  <ElButton class="btn btn-sm btn-ghost btn-icon u-ml-2"
                     @click="copyRequestId(r.requestId)" :aria-label="tr('复制 X-Request-Id')">
                     <Copy :size="13" />
                   </ElButton>
@@ -577,17 +578,17 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
 
 <style scoped>
 .scope-card {
-  padding: 13px 16px;
-  margin-bottom: 16px;
+  padding: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-5);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-3);
 }
 .scope-badge {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
@@ -596,7 +597,7 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
 }
 .key-chip {
   display: inline-flex;
@@ -604,91 +605,91 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
-  gap: 6px;
-  padding: 6px 11px;
-  border-radius: 999px;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-full);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text-secondary);
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-medium);
   cursor: pointer;
   transition: background-color var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
 .key-chip:hover { border-color: var(--border-strong); color: var(--text); }
 .key-chip.active {
-  background: rgba(0, 113, 227, 0.1);
+  background: var(--accent-soft);
   border-color: var(--accent);
-  color: var(--accent);
-  font-weight: 600;
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-semibold);
 }
-.chip-prefix { font-size: 12px; }
-@media (max-width: 680px) {
-  .key-search :deep(.el-input__wrapper), .key-chip { min-height: 44px; }
+.chip-prefix { font-size: var(--font-size-12); }
+@media (width < 600px) {
+  .key-search :deep(.el-input__wrapper), .key-chip { min-height: var(--touch-control-height); }
 }
 
 .analytics-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
 }
 .share-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
 }
-@media (max-width: 1080px) {
+@media (width < 1200px) {
   .analytics-grid, .share-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 .chart-legend {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  margin-bottom: 8px;
-  font-size: 12px;
+  margin-bottom: var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
-.legend-item { display: inline-flex; align-items: center; gap: 5px; }
-.legend-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
-.hover-readout { margin-left: auto; font-size: 11.5px; color: var(--text); background: var(--surface-subtle); padding: 2px 8px; border-radius: 6px; }
-.hover-hint { margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+.legend-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.legend-dot { width: 8px; height: 8px; border-radius: var(--radius-full); flex-shrink: 0; }
+.hover-readout { margin-left: auto; font-size: var(--font-size-12); color: var(--text); background: var(--surface-subtle); padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); }
+.hover-hint { margin-left: auto; font-size: var(--font-size-12); color: var(--text-muted); }
 .svg-wrap { width: 100%; }
 .trend-svg { width: 100%; height: auto; display: block; }
 
 .status-bar-track {
   display: flex;
   height: 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   overflow: hidden;
   background: var(--surface-subtle);
-  margin-bottom: 14px;
-  gap: 2px;
+  margin-bottom: var(--space-5);
+  gap: var(--space-1);
 }
-.sb-ok { background: #34c759; }
-.sb-warn { background: #ff9500; }
-.sb-err { background: #ff3b30; }
+.sb-ok { background: var(--ok); }
+.sb-warn { background: var(--warn); }
+.sb-err { background: var(--danger); }
 
-.status-list { display: flex; flex-direction: column; gap: 8px; }
+.status-list { display: flex; flex-direction: column; gap: var(--space-3); }
 .status-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  padding: 5px 0;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--border-subtle);
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
 }
 .status-row:last-child { border-bottom: none; }
-.sr-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sr-left { display: flex; align-items: center; gap: var(--space-3); min-width: 0; }
 .sr-label { color: var(--text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sr-right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.sr-share { color: var(--text-muted); font-size: 12px; min-width: 44px; text-align: right; }
+.sr-right { display: flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
+.sr-share { color: var(--text-muted); font-size: var(--font-size-12); min-width: 44px; text-align: right; }
 
-.donut-layout { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+.donut-layout { display: flex; align-items: center; gap: var(--space-6); flex-wrap: wrap; }
 .donut-box { position: relative; width: 132px; height: 132px; flex-shrink: 0; }
 .donut-svg { width: 132px; height: 132px; display: block; }
 .donut-center {
@@ -701,16 +702,16 @@ watch(slowOnlyError, () => { slowPage.value = 1 })
   text-align: center;
   pointer-events: none;
 }
-.donut-center strong { font-size: 15px; font-weight: 700; color: var(--text); }
-.donut-center span { font-size: 10.5px; color: var(--text-muted); }
-.donut-legend { flex: 1; min-width: 190px; display: flex; flex-direction: column; gap: 8px; }
-.dl-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; }
-.dl-name { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.dl-val { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.dl-val .muted { color: var(--text-muted); min-width: 38px; text-align: right; font-size: 11.5px; }
+.donut-center strong { font-size: var(--font-size-16); font-weight: var(--weight-bold); color: var(--text); }
+.donut-center span { font-size: var(--font-size-12); color: var(--text-muted); }
+.donut-legend { flex: 1; min-width: 190px; display: flex; flex-direction: column; gap: var(--space-3); }
+.dl-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); font-size: var(--font-size-12); }
+.dl-name { display: inline-flex; align-items: center; gap: var(--space-3); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dl-val { display: inline-flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
+.dl-val .muted { color: var(--text-muted); min-width: 38px; text-align: right; font-size: var(--font-size-12); }
 
-.bar-cell { display: flex; align-items: center; gap: 10px; }
-.bar-val { min-width: 56px; font-weight: 600; }
-.bar-track { flex: 1; height: 6px; border-radius: 999px; background: rgba(118, 118, 128, 0.14); overflow: hidden; }
-.bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+.bar-cell { display: flex; align-items: center; gap: var(--space-3); }
+.bar-val { min-width: 56px; font-weight: var(--weight-semibold); }
+.bar-track { flex: 1; height: 6px; border-radius: var(--radius-full); background: var(--segment-bg); overflow: hidden; }
+.bar-fill { height: 100%; border-radius: var(--radius-full); background: var(--accent); }
 </style>

@@ -211,15 +211,15 @@ internal class LogReportStream(
             // Freeze the extent as well as the offset. Appends after an ACK loss cannot change the retried batch.
             val limit = cursor.pendingEnd ?: (start + minOf(1024L * 1024, ready - start))
             if (limit > available) return false
-            var bytes = source.bytes(start, limit)
-            if (cursor.completeLines && cursor.pendingEnd == null) {
+            val bytes = source.bytes(start, limit)
+            val length = if (cursor.completeLines && cursor.pendingEnd == null) {
                 val newline = bytes.indexOfLast { it == 10.toByte() }
                 if (newline < 0 && bytes.size < 1024 * 1024) return false
-                if (newline >= 0 && newline + 1 < bytes.size) bytes = bytes.copyOf(newline + 1)
-            }
-            val end = start + bytes.size
+                if (newline >= 0) newline + 1 else bytes.size
+            } else bytes.size
+            val end = start + length
             cursor.pendingEnd = end
-            val ack = transport.put(uri, start, bytes, observed)
+            val ack = transport.put(uri, start, bytes, length, observed)
             if (ack < end) throw IOException("Incomplete acknowledgement")
             cursor.ack = end
             cursor.announced = observed ?: 0L

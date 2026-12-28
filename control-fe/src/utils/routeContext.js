@@ -4,7 +4,7 @@ import { guideProtocols } from './firstSteps.js'
 
 const { routeHash, readContext } = createRouteContext({
   fields: ['teamId', 'requestId', 'model', 'from', 'to', 'userId', 'keyId', 'endpointId', 'businessId', 'tab',
-    'walletPage', 'walletSize', 'holdState', 'orderId'],
+    'walletPage', 'walletSize', 'holdState', 'orderId', 'retailIssue', 'orderChannel', 'orderStatus', 'lossCurrency', 'issuePage'],
   protocols: guideProtocols,
   hasSecret: containsModelSecret,
 })

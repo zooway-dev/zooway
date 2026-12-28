@@ -75,7 +75,7 @@ async function focusPricing() {
   const next = (warning.value?.$el || warning.value) || summary.value || cardForm.value?.querySelector('input:enabled') || heading.value
   if (!next) return
   const doc = next.ownerDocument
-  if (doc.activeElement !== doc.body && doc.activeElement !== next.closest('dialog, .el-dialog')) return
+  if (doc.activeElement !== doc.body && doc.activeElement !== next.closest('dialog, .el-dialog, .el-drawer')) return
   next.focus({ preventScroll: true })
   next.scrollIntoView({ block: 'start' })
 }
@@ -485,16 +485,16 @@ onBeforeUnmount(() => { disposed = true })
 </template>
 
 <style scoped>
-header, .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.tag-inline { display: inline-flex; align-items: center; gap: 4px; }
+header, .row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.tag-inline { display: inline-flex; align-items: center; gap: var(--space-2); }
 header { justify-content: space-between; }
 a { text-decoration: none; }
-section, .pricing-body, form, .summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+section, .pricing-body, form, .summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .pricing-body p { margin: 0; }
-.pricing-body h2 { margin: 0 0 6px; font-size: 14px; }
+.pricing-body h2 { margin: 0 0 var(--space-2); font-size: var(--font-size-14); }
 .row .prep-select { flex: 1 1 200px; width: min(360px, 100%); max-width: 100%; }
 .field .btn { align-self: flex-start; }
 .row .btn-primary { margin-left: auto; }
-.summary { padding: 14px; gap: 10px; background: var(--surface-subtle); border-radius: var(--radius-md); }
-.summary .row { column-gap: 18px; }
+.summary { padding: var(--space-5); gap: var(--space-3); background: var(--surface-subtle); border-radius: var(--radius-md); }
+.summary .row { column-gap: var(--space-5); }
 </style>

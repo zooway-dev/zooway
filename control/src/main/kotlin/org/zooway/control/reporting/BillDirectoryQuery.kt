@@ -7,6 +7,7 @@ import org.zooway.control.http.badInput
 import org.zooway.control.billing.ledger.BillingEvidenceJournal
 import org.zooway.control.billing.reports.CUSTOMER_BILLING_ROW
 import org.zooway.control.billing.reports.DELIVERED_ATTEMPT
+import org.zooway.control.billing.reports.PERSONAL_CREDITS
 import org.zooway.control.billing.reports.customerDelivery
 import org.zooway.control.billing.reports.historyWeeks
 import org.zooway.control.maintenance.ReportingDatabase
@@ -34,16 +35,8 @@ internal class BillDirectoryQuery(
     // personal wallet suffices, regardless of how many later orders preceded the first paid call.
     fun firstPaidUsage(publicModel: String): Map<String,Any?> = reporting.snapshot {
         reporting.jdbc.queryForList("""WITH credits AS (
-            SELECT DISTINCT ON (o.team_id) o.team_id,o.payer_id,o.id,o.amount,o.currency,c.create_time
-            FROM recharge_order o
-            JOIN referral_profile p ON p.user_id=o.payer_id AND p.personal_team_id=o.team_id AND NOT p.deleted
-            JOIN billing_wallet w ON w.team_id=o.team_id AND w.currency=o.currency AND NOT w.deleted
-            JOIN billing_wallet_entry c ON c.kind='recharge' AND c.reference=o.id::text AND c.team_id=o.team_id
-                AND c.amount=o.amount AND NOT c.deleted AND c.create_time>=o.paid_at
-            WHERE NOT o.deleted AND o.status='paid' AND NOT o.creem_test_mode AND o.amount>0
-              AND NOT EXISTS (SELECT FROM operator_audit m WHERE m.target_id=o.id::text AND m.target_type='recharge_order'
-                  AND m.action='recharge.manually_completed' AND m.summary->>'alreadyPaid'='false' AND NOT m.deleted)
-            ORDER BY o.team_id,c.create_time,o.id
+            SELECT DISTINCT ON (c.team_id) c.team_id,c.payer_id,c.id,c.amount,c.currency,c.create_time
+            FROM $PERSONAL_CREDITS c ORDER BY c.team_id,c.create_time,c.id
         ) SELECT true AS confirmed,c.id AS "orderId",c.payer_id AS "payerId",c.team_id AS "teamId",
             c.currency,c.amount,c.create_time AS "creditedAt",r.public_model AS "publicModel",
             r.request_id AS "requestId",r.accepted_at AS "acceptedAt",-e.amount AS "saleAmount",e.create_time AS "debitedAt"
@@ -65,7 +58,7 @@ internal class BillDirectoryQuery(
     fun bills(teamId: UUID?, window: HistoryWindow?, status: String?, page: Int, size: Int,
               publicModel: String? = null, protocol: String? = null, endpointId: String? = null,
               credentialKind: String? = null, pendingOnly: Boolean = false,
-              memberId: UUID? = null): Map<String,Any?> = reporting.snapshot {
+              memberId: UUID? = null, lossEndpoint: String? = null, lossCurrency: String? = null): Map<String,Any?> = reporting.snapshot {
         if (memberId != null && (pendingOnly || teamId == null || publicModel.isNullOrBlank() || protocol.isNullOrBlank()))
             badInput(uiText("pricing.memberFilter"))
         require(window != null || pendingOnly)
@@ -86,6 +79,16 @@ internal class BillDirectoryQuery(
             if (value == null) return
             where += "$field=?"
             args += value
+        }
+        if (lossEndpoint != null || lossCurrency != null) {
+            if (pendingOnly || publicModel.isNullOrBlank() || lossEndpoint.isNullOrBlank() ||
+                lossCurrency?.length != 3 || lossCurrency.any { it !in 'A'..'Z' }) badInput(uiText("recharge.lossFilter"))
+            // endpointId still means delivery only. A loss can originate on an earlier attempt.
+            where += PERSONAL_REQUEST
+            where += """EXISTS (SELECT FROM billing_attempt a WHERE ${attemptWeeks}a.ledger_week=r.ledger_week
+                AND a.request_id=r.request_id AND a.endpoint_id=? AND a.purchase_currency=? AND NOT a.deleted)"""
+            args += label(lossEndpoint, 256)
+            args += lossCurrency
         }
         exact("r.team_id", teamId)
         if (memberId != null) {

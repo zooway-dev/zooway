@@ -57,7 +57,7 @@ function attr(node, key) {
 }
 
 function dialogElement(node) {
-  return ['dialog', 'ElDialog', 'EditorDialog'].includes(node.tag) ||
+  return ['dialog', 'ElDialog', 'EditorDialog', 'ElDrawer'].includes(node.tag) ||
     node.tag === 'component' && attr(node, 'is')?.includes('EditorDialog')
 }
 
@@ -570,12 +570,19 @@ function inspectControlGuards(code, file) {
     if (code.includes('CatalogPicker')) issues.push(file + ': HistoryFilter must not re-import CatalogPicker')
   }
   if (!descriptor.template) return issues
-  function walkEl(node, inPageHead, inDialog, inTableCell, inNormalTd) {
+  function checkLabel(node) {
+    const text = fieldLabelLiteralText(node)
+    if (text.includes('(') || text.includes('（')) {
+      issues.push(file + ':' + node.loc.start.line + ' parenthetical text in field label is forbidden; move guidance into .field-focus-tip: ' + text)
+    }
+  }
+  function walkEl(node, inPageHead, inDialog, inTableCell, inNormalTd, inGrid) {
     if (node.type === NodeTypes.ELEMENT) {
       const cls = node.props.find(p => p.name === 'class')?.value?.content || ''
       const classTokens = classListOf(node)
       const nextHead = inPageHead || classTokens.includes('page-head')
       const nextDialog = inDialog || dialogElement(node)
+      const nextGrid = inGrid || classTokens.includes('form-grid') || classTokens.includes('form-grid-3')
       const nextTableCell = inTableCell || ['td', 'th', 'ElTableColumn'].includes(node.tag)
       const hasColspan = (node.props || []).some(p =>
         (p.type === NodeTypes.ATTRIBUTE && p.name === 'colspan') ||
@@ -600,7 +607,8 @@ function inspectControlGuards(code, file) {
       }
       if (nextDialog && classTokens.includes('form-grid')) {
         const halfWidthFields = directTemplateElements(node.children).filter(k => {
-          if (!classListOf(k).includes('field')) return false
+          const classes = classListOf(k)
+          if (!classes.includes('field') || classes.includes('form-wide')) return false
           const st = (attr(k, 'style') || '').replaceAll(' ', '')
           return !st.includes('grid-column:1/-1')
         })
@@ -613,28 +621,22 @@ function inspectControlGuards(code, file) {
         const swIdx = kids.findIndex(k => k.tag === 'ElSwitch')
         const lblIdx = kids.findIndex(k => k.tag === 'label')
         if (swIdx >= 0 && lblIdx > swIdx) {
-          issues.push(where + ' <ElSwitch> must follow its <label> (label on left, switch on right)')
+          issues.push(where + ' <ElSwitch> must follow its <label> in reading order')
         }
       }
       if (classTokens.includes('field')) {
         if (node.tag === 'label' && !hasBooleanControl(node)) {
-          const text = fieldLabelLiteralText(node)
-          if (text.includes('(') || text.includes('（')) {
-            issues.push(where + ' parenthetical text in field label is forbidden; move guidance into .field-focus-tip: ' + text)
-          }
+          checkLabel(node)
         } else {
           const directKids = directTemplateElements(node.children)
           if (directKids[0]?.tag === 'span' && directKids.some(k => DROPDOWN_TAGS.has(k.tag))) {
-            issues.push(where + ' .field with dropdown/picker must use <label> (not <span>) so desktop horizontal alignment applies')
+            issues.push(where + ' .field with dropdown/picker must use <label> for both top and horizontal layouts')
           }
           for (const kid of directKids) {
             if (kid.tag !== 'label' || hasBooleanControl(kid)) continue
             const kCls = classListOf(kid)
             if (kCls.includes('inline-check') || kCls.includes('switch-label') || kCls.includes('perm-chip') || kCls.includes('chk')) continue
-            const text = fieldLabelLiteralText(kid)
-            if (text.includes('(') || text.includes('（')) {
-              issues.push(file + ':' + kid.loc.start.line + ' parenthetical text in field label is forbidden; move guidance into .field-focus-tip: ' + text)
-            }
+            checkLabel(kid)
           }
         }
       } else if (node.tag !== 'label') {
@@ -644,7 +646,8 @@ function inspectControlGuards(code, file) {
         const firstCls = firstKid ? classListOf(firstKid) : []
         const hasLeadingLabel = firstKid && (firstKid.tag === 'label' || (firstKid.tag === 'span' && !firstCls.includes('badge') && !firstCls.includes('sub') && !firstCls.includes('hint')))
         if (hasDropdown && hasLeadingLabel && (inlineStyle.includes('flex-direction: column') || isColumnFlexClass(classTokens, styleText))) {
-          issues.push(where + ' dropdown wrapper must keep label on the left on desktop (avoid flex-direction: column)')
+          if (!nextDialog && !nextGrid) issues.push(where + ' desktop filter labels must remain on the left')
+          else if (firstKid.tag !== 'label') issues.push(where + ' a top label must use a real <label>')
         }
       }
       if (inPageHead && file.startsWith('views/') && !pageHeadFilterRatchet.has(file) &&
@@ -684,12 +687,12 @@ function inspectControlGuards(code, file) {
           issues.push(where + ' raw developer parameter jargon in filter label/placeholder')
         }
       }
-      for (const child of node.children || []) walkEl(child, nextHead, nextDialog, nextTableCell, nextNormalTd)
+      for (const child of node.children || []) walkEl(child, nextHead, nextDialog, nextTableCell, nextNormalTd, nextGrid)
       return
     }
-    for (const child of node.children || []) walkEl(child, inPageHead, inDialog, inTableCell, inNormalTd)
+    for (const child of node.children || []) walkEl(child, inPageHead, inDialog, inTableCell, inNormalTd, inGrid)
   }
-  walkEl(descriptor.template.ast, false, false, false, false)
+  walkEl(descriptor.template.ast, false, false, false, false, false)
   return issues
 }
 
@@ -724,11 +727,20 @@ test('control-fe static UI guardrails reject bare select, date/datetime-local, s
   assert.ok(inspectControlGuards('<template><dialog><div class="form-grid"><div class="field"/><div class="field"/><div class="field"/></div></dialog></template>', 'views/Demo.vue').length)
   assert.ok(inspectControlGuards('<template><EditorDialog><div class="form-grid"><div class="field"/><div class="field"/><div class="field"/></div></EditorDialog></template>', 'views/Demo.vue').length)
   assert.deepEqual(inspectControlGuards('<template><dialog><div class="form-grid"><div class="field"/><div class="field"/><div class="field" style="grid-column: 1 / -1"/></div></dialog></template>', 'views/Demo.vue'), [])
+  assert.ok(inspectControlGuards('<template><ElDrawer><div class="form-grid"><div class="field"/><div class="field"/><div class="field"/></div></ElDrawer></template>', 'views/Demo.vue').length)
+  assert.deepEqual(inspectControlGuards('<template><ElDrawer><div class="form-grid"><div class="field"/><div class="field"/><div class="field form-wide"/></div></ElDrawer></template>', 'views/Demo.vue'), [])
   assert.deepEqual(inspectControlGuards('<template><dialog><div class="form-stack"><div class="field"/><div class="field"/><div class="field"/></div></dialog></template>', 'views/Demo.vue'), [])
   assert.ok(inspectControlGuards('<template><div class="inline-check"><ElSwitch id="a" v-model="on" /><label for="a">Active</label></div></template>', 'views/Demo.vue').length)
   assert.deepEqual(inspectControlGuards('<template><div class="field"><label for="a">Active</label><ElSwitch id="a" v-model="on" /></div></template>', 'views/Demo.vue'), [])
   assert.ok(inspectControlGuards('<template><div class="field"><span>Model</span><ElSelect v-model="m" /></div></template>', 'views/Demo.vue').length)
   assert.ok(inspectControlGuards('<template><div class="target"><span>Model</span><CatalogPicker v-model="m" /></div></template><style scoped>.target { display: flex; flex-direction: column; }</style>', 'views/Demo.vue').length)
+  for (const container of ['<EditorDialog>', '<ElDrawer>', '<div class="form-grid">']) {
+    const end = '</' + container.slice(1, -1).split(' ')[0] + '>'
+    const column = tag => '<template>' + container + '<div class="target"><' + tag + '>Model</' + tag +
+      '><ElSelect /></div>' + end + '</template><style scoped>.target { display: flex; flex-direction: column; }</style>'
+    assert.deepEqual(inspectControlGuards(column('label'), 'views/Demo.vue'), [])
+    assert.ok(inspectControlGuards(column('span'), 'views/Demo.vue').length)
+  }
   assert.deepEqual(inspectControlGuards('<template><div class="field target"><label>Model</label><CatalogPicker v-model="m" /></div></template><style scoped>@media (max-width: 720px) { .target { flex-direction: column; } }</style>', 'views/Demo.vue'), [])
   assert.ok(inspectControlGuards('<template><table><tbody><tr><td><div class="alert alert-warn">Long warning</div></td></tr></tbody></table></template>', 'views/Demo.vue').length)
   assert.ok(inspectControlGuards('<template><ElTableColumn><template #default><div class="alert alert-warn">Warning</div></template></ElTableColumn></template>', 'views/Demo.vue').length)
@@ -742,8 +754,8 @@ test('control-fe static UI guardrails reject bare select, date/datetime-local, s
 
 test('both apps and shared poppers use the common top-layer wrappers', () => {
   const uiSrc = readFileSync('../common-fe/src/utils/ui.js', 'utf8')
-  assert.ok(uiSrc.includes("closest?.('dialog, .el-dialog')") && uiSrc.includes('appendTo: dialog'),
-    'common-fe/src/utils/ui.js must teleport dialog poppers into their enclosing <dialog> top layer')
+  assert.ok(uiSrc.includes("closest?.('dialog, .el-dialog, .el-drawer')") && uiSrc.includes('appendTo: dialog'),
+    'common-fe/src/utils/ui.js must teleport poppers into the enclosing dialog or drawer')
   const directEpImports = []
   for (const root of ['src', '../common-fe/src']) {
     for (const file of readdirSync(root, { recursive: true })) {
@@ -908,12 +920,7 @@ function inspectTableHeaderAlignment(code, file) {
           if (text === '下钻') {
             issues.push(file + ':' + th.loc.start.line + ' table header "下钻" is forbidden; use "操作"')
           }
-          let align = inlineTextAlign(attr(th, 'style'))
-          if (!align) {
-            for (const cls of classListOf(th)) {
-              if (classAlign.has(cls)) { align = classAlign.get(cls); break }
-            }
-          }
+          const align = inlineTextAlign(attr(th, 'style')) || classAlign.get(classListOf(th).find(cls => classAlign.has(cls)))
           aligns.add(align || 'left')
         }
         if (aligns.size > 1) {

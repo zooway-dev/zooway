@@ -44,22 +44,22 @@ function dismiss() {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 12px;
-  margin: 0 0 16px;
-  padding: 12px 16px;
+  gap: var(--space-4);
+  margin: 0 0 var(--space-5);
+  padding: var(--space-4) var(--space-5);
   background: var(--accent-soft);
   border-color: transparent;
   box-shadow: none;
 }
 .guide-copy { flex: 1 1 250px; min-width: 0; overflow-wrap: anywhere; }
 .guide-copy strong { color: var(--accent-soft-text); }
-.guide-copy .sub { color: var(--text-secondary); margin-top: 2px; }
-.filter-bar { max-width: 100%; gap: 8px; }
+.guide-copy .sub { color: var(--text-secondary); margin-top: var(--space-1); }
+.filter-bar { max-width: 100%; gap: var(--space-3); }
 .filter-bar a { color: var(--accent-soft-text); }
-.filter-bar .btn-ghost { padding: 0 8px; }
-@media (max-width: 680px) {
-  .first-request-tip { padding: 12px; gap: 8px; }
-  .filter-bar :deep(.btn), .filter-bar :deep(.el-select__wrapper) { min-height: 44px; }
+.filter-bar .btn-ghost { padding: 0 var(--space-3); }
+@media (width < 600px) {
+  .first-request-tip { padding: var(--space-4); gap: var(--space-3); }
+  .filter-bar :deep(.btn), .filter-bar :deep(.el-select__wrapper) { min-height: var(--touch-control-height); }
   .filter-bar :deep(.guide-next) { flex: 1 1 100%; }
 }
 </style>

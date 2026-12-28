@@ -4,6 +4,7 @@ import org.zooway.common.catalog.CatalogConsumer
 import org.zooway.common.access.AccessSnapshot
 import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.RuntimeCatalog
+import org.zooway.common.catalog.rewrite.RewritePlan
 import org.zooway.common.delegation.TrialTarget
 import org.zooway.gateway.config.GatewaySettings
 import org.zooway.gateway.http.GatewayAdmissionFailure
@@ -49,6 +50,7 @@ class GatewayModels(
             val provider = endpoint.providerId()
             routing.providerEnabled[provider] != false && (routing.bailianEnabled || !RuntimeCatalog.Provider.isBailian(provider))
         }.associateBy { it.id() }
+        val rewrites = catalog.outbound()?.let { chatRewrites(it, endpoints.values) }
         val models = buildMap {
             for (publication in catalog.publications()) {
                 val name = publication.publicModel()
@@ -67,7 +69,7 @@ class GatewayModels(
                 }
                 val primary = publication.endpointIds().filter { endpoints[it]?.modelId() == publication.modelId() }.toSet()
                 put(name, PublicModel(name, byApi, catalog.chatFailover(), native, denied, promptRules, defaultOutput,
-                    publication.mixedRoutes(), primary, catalog.revision()))
+                    publication.mixedRoutes(), primary, catalog.revision(), rewrites))
             }
         }
         val local = endpoints.mapValues { (_, row) ->
@@ -88,6 +90,28 @@ class GatewayModels(
             order.filter { id -> id in allowed && (api !in publication.mixedRoutes() || api in endpoints.getValue(id).protocols()) }
         }.filterValues { it.isNotEmpty() }
     }
+}
+
+// This table belongs to the publication snapshot. A retry must never use a fresher set of header permissions.
+private fun chatRewrites(outbound: RuntimeCatalog.Outbound, endpoints: Collection<RuntimeCatalog.Endpoint>):
+        Map<String, Map<String, RewritePlan>>? {
+    val plans = mutableMapOf<String, Map<String, RewritePlan>>()
+    val blocked = outbound.security()?.extraBlockedUpstreamHeaders().orEmpty().toSet()
+    for (row in endpoints) {
+        if (!row.enabled() || row.approvedProtocols().isEmpty()) continue
+        val provider = outbound.providers()?.get(row.providerId())
+        val endpoint = outbound.endpoints()?.get(row.id())
+        if (provider?.rewrite() == null && endpoint?.rewrite() == null) continue
+        val selected = mutableMapOf<String, RewritePlan>()
+        for (api in RewritePlan.protocols) {
+            if (api.profile !in row.protocols()) continue
+            val plan = RewritePlan.compile(api, provider, endpoint, blocked) ?: continue
+            selected[api.profile] = plan
+            for ((source, target) in row.protocolConversions()) if (target == api.profile) selected[source] = plan
+        }
+        if (selected.isNotEmpty()) plans[row.id()] = selected
+    }
+    return plans.takeIf { it.isNotEmpty() }
 }
 
 private fun blockedFeatures(api: String, row: RuntimeCatalog.Endpoint, compat: RuntimeCatalog.Compat?): Set<String> {
@@ -111,13 +135,15 @@ class PublicModel internal constructor(val name: String, private val byApi: Map<
                   internal val defaultOutput: Long? = null,
                   internal val mixedRoutes: Map<String, RuntimeCatalog.MixedRoute> = emptyMap(),
                   internal val primaryEndpoints: Set<String> = emptySet(),
-                  internal val catalogRevision: Long = 0L) {
+                  internal val catalogRevision: Long = 0L,
+                  private val rewrites: Map<String, Map<String, RewritePlan>>? = null) {
     val apis: Set<String> get() = byApi.keys
     val headerValue: String = UriUtils.encode(name, Charsets.UTF_8)
 
     fun candidates(api: String, allowProtocolConversion: Boolean = false): List<String> =
         (if (allowProtocolConversion) byApi else nativeByApi)[api].orEmpty()
     fun failoverStatuses(endpoint: String): Set<Int> = failover.endpointStatuses()[endpoint] ?: failover.defaultStatuses()
+    internal fun rewrite(endpoint: String, api: ChatApi): RewritePlan? = rewrites?.get(endpoint)?.get(api.profile)
     internal fun endpoints(api: ChatApi): List<String> = candidates(api.profile)
     internal fun supports(endpoint: String, api: String, required: Set<String>) =
         required.isEmpty() || unsupported[api]?.get(endpoint).orEmpty().none(required::contains)

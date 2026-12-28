@@ -6,6 +6,7 @@ import org.zooway.common.catalog.ChatApi
 import org.zooway.common.catalog.EndpointValidationResults
 import org.zooway.common.catalog.InferenceApi
 import org.zooway.common.catalog.RuntimeCatalog
+import org.zooway.common.catalog.rewrite.RewritePlan
 import org.zooway.common.delegation.ProviderDiscoveryTarget
 import org.zooway.common.delegation.REALTIME_API
 import org.zooway.common.media.MediaApi
@@ -25,6 +26,7 @@ import org.zooway.protocol.catalog.UpstreamEndpoint
 import org.zooway.protocol.catalog.factory.ProviderConversation
 import org.zooway.protocol.catalog.factory.ProviderTransportFactory
 import org.zooway.protocol.diagnostics.DiagnosticEndpointLookup
+import org.zooway.protocol.llm.BoundRewrite
 import org.zooway.protocol.llm.ChatRoute
 import org.zooway.protocol.llm.ChatRouteLookup
 import org.zooway.protocol.llm.conversion.ConversationConversion
@@ -180,12 +182,12 @@ internal class EndpointRegistry(
                         "Provider unavailable on this Protocol"
                     }
                 }
-                next[row.id()] = routesFor(row, transport, profiles, catalog.outbound(), row.protocols(), row.protocolConversions(), managed.forEndpoint(row))
+                next[row.id()] = routesFor(row, transport, profiles, catalog, row.protocols(), row.protocolConversions(), managed.forEndpoint(row))
             } catch (invalid: RuntimeException) {
                 error = invalid.message?.take(512) ?: "Invalid endpoint configuration"
                 val transport = transports[row.providerId()]
                 val retained = if (transport != null && (row.approvedProtocols().isNotEmpty() || row.taskProtocols().any(taskApis::contains)))
-                    approvedRoutes(row, transport, profiles, catalog.outbound(), managed.forEndpoint(row)) else null
+                    approvedRoutes(row, transport, profiles, catalog, managed.forEndpoint(row)) else null
                 val valid = retained ?: Routes(emptySet(), emptySet(), emptyMap(), null, emptyMap())
                 val invalid = if (row.enabled()) (row.protocols() + row.protocolConversions().keys) - valid.active else emptySet()
                 next[row.id()] = valid.copy(invalid = invalid)
@@ -226,12 +228,12 @@ internal class EndpointRegistry(
 
     // Failed additions must leave previously approved APIs and the transport for existing jobs usable.
     private fun approvedRoutes(row: RuntimeCatalog.Endpoint, connection: Connection, profiles: RequestProfiles,
-                           outbound: RuntimeCatalog.Outbound?, managed: ManagedCatalogKeys.Key?): Routes? = try {
+                           catalog: RuntimeCatalog, managed: ManagedCatalogKeys.Key?): Routes? = try {
         val approved = row.approvedProtocols()
         val conversions = row.protocolConversions().filter { (source, target) ->
             source in approved && (target in approved || target in conversations && target in row.protocols())
         }
-        routesFor(row, connection, profiles, outbound, row.protocols().intersect(approved + conversions.values), conversions, managed)
+        routesFor(row, connection, profiles, catalog, row.protocols().intersect(approved + conversions.values), conversions, managed)
     } catch (_: RuntimeException) {
         null // The original job cannot be looked up on this Pod either.
     }
@@ -321,7 +323,7 @@ internal class EndpointRegistry(
     private fun providerHeaders(id: String, settings: ProviderSettings, supplier: RuntimeCatalog.Transport?,
                                 policy: RuntimeCatalog.Isolation?): OutboundHeaders {
         val defaults = policy?.defaultUserAgent()?.takeIf(String::isNotBlank)?.let { mapOf("User-Agent" to it) }.orEmpty()
-        val headers = OutboundHeaders.compile(id, defaults, emptyMap()).overlay(settings.headers)
+        val headers = OutboundHeaders.defaults(id, defaults).overlay(settings.headers)
         return if (supplier == null) headers else headers.overlay(dynamicHeaders(id, supplier))
     }
 
@@ -332,7 +334,8 @@ internal class EndpointRegistry(
     }
 
     private fun routesFor(row: RuntimeCatalog.Endpoint, connection: Connection, profiles: RequestProfiles,
-                          outbound: RuntimeCatalog.Outbound?, declared: Set<String>, conversions: Map<String, String>, managed: ManagedCatalogKeys.Key?): Routes {
+                          catalog: RuntimeCatalog, declared: Set<String>, conversions: Map<String, String>, managed: ManagedCatalogKeys.Key?): Routes {
+        val outbound = catalog.outbound()
         val transport = connection.settings
         val local = connection.overrides[row.id()]
         val model = row.upstreamModel() ?: row.modelId()
@@ -349,7 +352,8 @@ internal class EndpointRegistry(
         var headers = providerHeaders(row.id(), transport, supplier, policy)
         if (local != null) headers = headers.overlay(local.headers)
         if (override != null) headers = headers.overlay(dynamicHeaders(row.id(), override))
-        headers = headers.blocking(blockedHeaders(policy))
+        val blocked = blockedHeaders(policy)
+        headers = headers.blocking(blocked)
         val proxy = override?.proxy()?.toProxy() ?: local?.proxy ?: supplier?.proxy()?.toProxy() ?: transport.proxy
         require(proxy.hasCredentials()) { "Proxy credential unavailable on this Protocol" }
         fun target(url: URI, method: UpstreamAuth, usage: Boolean?, path: String? = null, api: ChatApi? = null): UpstreamEndpoint {
@@ -407,7 +411,12 @@ internal class EndpointRegistry(
             val format = formatsById[formatId]?.takeIf { it.overrideApi == adapter.client.api } ?: adapter.format
             val wire = transportFactories.firstNotNullOfOrNull { it.wire(row.providerId(), adapter.client.api, auth) }
                 ?: if (adapter.client.api == ChatApi.GEMINI) GeminiWire else StandardChatWire
-            val route = ChatRoute(selected, adapter.client, format, profiles, profile, wire, prepaidPolicies.policyFor(selected, profile))
+            val rewrite = if (isBatch || supplier?.rewrite() == null && override?.rewrite() == null) null
+                else RewritePlan.compile(adapter.client.api, supplier, override, blocked, headers.configuredNames())?.let {
+                    BoundRewrite(it, catalog.revision(), row.maxOutputTokens())
+                }
+            val route = ChatRoute(selected, adapter.client, format, profiles, profile, wire, prepaidPolicies.policyFor(selected, profile),
+                rewrite = rewrite)
             if (isBatch) {
                 val provider = requireNotNull(batchByFormat[route.format.id]) { "No Batch adapter for this provider" }
                 batch = BatchEndpoint(route, row.maxOutputTokens(), provider.forProvider(row.providerId()))

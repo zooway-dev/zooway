@@ -1,4 +1,5 @@
 <script setup>
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
 import TeamName from '../components/TeamName.vue'
 import { locale, tr } from '../i18n/index.js'
 import { demoHints } from '../i18n/demoHints.js'
@@ -132,9 +133,9 @@ function teamLabel(row) {
 
 const trendLabels = computed(() => trend.value.map(p => p.day))
 const trendSeries = computed(() => [
-  { key: 'revenue', label: tr('对客营收 ({0})', activeSymbol.value.trim()), color: '#0071e3', values: trend.value.map(p => p.revenue) },
-  { key: 'cost', label: tr('采购成本 ({0})', activeSymbol.value.trim()), color: '#ff9500', values: trend.value.map(p => p.cost) },
-  { key: 'profit', label: tr('净毛利 ({0})', activeSymbol.value.trim()), color: '#34c759', values: trend.value.map(p => p.profit) },
+  { key: 'revenue', label: tr('对客营收 ({0})', activeSymbol.value.trim()), color: CHART_COLORS.blue, values: trend.value.map(p => p.revenue) },
+  { key: 'cost', label: tr('采购成本 ({0})', activeSymbol.value.trim()), color: CHART_COLORS.orange, values: trend.value.map(p => p.cost) },
+  { key: 'profit', label: tr('净毛利 ({0})', activeSymbol.value.trim()), color: CHART_COLORS.green, values: trend.value.map(p => p.profit) },
 ].filter(item => !costOnly.value || item.key === 'cost'))
 
 const tierDonutItems = computed(() =>
@@ -304,7 +305,7 @@ watch(subTab, () => { subPage.value = 1 })
         <p v-else-if="packages.contracts">{{ tr('识别大客户、核算营收与采购毛利，及时预警预付余额不足与模型售价低于采购成本。') }}</p>
         <p v-else>{{ tr('按模型和供应商核对调用量与采购成本。') }}</p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex-shrink: 0">
+      <div class="u-row u-gap-3 u-fixed">
         <TimeRangePicker
           v-model="timeRange"
           align="left"
@@ -320,7 +321,7 @@ watch(subTab, () => { subPage.value = 1 })
       </div>
     </div>
 
-    <form class="cost-filters card form-grid-3" @submit.prevent="load">
+    <form class="cost-filters card filter-grid" @submit.prevent="load">
       <div class="field">
         <label for="cost-org-team">{{ tr('组织部门') }}</label>
         <HistoryFilter kind="team" input-id="cost-org-team" v-model="orgTeamIdFilter" lazy :label="tr('组织部门')"
@@ -378,12 +379,12 @@ watch(subTab, () => { subPage.value = 1 })
       </p>
     </form>
 
-    <ElAlert v-if="!supported" type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+    <ElAlert v-if="!supported" type="warning" :closable="false" show-icon class="u-mb-5">
       {{ tr('当前实时后端尚未开放成本与毛利分析接口') }} <code class="mono">GET /admin/analytics/cost</code>{{ tr('（已登记在') }} <code class="mono">docs/frontend-api-gaps.md</code>{{ tr('）') }}<template v-if="DEMO_MODE_ENABLED">{{ demoHints.cost }}</template>{{ tr('。') }}
     </ElAlert>
 
-    <ElAlert v-if="missingOrg" type="warning" :closable="false" show-icon style="margin-bottom: 16px">{{ tr('部分请求早于首份组织快照，仅保留原团队 ID，不按现有部门重新分摊。') }}</ElAlert>
-    <ElAlert v-if="orgTeamIdFilter || cost?.orgTeamId" type="info" :closable="false" show-icon style="margin-bottom: 16px">
+    <ElAlert v-if="missingOrg" type="warning" :closable="false" show-icon class="u-mb-5">{{ tr('部分请求早于首份组织快照，仅保留原团队 ID，不按现有部门重新分摊。') }}</ElAlert>
+    <ElAlert v-if="orgTeamIdFilter || cost?.orgTeamId" type="info" :closable="false" show-icon class="u-mb-5">
       <div class="alert-row">
         <div>
           <template v-if="costOnly">{{ tr('已包含选定部门及其下属部门的用量和成本。') }}</template>
@@ -403,16 +404,16 @@ watch(subTab, () => { subPage.value = 1 })
           <div class="kpi-value num">{{ fmtInt(summary.requests) }}</div>
         </div>
         <div v-else class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('期间总营收（对客应收）') }}</span><CircleDollarSign :size="15" style="color: var(--accent)" /></div>
+          <div class="kpi-label"><span>{{ tr('期间总营收（对客应收）') }}</span><CircleDollarSign :size="15" class="u-accent" /></div>
           <div class="kpi-value num">
             <ElTooltip :content="formatExactDecimal(summary.revenue, activeCurrency)">
               <span>{{ formatSummaryMoney(summary.revenue, activeCurrency, signed) }}</span>
             </ElTooltip>
           </div>
-          <div class="kpi-sub num" style="color: var(--ok)">{{ tr('较上周期 {0}', summary.revenueDeltaPct != null ? `${Number(summary.revenueDeltaPct) >= 0 ? '+' : ''}${summary.revenueDeltaPct}%` : '—') }}</div>
+          <div class="kpi-sub num u-ok">{{ tr('较上周期 {0}', summary.revenueDeltaPct != null ? `${Number(summary.revenueDeltaPct) >= 0 ? '+' : ''}${summary.revenueDeltaPct}%` : '—') }}</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('上游采购成本（应付）') }}</span><Wallet :size="15" style="color: var(--warn)" /></div>
+          <div class="kpi-label"><span>{{ tr('上游采购成本（应付）') }}</span><Wallet :size="15" class="u-warn" /></div>
           <div class="kpi-value num">
             <ElTooltip :content="summary.requests !== 0 && summary.purchaseCost != null ? formatExactDecimal(summary.purchaseCost, activeCurrency) : ''" :disabled="summary.requests === 0 || summary.purchaseCost == null">
               <span>{{ purchaseLabel(summary) }}</span>
@@ -427,7 +428,7 @@ watch(subTab, () => { subPage.value = 1 })
           </div>
         </div>
         <div v-if="!costOnly" class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('综合毛利 / 毛利率') }}</span><TrendingUp :size="15" style="color: var(--ok)" /></div>
+          <div class="kpi-label"><span>{{ tr('综合毛利 / 毛利率') }}</span><TrendingUp :size="15" class="u-ok" /></div>
           <div class="kpi-value num" :style="{ color: compareDecimalStrings(summary.grossProfit, '0') < 0 ? 'var(--danger)' : 'var(--ok)' }">
             <ElTooltip :content="formatExactDecimal(summary.grossProfit, activeCurrency)">
               <span>{{ formatSummaryMoney(summary.grossProfit, activeCurrency, signed) }}</span>
@@ -435,11 +436,11 @@ watch(subTab, () => { subPage.value = 1 })
           </div>
           <div class="kpi-sub num">
             {{ tr('毛利率') }} <strong>{{ summary.grossMarginPct != null ? `${summary.grossMarginPct}%` : '—' }}</strong>
-            <span v-if="summary.invertedModelCount" style="color: var(--danger)"> {{ tr('· {0} 个模型倒挂', summary.invertedModelCount) }}</span>
+            <span v-if="summary.invertedModelCount" class="u-danger"> {{ tr('· {0} 个模型倒挂', summary.invertedModelCount) }}</span>
           </div>
         </div>
         <div v-if="packages.contracts" class="kpi-card">
-          <div class="kpi-label"><span>{{ tr('KA 大客户集中度 / 预警') }}</span><Crown :size="15" style="color: var(--info)" /></div>
+          <div class="kpi-label"><span>{{ tr('KA 大客户集中度 / 预警') }}</span><Crown :size="15" class="u-info" /></div>
           <div class="kpi-value num">{{ summary.kaTop3SharePct != null ? `${summary.kaTop3SharePct}%` : '—' }}</div>
           <div class="kpi-sub num">
             {{ tr('前三大客户占总营收 ·') }}
@@ -453,8 +454,8 @@ watch(subTab, () => { subPage.value = 1 })
       <div class="finops-grid" :class="{ 'basic-costs': !packages.contracts }">
         <section class="card">
           <div class="card-header">
-            <h2><TrendingUp :size="15" style="color: var(--accent)" /> {{ costOnly ? tr('采购成本趋势 ({0})', activeCurrency) : tr('营收、采购成本与净毛利趋势 ({0})', activeCurrency) }}</h2>
-            <span v-if="!costOnly" style="font-size: 12px; color: var(--text-muted)">{{ tr('点击图例可独显单条趋势曲线，支持负毛利展示') }}</span>
+            <h2><TrendingUp :size="15" class="u-accent" /> {{ costOnly ? tr('采购成本趋势 ({0})', activeCurrency) : tr('营收、采购成本与净毛利趋势 ({0})', activeCurrency) }}</h2>
+            <span v-if="!costOnly" class="u-caption">{{ tr('点击图例可独显单条趋势曲线，支持负毛利展示') }}</span>
           </div>
           <div class="card-body">
             <MultiSeriesChart :labels="trendLabels" :series="trendSeries" :unit-prefix="activeSymbol" :allow-negative="true" legend-mode="top" :height="210">
@@ -467,9 +468,9 @@ watch(subTab, () => { subPage.value = 1 })
 
         <section v-if="packages.contracts" class="card">
           <div class="card-header">
-            <h2><PieChart :size="15" style="color: var(--info)" /> {{ tr('客户分层与经营风险雷达') }}</h2>
+            <h2><PieChart :size="15" class="u-info" /> {{ tr('客户分层与经营风险雷达') }}</h2>
           </div>
-          <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
+          <div class="card-body u-stack u-gap-4">
             <DonutChart
               :items="tierDonutItems"
               :center-value="summary.kaTop3SharePct != null && Number(summary.kaTop3SharePct) >= 0 ? `${summary.kaTop3SharePct}%` : '—'"
@@ -482,8 +483,8 @@ watch(subTab, () => { subPage.value = 1 })
             <!-- Actionable Risk Radar -->
             <div class="risk-list">
               <div v-for="t in runwayRiskTeams" :key="versionKey(t)" class="risk-item risk-warn">
-                <Flame :size="14" style="flex-shrink: 0; margin-top: 2px" />
-                <div style="flex: 1">
+                <Flame :size="14" class="u-fixed u-mt-1" />
+                <div class="u-grow">
                   <strong><TeamName :name="t.name" :diagnostic="t.diagnosticTeam" /></strong>{{ tr('（KA 预付）可用余额仅剩') }} <strong>{{ availableDays(t.runwayDays) }}</strong>{{ tr('（日均') }}
                   <ElTooltip :content="formatExactDecimal(t.dailyBurn, activeCurrency)">
                     <span>{{ formatSummaryMoney(t.dailyBurn, activeCurrency, signed) }}</span>
@@ -492,8 +493,8 @@ watch(subTab, () => { subPage.value = 1 })
                 <ElButton class="btn btn-sm" @click="emit('navigate', 'accounts', context({ teamId: t.id }))">{{ tr('去充值') }}</ElButton>
               </div>
               <div v-for="m in invertedModels" :key="m.publicModel" class="risk-item risk-danger">
-                <AlertTriangle :size="14" style="flex-shrink: 0; margin-top: 2px" />
-                <div style="flex: 1">
+                <AlertTriangle :size="14" class="u-fixed u-mt-1" />
+                <div class="u-grow">
                   <strong class="mono">{{ m.publicModel }}</strong> {{ tr('毛利率') }} <strong>{{ m.marginPct }}%</strong>{{ tr('：{0}', m.alert) }}
                 </div>
                 <ElButton class="btn btn-sm" @click="emit('navigate', 'pricing', context({ model: m.publicModel }))">{{ tr('调价') }}</ElButton>
@@ -503,9 +504,9 @@ watch(subTab, () => { subPage.value = 1 })
         </section>
       </div>
 
-      <section class="card" style="margin-bottom: 16px">
+      <section class="card u-mb-5">
         <div class="card-header">
-          <h2><Building2 :size="15" style="color: var(--accent)" /> {{ packages.contracts ? tr('团队 / 客户花费、毛利与大客户识别排行') : tr('部门与团队') }}</h2>
+          <h2><Building2 :size="15" class="u-accent" /> {{ packages.contracts ? tr('团队 / 客户花费、毛利与大客户识别排行') : tr('部门与团队') }}</h2>
         </div>
         <div class="filter-bar table-filters">
           <ElInput
@@ -519,7 +520,7 @@ watch(subTab, () => { subPage.value = 1 })
           <ElTable class="zw-table" table-layout="auto" :data="pagedTeams" :row-key="versionKey" :empty-text="tr('选定周期内暂无已出账团队消费记录。')">
             <ElTableColumn :label="packages.contracts ? tr('团队 / 客户分级') : tr('团队')">
               <template #default="{ row: t }">
-                <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap">
+                <div class="u-actions u-gap-2">
                   <strong>{{ teamLabel(t) }}</strong>
                   <ElTag v-if="t.active === false" type="warning" effect="light" size="small">{{ tr('已停用') }}</ElTag>
                   <ElTag v-if="packages.contracts && !t.diagnosticTeam && t.tier" :type="tierBadge(t.tier).type" effect="light" size="small">{{ tierBadge(t.tier).label }}</ElTag>
@@ -530,10 +531,10 @@ watch(subTab, () => { subPage.value = 1 })
             </ElTableColumn>
             <ElTableColumn v-if="packages.contracts" :label="tr('结算与定价策略')">
               <template #default="{ row: t }">
-                <div style="white-space: nowrap">
+                <div class="u-nowrap">
                   <ElTag v-if="t.billingMode" :type="t.billingMode === 'PREPAID' ? 'primary' : 'info'" effect="light" size="small">{{ t.billingMode === 'PREPAID' ? tr('预付') : tr('授信后付') }}</ElTag>
                   <span v-else>{{ tr('未记录') }}</span>
-                  <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 3px; white-space: nowrap">{{ t.pricingTag }}</div>
+                  <div class="u-caption u-mt-1 u-nowrap">{{ t.pricingTag }}</div>
                 </div>
               </template>
             </ElTableColumn>
@@ -546,7 +547,7 @@ watch(subTab, () => { subPage.value = 1 })
               <template #default="{ row: t }">
                 <div class="bar-cell num">
                   <ElTooltip :content="formatExactDecimal(t.revenue, activeCurrency)">
-                    <span style="font-weight: 650; min-width: 82px">{{ formatSummaryMoney(t.revenue, activeCurrency, signed) }}</span>
+                    <span class="u-semibold u-min-w-count">{{ formatSummaryMoney(t.revenue, activeCurrency, signed) }}</span>
                   </ElTooltip>
                   <div class="bar-track"><div class="bar-fill" :style="{ width: ((t.revenue / maxTeamRev) * 100).toFixed(1) + '%' }" /></div>
                 </div>
@@ -564,7 +565,7 @@ watch(subTab, () => { subPage.value = 1 })
             <ElTableColumn v-if="!costOnly" :label="tr('毛利 / 毛利率')">
               <template #default="{ row: t }">
                 <div class="num">
-                  <div style="font-weight: 600">
+                  <div class="u-semibold">
                     <ElTooltip :content="formatExactDecimal(t.profit, activeCurrency)">
                       <span>{{ formatSummaryMoney(t.profit, activeCurrency, signed) }}</span>
                     </ElTooltip>
@@ -579,16 +580,16 @@ watch(subTab, () => { subPage.value = 1 })
               <template #default="{ row: t }">
                 <template v-if="!t.billingMode || t.active === false || (t.billingMode === 'PREPAID' ? t.walletAvailable == null : t.creditLimit == null)">—</template>
                 <template v-else-if="t.billingMode === 'PREPAID'">
-                  <div class="num" style="font-size: 12.5px; white-space: nowrap">
+                  <div class="num u-size-12 u-nowrap">
                     {{ tr('可用') }}
                     <ElTooltip :content="isUnknownSentinel(t.walletAvailable) ? '' : formatExactDecimal(t.walletAvailable, activeCurrency)" :disabled="isUnknownSentinel(t.walletAvailable)">
                       <span>{{ formatSummaryMoney(t.walletAvailable, activeCurrency) }}</span>
                     </ElTooltip> ·
-                    <strong style="white-space: nowrap" :style="{ color: t.runwayDays != null && t.runwayDays >= 0 && t.runwayDays < 5 ? 'var(--danger)' : 'var(--ok)' }">
+                    <strong class="u-nowrap" :style="{ color: t.runwayDays != null && t.runwayDays >= 0 && t.runwayDays < 5 ? 'var(--danger)' : 'var(--ok)' }">
                       {{ availableDays(t.runwayDays) }}
                     </strong>
                   </div>
-                  <div style="font-size: 11px; color: var(--text-muted); white-space: nowrap">
+                  <div class="u-caption u-nowrap">
                     {{ tr('日均消耗') }}
                     <ElTooltip :content="formatExactDecimal(t.dailyBurn, activeCurrency)">
                       <span>{{ formatSummaryMoney(t.dailyBurn, activeCurrency, signed) }}</span>
@@ -596,7 +597,7 @@ watch(subTab, () => { subPage.value = 1 })
                   </div>
                 </template>
                 <template v-else>
-                  <div class="num" style="font-size: 12.5px">
+                  <div class="num u-size-12">
                     {{ tr('已用') }}
                     <ElTooltip :content="isUnknownSentinel(t.creditUsed) ? '' : formatExactDecimal(t.creditUsed, activeCurrency)" :disabled="isUnknownSentinel(t.creditUsed)">
                       <span>{{ formatSummaryMoney(t.creditUsed, activeCurrency) }}</span>
@@ -606,7 +607,7 @@ watch(subTab, () => { subPage.value = 1 })
                       <span>{{ formatSummaryMoney(t.creditLimit, activeCurrency) }}</span>
                     </ElTooltip>
                   </div>
-                  <div style="font-size: 11px; color: var(--text-muted)">{{ t.statusNote }}</div>
+                  <div class="u-caption">{{ t.statusNote }}</div>
                 </template>
               </template>
             </ElTableColumn>
@@ -628,7 +629,7 @@ watch(subTab, () => { subPage.value = 1 })
 
       <section class="card">
         <div class="card-header">
-          <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+          <div class="u-actions u-gap-4">
             <h2>{{ costOnly ? tr('用量与成本') : tr('成本与毛利细化拆解') }}</h2>
             <div class="tabs breakdown-tabs">
               <button type="button" class="tab-btn" :class="{ active: subTab === 'key' }" @click="subTab = 'key'">
@@ -727,14 +728,14 @@ watch(subTab, () => { subPage.value = 1 })
             <template v-else-if="subTab === 'user'">
               <ElTableColumn :label="tr('用户账号')">
                 <template #default="{ row: r }">
-                  <span class="mono" style="font-weight: 650">{{ r.user }}</span>
+                  <span class="mono u-semibold">{{ r.user }}</span>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="packages.contracts ? tr('所属团队 / 分级') : tr('所属团队')">
                 <template #default="{ row: r }">
                   {{ teamLabel(r) }}
                   <ElTag v-if="r.active === false" type="warning" effect="light" size="small">{{ tr('已停用') }}</ElTag>
-                  <ElTag v-if="packages.contracts && !r.diagnosticTeam && r.tier" :type="tierBadge(r.tier).type" effect="light" size="small" style="margin-left: 6px">{{ tierBadge(r.tier).label }}</ElTag>
+                  <ElTag v-if="packages.contracts && !r.diagnosticTeam && r.tier" :type="tierBadge(r.tier).type" effect="light" size="small" class="u-ml-2">{{ tierBadge(r.tier).label }}</ElTag>
                   <div v-if="orgDetail(r)" class="key-detail">{{ orgDetail(r) }}</div>
                 </template>
               </ElTableColumn>
@@ -746,13 +747,13 @@ watch(subTab, () => { subPage.value = 1 })
               <ElTableColumn :label="tr('调用量 / Tokens')">
                 <template #default="{ row: r }">
                   <div class="num">
-                    {{ fmtInt(r.requests) }} <span style="color: var(--text-muted)">/ {{ fmtTokens(r.tokens) }}</span>
+                    {{ fmtInt(r.requests) }} <span class="u-muted">/ {{ fmtTokens(r.tokens) }}</span>
                   </div>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="tr('主力模型')">
                 <template #default="{ row: r }">
-                  <span class="mono" style="font-size: 12px">{{ r.topTrialModel || r.topModel }}</span>
+                  <span class="mono u-size-12">{{ r.topTrialModel || r.topModel }}</span>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="costOnly ? tr('采购成本') : tr('期间花费 (对客)')">
@@ -762,7 +763,7 @@ watch(subTab, () => { subPage.value = 1 })
                       <span>{{ purchaseLabel(r) }}</span>
                     </ElTooltip>
                     <ElTooltip v-else :content="formatExactDecimal(r.revenue, activeCurrency)">
-                      <span style="font-weight: 650">{{ formatSummaryMoney(r.revenue, activeCurrency, signed) }}</span>
+                      <span class="u-semibold">{{ formatSummaryMoney(r.revenue, activeCurrency, signed) }}</span>
                     </ElTooltip>
                   </div>
                 </template>
@@ -786,7 +787,7 @@ watch(subTab, () => { subPage.value = 1 })
             <template v-else-if="subTab === 'model'">
               <ElTableColumn :label="tr('模型')">
                 <template #default="{ row: r }">
-                  <div class="mono" style="font-weight: 600; white-space: nowrap">
+                  <div class="mono u-semibold u-nowrap">
                     {{ r.trialModel || r.publicModel }}
                     <ElTag v-if="r.trialModel" type="info" effect="light" size="small">{{ tr('试用模型') }}</ElTag>
                   </div>
@@ -804,7 +805,7 @@ watch(subTab, () => { subPage.value = 1 })
               </ElTableColumn>
               <ElTableColumn v-if="!costOnly" :label="tr('对客营收')">
                 <template #default="{ row: r }">
-                  <div class="num" style="font-weight: 600">
+                  <div class="num u-semibold">
                     <ElTooltip :content="formatExactDecimal(r.revenue, activeCurrency)">
                       <span>{{ formatChargeMoney(r.revenue, activeCurrency, signed) }}</span>
                     </ElTooltip>
@@ -824,9 +825,9 @@ watch(subTab, () => { subPage.value = 1 })
                 <template #default="{ row: r }">
                   <div class="num">
                     <ElTooltip :content="formatExactDecimal(r.profit, activeCurrency)">
-                      <span style="font-weight: 600" :style="{ color: compareDecimalStrings(r.profit, '0') < 0 ? 'var(--danger)' : 'var(--text)' }">{{ formatChargeMoney(r.profit, activeCurrency, signed) }}</span>
+                      <span class="u-semibold" :style="{ color: compareDecimalStrings(r.profit, '0') < 0 ? 'var(--danger)' : 'var(--text)' }">{{ formatChargeMoney(r.profit, activeCurrency, signed) }}</span>
                     </ElTooltip>
-                    <ElTag :type="r.marginPct < 0 ? 'danger' : r.marginPct < 15 ? 'warning' : 'success'" effect="light" size="small" style="margin-left: 6px">
+                    <ElTag :type="r.marginPct < 0 ? 'danger' : r.marginPct < 15 ? 'warning' : 'success'" effect="light" size="small" class="u-ml-2">
                       {{ r.marginPct == null ? '—' : r.marginPct.toFixed(1) + '%' }}
                     </ElTag>
                   </div>
@@ -835,8 +836,8 @@ watch(subTab, () => { subPage.value = 1 })
               <ElTableColumn v-if="!costOnly" :label="tr('风险提示')">
                 <template #default="{ row: r }">
                   <span v-if="r.profit == null">—</span>
-                  <span v-else-if="r.alert" style="font-size: 12px; color: var(--danger); font-weight: 550">{{ r.alert }}</span>
-                  <span v-else style="font-size: 12px; color: var(--text-muted)">{{ tr('健康') }}</span>
+                  <span v-else-if="r.alert" class="u-size-12 u-danger u-semibold">{{ r.alert }}</span>
+                  <span v-else class="u-caption">{{ tr('健康') }}</span>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="tr('操作')">
@@ -902,59 +903,59 @@ watch(subTab, () => { subPage.value = 1 })
 <style scoped>
 .table-wrap :deep(td.team-revenue) { min-width: 170px; }
 .trend-exact { display: block; max-width: 110px; text-align: right; white-space: normal; overflow-wrap: anywhere; }
-.cost-filters { padding: 14px 16px; margin-bottom: 16px; }
-.cost-filters .field { flex: 0 0 auto; min-width: 0; margin: 0; font-size: 12px; color: var(--text-secondary); }
+.cost-filters { padding: var(--space-5); margin-bottom: var(--space-5); }
+.cost-filters .field { flex: 0 0 auto; min-width: 0; margin: 0; font-size: var(--font-size-12); color: var(--text-secondary); }
 .cost-filters .field > :deep(.el-input) { width: 196px; }
-.alert-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
-.filter-actions { display: flex; gap: 8px; }
+.alert-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
+.filter-actions { display: flex; gap: var(--space-3); }
 .cost-tier-select { width: 156px; max-width: 100%; }
-.filter-note { margin: 0; flex-basis: 100%; font-size: 12px; line-height: 1.6; color: var(--text-secondary); }
-.filter-note strong { color: var(--accent); }
+.filter-note { margin: 0; flex-basis: 100%; font-size: var(--font-size-12); line-height: 1.6; color: var(--text-secondary); }
+.filter-note strong { color: var(--accent-soft-text); }
 .breakdown-tabs { margin: 0; max-width: 100%; flex-wrap: wrap; }
-.key-detail { margin-top: 4px; font-size: 12px; color: var(--text-secondary); overflow-wrap: anywhere; }
+.key-detail { margin-top: var(--space-2); font-size: var(--font-size-12); color: var(--text-secondary); overflow-wrap: anywhere; }
 .finops-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(320px, 1fr);
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
 }
 .finops-grid.basic-costs { grid-template-columns: minmax(0, 1fr); }
 .kpi-grid.basic-costs { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
-@media (max-width: 1100px) {
+@media (width < 1200px) {
   .finops-grid { grid-template-columns: 1fr; }
 }
-.mini-legend { display: flex; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; flex-wrap: wrap; }
-.lg-item { display: inline-flex; align-items: center; gap: 5px; }
-.lg-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
-.hover-readout { font-size: 11.5px; color: var(--text); background: var(--surface-subtle); padding: 2px 8px; border-radius: 6px; }
+.mini-legend { display: flex; gap: var(--space-5); font-size: var(--font-size-12); color: var(--text-secondary); margin-bottom: var(--space-2); flex-wrap: wrap; }
+.lg-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.lg-dot { width: 8px; height: 8px; border-radius: var(--radius-full); flex-shrink: 0; }
+.hover-readout { font-size: var(--font-size-12); color: var(--text); background: var(--surface-subtle); padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); }
 .line-svg { width: 100%; height: auto; display: block; }
 
-.donut-layout { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.donut-layout { display: flex; align-items: center; gap: var(--space-5); flex-wrap: wrap; }
 .donut-box { position: relative; width: 120px; height: 120px; flex-shrink: 0; }
 .donut-svg { width: 120px; height: 120px; display: block; }
 .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; pointer-events: none; }
-.donut-center strong { font-size: 15px; font-weight: 700; color: var(--text); }
-.donut-center span { font-size: 10.5px; color: var(--text-muted); }
-.donut-legend { flex: 1; min-width: 190px; display: flex; flex-direction: column; gap: 8px; }
-.dl-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12.5px; }
-.dl-name { display: inline-flex; align-items: center; gap: 7px; }
-.dl-val { display: inline-flex; align-items: center; gap: 8px; flex-shrink: 0; }
-.dl-val .muted { color: var(--text-muted); min-width: 38px; text-align: right; font-size: 11.5px; }
+.donut-center strong { font-size: var(--font-size-16); font-weight: var(--weight-bold); color: var(--text); }
+.donut-center span { font-size: var(--font-size-12); color: var(--text-muted); }
+.donut-legend { flex: 1; min-width: 190px; display: flex; flex-direction: column; gap: var(--space-3); }
+.dl-row { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); font-size: var(--font-size-12); }
+.dl-name { display: inline-flex; align-items: center; gap: var(--space-3); }
+.dl-val { display: inline-flex; align-items: center; gap: var(--space-3); flex-shrink: 0; }
+.dl-val .muted { color: var(--text-muted); min-width: 38px; text-align: right; font-size: var(--font-size-12); }
 
-.risk-list { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--border-subtle); }
+.risk-list { display: flex; flex-direction: column; gap: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
 .risk-item {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 9px 11px;
-  border-radius: 9px;
-  font-size: 12px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-12);
   line-height: 1.45;
 }
-.risk-warn { background: rgba(255, 149, 0, 0.09); color: #8c4a00; }
-.risk-danger { background: rgba(255, 59, 48, 0.08); color: #b42318; }
+.risk-warn { background: var(--warn-soft); color: var(--warn); }
+.risk-danger { background: var(--danger-soft); color: var(--danger); }
 
-.bar-cell { display: flex; align-items: center; gap: 10px; }
-.bar-track { flex: 1; height: 6px; border-radius: 999px; background: rgba(118, 118, 128, 0.14); overflow: hidden; }
-.bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+.bar-cell { display: flex; align-items: center; gap: var(--space-3); }
+.bar-track { flex: 1; height: 6px; border-radius: var(--radius-full); background: var(--segment-bg); overflow: hidden; }
+.bar-fill { height: 100%; border-radius: var(--radius-full); background: var(--accent); }
 </style>

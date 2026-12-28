@@ -4,6 +4,7 @@ import org.zooway.common.i18n.uiText
 import org.zooway.common.access.BusinessPoolGrants
 import org.zooway.common.catalog.ChatApi
 import org.zooway.control.pricing.PricingQuery
+import org.zooway.control.pricing.PurchaseTarget
 import org.zooway.control.pricing.TeamTerms
 import org.zooway.control.pricing.lookup.EndpointCostsQuery
 import org.zooway.control.pricing.mediaLimitJson
@@ -45,7 +46,7 @@ internal class PricingPreviewFacade(
                 val catalog = query.publications(names, terms)
                 val routes = query.routes(names)
                 val pools = query.pools(input.teamId)
-                val sources = costs.costs(null, at).associateBy { it["endpointId"] as String }
+                val sources = costs.costs(null, at, includeGaps = false).associateBy { it["endpointId"] as String }
                 val context = Context(input, at, subject, terms, pools, sample, sources, basis)
                 names.sorted().map { name -> model(context, name, catalog[name], routes[name].orEmpty()) }
             }
@@ -165,7 +166,17 @@ internal class PricingPreviewFacade(
         val source = cost["priceSource"] as String
         val sample = ctx.sample.takeIf { it.appliesTo(route.api, route.provider) }
         val usage = sample ?: SampleUsage()
-        val purchase = usage.estimate(rates.purchases[id], BigDecimal.ONE, route.api)
+        val basis = rates.purchases[id]
+        val purchase = usage.estimate(basis, BigDecimal.ONE, route.api)
+        // A sample can skip an unpriced bucket or select a more specific native tier.
+        // Report both, independently of the sample amount, admission and grant revision.
+        val target = cost.getValue("purchaseTarget") as PurchaseTarget
+        val missing = basis?.rates?.let { target.missing(it, route.api) }.orEmpty()
+        val unit = when {
+            purchase.issue?.startsWith("missing_rate_") == true -> purchase.issue.removePrefix("missing_rate_")
+            purchase.issue == "missing_inference_units" -> usage.native?.key
+            else -> null
+        }
         val tariff = rates.sales[id]
         val saleMode = if (rates.rule?.mode == "ENDPOINT_LIST") cost["saleMode"] as String? else null
         val sale = usage.estimate(tariff, rates.discount, route.api)
@@ -177,12 +188,14 @@ internal class PricingPreviewFacade(
         val saleReady = sale.ready && !missingWallet && !incompatible
         val profit = if (purchaseReady && saleReady && purchase.amount != null && sale.amount != null && sale.currency == purchase.currency)
             sale.amount - purchase.amount else null
+        val purchaseIssue = if (source != "DEFAULT_ZERO" && !purchase.ready)
+            missingRate(uiText("pricing.purchase"), purchase) else null
         val reasons = buildList {
             if (sample == null) add(uiText("pricing.sampleMismatch"))
             if (missingWallet) add(uiText("pricing.noWallet"))
             if (incompatible) add(uiText("pricing.currency", required))
             if (source == "DEFAULT_ZERO") add(uiText("pricing.costUnknown"))
-            else if (!purchase.ready) add(missingRate(uiText("pricing.purchase"), purchase))
+            else if (purchaseIssue != null) add(purchaseIssue)
             if (rates.discount != null && tariff == null) add(when {
                 rates.rule?.mode != "ENDPOINT_LIST" -> uiText("pricing.ruleCard")
                 saleMode == "COST_PLUS" && source == "DEFAULT_ZERO" -> uiText("pricing.noMarkupBasis")
@@ -196,7 +209,10 @@ internal class PricingPreviewFacade(
         return Endpoint(id, priority, !route.native, source, cost["cardId"] as String?, purchaseReady,
             purchase.currency, purchase.amount, saleMode,
             tariff?.versions?.get("cardId") as String?, saleReady, sale.currency, sale.amount, profit, reasons, admission,
-            rates.discount?.let { tariff?.effectiveRates()?.scaled(it)?.forDisplay() })
+            rates.discount?.let { tariff?.effectiveRates()?.scaled(it)?.forDisplay() },
+            if (unit == null || unit in missing) missing else missing + unit,
+            cost["providerName"] as String?, cost["upstreamModel"] as String?,
+            purchaseIssue?.takeIf { unit != null })
     }
 
     private fun missingRate(side: String, estimate: Estimate): String {

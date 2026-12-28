@@ -1,5 +1,6 @@
 package org.zooway.control.directory.sync
 
+import com.fasterxml.jackson.annotation.JsonInclude
 import org.zooway.control.accounts.credentialDigest
 import org.zooway.control.directory.DirectoryGroup
 import org.zooway.control.directory.DirectoryObject
@@ -13,12 +14,18 @@ import org.zooway.control.http.badInput
 import java.math.BigDecimal
 import tools.jackson.databind.ObjectMapper
 
+/** Stable directory references only. Never include login names, profiles, permission sets or raw grant keys in history. */
+@JsonInclude(JsonInclude.Include.NON_EMPTY)
+internal data class DirectoryImpact(val kind: String, val action: String, val subject: String,
+    val department: String = "", val before: String = "", val after: String = "",
+    val otherSources: List<String> = emptyList(), val review: Boolean = false)
+
 internal data class MissingCandidate(val scope: String, val subject: String)
 internal data class MembershipCandidate(val subject: String, val department: String)
 internal data class DirectoryDiff(val stats: Map<String,Int>, val missingCandidates: List<MissingCandidate>, val tripped: Boolean,
     val digest: String, val unownedDisableCandidates: List<MissingCandidate> = emptyList(),
     val membershipCandidates: List<MembershipCandidate> = emptyList(), val missingScopes: List<String> = emptyList(),
-    val removedGrants: List<String> = emptyList())
+    val removedGrants: List<String> = emptyList(), val changes: List<DirectoryImpact> = emptyList())
 
 /** A former-employee roster supplies IDs, not profiles. It can retire only people previously owned by this source.
  * Optional vendor fields can disappear with field permissions; retain the last known value in that case. */
@@ -110,7 +117,7 @@ internal fun directoryDiff(source: DirectorySource, snapshot: DirectorySnapshot,
     val canonical = mutableListOf<Any?>(source.id, source.version, source.authoritative, source.maxDisableRatio, source.maxDisableMinCount,
         baseline, owners.toSortedMap(), unowned.toSortedMap(), snapshot.scopes.sorted(), snapshot.groups.sortedBy { it.externalId },
         snapshot.users.sortedBy { it.subject }.map { it.copy(groups=it.groups.toSortedSet()) })
-    if (source.kind in cloudDirectoryKinds) canonical.addAll(listOf(snapshot.pendingSubjects.sorted(),
+    if (source.kind in cloudDirectoryKinds) canonical.addAll(listOf(source.observedGrants.sorted(),snapshot.pendingSubjects.sorted(),
         snapshot.verifiedMembershipScopes?.sorted(), snapshot.scopeGrants?.sorted(), uncertain))
     if (missingScopes.isNotEmpty() || removedGrants.isNotEmpty()) canonical.addAll(listOf(missingScopes,removedGrants))
     return DirectoryDiff(stats, missing, tripped, credentialDigest(json.writeValueAsString(canonical)),

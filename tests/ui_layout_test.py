@@ -3,12 +3,124 @@ import argparse
 import json
 import os
 import secrets
+import traceback
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 
 from ui_continuity import check_delivery_step, check_icon_tip, check_probes, leave_for, marked, observe, same_dialog
 
 HEX_CHARS = set('0123456789abcdefABCDEF')
+LAYOUT_TIMEOUT_MS = 6000
+
+
+def observe_layout(page):
+    """Keep measurements separate from the uninterrupted interaction observer."""
+    page.set_default_timeout(LAYOUT_TIMEOUT_MS)
+    page.add_init_script("""(() => {
+        let pointer, sample
+        addEventListener('pointermove', e => { pointer = [e.clientX, e.clientY] }, true)
+        const name = el => el && [el.localName, el.id, el.getAttribute('class')].filter(Boolean).join(' ').slice(0, 120)
+        const state = el => {
+            if (!el) return null
+            const r = el.getBoundingClientRect(), css = getComputedStyle(el)
+            return { node: name(el), box: [r.x, r.y, r.width, r.height], opacity: css.opacity,
+                visibility: css.visibility, hidden: el.getAttribute('aria-hidden'),
+                expanded: el.getAttribute('aria-expanded'), options: el.querySelectorAll('[role=option]').length }
+        }
+        function context() {
+            const dialog = [...document.querySelectorAll('dialog[open], .zw-editor[data-editor-open]')].at(-1)
+            const inside = document.documentElement.matches(':hover')
+            return { route: location.hash.split('?')[0], focus: name(document.activeElement), lastPointer: pointer,
+                hit: inside && pointer ? name(document.elementFromPoint(...pointer)) : null, dialog: name(dialog),
+                control: state((dialog || document).querySelector('[role=combobox][aria-expanded=true]')) }
+        }
+        function moving(animation, root) {
+            const effect = animation.effect, node = effect?.target
+            if (!node || !(node.contains(root) || root.contains(node))) return false
+            if (!animation.pending && animation.playState !== 'running') return false
+            if (!Number.isFinite(effect.getComputedTiming().endTime)) return false
+            // Only presentation transitions, never wait for a width or alignment defect to disappear.
+            return effect.getKeyframes().some(key => 'opacity' in key || 'transform' in key ||
+                'translate' in key || 'scale' in key || 'visibility' in key)
+        }
+        function ready({root, tips}) {
+            if (!root.isConnected) return 'detached'
+            if (tips.some(id => document.getElementById(id)?.getClientRects().length)) return false
+            // A save notification may still be fading above the list. Never re-run a text assertion.
+            const toast = document.querySelector('.toast[role=status]')?.getBoundingClientRect()
+            if (toast?.width && toast.height) {
+                const box = root.getBoundingClientRect()
+                if (toast.left < box.right && toast.right > box.left &&
+                    toast.top < box.bottom && toast.bottom > box.top) return false
+            }
+            if (document.getAnimations().some(animation => moving(animation, root))) return false
+            const surface = root.closest('.el-popper, .zw-editor, dialog[open]')
+            if (!surface) return 'ready'
+            const r = surface.getBoundingClientRect()
+            const hit = document.elementFromPoint(r.left + r.width / 2, r.top + Math.min(28, r.height / 2))
+            if (!root.checkVisibility({opacityProperty: true, visibilityProperty: true}) ||
+                root.closest('[aria-hidden=true]') || !r.width || !r.height ||
+                (surface.matches('.el-popper') && !surface.contains(hit))) {
+                return { surface: state(surface), target: state(root), hit: name(hit) }
+            }
+            return 'ready'
+        }
+        window.__layout = {
+            ready,
+            reset() { sample = undefined },
+            record(root, checked, obstruction) {
+                sample = { ...context(), root: state(root), popper: state(root.closest('.el-popper')), checked, obstruction }
+            },
+            report() { return { sample, current: context() } }
+        }
+    })()""")
+
+
+def prepare_measurement(root, *, opening=False):
+    """One deadline for visibility, replacement and presentation. Never poll an assertion."""
+    page = root.page
+    deadline = monotonic() + LAYOUT_TIMEOUT_MS / 1000
+
+    def remaining():
+        ms = int((deadline - monotonic()) * 1000)
+        assert ms > 0, 'Layout preparation exceeded the original 6000ms budget'
+        return ms
+
+    # Only whole-page scans are neutral. Never reset the pointer in hover, focus or Esc checks.
+    tips = []
+    if not opening:
+        tips = root.evaluate("""el => el !== document.body ? null :
+            [...document.querySelectorAll('[aria-describedby]:hover')]
+                .flatMap(owner => owner.getAttribute('aria-describedby').split(' '))
+                .filter(id => document.getElementById(id)?.matches('[role=tooltip]'))""", timeout=remaining())
+        if tips is not None:
+            page.mouse.move(-1, -1)
+    while True:
+        if opening:
+            root.wait_for(state='visible', timeout=remaining())
+        target = root.element_handle(timeout=remaining())
+        try:
+            status = page.wait_for_function('args => window.__layout.ready(args)',
+                                            arg={'root': target, 'tips': tips or []}, timeout=remaining())
+            result = status.json_value()
+            status.dispose()
+        finally:
+            target.dispose()
+        if result != 'detached':
+            assert result == 'ready', f'Hidden or obstructed layout surface: {result}'
+            return
+
+
+def layout_failure(page, error):
+    # Bare asserts have no message. Keep the original call chain and the actual measurement frame.
+    frames = traceback.extract_tb(error.__traceback__)
+    where = '\n'.join(f'{Path(f.filename).name}:{f.lineno} {f.name}: {f.line}' for f in frames)
+    try:
+        snapshot = page.evaluate('window.__layout?.report()')
+    except Exception as diagnostic_error:
+        snapshot = f'Layout context unavailable: {type(diagnostic_error).__name__}'
+    return f'{type(error).__name__}: {error}\n{where}\n{json.dumps(snapshot, ensure_ascii=False)}'
 
 
 def has_uuid(text):
@@ -220,7 +332,7 @@ def check_form_proportions(page):
             if (tr.left - fr.left > 6) {
                 bad.push(`indented left label ("${(lbl.innerText || '').trim()}" offset ${Math.round(tr.left - fr.left)}px)`)
             }
-            const group = field.closest('.form-grid, .form-grid-3, .form-stack') || field
+            const group = field.closest('.form-grid, .form-grid-3, .form-stack, .filter-grid') || field
             const colKey = `${group.tagName}:${Math.round(group.getBoundingClientRect().top)}:${Math.round(fr.left / 4)}`
             const gap = Math.round(cr.left - tr.right)
             const cur = fieldCols.get(colKey)
@@ -248,12 +360,14 @@ def check_form_proportions(page):
                 }
             }
         }
-        // 13. On desktop, dropdown/picker labels must sit to the left of their control, never stacked above.
+        // 13. Horizontal desktop filters retain their left labels. The editor
+        // and grid counterparts must pass the inverse geometry check below.
         for (const ctrl of document.querySelectorAll('main :is(.el-select, .catalog-picker, .history-filter), :is(dialog[open],.zw-editor[data-editor-open]) :is(.el-select, .catalog-picker, .history-filter)')) {
             if (!visible(ctrl) || ctrl.closest('table, .quick-connect, .el-pagination, .rail-preset-select')) continue
             if (ctrl.classList.contains('el-select') && ctrl.closest('.history-filter')) continue
             const wrap = ctrl.closest('.field, .target, .fp-field, .scope')
             if (!wrap || !visible(wrap)) continue
+            if (wrap.closest('dialog, .zw-editor, .form-grid, .form-grid-3')) continue
             const lbl = wrap.tagName === 'LABEL'
                 ? wrap
                 : [...wrap.children].find(el => el !== ctrl && visible(el) && (el.tagName === 'LABEL' || (el.tagName === 'SPAN' && !el.classList.contains('badge') && !el.classList.contains('sub') && !el.classList.contains('hint') && !el.classList.contains('field-focus-tip'))))
@@ -310,8 +424,8 @@ def check_form_proportions(page):
                 }
             }
         }
-        // 16. Multi-column .form-grid / .form-grid-3 rows must not mix single-line and multi-line .field heights or misalign sibling controls.
-        for (const grid of document.querySelectorAll('main .form-grid, main .form-grid-3, :is(dialog[open],.zw-editor[data-editor-open]) .form-grid, :is(dialog[open],.zw-editor[data-editor-open]) .form-grid-3')) {
+        // 16. Editor and filter grids have the same row height and control alignment limits.
+        for (const grid of document.querySelectorAll(':is(main,dialog[open],.zw-editor[data-editor-open]) :is(.form-grid,.form-grid-3,.filter-grid)')) {
             if (!visible(grid)) continue
             const fields = [...grid.children].filter(el => visible(el) && el.classList.contains('field'))
             const rows = []
@@ -346,10 +460,206 @@ def check_form_proportions(page):
     assert not issues, f'Desktop form/typography guardrail violation: {issues}'
 
 
-def check_alignment(root, *, require=()):
-    """Measure the painted controls, including nested EP wrappers, in both applications."""
+def check_field_geometry(root):
+    """Test the declared form layout against the painted label and its own control."""
     result = root.evaluate("""root => {
-        const issues = [], checked = { columns: 0, rows: 0, tags: 0, searches: 0, labels: 0 }
+        const issues = [], checked = { labels: 0, topLabels: 0, primaryInputs: 0 }
+        const rect = el => el.getBoundingClientRect()
+        const middle = r => (r.top + r.bottom) / 2
+        const visible = el => el?.getClientRects().length && el.offsetWidth && el.offsetHeight
+            && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"]')
+        const name = el => el.innerText.trim().slice(0, 50)
+        const editor = 'dialog, .zw-editor, .el-drawer'
+        const top = editor + ', .form-grid, .form-grid-3, .el-form--label-top'
+        const previous = new Map()
+        // Test independent fields, not suffix selectors (units, currency),
+        // page sizes or the short per-row numbers inside pricing tables.
+        const input = '.el-input__wrapper, .el-select__wrapper, .el-textarea__inner, .picker-trigger'
+        if (innerWidth >= 1200) for (const control of root.querySelectorAll(input)) {
+            if (!visible(control) || !control.closest(editor) || control.closest('table, .el-popper, .el-pagination')) continue
+            const field = control.closest('.field')
+            if (!field) continue
+            const amount = field.querySelector('.budget-inputs .el-input__wrapper:has(input[inputmode=decimal])')
+            if ((amount || field.querySelector(input)) !== control) continue
+            checked.primaryInputs++
+            if (rect(control).width < 140)
+                issues.push('narrow primary input: ' + name(field) + ' ' + rect(control).width + 'px')
+        }
+        // Measure actual text fragments. A nowrap rule alone can still clip a label
+        // or paint its last character on top of the next control.
+        for (const label of root.querySelectorAll('.field > label, label.field')) {
+            if (!visible(label)) continue
+            const wrapped = label.classList.contains('field')
+            const field = wrapped ? label : label.parentElement
+            const sibling = [...field.children].find(el => el !== label && visible(el)
+                && !el.matches('.hint,.field-focus-tip,.sub'))
+            if (!sibling) continue
+            let box = rect(label)
+            const next = rect(sibling)
+            const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT)
+            const range = document.createRange(), fragments = []
+            while (walker.nextNode()) {
+                if (!walker.currentNode.textContent.trim()) continue
+                if (wrapped && walker.currentNode.parentElement !== label) continue
+                range.selectNodeContents(walker.currentNode)
+                fragments.push(...[...range.getClientRects()].filter(r => r.width && r.height))
+            }
+            if (!fragments.length) continue
+            const owner = field.closest(top)
+            if (owner && (wrapped || label === field.firstElementChild)) {
+                // A wrapping <label> creates anonymous text rows before the
+                // input. Use their line boxes, not the entire enclosing label.
+                if (wrapped) {
+                    const line = parseFloat(getComputedStyle(label).lineHeight)
+                    const lines = new Set(fragments.map(r => Math.round(middle(r))))
+                    box = { left: fragments[0].left, right: box.right, top: box.top, bottom: box.top + lines.size * line }
+                }
+                checked.topLabels++
+                const gap = next.top - box.bottom
+                if (Math.abs(gap - 4) > 0.5 || Math.abs(next.left - box.left) > 2)
+                    issues.push('misplaced top label: ' + name(label) + ' gap ' + gap + 'px, x ' + (next.left - box.left))
+                if (fragments.some(r => r.left < box.left - 1 || r.right > box.right + 1 || r.bottom > box.bottom + 1))
+                    issues.push('clipped top label: ' + name(label))
+                const above = previous.get(owner) || []
+                if (above.some(r => r.left < next.right && r.right > next.left && r.top < box.top && box.top - r.bottom <= gap))
+                    issues.push('top label closer to previous field: ' + name(label))
+                above.push(next)
+                previous.set(owner, above)
+                continue
+            }
+            if (wrapped || innerWidth < 600 || next.left <= box.left || next.top >= box.bottom || next.bottom <= box.top) continue
+            checked.labels++
+            const gap = next.left - Math.max(...fragments.map(r => r.right))
+            if (gap > 48) issues.push('excess horizontal gap: ' + name(label) + ' ' + gap + 'px')
+            if (fragments.some(r => Math.abs(middle(r) - middle(fragments[0])) > fragments[0].height / 2
+                    || r.right > Math.min(box.right, next.left) + 1 || r.left < box.left - 1))
+                issues.push('wrapped or clipped horizontal label: ' + name(label))
+        }
+        return { issues, checked }
+    }""")
+    assert not result['issues'], f'Form geometry violation: {result["issues"]}'
+    return result['checked']
+
+
+def check_text_geometry(root, *, prepared=False):
+    """Check actual text runs against the boxes that can clip them, not the CSS ellipsis flag."""
+    if not prepared:
+        prepare_measurement(root)
+    measure = """root => {
+        const types = {
+            selected: '.el-select__placeholder:not(.is-transparent)',
+            options: '.el-select-dropdown__item',
+            actions: '.el-button, .el-segmented__item, .tab-btn',
+            status: '.el-tag, .badge',
+            amounts: '.num, .amount'
+        }
+        const issues = [], checked = {}
+        let obstruction
+        const visible = el => el?.getClientRects().length && el.offsetWidth && el.offsetHeight
+            && el.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+            && !el.closest('[aria-hidden="true"]')
+        const modal = [...document.querySelectorAll('dialog[open], .zw-editor[data-editor-open]')].filter(visible).at(-1)
+        const shown = el => visible(el) && (!modal || modal.contains(el))
+        const range = document.createRange()
+        function disclosedName(text, clip) {
+            // These controls display user-controlled names, not fixed action
+            // labels. A keyboard-reachable trigger must expose the full value.
+            const el = text.parentElement.closest('.entity-tag .entity-code, .picker-trigger, .mc-id-btn, .mc-open, .req-id-head')
+            if (!el || !el.contains(clip) || el.tabIndex !== 0 || el.disabled) return false
+            const tip = el.closest('[data-el-tooltip]')?.getAttribute('data-el-tooltip')
+            return tip?.includes(el.innerText.trim())
+        }
+        function clips(text, box) {
+            let x = true, y = true
+            for (let p = text.parentElement; p && (x || y); p = p.parentElement) {
+                const css = getComputedStyle(p)
+                if (css.display === 'inline' || css.display === 'contents') continue
+                // A table or dialog can scroll as a whole. The content may
+                // still be lost at an inner cell, tag, or select wrapper.
+                if (['auto', 'scroll'].includes(css.overflowX)) x = false
+                if (['auto', 'scroll'].includes(css.overflowY)) y = false
+                if (css.overflowX === 'visible' && css.overflowY === 'visible') continue
+                const r = p.getBoundingClientRect()
+                if (x && css.overflowX !== 'visible' && (box.left < r.left - 1 || box.right > r.right + 1)) {
+                    if (!disclosedName(text, p)) return true
+                    x = false
+                }
+                if (y && css.overflowY !== 'visible' && (box.top < r.top - 1 || box.bottom > r.bottom + 1)) return true
+            }
+            return false
+        }
+        function readableBelowHeader(el, hit, x, y) {
+            // The page can be partway down a list after an interaction. Prove
+            // that the same point is readable by scrolling the sticky header
+            // away, then restore the user's position before checking the rest.
+            const header = hit.closest('header')
+            if (!header || !scrollY || getComputedStyle(header).position !== 'sticky') return false
+            const top = scrollY, before = el.getBoundingClientRect().top
+            try {
+                window.scrollBy({ top: y - innerHeight / 2, behavior: 'instant' })
+                const shift = el.getBoundingClientRect().top - before
+                return shift > 0 && el.contains(document.elementFromPoint(x, y + shift))
+            } finally {
+                window.scrollTo({ top, behavior: 'instant' })
+            }
+        }
+        function covered(el, box) {
+            if (box.left < 0 || box.right > innerWidth || box.top < 0 || box.bottom > innerHeight) return false
+            if (getComputedStyle(el).pointerEvents === 'none') return false
+            const y = (box.top + box.bottom) / 2
+            for (const x of [box.left + 1, box.right - 1]) {
+                const stack = document.elementsFromPoint(x, y)
+                if (!stack.includes(el)) continue  // outside the scrolling viewport
+                const hit = stack[0]
+                // Filterable ElSelect overlays its transparent text input on
+                // the current label. Both must belong to the same selection.
+                if (hit.matches('.el-select__input') && !hit.value &&
+                    el.closest('.el-select__selection')?.contains(hit)) continue
+                if (!el.contains(hit) && !hit.contains(el)) {
+                    if (readableBelowHeader(el, hit, x, y)) continue
+                    obstruction ??= { x, y, tag: hit.localName, classes: hit.getAttribute('class') }
+                    return true
+                }
+            }
+            return false
+        }
+        function issue(el) {
+            const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+            while (walker.nextNode()) {
+                const node = walker.currentNode
+                if (!node.textContent.trim() || node.parentElement.closest('svg, [aria-hidden="true"]')) continue
+                range.selectNodeContents(node)
+                for (const box of range.getClientRects()) {
+                    if (!box.width || !box.height) continue
+                    if (clips(node, box)) return 'clipped'
+                    if (covered(el, box)) return 'covered'
+                }
+            }
+        }
+        for (const [type, selector] of Object.entries(types)) {
+            checked[type] = 0
+            for (const el of root.querySelectorAll(selector)) {
+                if (!shown(el) || !el.innerText.trim()) continue
+                checked[type]++
+                const overflow = type === 'selected' && el.scrollWidth > el.clientWidth + 1
+                const reason = overflow ? 'clipped' : issue(el)
+                if (reason) issues.push(`${reason} ${type}: ${el.innerText.trim().slice(0, 60)}`)
+            }
+        }
+        window.__layout.record(root, checked, obstruction)
+        return { issues: [...new Set(issues)], checked }
+    }"""
+    result = root.evaluate(measure)
+    assert not result['issues'], f'Critical text lost at {root.page.viewport_size}: {result["issues"]}'
+    return result['checked']
+
+
+def check_alignment(root, *, require=(), prepared=False):
+    """Measure the painted controls, including nested EP wrappers, in both applications."""
+    if not prepared:
+        prepare_measurement(root)
+    result = root.evaluate("""root => {
+        const issues = [], checked = { columns: 0, rows: 0, tags: 0, searches: 0 }
         const visible = el => el?.getClientRects().length && el.offsetWidth && el.offsetHeight
             && getComputedStyle(el).visibility !== 'hidden' && !el.closest('[aria-hidden="true"]')
         const all = (el, selector) => [...el.querySelectorAll(selector)].filter(visible)
@@ -363,28 +673,6 @@ def check_alignment(root, *, require=()):
             checked[type]++
             if (Math.max(...numbers) - Math.min(...numbers) > 2)
                 issues.push(`${type} ${label} [${numbers.map(n => n.toFixed(2)).join(', ')}]`)
-        }
-        // Measure actual text fragments. A nowrap rule alone can still clip a label
-        // or paint its last character on top of the next control.
-        if (innerWidth >= 721) for (const label of all(root, '.field > label')) {
-            const field = label.parentElement
-            const sibling = [...field.children].find(el => el !== label && visible(el)
-                && !el.matches('.hint,.field-focus-tip,.sub'))
-            if (!sibling) continue
-            const box = rect(label), next = rect(sibling)
-            if (next.left <= box.left || next.top >= box.bottom || next.bottom <= box.top) continue
-            const walker = document.createTreeWalker(label, NodeFilter.SHOW_TEXT)
-            const range = document.createRange(), fragments = []
-            while (walker.nextNode()) {
-                if (!walker.currentNode.textContent.trim()) continue
-                range.selectNodeContents(walker.currentNode)
-                fragments.push(...[...range.getClientRects()].filter(r => r.width && r.height))
-            }
-            if (!fragments.length) continue
-            checked.labels++
-            if (fragments.some(r => Math.abs(middle(r) - middle(fragments[0])) > fragments[0].height / 2
-                    || r.right > Math.min(box.right, next.left) + 1 || r.left < box.left - 1))
-                issues.push('wrapped or clipped horizontal label: ' + name(label))
         }
         const groups = new Map()
         for (const field of all(root, '.field')) {
@@ -403,7 +691,7 @@ def check_alignment(root, *, require=()):
                 check('columns', column.map(item => name(item.field)).join(' / '), column.map(item => rect(item.input).x))
             }
         }
-        const tools = '.form-grid, .form-grid-3, .form-stack, .token-limit, .rule-builder-row, .inline-pair, .chip-grid, .catalog-actions, .topbar-status, .topbar-right, .filter-bar, .filter-actions, .pricing-filter-bar, .cost-filters, .audit-filter-grid, .entity-filter-group, .row-actions, .pool-row-actions, .pricing-row-actions, .growth-row-actions'
+        const tools = '.form-grid, .form-grid-3, .filter-grid, .form-stack, .token-limit, .rule-builder-row, .inline-pair, .chip-grid, .catalog-actions, .topbar-status, .topbar-right, .filter-bar, .filter-actions, .pricing-filter-bar, .cost-filters, .audit-filter-grid, .entity-filter-group, .row-actions, .pool-row-actions, .pricing-row-actions, .growth-row-actions'
         for (const group of all(root, tools)) {
             const rows = []
             const buttons = '.el-button:not(.is-link,.ctip-btn,.is-text), .chip-toggle, .el-checkbox, .portal-link, .language-switch, .trp-group'
@@ -444,9 +732,26 @@ def check_alignment(root, *, require=()):
         return { issues, checked }
     }""")
     assert not result['issues'], f'Alignment exceeds 2 CSS pixels: {result["issues"]}'
+    result['checked'].update(check_field_geometry(root))
+    result['checked'].update(check_text_geometry(root, prepared=True))
     for kind in require:
         assert result['checked'][kind], (kind, result['checked'])
     return result['checked']
+
+
+def check_hint_target(sample):
+    moved = sample.evaluate("""sample => {
+        const input = sample.querySelector('input')
+        const button = sample.querySelector('button')
+        const before = document.activeElement
+        input.focus({ preventScroll: true })
+        const down = button.getBoundingClientRect()
+        button.focus({ preventScroll: true })
+        const up = button.getBoundingClientRect()
+        before?.focus({ preventScroll: true })
+        return Math.max(Math.abs(down.top - up.top), Math.abs(down.left - up.left))
+    }""")
+    assert moved <= 2, f'Focus hint moved the submit button by {moved}px'
 
 
 def check_shared_hint(page, lang):
@@ -458,18 +763,20 @@ def check_shared_hint(page, lang):
         form.className = 'form-stack'
         form.style.cssText = 'position:fixed;left:0;top:0;width:340px'
         form.innerHTML = '<div class="field"><label>Key</label><div class="el-input__wrapper"><input></div>'
-            + '<span class="field-focus-tip"></span></div><div class="hint"></div>'
+            + '<span class="field-focus-tip"></span></div><div class="hint"></div><button type="button">OK</button>'
         form.querySelector('.field-focus-tip').textContent = text
         form.querySelector('.hint').textContent = text
         document.body.append(form)
     }""", 'The previous setting remains active.' if lang == 'en' else '保留原有设置。')
     sample = page.locator('#focus-hint-probe')
     try:
-        if page.viewport_size['width'] >= 721:
+        if page.viewport_size['width'] >= 1200:
             label = sample.locator('.field > label')
             label.evaluate("(el, text) => el.textContent = text",
                            'Undelivered requests' if lang == 'en' else '未交付请求收费策略')
             check_alignment(sample, require=['labels'])
+            assert_geometry_guard(sample, '.el-input__wrapper', 'position:relative;left:56px',
+                                  check_field_geometry, 'excess horizontal gap')
             label.evaluate("el => el.style.cssText = 'white-space:normal;width:48px;overflow-wrap:anywhere'")
             try:
                 check_alignment(sample)
@@ -479,6 +786,12 @@ def check_shared_hint(page, lang):
                 raise AssertionError('A deliberately wrapped desktop label escaped detection')
             label.evaluate("el => { el.removeAttribute('style'); el.textContent = 'Key' }")
         assert check_focus_tips(sample) == 1
+        check_hint_target(sample)
+        unstable = page.add_style_tag(content='#focus-hint-probe .field:not(:focus-within) > .field-focus-tip {display:none}')
+        try:
+            expect_violation(sample, check_hint_target, 'moved the submit button')
+        finally:
+            unstable.evaluate('el => el.remove()')
         sample.locator('.field-focus-tip').evaluate("tip => tip.style.cssText = 'position:absolute;inset:0'")
         try:
             check_focus_tips(sample)
@@ -488,6 +801,155 @@ def check_shared_hint(page, lang):
             raise AssertionError('An intentionally overlapping hint escaped detection')
     finally:
         sample.evaluate('el => el.remove()')
+
+
+def expect_violation(sample, check, expected):
+    try:
+        check(sample)
+    except AssertionError as error:
+        assert expected in str(error), (expected, str(error))
+    else:
+        raise AssertionError(f'Undetected geometry regression: {expected}')
+
+
+def assert_geometry_guard(sample, selector, style, check, expected):
+    target = sample.locator(selector)
+    old = target.evaluate("""(el, style) => {
+        const old = el.style.cssText
+        el.style.cssText += ';transition:none!important;' + style
+        return old
+    }""", style)
+    try:
+        expect_violation(sample, check, expected)
+    finally:
+        target.evaluate('(el, old) => el.style.cssText = old', old)
+
+
+def check_measurement_probes(browser):
+    """Prove that settling presentation cannot turn a bad layout or a blocked click into a pass."""
+    page = browser.new_page(reduced_motion='reduce')
+    observe_layout(page)
+    page.route('**/*', lambda r: r.fulfill(content_type='text/html', body="""
+        <style>
+          #menu, #choices { min-height: 36px }
+          .el-select-dropdown__item, .badge { display: block; line-height: 32px }
+          section { position: relative }
+          #tip { display: none; position: absolute; inset: 0 0 auto; height: 32px; background: white }
+          #trigger:hover + #tip { display: block }
+          #mask { position: fixed; inset: 0; background: white }
+          #peer { position: relative; top: 2px }
+        </style>
+        <div class="el-popper" id="menu"><div id="choices" role="listbox">
+          <div role="option" class="el-select-dropdown__item">Option</div>
+        </div></div>
+        <section><span class="badge">Ready</span>
+          <button id="trigger" aria-describedby="tip">Show</button><span role="tooltip" id="tip">Hint</span>
+        </section>
+        <div class="row-actions"><button class="el-button">One</button><button id="peer" class="el-button">Two</button></div>
+        <span id="spinner" aria-hidden="true" style="display:block;width:8px;height:8px"></span>
+        <div id="mask" hidden></div>"""))
+    try:
+        page.goto('https://ui.test/measure')
+        body = page.locator('body')
+        choices = page.locator('#choices')
+        # The list has dimensions before its ancestor paints. An unrelated spinner must never block it.
+        assert page.locator('#menu').evaluate("""el => {
+            el.animate([{opacity:0},{opacity:1}], {duration:40, delay:80, fill:'backwards'})
+            document.querySelector('#spinner').animate({transform:['rotate(0deg)', 'rotate(360deg)']},
+                {duration:1000, iterations:Infinity})
+            return el.offsetHeight > 0 && getComputedStyle(el).opacity === '0'
+        }""")
+        assert check_text_geometry(choices)['options'] == 1
+        assert_geometry_guard(body, '#menu', 'opacity:0', lambda _: check_text_geometry(choices), 'Hidden or obstructed')
+        choices.locator('[role=option]').evaluate('el => el.remove()')
+        try:
+            assert check_text_geometry(choices)['options']  # Exercise a bare assert and its captured frame.
+        except AssertionError as error:
+            message = layout_failure(page, error)
+            assert 'ui_layout_test.py:' in message and 'assert check_text_geometry' in message and '"options": 0' in message
+        else:
+            raise AssertionError('An empty list passed the option check')
+
+        page.keyboard.press('Tab')
+        check_focus(page, '#trigger')
+        page.locator('#trigger').hover()
+        expect_violation(page.locator('section'), check_text_geometry, 'covered status')
+        assert check_text_geometry(body)['status'] == 1
+        check_focus(page, '#trigger')
+        assert_geometry_guard(body, '#tip', 'display:block', check_text_geometry, 'covered status')
+        page.locator('#trigger').blur()
+        expect_violation(page, lambda p: check_focus(p, '#trigger'), 'Hidden or lost focus')
+        assert check_alignment(body, require=['rows'])['rows']
+        assert_geometry_guard(body, '#peer', 'top:3px', check_alignment, 'Alignment exceeds 2 CSS pixels')
+
+        # Never let Playwright's auto-wait hide a closing overlay that eats the first physical click.
+        page.evaluate("""() => {
+            const trigger = document.querySelector('#trigger'), mask = document.querySelector('#mask')
+            trigger.onclick = () => { trigger.dataset.clicked = 'yes' }
+            addEventListener('keydown', e => { if (e.key === 'Escape') mask.hidden = false })
+        }""")
+        expect_violation(page, check_immediate_click, 'blocked first click')
+        page.locator('#mask').evaluate("el => { el.style.pointerEvents = 'none'; el.hidden = true }")
+        check_immediate_click(page)
+    finally:
+        page.close()
+
+
+def check_immediate_click(page):
+    button = page.locator('#trigger')
+    box = button.bounding_box()
+    page.keyboard.press('Escape')
+    page.mouse.click(box['x'] + box['width'] / 2, box['y'] + box['height'] / 2)
+    assert button.get_attribute('data-clicked') == 'yes', 'Closing overlay blocked first click'
+
+
+def check_design_probes(page, lang):
+    """Require both a passing rendering and an independent bad sample for each new rule."""
+    page.evaluate("""en => {
+        const panel = document.createElement('dialog')
+        panel.id = 'design-probe'
+        panel.style.cssText = 'width:420px;max-width:90vw;padding:16px'
+        panel.innerHTML = '<div class="form-grid"><div class="field form-wide">'
+            + '<label for="design-probe-select"></label><div class="el-select" id="design-probe-select">'
+            + '<div class="el-select__wrapper"><span class="el-select__placeholder"></span></div></div></div></div>'
+            + '<div class="el-select-dropdown__item"></div><button class="el-button"></button>'
+            + '<div class="badge"></div><div class="num" id="exact-amount">¥ 123,456.000000000001</div>'
+            + '<div class="num">0.00</div><div class="num">—</div><div id="sample-overlap"></div>'
+            + '<div class="el-tag el-tag--small entity-tag"><span class="el-tag__content">1.'
+            + '<span class="entity-code" tabindex="0" style="width:48px" data-el-tooltip="upstream-model-name">'
+            + 'upstream-model-name</span><span id="sample-quote">Public quote</span></span></div>'
+        const labels = en ? ['Undelivered requests', 'Customer price', 'Purchase cost', 'Confirm changes', 'Pending review']
+                          : ['未交付请求收费策略', '对客售价', '采购成本', '确认修改', '等待核对']
+        const nodes = panel.querySelectorAll('label,.el-select__placeholder,.el-select-dropdown__item,button,.badge')
+        nodes.forEach((node, i) => {
+            node.style.cssText = 'position:static;display:block;line-height:24px;white-space:nowrap'
+            node.textContent = labels[i]
+        })
+        document.body.append(panel)
+        panel.showModal()
+    }""", lang == 'en')
+    sample = page.locator('#design-probe')
+    try:
+        counts = check_alignment(sample, require=['topLabels', 'primaryInputs', 'selected', 'options', 'actions', 'status'])
+        assert counts['amounts'] == 3
+        assert_geometry_guard(sample, 'label', 'position:relative;top:-16px', check_field_geometry, 'misplaced top label')
+        assert_geometry_guard(sample, '.el-select__wrapper', 'width:139px', check_field_geometry, 'narrow primary input')
+        clip = 'width:8px;max-width:8px;min-width:0;overflow:hidden;flex:none;padding:0;white-space:nowrap'
+        for selector, name in [('.el-select__placeholder', 'selected'), ('.el-select-dropdown__item', 'options'),
+                               ('button', 'actions'), ('.badge', 'status'), ('#exact-amount', 'amounts')]:
+            assert_geometry_guard(sample, selector, clip, check_text_geometry, 'clipped ' + name)
+        code = sample.locator('.entity-code')
+        assert code.evaluate('el => el.scrollWidth > el.clientWidth + 1')
+        for attr in ('tabindex', 'data-el-tooltip'):
+            old = code.get_attribute(attr)
+            code.evaluate('(el, key) => el.removeAttribute(key)', attr)
+            expect_violation(sample, check_text_geometry, 'clipped status')
+            code.evaluate('(el, pair) => el.setAttribute(...pair)', [attr, old])
+        assert_geometry_guard(sample, '#sample-quote', clip, check_text_geometry, 'clipped status')
+        assert_geometry_guard(sample, '#sample-overlap', 'position:absolute;inset:0;background:white;z-index:1',
+                              check_text_geometry, 'covered actions')
+    finally:
+        sample.evaluate('el => { el.close(); el.remove() }')
 
 
 def check_focus_tips(root):
@@ -505,7 +967,8 @@ def check_focus_tips(root):
             await new Promise(resolve => requestAnimationFrame(resolve))
             const a = tip.getBoundingClientRect()
             count++
-            if (!a.height || !a.width || tip.scrollWidth > tip.clientWidth + 1) issues.push('missing or clipped: ' + tip.innerText)
+            if (!tip.checkVisibility({ visibilityProperty: true, opacityProperty: true }) ||
+                !a.height || !a.width || tip.scrollWidth > tip.clientWidth + 1) issues.push('missing or clipped: ' + tip.innerText)
             for (const other of root.querySelectorAll(controls)) {
                 if (other.contains(tip) || tip.contains(other) || !other.getClientRects().length) continue
                 const b = other.getBoundingClientRect()
@@ -524,6 +987,7 @@ def check_focus_tips(root):
 
 def check_dialog_geometry(dialog):
     """Verify open dialogs have no giant blank void below the footer, align solo actions right, and avoid duplicate primary buttons."""
+    prepare_measurement(dialog)
     info = dialog.evaluate("""dlg => {
         const dr = dlg.getBoundingClientRect()
         const footer = [...dlg.querySelectorAll('.modal-footer, .actions')].filter(el => el.offsetParent && el.getClientRects().length).at(-1)
@@ -573,8 +1037,14 @@ def check_dialog_geometry(dialog):
     assert not info['soloLeft'], 'Solo dialog footer button must align right instead of left'
     assert not info['duplicates'], f'Duplicate action buttons inside dialog: {info["duplicates"]}'
     assert not info['mixedRows'], f'Mixed single-line and multi-line form row inside dialog: {info["mixedRows"]}'
-    check_alignment(dialog)
+    check_alignment(dialog, prepared=True)
     assert not info['collapsedBody'], 'Modal dialog opened collapsed with no visible body between header and footer'
+
+
+def check_dialog_tier(dialog, expected):
+    prepare_measurement(dialog)
+    width = dialog.evaluate('el => el.getBoundingClientRect().width')
+    assert abs(width - expected) <= 2, (expected, width, 'Unexpected desktop dialog width')
 
 
 def check_dialog_interactive_poppers(page, dialog):
@@ -585,7 +1055,7 @@ def check_dialog_interactive_poppers(page, dialog):
         target = selects.last
         target.locator('.el-select__wrapper').click()
         popper = dialog.locator('.el-select__popper:visible').first
-        popper.wait_for(state='visible')
+        prepare_measurement(popper, opening=True)
         hit = popper.evaluate("""el => {
             const r = el.getBoundingClientRect()
             const cx = r.left + r.width / 2
@@ -600,6 +1070,7 @@ def check_dialog_interactive_poppers(page, dialog):
             }
         }""")
         assert hit['inDialog'] and hit['w'] > 80 and hit['h'] > 30 and hit['hitTop'], f'Dialog ElSelect popper hidden/clipped: {hit}'
+        check_text_geometry(popper, prepared=True)
         page.keyboard.press('Escape')
         popper.wait_for(state='hidden')
         assert dialog.evaluate("d => d.matches(':is(dialog[open],.zw-editor[data-editor-open])')"), 'Escape on open ElSelect closed the enclosing <dialog>'
@@ -608,7 +1079,7 @@ def check_dialog_interactive_poppers(page, dialog):
     if pickers.count():
         pickers.first.click()
         popper = dialog.locator('.el-picker__popper:visible').first
-        popper.wait_for(state='visible')
+        prepare_measurement(popper, opening=True)
         hit = popper.evaluate("""el => {
             const r = el.getBoundingClientRect()
             const cx = r.left + r.width / 2
@@ -772,7 +1243,8 @@ def open_el_select(page, select):
     select.locator('.el-select__wrapper').click()
     listbox_id = select.locator('input[role="combobox"]').get_attribute('aria-controls')
     listbox = page.locator(f'#{listbox_id}') if listbox_id else page.locator('.zw-select-popper:visible')
-    listbox.wait_for(state='visible')
+    prepare_measurement(listbox, opening=True)
+    check_text_geometry(listbox, prepared=True)
     return listbox
 
 
@@ -780,6 +1252,40 @@ def select_el_option(page, select, label):
     listbox = open_el_select(page, select)
     listbox.get_by_role('option', name=label, exact=True).click()
     listbox.wait_for(state='hidden')
+
+
+def check_pricing_preview(page, lang):
+    title = 'Access and pricing preview' if lang == 'en' else '生效权限与报价试算'
+    preview = page.locator('.pricing-head-actions').get_by_role('button', name=title, exact=True)
+    preview.click()
+    quote = page.locator('.quote-modal[data-editor-open]')
+    team = quote.locator('.quote-grid .history-filter .el-select').first
+    team.wait_for()
+    check_dialog_tier(quote, 860)
+    # A shared team name can identify multiple accounts. The compact value
+    # shows the name, but the keyboard-accessible list must expose the full ID.
+    options = open_el_select(page, team)
+    search = team.get_by_role('combobox')
+    search.fill(DEMO_TEAM)
+    item = options.locator('.zw-opt-row').filter(has_text=DEMO_TEAM).first
+    item.wait_for()
+    name = 'Acme Engineering' if lang == 'en' else 'Acme 研发中心'
+    assert item.locator('.zw-opt-title').inner_text().strip() == name
+    assert item.locator('.zw-opt-sub').inner_text().strip() == DEMO_TEAM
+    assert check_text_geometry(options)['options']
+    item.click()
+    options.wait_for(state='hidden')
+    assert team.inner_text().strip() == name and not clipped_labels(team)
+    search.press('ArrowDown')
+    options.wait_for()
+    selected = options.locator('[aria-selected=true] .zw-opt-sub')
+    assert selected.inner_text().strip() == DEMO_TEAM
+    search.press('Escape')
+    options.wait_for(state='hidden')
+    check_alignment(quote, require=['topLabels', 'primaryInputs', 'rows', 'selected'])
+    check_dialog_interactive_poppers(page, quote)
+    page.keyboard.press('Escape')
+    quote.wait_for(state='hidden')
 
 
 def change_site_preset(page, select, label, *, cancel_first=False):
@@ -1442,6 +1948,7 @@ def check_operator_guide(page):
         assert help_dialog.locator('[data-guide=target]').count() == 0
         assert help_dialog.locator('[data-field]').count() == 0
         assert help_dialog.locator('[data-guide=audit-toggle]').count() == 0
+        check_dialog_tier(help_dialog, 860)
         check_dialog_geometry(help_dialog)
         shortcut = help_dialog.locator('[data-guide=connect]')
         shortcut.click()
@@ -1567,6 +2074,18 @@ def check_catalog(page, lang):
         assert h1_text and not page.locator('main h1 .head-count').count()
         assert not (h1_text.endswith(')') and h1_text.rpartition('(')[2][:-1].isdigit()), h1_text
         check_alignment(page.locator('body'), require=['searches'])
+        if tab_id == 'publications':
+            code = page.locator('.entity-tag .entity-code').filter(has_text='bl-deepseek-v4-pro-0813').first
+            assert code.get_attribute('tabindex') == '0'
+            tip = page.locator('.el-popper:visible').filter(has_text=code.inner_text())
+            code.focus()
+            page.keyboard.press('Shift+Tab')
+            page.keyboard.press('Tab')
+            assert code.evaluate('el => el === document.activeElement && el.matches(":focus-visible")')
+            tip.wait_for()
+            assert tip.inner_text().strip() == code.inner_text().strip()
+            page.keyboard.press('Escape')
+            tip.wait_for(state='hidden')
         actions.get_by_role('button', name=name, exact=True).click()
         editor = page.locator(':is(dialog[open],.zw-editor[data-editor-open])')
         editor.get_by_role('heading', name=name, exact=True).wait_for()
@@ -1817,7 +2336,7 @@ def pick_portal(page, select, term):
 
 def check_teams(page):
     trigger = page.locator('.top-team-select')
-    if page.viewport_size['width'] < 768:
+    if page.viewport_size['width'] < 1200:
         assert not trigger.is_visible(), 'Desktop team selector in mobile header'
         menu = open_navigation(page, '.mobile-drawer', '.portal-main')
         trigger = page.locator('.el-select:has(#mobile-active-team)')
@@ -1834,7 +2353,7 @@ def check_teams(page):
     search.press('Escape')
     panel.wait_for(state='hidden')
     assert search.evaluate('e => e === document.activeElement')
-    if page.viewport_size['width'] < 768:
+    if page.viewport_size['width'] < 1200:
         assert menu.get_attribute('aria-expanded') == 'true'
         page.keyboard.press('Escape')
         assert menu.evaluate('el => el === document.activeElement && el.ariaExpanded === "false"')
@@ -1861,20 +2380,33 @@ def check_playground(page):
     assert prompt.input_value() == 'Keep my draft'
 
 
+def check_right_drawer(dialog, width):
+    dialog.wait_for()
+    # Element Plus marks the panel visible before its right-side entrance
+    # finishes. Measure the settled layout with the same 2px tolerance.
+    dialog.page.wait_for_function('el => Math.abs(el.getBoundingClientRect().right - innerWidth) <= 2',
+                                  arg=dialog.element_handle())
+    assert dialog.evaluate("""(el, width) => {
+        const r = el.getBoundingClientRect()
+        return el.classList.contains('el-drawer') && Math.abs(r.width - Math.min(width, innerWidth)) <= 2
+            && Math.abs(r.right - innerWidth) <= 2
+    }""", width), f'Expected a {width}px right-side drawer after teleport'
+
+
 def check_setup(page, lang):
     row = page.locator('table tbody tr').first
-    row.get_by_role('button', name='Set up' if lang == 'en' else '接入向导', exact=True).click()
-    dialog = page.locator('.client-drawer[data-editor-open]')
+    trigger = row.get_by_role('button', name='Set up' if lang == 'en' else '接入向导', exact=True)
+    trigger.click()
+    dialog = page.locator('.el-drawer.client-drawer[data-editor-open]')
     check_icon_tip(dialog.locator('.btn-icon:visible').first)
-    assert dialog.evaluate("""el => {
-        const r = el.getBoundingClientRect()
-        return Math.abs(r.width - Math.min(610, innerWidth)) <= 2 && Math.abs(r.right - innerWidth) <= 2
-    }"""), 'Client setup must remain a right-side drawer after teleport'
+    check_right_drawer(dialog, 640)
     check_dialog_interactive_poppers(page, dialog)
     pick_portal(page, dialog.locator('.field .el-select'), 'deepseek-flash')
     assert 'deepseek-flash' in dialog.locator('pre').first.inner_text()
+    check_alignment(dialog, require=['topLabels', 'selected'])
     page.keyboard.press('Escape')
     dialog.wait_for(state='hidden')
+    assert trigger.evaluate('el => el === document.activeElement'), 'Client setup lost the opening button'
 
 
 def check_import(page):
@@ -2063,7 +2595,7 @@ def check_portal_settings(page, lang):
     toggles.first.wait_for()
     assert toggles.count() == 2
     grid = page.locator('.settings-grid')
-    if page.viewport_size['width'] > 820:
+    if page.viewport_size['width'] >= 840:
         cards = grid.locator(':scope > .card').evaluate_all('nodes => nodes.map(n => n.getBoundingClientRect().height)')
         assert len(cards) == 2 and abs(cards[0] - cards[1]) <= 2, cards
     assert grid.locator('.account-identity dd').count() == 3
@@ -2085,8 +2617,7 @@ def check_portal_settings(page, lang):
                            ('Change password' if lang == 'en' else '修改登录密码', '#current-password')]:
         grid.get_by_role('button', name=button, exact=True).click()
         editor.locator(target + ':focus').wait_for()
-        if page.viewport_size['width'] >= 721:
-            check_alignment(editor, require=['columns', 'labels'])
+        check_alignment(editor, require=['columns', 'topLabels'])
         page.keyboard.press('Escape')
         editor.wait_for(state='hidden')
     assert weight.input_value() == '42.5'
@@ -2374,9 +2905,10 @@ def check_pool(page):
             assert not width_check['hasEtag'], f'Raw ETag exposed on routing tab {tab_idx}'
         sidebar(page, '业务候选池', 'Routing pools')
         page.locator('main .table-wrap .el-table').first.wait_for()
-    page.locator('.btn-primary:visible').first.click()
-    dialog = page.locator(':is(dialog[open],.zw-editor[data-editor-open])')
-    dialog.wait_for()
+    trigger = page.locator('.btn-primary:visible').first
+    trigger.click()
+    dialog = page.locator('.el-drawer.zw-editor[data-editor-open]')
+    check_right_drawer(dialog, 760)
     adv = dialog.locator('[data-advanced="routing-pool"]')
     adv.wait_for()
     assert adv.get_attribute('data-open') != 'true', 'Routing pool advanced settings must be collapsed by default'
@@ -2399,8 +2931,21 @@ def check_pool(page):
     rows.last.locator('button').first.click()
     assert 'ark-deepseek-v4-pro-ga-260813' in rows.first.inner_text()
     assert 'bl-deepseek-v4-pro-0813' in rows.last.inner_text()
+    dialog.locator('label[for="routing-enable-dynamic"]').click()
+    basis = dialog.locator('.routing-weight-box .el-select')
+    basis.wait_for()
+    original = basis.inner_text().strip()
+    purchase = 'Purchase cost' if english else '采购成本'
+    assert original != purchase and not clipped_labels(basis), original
+    check_dialog_interactive_poppers(page, dialog)
+    select_el_option(page, basis, purchase)
+    assert basis.inner_text().strip() == purchase and not clipped_labels(basis), purchase
+    select_el_option(page, basis, original)
+    assert basis.inner_text().strip() == original
+    check_alignment(dialog, require=['topLabels', 'primaryInputs', 'selected'])
     page.keyboard.press('Escape')
     dialog.wait_for(state='hidden')
+    assert trigger.evaluate('el => el === document.activeElement'), 'Routing drawer lost the opening button'
 
 
 def check_concurrency(page):
@@ -2435,6 +2980,18 @@ def check_concurrency(page):
     dialog.wait_for(state='hidden')
 
 
+def check_support_columns(page, panel):
+    width = page.viewport_size['width']
+    expected = 1 if width < 600 else 2 if width < 840 else 3
+    assert panel.evaluate("""(el, expected) => {
+        const box = el.getBoundingClientRect()
+        const strip = el.querySelector('.support-strip').getBoundingClientRect()
+        const rows = [...el.querySelectorAll('.support-card')].map(c => c.getBoundingClientRect())
+        return box.left >= 0 && box.right <= innerWidth && rows.every(r => r.top === rows[0].top)
+            && rows.filter(r => r.left >= strip.left - 1 && r.right <= strip.right + 1).length === expected
+    }""", expected), (width, expected)
+
+
 def check_support(page, lang):
     trigger = page.locator('.support-trigger')
     panel = page.locator('#site-support')
@@ -2453,18 +3010,17 @@ def check_support(page, lang):
     assert cards.nth(1).get_attribute('target') == '_blank' and cards.nth(1).get_attribute('rel') == 'noopener noreferrer'
     assert cards.nth(2).evaluate('el => el.tagName === "ARTICLE" && !el.hasAttribute("href")')
     assert cards.nth(3).get_attribute('target') is None and cards.nth(3).get_attribute('href').startswith('dingtalk://')
-    expected = 1 if page.viewport_size['width'] < 448 else 3
-    assert panel.evaluate("""(el, expected) => {
-        const box = el.getBoundingClientRect()
-        const strip = el.querySelector('.support-strip').getBoundingClientRect()
-        const rows = [...el.querySelectorAll('.support-card')].map(c => c.getBoundingClientRect())
-        return box.left >= 0 && box.right <= innerWidth && rows.every(r => r.top === rows[0].top)
-            && rows.filter(r => r.left >= strip.left - 1 && r.right <= strip.right + 1).length === expected
-    }""", expected)
+    check_support_columns(page, panel)
     page.mouse.move(1, 550)
     panel.wait_for(state='hidden')
     trigger.press('Enter')
     panel.wait_for()
+    if page.viewport_size['width'] == 1440:
+        cards.first.wait_for()
+        for width in (*reversed(PORTAL_WIDTHS), *PORTAL_WIDTHS, 1440):
+            resize_page(page, width)
+            check_support_columns(page, panel)
+            check_focus(page, '.support-trigger')
     panel.locator('.next').click()
     panel.locator('.previous:enabled').wait_for()
     count = panel.locator('.count')
@@ -2489,6 +3045,7 @@ def check_support_crop(page, editor):
     size = dialog.locator('#crop-size')
     editor.locator('.crop-image').click()
     size.wait_for()
+    check_dialog_tier(dialog, 680)
     assert size.get_attribute('aria-valuemax') == '1000'  # Crop the original rather than the 768px thumbnail.
     assert dialog.evaluate('el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth')
     def set_size():
@@ -2753,6 +3310,7 @@ def check_page(page, scene, lang, is_control=False):
         assert page.locator('.pricing-tabs').count() == 0, 'Legacy .pricing-tabs must be removed'
         assert not page.locator('.history-filter button svg.lucide-search').count(), 'Legacy magnifying glass regressed in Pricing'
         page.locator('.page-head .btn-primary').get_by_text('Publish rate card' if lang == 'en' else '发布价目卡', exact=True).wait_for()
+        check_pricing_preview(page, lang)
         page.goto('https://ui.test/#/pricing?tab=endpoints')
         page.locator(':is(table.data-table,.zw-table) tbody tr').first.wait_for()
         check_form_proportions(page)
@@ -2770,7 +3328,7 @@ def check_page(page, scene, lang, is_control=False):
         page.locator('.pricing-head-actions').get_by_role('button', name=publish_quote, exact=True).click()
         pub_dlg.get_by_text('Undelivered requests' if lang == 'en' else '未交付请求收费策略', exact=True).wait_for()
         check_dialog_geometry(pub_dlg)
-        check_alignment(pub_dlg, require=['columns', 'labels'])
+        check_alignment(pub_dlg, require=['columns', 'topLabels', 'primaryInputs'])
         assert pub_dlg.locator('.el-segmented').evaluate_all(
             'nodes => nodes.every(node => node.scrollWidth <= node.clientWidth + 1)')
         pub_dlg.locator('.modal-footer button').first.click()
@@ -2799,6 +3357,9 @@ def check_page(page, scene, lang, is_control=False):
         more_btn.click()
         page.locator('#trace-more-filters').wait_for(state='visible')
         check_form_proportions(page)
+        filters = page.locator('.filter-panel')
+        check_alignment(filters, require=['columns', 'labels'])
+        assert check_focus_tips(filters) >= 2
         diag = page.locator('.request-diagnosis').first
         if diag.count():
             if diag.get_attribute('data-open') != 'true':
@@ -2814,6 +3375,7 @@ def check_page(page, scene, lang, is_control=False):
             opts.first.wait_for()
             assert any('••••' in text for text in opts.all_inner_texts()), 'API Key dropdown missing masked key prefixes'
             page.keyboard.press('Escape')
+            opts.first.wait_for(state='hidden')
     elif scene == 'settings':
         page.locator('.operators-table').wait_for()
         assert page.locator('.tabs:visible').count() == 0, 'Standalone operators page must have 0 tab bars'
@@ -2833,7 +3395,7 @@ def check_page(page, scene, lang, is_control=False):
         sidebar(page, '人机验证', 'Bot protection')
         protection = page.locator('form:has(#ts-site-key)')
         protection.locator('#ts-hosts').wait_for()
-        assert check_alignment(protection, require=['columns', 'rows'])['labels'] >= 6
+        assert check_alignment(protection, require=['columns', 'rows'])['topLabels'] >= 6
         sidebar(page, '导航与功能', 'Navigation & features')
         page.locator('.arrange-links').wait_for()
         sidebar(page, '运维账号与权限', 'Operators and permissions')
@@ -2892,6 +3454,8 @@ def check_page(page, scene, lang, is_control=False):
         original = label.inner_text()
         trigger.click()
         panel = page.locator('.trp-popover:popover-open')
+        if page.viewport_size['width'] == 1440:
+            check_time_range_resize(page, panel)
         for field in panel.locator('.el-date-editor').all():
             field.click()
             calendar = panel.locator('.el-picker__popper:visible')
@@ -2954,7 +3518,140 @@ def check_page(page, scene, lang, is_control=False):
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), 'Horizontal overflow'
 
 
+PORTAL_WIDTHS = (599, 600, 768, 839, 840, 1199, 1200)
+
+
+def check_time_range_resize(page, panel):
+    # The old JS threshold left a two-column 600px panel in a one-column box.
+    preset = panel.locator('.trp-preset-item').first
+    preset.focus()
+    for width in (840, 600, 599, 390, 599, 600, 768, 1440):
+        resize_page(page, width)
+        check_focus(page, '.trp-preset-item')
+        assert panel.evaluate("""(el, compact) => {
+            const box = el.getBoundingClientRect()
+            const cols = getComputedStyle(el).gridTemplateColumns.split(' ')
+            return cols.length === (compact ? 1 : 2) && box.left >= 0 && box.right <= innerWidth
+                && el.scrollWidth <= el.clientWidth + 1
+                && [...el.querySelectorAll('.el-date-editor')].every(field => field.offsetWidth >= 140)
+        }""", width < 600), (width, 'Time range column count, control width or clipping')
+
+
+def resize_page(page, width):
+    page.set_viewport_size({'width': width, 'height': 900 if width == 1440 else 800})
+    # Let both matchMedia callbacks and Vue layout effects finish.
+    page.evaluate('() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))')
+
+
+def check_focus(page, selector):
+    active = page.evaluate("""selector => {
+        const el = document.activeElement
+        const r = el.getBoundingClientRect()
+        const ok = el !== document.body && el.closest(selector) && !el.closest('[inert],[aria-hidden="true"]')
+            && el.checkVisibility({ visibilityProperty: true, opacityProperty: true })
+            && r.width > 0 && r.height > 0 && r.right > 0 && r.left < innerWidth && r.top < innerHeight && r.bottom > 0
+        return ok ? '' : el.outerHTML.slice(0, 240)
+    }""", selector)
+    assert not active, (page.viewport_size, 'Hidden or lost focus', selector, active)
+
+
+def check_navigation_resize(page, drawer, workspace, boundary):
+    public = drawer == '#public-drawer'
+    desktop = '.top-team-select input' if public else 'header .desktop-only[aria-controls]'
+    mobile = 'header .mobile-only[aria-expanded]'
+    resize_page(page, boundary)
+    page.locator(desktop).first.focus()
+    check_focus(page, desktop)
+    resize_page(page, boundary - 1)
+    check_focus(page, mobile)
+    assert page.locator(drawer).evaluate('el => el.inert'), 'Closed mobile drawer is still tabbable'
+    trigger = open_navigation(page, drawer, workspace)
+    page.keyboard.press('Tab')
+    check_focus(page, drawer)
+    page.keyboard.press('Escape')
+    assert trigger.get_attribute('aria-expanded') == 'false'
+    check_focus(page, mobile)
+    open_navigation(page, drawer, workspace)
+    resize_page(page, boundary)
+    assert not page.locator('.mobile-scrim:visible').count()
+    assert not page.locator(workspace).evaluate('el => el.inert')
+    check_focus(page, '.top-team-select, .top-links' if public else desktop + ', ' + drawer)
+    page.keyboard.press('Tab')
+    check_focus(page, 'body')
+    assert not page.locator(drawer + '[inert] :focus').count(), 'Tab landed in a hidden drawer'
+
+
+def check_portal_grid(page, selector, expected):
+    columns = page.locator(selector).evaluate_all("""items => {
+        const boxes = items.map(el => el.getBoundingClientRect()).filter(r => r.width && r.height)
+        return boxes.filter(r => Math.abs(r.top - boxes[0].top) <= 2).length
+    }""")
+    assert columns == expected, (page.viewport_size, selector, expected, columns)
+    assert page.evaluate("""() => [document.documentElement, document.body, document.querySelector('main')]
+        .every(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth + 1)
+        && document.documentElement.scrollWidth <= innerWidth"""), (page.url, page.viewport_size, 'Page overflow')
+    check_text_geometry(page.locator('body'))
+
+
+def check_responsive(page, app, lang):
+    if app == 'control':
+        page.goto('https://ui.test/#/accounts')
+        page.locator('.page-head .btn-primary').wait_for()
+        check_design_probes(page, lang)
+        check_navigation_resize(page, '#ops-rail', '.workspace', 901)
+        resize_page(page, 1440)
+        return
+    for route, selector in [('models', '.model-grid .model-card'), ('overview', '.kpi-card'),
+                            ('settings', '.settings-grid > .card')]:
+        page.goto('https://ui.test/#/' + route)
+        page.locator(selector).first.wait_for()
+        page.evaluate('document.fonts.ready')
+        assert page.locator('html').get_attribute('lang') == lang
+        for width in PORTAL_WIDTHS:
+            resize_page(page, width)
+            expected = 1 if width < 600 else 2 if width < 840 else 3
+            if route == 'settings':
+                expected = 1 if width < 840 else 2
+            elif route == 'overview':
+                # At full width the cache-hit card only exists with real data.
+                assert page.locator(selector).count() in (3, 4)
+                expected = 1 if width < 600 else 2 if width < 1200 else page.locator(selector).count()
+            check_portal_grid(page, selector, expected)
+            assert page.locator('header .mobile-only[aria-expanded]').first.is_visible() == (width < 1200)
+            if route == 'models':
+                assert page.locator('.top-team-select').is_visible() == (width >= 1200)
+        if route == 'models':
+            check_design_probes(page, lang)
+            check_navigation_resize(page, '#public-drawer', '.portal-main', 1200)
+        elif route == 'overview':
+            check_navigation_resize(page, '#portal-drawer', '.main-col', 1200)
+
+    # A focused field that stays visible through a breakpoint keeps both
+    # its draft and its focus instead of moving them to the navigation.
+    edit = 'Edit contact details' if lang == 'en' else '修改联系方式'
+    button = page.locator('.settings-grid').get_by_role('button', name=edit, exact=True)
+    button.click()
+    email = page.locator('#u-email')
+    email.fill('draft@example.test')
+    for width in (*reversed(PORTAL_WIDTHS), *PORTAL_WIDTHS):
+        resize_page(page, width)
+        check_focus(page, '#u-email')
+        assert email.input_value() == 'draft@example.test'
+        dialog = page.locator('.zw-editor[data-editor-open]')
+        assert dialog.evaluate("""el => {
+            const r = el.getBoundingClientRect()
+            return r.left >= 16 && r.right <= innerWidth - 16 && el.scrollWidth <= el.clientWidth + 1
+        }"""), (width, 'Contact editor outside page margins')
+        check_alignment(dialog, require=['topLabels'])
+    page.keyboard.press('Escape')
+    page.locator('#u-email').wait_for(state='hidden')
+    assert button.evaluate('el => el === document.activeElement')
+    resize_page(page, 1440)
+
+
 def check_demo(browser, dist, app, width, lang, failures):
+    if width == 1440:
+        check_scenes(browser, dist, app, width, lang, failures, ['breakpoints'])
     if app == 'portal':
         scenes = ['create', 'edit', 'setup', 'overview', 'playground', 'models', 'guide', 'history', 'support', 'usage', 'settings', 'revoke']
     else:
@@ -2983,7 +3680,7 @@ def check_scenes(browser, dist, app, width, lang, failures, scenes):
 
     page = browser.new_page(locale=lang, viewport={'width': width, 'height': 900 if width == 1440 else 800},
                             device_scale_factor=2, reduced_motion='reduce')
-    page.set_default_timeout(6000)
+    observe_layout(page)
     observe(page, failures)
     page.route('**/*', serve)
     page.on('pageerror', lambda error: failures.append(str(error)))
@@ -2996,13 +3693,17 @@ def check_scenes(browser, dist, app, width, lang, failures, scenes):
     page.add_init_script(f"localStorage.setItem('llm_{app}_mode','demo')")
     for scene in scenes:
         try:
-            check_page(page, scene, lang, is_control=app == 'control')
+            page.evaluate('window.__layout?.reset()')
+            if scene == 'breakpoints':
+                check_responsive(page, app, lang)
+            else:
+                check_page(page, scene, lang, is_control=app == 'control')
             issues = page.evaluate('window.__taskTrace.issues()')
             assert not issues, issues
             check_button_borders(page, include_defaults=scene == scenes[0])
             print(f'PASS {app} {lang} {width} {scene}')
         except AssertionError as error:
-            failures.append(f'{app} {lang} {width} {scene}: {error}')
+            failures.append(f'{app} {lang} {width} {scene}: {layout_failure(page, error)}')
     page.close()
 
 
@@ -3018,6 +3719,7 @@ def main():
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=os.environ.get('CHROMIUM_BIN'))
         check_probes(browser)
+        check_measurement_probes(browser)
         widths = (1440, 1280, 390) if app == 'portal' else (1440, 1280)
         for lang in ['en', 'zh-CN']:
             for width in widths:

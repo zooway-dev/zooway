@@ -1,5 +1,6 @@
 package org.zooway.gateway.chat
 
+import org.zooway.common.catalog.rewrite.HeaderRewrites
 import org.zooway.common.delegation.ATTEMPT_RESULT_HEADER
 import org.zooway.common.delegation.STREAM_RESULT_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
@@ -23,6 +24,7 @@ import reactor.core.publisher.SignalType
 internal class CandidateResponse(private val downstream: ServerHttpResponse, private val progress: GatewayAttempts? = null,
                                  private val groupsObservedByLimiter: Boolean = false,
                                  private val countPublicGroups: Boolean = false,
+                                 private val rewrite: HeaderRewrites? = null,
                                  private val onBodyWritten: ((CandidateResponse) -> Unit)? = null) :
     AbstractServerHttpResponse(downstream.bufferFactory(), HttpHeaders.copyOf(downstream.headers)) {
     private var retry = false
@@ -53,6 +55,7 @@ internal class CandidateResponse(private val downstream: ServerHttpResponse, pri
         if (retry) return
         downstream.headers.clear()
         downstream.headers.putAll(headers)
+        rewrite?.deliverResponse(downstream.headers, statusCode?.is2xxSuccessful == true && !headers.containsHeader(FAILOVER_HEADER))
         downstream.headers.remove(FAILOVER_HEADER)
         downstream.headers.remove(ATTEMPT_RESULT_HEADER)
         downstream.headers.remove(STREAM_RESULT_HEADER)

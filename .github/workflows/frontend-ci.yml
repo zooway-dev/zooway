@@ -51,6 +51,12 @@ jobs:
         if: steps.scope.outputs.reuse != 'true' && matrix.app == 'control-fe'
         working-directory: .
         run: python3 -B tools/check_element_plus_guardrails.py
+      - name: Enforce Design Tokens
+        if: steps.scope.outputs.reuse != 'true' && matrix.app == 'control-fe'
+        working-directory: .
+        run: |
+          python3 -B -S -m unittest discover -s tests -p design_tokens_guard_test.py
+          python3 -B tools/check_design_tokens.py --strict
       - name: Build live and demo bundles
         if: steps.scope.outputs.reuse != 'true'
         run: |

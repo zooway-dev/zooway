@@ -249,6 +249,9 @@ function onClear() {
       @update:model-value="onSelectChange"
       @clear="onClear"
     >
+      <!-- Keep the full ID searchable and readable in the list. The field shows
+           the business name without appending a second, potentially long UUID. -->
+      <template #label="{ value, label }">{{ mergedOptions.find(opt => opt.id === value)?.title || label }}</template>
       <!-- Keep the popper open while remote options register. Otherwise an empty first
            query can emit visible-change(false) and discard its own results. -->
       <template v-if="loadPage" #empty>
@@ -298,7 +301,7 @@ function onClear() {
 </template>
 
 <style scoped>
-.history-filter { display: flex; flex-direction: column; gap: 4px; min-width: 0; max-width: 100%; width: var(--hf-container-w, var(--hf-w, 100%)); flex: 0 0 auto; }
+.history-filter { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; max-width: 100%; width: var(--hf-container-w, var(--hf-w, 100%)); flex: 0 0 auto; }
 .hf-plain { position: relative; width: 100%; display: flex; align-items: center; }
-.hf-err { font-size: 12px; color: var(--danger); }
+.hf-err { font-size: var(--font-size-12); color: var(--danger); }
 </style>

@@ -63,43 +63,17 @@ const logoSrc = computed(() => {
   return props.logoUrl?.trim() || vendorIcon(props.vendorId) || vendorIcon(props.vendorName) || openaiSvg
 })
 
-const radius = computed(() => Math.max(5, Math.round(props.size * 0.24)))
-const pad = computed(() => Math.max(2, Math.round(props.size * 0.14)))
 </script>
 
 <template>
   <ElTooltip :content="vendorName || vendorId">
     <span
-      class="vendor-logo"
-      :style="{
-        width: size + 'px',
-        height: size + 'px',
-        borderRadius: radius + 'px',
-        padding: pad + 'px',
-      }"
-    aria-hidden="true"
+      class="vendor-logo logo-tile"
+      :class="{ 'is-small': size <= 20, 'is-large': size >= 44 }"
+      :style="{ width: size + 'px', height: size + 'px' }"
+      aria-hidden="true"
     >
       <img :src="logoSrc" :alt="vendorName || vendorId" class="vendor-img" @error="externalFailed = true" />
     </span>
   </ElTooltip>
 </template>
-
-<style scoped>
-.vendor-logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.085);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.04);
-  overflow: hidden;
-  user-select: none;
-}
-.vendor-img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  display: block;
-}
-</style>

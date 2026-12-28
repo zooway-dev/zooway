@@ -1,4 +1,8 @@
 export default {
+  "采购缺价排查 · 影响 {0} 个已发布模型": "Missing purchase rates · Published models affected: {0}",
+  "按当前生效价格检查各线路的基础费项。零价已配置，未计入缺项。具体用量请用报价试算核对。": "Checks the current base rates for each route. A configured zero is valid. Use the quote preview to check specific usage.",
+  "缺少采购单价 · {0}": "Missing purchase rates · {0}",
+  "视频输出 Token": "Video output tokens",
   "选择调用名并查询，再为尚无报价的模型设置首价。已有或计划中的报价请在扩展能力中打开合同定价后核对。": "Select and search for a public model to set its first price. To review existing or scheduled prices, enable contract pricing in Extensions.",
   "设置首价": "Set first price",
   "先新建或复用价目卡，为每条线路补齐采购价，再核对售价。": "Create or reuse a rate card to set the purchase price for each route, then check the selling price.",

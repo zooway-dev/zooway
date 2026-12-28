@@ -216,10 +216,10 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
 
 <template>
   <!-- 4. Reconciliation & Saved Supplier Statements -->
-  <div v-if="tab === 'reconcile'" style="display: flex; flex-direction: column; gap: 16px">
+  <div v-if="tab === 'reconcile'" class="u-stack u-gap-5">
     <div class="card">
       <div class="card-header"><h2>{{ tr('供应商账单核对') }}</h2></div>
-      <form class="card-body reconcile-form" style="display: flex; flex-direction: column; gap: 14px" @submit.prevent="runReconcile">
+      <form class="card-body reconcile-form u-stack u-gap-4" @submit.prevent="runReconcile">
         <div class="form-grid">
           <div class="field">
             <label for="supplier-endpoint">{{ tr('接入点') }}</label>
@@ -228,10 +228,10 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
           </div>
           <div class="field">
             <label>{{ tr('币种 / 账单金额') }}</label>
-            <div style="display: flex; gap: 8px; align-items: center"><ElSegmented v-model="reconForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('账单币种')" /><ElInput v-model="reconForm.amount" :aria-label="tr('供应商账单金额')" class="num" style="flex: 1" type="text" inputmode="decimal" :placeholder="tr('如 3.26')" /></div>
+            <div class="u-row u-gap-3"><ElSegmented v-model="reconForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('账单币种')" /><ElInput v-model="reconForm.amount" :aria-label="tr('供应商账单金额')" class="num u-grow" type="text" inputmode="decimal" :placeholder="tr('如 3.26')" /></div>
             <span class="field-focus-tip">{{ tr('按供应商账单填写精确十进制原文') }}</span>
           </div>
-          <div class="field" style="grid-column: 1 / -1">
+          <div class="field form-wide">
             <label>{{ tr('对账时间范围') }}</label>
             <div>
               <TimeRangePicker
@@ -253,14 +253,14 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
         </div>
 
         <div class="sub-box">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
-            <div style="font-size: 12.5px; font-weight: 600; color: var(--text-secondary)">{{ tr('原生用量明细') }}</div>
+          <div class="u-row u-between u-mb-3">
+            <div class="u-size-12 u-semibold u-secondary">{{ tr('原生用量明细') }}</div>
             <ElButton class="btn btn-sm" @click="reconForm.nativeRows.push({ key: '', value: '' })">
               <Plus :size="13" /> <span>{{ tr('添加原生分项') }}</span>
             </ElButton>
           </div>
           <div class="sub">{{ tr('可选。按供应商账单填写 nativeUsage 中的计费项，例如图片张数或视频秒数。') }}</div>
-          <div v-for="(nr, idx) in reconForm.nativeRows" :key="idx" style="display: grid; grid-template-columns: 1.5fr 1fr auto; gap: 8px; margin-bottom: 6px">
+          <div v-for="(nr, idx) in reconForm.nativeRows" :key="idx" class="u-grid-pair-action u-gap-3 u-mb-2">
             <ElInput v-model="nr.key" class="mono" :placeholder="tr('如 outputImages / videoSeconds')" />
             <ElInput v-model="nr.value" class="num" type="text" inputmode="decimal" :placeholder="tr('十进制数量')" />
             <ElButton :aria-label="tr('移除')" class="btn btn-sm btn-danger btn-icon" @click="reconForm.nativeRows.splice(idx, 1)"><Trash2 :size="13" /></ElButton>
@@ -268,7 +268,7 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
         </div>
 
         <div class="hint">{{ tr('按接入点核对账单，请填写接入点 ID 和至少一项金额或用量。留空的项目不参与比对，实际为零时填 0。仅比对不会留存快照。') }}</div>
-        <div style="display: flex; gap: 8px; flex-wrap: wrap">
+        <div class="u-flex u-gap-3 u-wrap">
           <ElButton class="btn btn-primary" native-type="submit" :disabled="!hasPerm('finance') || !canCompare || reconciling">
             <Scale :size="14" :stroke-width="1.8" />
             <span>{{ tr('执行比对') }}</span>
@@ -279,13 +279,13 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
           </ElButton>
         </div>
 
-        <div v-if="reconResult" class="card" style="background: var(--surface-subtle)">
+        <div v-if="reconResult" class="card u-subtle">
           <div class="card-header">
-            <div style="display: flex; align-items: center; gap: 8px">
+            <div class="u-row u-gap-3">
               <h3>{{ tr('比对结论') }}</h3>
               <ElTag :type="reconResult.status === 'matched' ? 'success' : 'warning'" effect="light" size="small">{{ comparisonLabels[reconResult.status] || reconResult.status }}</ElTag>
             </div>
-            <div class="num" style="font-size: 12.5px; color: var(--text-secondary)">
+            <div class="num u-size-12 u-secondary">
               {{ tr('已确认尝试：') }}<strong>{{ reconResult.confirmedAttempts ?? 0 }}</strong> {{ tr('· 待核尝试：') }}<strong>{{ reconResult.pendingAttempts ?? 0 }}</strong>
             </div>
           </div>
@@ -296,7 +296,7 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
               </ElTableColumn>
               <ElTableColumn :label="tr('差额（本地已确认 − 供应商账单）')">
                 <template #default="{ row: item }">
-                  <span class="num" style="font-weight: 600">{{ item.val ?? '—' }}</span>
+                  <span class="num u-semibold">{{ item.val ?? '—' }}</span>
                 </template>
               </ElTableColumn>
               <ElTableColumn :label="tr('结论')">
@@ -309,8 +309,8 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
               </ElTableColumn>
             </ElTable>
           </div>
-          <div v-if="reconResult.nativeComparison && Object.keys(reconResult.nativeComparison).length" style="padding: 12px 16px; border-top: 1px solid var(--border-subtle)">
-            <div style="font-size: 12px; font-weight: 600; margin-bottom: 6px">{{ tr('原生计费单位核对') }}</div>
+          <div v-if="reconResult.nativeComparison && Object.keys(reconResult.nativeComparison).length" class="u-section-footer">
+            <div class="u-size-12 u-semibold u-mb-2">{{ tr('原生计费单位核对') }}</div>
             <ElTable class="zw-table" table-layout="auto" :data="Object.entries(reconResult.nativeComparison)" :row-key="entry => entry[0]">
               <ElTableColumn :label="tr('原生分项')">
                 <template #default="{ row: [key] }">
@@ -329,7 +329,7 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
               </ElTableColumn>
               <ElTableColumn :label="tr('差额')">
                 <template #default="{ row: [, nc] }">
-                  <span class="num" style="font-weight: 600">{{ nc.delta ?? '—' }}</span>
+                  <span class="num u-semibold">{{ nc.delta ?? '—' }}</span>
                 </template>
               </ElTableColumn>
             </ElTable>
@@ -348,17 +348,17 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
           <template #empty><span role="status">{{ snapshotError || (statementsLoading ? tr('正在查询…') : tr('按上方接入点 ID 和供应商凭证号查询单笔快照。')) }}</span></template>
           <ElTableColumn :label="tr('接入模型')">
             <template #default="{ row: snapshot }">
-              <span class="mono" style="font-weight: 600">{{ snapshot.statement.endpointId }}</span>
+              <span class="mono u-semibold">{{ snapshot.statement.endpointId }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('供应商凭证号')">
             <template #default="{ row: snapshot }">
-              <span class="mono" style="overflow-wrap: anywhere">{{ snapshot.reference }}</span>
+              <span class="mono u-anywhere">{{ snapshot.reference }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('账期区间')">
             <template #default="{ row: snapshot }">
-              <span class="mono" style="font-size: 12px">{{ fmtTime(snapshot.statement.from) }} ~ {{ fmtTime(snapshot.statement.to) }}</span>
+              <span class="mono u-size-12">{{ fmtTime(snapshot.statement.from) }} ~ {{ fmtTime(snapshot.statement.to) }}</span>
             </template>
           </ElTableColumn>
           <ElTableColumn :label="tr('账单金额')">
@@ -380,9 +380,9 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
 
   <!-- 5. Native Usage Tab -->
   <div v-else-if="tab === 'nativeUsage'" class="card">
-    <div class="card-header" style="flex-wrap: wrap; gap: 8px">
+    <div class="card-header u-wrap u-gap-3">
       <h2>{{ tr('厂商原生多模态用量明细') }}</h2>
-      <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center">
+      <div class="u-actions-group">
         <TimeRangePicker
           v-model="nativeRange"
           align="left"
@@ -408,7 +408,7 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
         <ElTableColumn :label="tr('Request ID / 账单 ID')">
           <template #default="{ row: u }">
             <div class="id-row">
-              <span class="mono id-ellipsis native-id-ell" style="font-weight: 600" :title="u.requestId">{{ u.requestId }}</span>
+              <span class="mono id-ellipsis native-id-ell u-semibold" :title="u.requestId">{{ u.requestId }}</span>
             </div>
             <div class="mono id-ellipsis native-id-ell id-sub" :title="u.billingId || u.attemptId || '—'">{{ u.billingId || u.attemptId || '—' }}</div>
           </template>
@@ -421,9 +421,9 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
         </ElTableColumn>
         <ElTableColumn :label="tr('接口 / 状态')">
           <template #default="{ row: u }">
-            <div style="white-space: nowrap">
+            <div class="u-nowrap">
               <ElTag type="info" effect="light" size="small" class="mono" :title="u.unit || u.metric || u.key">{{ formatNativeMetric(u.unit || u.metric || u.key) }}</ElTag>
-              <ElTag v-if="u.status" :type="u.status === 'priced' ? 'success' : 'warning'" effect="light" size="small" style="margin-left: 4px">{{ formatBillingStatus(u.status) }}</ElTag>
+              <ElTag v-if="u.status" :type="u.status === 'priced' ? 'success' : 'warning'" effect="light" size="small" class="u-ml-2">{{ formatBillingStatus(u.status) }}</ElTag>
             </div>
           </template>
         </ElTableColumn>
@@ -431,7 +431,7 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
           <template #default="{ row: u }">
             <div class="num">
               <div class="native-qty mono" :title="String(u.usageSummary || (u.quantity ?? u.value ?? '—'))">{{ u.quantity ?? u.value ?? '—' }}</div>
-              <div v-if="u.saleAmount != null" style="font-size: 11.5px; color: var(--text-muted)">
+              <div v-if="u.saleAmount != null" class="u-caption">
                 <span :title="isUnknownSentinel(u.saleAmount) ? tr('未知 / 不计费') : formatExactDecimal(u.saleAmount, u.saleCurrency || 'CNY')">
                   {{ formatChargeMoney(u.saleAmount, u.saleCurrency || 'CNY') }}
                 </span>
@@ -445,15 +445,15 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
         </ElTableColumn>
         <ElTableColumn :label="tr('时间')">
           <template #default="{ row: u }">
-            <span class="num" style="white-space: nowrap">{{ fmtTime(u.recordedAt || u.eventTime || u.createdAt) }}</span>
+            <span class="num u-nowrap">{{ fmtTime(u.recordedAt || u.eventTime || u.createdAt) }}</span>
           </template>
         </ElTableColumn>
       </ElTable>
     </div>
-    <div class="card-body" style="display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px">
+    <div class="card-body u-actions-group u-end">
       <ElSelect
         v-model="nativePageSize"
-        style="width: 96px"
+        class="u-w-unit"
         popper-class="zw-select-popper"
         :disabled="nativeLoading"
         :aria-label="tr('每页显示条数')"
@@ -472,16 +472,12 @@ defineExpose({ loadNativeUsage, loadSupplierStatements, loading: nativeLoading }
 .reconcile-form {
   max-width: 860px;
 }
-.reconcile-form .form-grid {
-  --field-label-w: 124px;
-  --field-label-wrap: nowrap;
-}
 .id-ellipsis.native-id-ell { max-width: 195px; }
 .native-qty {
   display: inline-block;
   max-width: 280px;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   line-height: 1.4;
   text-align: right;
   white-space: normal;

@@ -141,8 +141,8 @@ onMounted(() => refresh())
 </template>
 
 <style scoped>
-.defaults-alert { margin-bottom: 10px; }
-.defaults-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.defaults-alert { margin-bottom: var(--space-3); }
+.defaults-filter { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); }
 .defaults-filter .el-input { width: min(100%, 240px); }
 .defaults-choice { min-height: 32px; }
 </style>

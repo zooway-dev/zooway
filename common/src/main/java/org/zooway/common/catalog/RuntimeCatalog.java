@@ -57,7 +57,12 @@ public record RuntimeCatalog(long revision, List<Provider> providers, List<Endpo
         }
     }
     public record Transport(Map<String, String> upstreamHeaders, Map<String, String> upstreamHeaderGenerators,
-                            Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules, ProviderAuth providerAuth) {
+                            Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules, ProviderAuth providerAuth,
+                            @JsonInclude(JsonInclude.Include.NON_NULL) RewriteRules rewrite) {
+        public Transport(Map<String, String> upstreamHeaders, Map<String, String> upstreamHeaderGenerators,
+                         Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules, ProviderAuth providerAuth) {
+            this(upstreamHeaders, upstreamHeaderGenerators, proxy, usageFormat, forbiddenRules, providerAuth, null);
+        }
         public Transport(Map<String, String> upstreamHeaders, Map<String, String> upstreamHeaderGenerators,
                          Proxy proxy, String usageFormat, List<ForbiddenRule> forbiddenRules) {
             this(upstreamHeaders, upstreamHeaderGenerators, proxy, usageFormat, forbiddenRules, null);

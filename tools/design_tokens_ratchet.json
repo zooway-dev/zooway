@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 2,
+  "policy": "No exemptions or new debt. All three front-end source trees are checked.",
+  "summary": {
+    "raw_color": 0,
+    "non_scale_px": 0,
+    "non_scale_radius": 0,
+    "non_scale_typography": 0,
+    "raw_shadow": 0,
+    "non_standard_z_index": 0,
+    "non_standard_breakpoint": 0,
+    "inline_layout_style": 0,
+    "non_standard_dialog_width": 0,
+    "files": 0,
+    "total": 0
+  },
+  "files": {}
+}

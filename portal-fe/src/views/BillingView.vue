@@ -514,7 +514,7 @@ function toggleRequest({ item, detail }) {
         <p v-if="internal">{{ tr('核对「{0}」的请求和用量，不向成员收费。统计时区为 {1}。', [team.name, tz]) }}</p>
         <p v-else>{{ tr('查看预付余额或后付授信额度、冻结预扣、账期对账单及每笔请求的精确分项计费（统计时区：{0}）。', [tz]) }}</p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+      <div class="u-actions-group">
         <TimeRangePicker
           v-model="timeRange"
           :presets="billingPresets"
@@ -647,10 +647,10 @@ function toggleRequest({ item, detail }) {
 
     <template v-if="tab === 'wallet'">
       <template v-if="team.billingMode === 'POSTPAID'">
-        <div class="kpi-grid-3" style="margin-bottom: 16px">
+        <div class="kpi-grid-3 u-mb-5">
           <div class="kpi-card">
             <div class="kpi-label">
-              <span style="display: inline-flex; align-items: center; gap: 5px"><CreditCard :size="14" :stroke-width="1.8" /><span>{{ tr('授信额度上限') }}</span></span>
+              <span class="u-inline-row-group"><CreditCard :size="14" :stroke-width="1.8" /><span>{{ tr('授信额度上限') }}</span></span>
               <ElTag size="small" type="info" v-if="wallet?.creditCurrency">{{ wallet.creditCurrency }}</ElTag>
             </div>
             <div v-if="wallet?.creditLimit == null || wallet.creditLimit === ''" class="kpi-value">{{ tr('未知') }}</div>
@@ -668,7 +668,7 @@ function toggleRequest({ item, detail }) {
           </div>
           <div class="kpi-card">
             <div class="kpi-label"><span>{{ tr('结算方式') }}</span></div>
-            <div class="kpi-value" style="font-size: 20px">{{ tr('授信后付') }}</div>
+            <div class="kpi-value u-size-20">{{ tr('授信后付') }}</div>
             <div class="kpi-sub">{{ tr('按账期对账，由财务按团队登记回款') }}</div>
           </div>
         </div>
@@ -677,7 +677,7 @@ function toggleRequest({ item, detail }) {
       <div v-else class="kpi-grid-3">
         <div class="kpi-card">
           <div class="kpi-label">
-            <span style="display: inline-flex; align-items: center; gap: 5px"><Wallet :size="14" :stroke-width="1.8" /><span>{{ tr('钱包总余额') }}</span></span>
+            <span class="u-inline-row-group"><Wallet :size="14" :stroke-width="1.8" /><span>{{ tr('钱包总余额') }}</span></span>
             <ElTag size="small" type="info">{{ wallet?.currency || 'CNY' }}</ElTag>
           </div>
           <ElTooltip :content="formatExactDecimal(wallet?.balance, walletCurrency)">
@@ -689,7 +689,7 @@ function toggleRequest({ item, detail }) {
         </div>
         <div class="kpi-card">
           <div class="kpi-label">
-            <span style="display: inline-flex; align-items: center; gap: 5px">
+            <span class="u-inline-row-group">
               <Lock :size="14" :stroke-width="1.8" />
               <span>{{ tr('请求预扣冻结中') }}</span>
               <ContextTip
@@ -708,7 +708,7 @@ function toggleRequest({ item, detail }) {
         <div class="kpi-card">
           <div class="kpi-label"><span>{{ tr('立即可用余额') }}</span></div>
           <ElTooltip :content="formatExactDecimal(wallet?.available, walletCurrency)">
-            <div class="kpi-value num" style="color: var(--accent)">
+            <div class="kpi-value num u-accent">
               {{ formatSummaryMoney(wallet?.available, walletCurrency) }}
             </div>
           </ElTooltip>
@@ -729,7 +729,7 @@ function toggleRequest({ item, detail }) {
     />
 
     <template v-if="tab === 'wallet'">
-      <ElAlert :closable="false" show-icon type="error" v-if="exportError" style="margin-bottom: 14px">{{ exportError }}</ElAlert>
+      <ElAlert :closable="false" show-icon type="error" v-if="exportError" class="u-mb-4">{{ exportError }}</ElAlert>
 
       <ElDisclosure v-if="reservations.total || resvState || resvPage > 1 || compareDecimalStrings(wallet?.reserved, '0') > 0"
         class="card reservation-history" :open="compareDecimalStrings(wallet?.reserved, '0') > 0 || !!resvState">
@@ -760,14 +760,14 @@ function toggleRequest({ item, detail }) {
             </ElTableColumn>
             <ElTableColumn :label="tr('模型 / API')">
               <template #default="{ row: r }">
-                <ElTooltip :content="r.publicModel || '—'"><div class="mono model-ellipsis">{{ r.publicModel || '—' }}</div></ElTooltip>
-                <div style="font-size: 12px; color: var(--text-muted)">{{ r.api || '' }}</div>
+                <div class="mono model-name">{{ r.publicModel || '—' }}</div>
+                <div class="u-caption">{{ r.api || '' }}</div>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('原冻结金额')">
               <template #default="{ row: r }">
                 <ElTooltip :content="formatExactDecimal(r.amount, r.currency || walletCurrency)">
-                  <div class="num" style="white-space: nowrap">
+                  <div class="num u-nowrap">
                     {{ formatChargeMoney(r.amount, r.currency || walletCurrency) }}
                   </div>
                 </ElTooltip>
@@ -785,7 +785,7 @@ function toggleRequest({ item, detail }) {
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('时间')">
-              <template #default="{ row: r }"><div class="num" style="white-space: nowrap">{{ formatTime(r.createdAt || r.createTime) }}</div></template>
+              <template #default="{ row: r }"><div class="num u-nowrap">{{ formatTime(r.createdAt || r.createTime) }}</div></template>
             </ElTableColumn>
             <template #empty>{{ tr('选定条件下暂无预扣冻结记录。') }}</template>
           </ElTable>
@@ -796,7 +796,7 @@ function toggleRequest({ item, detail }) {
       <div class="card">
         <div class="card-header">
           <h2>{{ tr('资金流水 · 实扣与入账') }}</h2>
-          <div style="display: flex; align-items: center; gap: 8px">
+          <div class="u-row u-gap-3">
             <ElTag size="small" type="info">{{ tr('{0} 条', [entries.total]) }}</ElTag>
             <ElButton class="btn btn-sm" :disabled="exporting.wallet || !windowValid" @click="exportCsv('wallet')">
               <Download :size="13" />
@@ -808,7 +808,7 @@ function toggleRequest({ item, detail }) {
           <ElTable class="zw-table entries-table" table-layout="auto" :data="entries.items" :row-key="e => `${e.kind}-${e.reference}-${e.createdAt || ''}`">
             <ElTableColumn :label="tr('类型')">
               <template #default="{ row: e }">
-                <div style="white-space: nowrap">
+                <div class="u-nowrap">
                   <ElTag size="small"
                     :type="(e.kind === 'funding' || e.kind === 'recharge' || e.kind === 'bonus' || e.kind === 'referral_bonus' || e.kind === 'checkin_bonus' || e.kind === 'redemption' || e.kind === 'receipt') ? 'success' : e.kind === 'adjustment' ? 'primary' : 'info'">{{ entryKindLabels[e.kind] || e.kind }}</ElTag>
                 </div>
@@ -829,7 +829,7 @@ function toggleRequest({ item, detail }) {
             </ElTableColumn>
             <ElTableColumn :label="tr('变动金额')">
               <template #default="{ row: e }">
-                <div class="num money-cell" style="white-space: nowrap; font-weight: 600" :style="{ color: !String(e.amount || '').startsWith('-') ? 'var(--ok)' : 'var(--text)' }">
+                <div class="num money-cell u-nowrap u-semibold" :style="{ color: !String(e.amount || '').startsWith('-') ? 'var(--ok)' : 'var(--text)' }">
                   <ElTooltip :content="formatExactDecimal(e.amount, e.currency || walletCurrency)">
                     <span>
                       {{ !String(e.amount || '').startsWith('-') && !isExactZero(e.amount) ? '+' : '' }}{{ formatChargeMoney(e.amount, e.currency || walletCurrency, { sentinelUnknown: false }) }}
@@ -848,7 +848,7 @@ function toggleRequest({ item, detail }) {
               <template #default="{ row: e }">{{ e.reason || tr('模型调用结算') }}</template>
             </ElTableColumn>
             <ElTableColumn :label="tr('时间')">
-              <template #default="{ row: e }"><div class="num" style="white-space: nowrap">{{ formatTime(e.createdAt || e.createTime) }}</div></template>
+              <template #default="{ row: e }"><div class="num u-nowrap">{{ formatTime(e.createdAt || e.createTime) }}</div></template>
             </ElTableColumn>
             <template #empty>{{ tr('选定区间内暂无资金流水。') }}</template>
           </ElTable>
@@ -858,9 +858,9 @@ function toggleRequest({ item, detail }) {
     </template>
 
     <template v-else-if="tab === 'statement'">
-      <div class="card" style="margin-bottom: 16px">
+      <div class="card u-mb-5">
         <div class="card-header">
-          <h2 style="display: inline-flex; align-items: center; gap: 6px">
+          <h2 class="u-inline-row-group">
             <span>{{ tr('账期汇总（{0}）', [windowSpec.label]) }}</span>
             <ContextTip
               :title="tr('精确合计与账单舍入金额区别')"
@@ -889,7 +889,7 @@ function toggleRequest({ item, detail }) {
               <template #default="{ row: t }">
                 <div class="mono num">
                   <strong>{{ formatDecimalMoney(t.exact, t.currency) }}</strong>
-                  <ElButton class="btn btn-ghost btn-sm btn-icon" style="margin-left: 4px" :aria-label="tr('复制精确合计')"
+                  <ElButton class="btn btn-ghost btn-sm btn-icon u-ml-2" :aria-label="tr('复制精确合计')"
                     @click="copyExact(t.exact, tr('精确合计'))">
                     <Copy :size="12" />
                   </ElButton>
@@ -912,18 +912,18 @@ function toggleRequest({ item, detail }) {
 
       <div class="card">
         <div class="card-header"><h2>{{ tr('请求计费状态分布') }}</h2></div>
-        <div class="card-body" style="display: flex; flex-wrap: wrap; gap: 10px">
+        <div class="card-body u-flex u-wrap u-gap-3">
           <div v-for="s in statement?.statuses || []" :key="s.status" class="status-chip">
             <ElTag size="small" :type="statusBadge(s.status)">{{ statusLabels[s.status] || s.status }}</ElTag>
             <strong class="num">{{ formatInt(s.requests) }}</strong>
           </div>
-          <div v-if="!(statement?.statuses || []).length" class="empty-state" style="width: 100%">{{ tr('暂无状态数据') }}</div>
+          <div v-if="!(statement?.statuses || []).length" class="empty-state u-width-full">{{ tr('暂无状态数据') }}</div>
         </div>
       </div>
     </template>
 
     <template v-else-if="tab === 'requests'">
-      <ElAlert :closable="false" show-icon type="error" v-if="exportError" style="margin-bottom: 14px">{{ exportError }}</ElAlert>
+      <ElAlert :closable="false" show-icon type="error" v-if="exportError" class="u-mb-4">{{ exportError }}</ElAlert>
       <FirstRequestTip v-if="initialFilter.requestId && !guideCollapsed" :guide="guide" :title="internal ? tr('核对用量') : tr('核对首笔账单')" chapter="first-bill"
         :complete="canConfirm" @confirm="guide.confirm(linkedReceipt)">
         <span v-if="internal">{{ tr('复制请求号，在用量明细中核对模型、协议和用量。') }}</span>
@@ -1000,7 +1000,7 @@ function toggleRequest({ item, detail }) {
       <div class="card">
         <div class="card-header">
           <h2>{{ internal ? tr('用量明细（{0}）', [windowSpec.label]) : tr('请求计费明细（{0}）', [windowSpec.label]) }}</h2>
-          <div style="display: flex; align-items: center; gap: 8px">
+          <div class="u-row u-gap-3">
             <ElTag size="small" type="info">{{ tr('{0} 条', [requests.total]) }}</ElTag>
             <ElButton v-if="!internal" class="btn btn-sm" :disabled="exporting.requests || !windowValid"
               @click="exportCsv('requests')">
@@ -1027,16 +1027,21 @@ function toggleRequest({ item, detail }) {
                   <span v-if="!internal">{{ tr('人工调账：') }} <strong>{{ formatMoney(r.adjustment, r.currency || 'CNY') }}</strong></span>
                   <ElButton v-if="internal || r.status === 'priced'" class="btn btn-sm" @click.stop="copyBillReport(r)">
                     <Copy :size="13" /> {{ tr('复制报障信息') }} </ElButton>
-                  <ElButton class="btn btn-sm" style="margin-left: auto" @click.stop="inspectInference(r)">{{ tr('查看推理详情') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
+                  <ElButton class="btn btn-sm u-push-right" @click.stop="inspectInference(r)">{{ tr('查看推理详情') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
                 </div>
                 <template v-else>
-                  <ElButton link class="mono req-id-head" :aria-expanded="expandedId === r.requestId"
-                    :aria-controls="'usage-' + r.requestId">
-                    <ChevronDown v-if="expandedId === r.requestId" :size="13" :stroke-width="2" style="color: var(--text-muted); flex-shrink: 0" />
-                    <ChevronRight v-else :size="13" :stroke-width="2" style="color: var(--text-muted); flex-shrink: 0" />
-                    <ElTooltip :content="r.requestId"><span class="id-ellipsis req-id-ell">{{ r.requestId }}</span></ElTooltip>
-                  </ElButton>
-                  <ElTooltip :content="r.publicModel || '—'"><div class="mono model-ellipsis" style="padding-left: 18px; font-size: 12px; color: var(--text-muted)">{{ r.publicModel || '—' }}</div></ElTooltip>
+                  <!-- Tooltip controls its trigger's ARIA state. Keep disclosure state on the button. -->
+                  <ElTooltip :content="r.requestId" :trigger="['hover', 'focus']" :trigger-keys="[]">
+                    <span>
+                      <ElButton link class="mono req-id-head" :aria-expanded="expandedId === r.requestId"
+                        :aria-controls="'usage-' + r.requestId">
+                        <ChevronDown v-if="expandedId === r.requestId" :size="13" :stroke-width="2" class="u-muted u-fixed" />
+                        <ChevronRight v-else :size="13" :stroke-width="2" class="u-muted u-fixed" />
+                        <span class="id-ellipsis req-id-ell">{{ r.requestId }}</span>
+                      </ElButton>
+                    </span>
+                  </ElTooltip>
+                  <div class="mono model-name u-caption u-pl-5">{{ r.publicModel || '—' }}</div>
                 </template>
               </template>
             </ElTableColumn>
@@ -1046,7 +1051,7 @@ function toggleRequest({ item, detail }) {
                   <template v-if="r.nativeLines && Object.keys(r.nativeLines).length">
                     <ElTooltip v-for="(line, key) in r.nativeLines" :key="key" :content="`${key} (${line.unit})`">
                       <ElTag size="small" type="info"
-                      style="margin: 0 4px 3px 0">
+                      class="u-chip-margin">
                         {{ tr('{0}：{1} {2}', [formatNativeMetric(key), fmtNativeQty(line), formatNativeUnit(line.unit)]) }}
                       </ElTag>
                     </ElTooltip>
@@ -1054,8 +1059,8 @@ function toggleRequest({ item, detail }) {
                   <template v-else-if="r.outputTokens != null || r.cacheMissTokens != null"> {{ tr('命中 {0} · 未命中 {1} · 输出 {2} Token', [formatCount(r.cacheHitTokens, tr('未知')), formatCount(r.cacheMissTokens, tr('未知')), formatCount(r.outputTokens, tr('未知'))]) }}
                   </template>
                   <template v-else>
-                    <span style="color: var(--text-muted)">{{ tr('等待用量回报') }}</span>
-                    <ElButton link class="link-btn" style="margin-left: 6px; font-size: 12px"
+                    <span class="u-muted">{{ tr('等待用量回报') }}</span>
+                    <ElButton link class="link-btn u-ml-2 u-size-12"
                       @click.stop="emit('navigate', 'tasks', { requestId: r.requestId, model: r.publicModel, from: windowSpec.from, to: windowSpec.to })">{{ tr('查看异步任务') }}<ArrowUpRight :size="14" aria-hidden="true" /></ElButton>
                   </template>
                 </div>
@@ -1074,14 +1079,14 @@ function toggleRequest({ item, detail }) {
             <ElTableColumn v-if="!internal" :label="tr('出账金额')">
               <template #default="{ row: { item: r } }">
                 <ElTooltip :content="r.status === 'priced' && !isUnknownSentinel(r.amount) ? formatExactDecimal(r.amount, r.currency || 'CNY') : ''" :disabled="r.status !== 'priced' || isUnknownSentinel(r.amount)">
-                  <div class="num" style="white-space: nowrap; font-weight: 600">
+                  <div class="num u-nowrap u-semibold">
                     {{ r.status === 'priced' ? (isUnknownSentinel(r.amount) ? tr('未知') : formatChargeMoney(r.amount, r.currency || 'CNY')) : r.status === 'not_billable' ? tr('不计费') : tr('待核') }}
                   </div>
                 </ElTooltip>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('受理时间')">
-              <template #default="{ row: { item: r } }"><div class="num" style="white-space: nowrap; color: var(--text-secondary)">{{ formatTime(r.acceptedAt) }}</div></template>
+              <template #default="{ row: { item: r } }"><div class="num u-nowrap u-secondary">{{ formatTime(r.acceptedAt) }}</div></template>
             </ElTableColumn>
             <template #empty>{{ internal ? tr('选定周期内暂无用量记录。') : tr('选定周期内暂无请求计费明细。') }}</template>
           </ElTable>
@@ -1095,14 +1100,14 @@ function toggleRequest({ item, detail }) {
       @cancel="!redeeming && redeemDialog?.close()">
       <form class="modal-inner" @submit.prevent="submitRedeem">
         <div class="modal-header">
-          <h3><Gift :size="15" style="vertical-align: -2px; margin-right: 6px; color: var(--accent)" />{{ tr('兑换码自助充值') }}</h3>
+          <h3><Gift :size="15" class="u-align-icon u-mr-2 u-accent" />{{ tr('兑换码自助充值') }}</h3>
           <LanguageSwitch />
           <ElButton class="btn btn-ghost btn-sm btn-icon" :aria-label="tr('关闭')" :disabled="redeeming"
             @click="redeemDialog?.close()"><X :size="16" /></ElButton>
         </div>
         <div class="modal-body">
           <ElAlert :closable="false" show-icon type="warning" v-if="modelWarning">{{ modelWarning }}</ElAlert>
-          <ElAlert :closable="false" show-icon type="info" style="margin: 0"> {{ tr('兑换金额将实时入账至') }} <strong>{{ team.name }}</strong>{{ tr('预付钱包。') }} <template v-if="demoEnabled && demoCodes && session.mode === 'demo'">{{ tr('演示模式可用测试码：') }} <code class="mono">{{ demoCodes.welcome }}</code> {{ tr('（¥100）或') }} <code class="mono">{{ demoCodes.vip }}</code> {{ tr('（¥500）。') }}</template>
+          <ElAlert :closable="false" show-icon type="info" class="u-m-0"> {{ tr('兑换金额将实时入账至') }} <strong>{{ team.name }}</strong>{{ tr('预付钱包。') }} <template v-if="demoEnabled && demoCodes && session.mode === 'demo'">{{ tr('演示模式可用测试码：') }} <code class="mono">{{ demoCodes.welcome }}</code> {{ tr('（¥100）或') }} <code class="mono">{{ demoCodes.vip }}</code> {{ tr('（¥500）。') }}</template>
           </ElAlert>
           <div class="field">
             <label>{{ tr('兑换码') }}</label>
@@ -1110,7 +1115,7 @@ function toggleRequest({ item, detail }) {
               :placeholder="demoEnabled && demoCodes && session.mode === 'demo' ? tr('如：{0}', [demoCodes.welcome]) : tr('输入兑换码')"
               required />
           </div>
-          <ElAlert :closable="false" show-icon type="error" v-if="redeemError" style="margin: 0">{{ redeemError }}</ElAlert>
+          <ElAlert :closable="false" show-icon type="error" v-if="redeemError" class="u-m-0">{{ redeemError }}</ElAlert>
         </div>
         <div class="modal-footer">
           <ElButton class="btn" :disabled="redeeming" @click="redeemDialog?.close()">{{ tr('取消') }}</ElButton>
@@ -1122,29 +1127,29 @@ function toggleRequest({ item, detail }) {
 </template>
 
 <style scoped>
-.bill-lookup, .linked-receipt { margin-bottom: 12px; overflow-wrap: anywhere; }
+.bill-lookup, .linked-receipt { margin-bottom: var(--space-4); overflow-wrap: anywhere; }
 #bill-request-id { flex: 1 1 310px; max-width: 410px; }
-.bill-lookup .sub { margin-top: 6px; }
-.linked-receipt { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; font-size: 13px; }
-.linked-receipt h3 { margin: 0; font-size: 15px; }
+.bill-lookup .sub { margin-top: var(--space-2); }
+.linked-receipt { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); font-size: var(--font-size-13); }
+.linked-receipt h3 { margin: 0; font-size: var(--font-size-16); }
 .linked-receipt .sub, .receipt-usage { color: var(--text-secondary); }
-.linked-receipt [role="status"] { font-size: 15px; }
-.receipt-actions { padding-top: 10px; border-top: 1px solid var(--border-subtle); }
-@media (max-width: 680px) {
-  .linked-receipt .btn, .bill-lookup .btn, #bill-request-id { min-height: 44px; }
+.linked-receipt [role="status"] { font-size: var(--font-size-16); }
+.receipt-actions { padding-top: var(--space-3); border-top: 1px solid var(--border-subtle); }
+@media (width < 600px) {
+  .linked-receipt .btn, .bill-lookup .btn, #bill-request-id { min-height: var(--touch-control-height); }
   .receipt-actions a { line-height: 44px; }
 }
 .kpi-card { min-width: 0; overflow-wrap: anywhere; }
-.postpaid-summary { margin-bottom: 16px; }
-.postpaid-note { color: var(--text-muted); font-size: 12px; }
-p.postpaid-note { margin: 10px 16px 14px; }
-.filter-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.field-inline { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text-secondary); }
+.postpaid-summary { margin-bottom: var(--space-5); }
+.postpaid-note { color: var(--text-muted); font-size: var(--font-size-12); }
+p.postpaid-note { margin: var(--space-3) var(--space-5) var(--space-5); }
+.filter-bar { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.field-inline { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-secondary); }
 .status-chip {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--surface-subtle);
@@ -1152,9 +1157,9 @@ p.postpaid-note { margin: 10px 16px 14px; }
 .detail-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: var(--space-5);
   align-items: center;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
 .req-table :deep(.usage-toggle) { cursor: pointer; }
@@ -1176,42 +1181,40 @@ p.postpaid-note { margin: 10px 16px 14px; }
   border: 0;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  font-weight: 500;
+  gap: var(--space-2);
+  font-weight: var(--weight-medium);
   max-width: 220px;
 }
 .req-id-ell { max-width: 202px; }
-.model-ellipsis {
-  display: block;
+.model-name {
   max-width: 175px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .usage-summary-cell {
   max-width: 265px;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   line-height: 1.5;
 }
 .badge-stack {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-2);
 }
 .copy-inline-btn {
-  margin-left: 4px;
+  margin-left: var(--space-2);
   opacity: 0.42;
-  transition: opacity 140ms ease;
+  transition: opacity var(--dur-fast) ease;
 }
 :deep(tr:hover .copy-inline-btn),
 .copy-inline-btn:focus-visible {
   opacity: 1;
 }
-.billing-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
-.billing-navigation, .reservation-history { margin-bottom: 16px; }
+.billing-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.billing-navigation, .reservation-history { margin-bottom: var(--space-5); }
 .reservation-state { width: min(220px, 100%); }
-.reservation-history :deep(.el-collapse-item__header) { padding-inline: 16px; }
+.reservation-history :deep(.el-collapse-item__header) { padding-inline: var(--space-5); }
 .billing-tabs {
   flex-wrap: wrap;
 }

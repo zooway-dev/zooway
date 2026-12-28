@@ -9,6 +9,7 @@ import org.zooway.control.directory.directoryFailure
 import org.zooway.control.directory.store.DirectoryHistoryQuery
 import org.zooway.control.directory.store.DirectorySourceQuery
 import org.zooway.control.http.badInput
+import org.zooway.control.http.validationMessage
 import java.util.UUID
 import org.springframework.stereotype.Service
 
@@ -25,8 +26,11 @@ internal class DirectoryRunFacade(
     private val vendors = cloud.associateBy { it.kind }
 
     fun manual(actor: OperatorIdentity, id: String, request: DirectoryRunRequest): Map<String,Any?> {
-        if (request.dryRun && request.forceConfirm != null) badInput("A confirmed apply must set dryRun=false.")
-        val key = execute(id,if (request.dryRun) "dry_run" else "manual",actor,request.forceConfirm)
+        if (request.forceConfirm != null && request.expectedPreview != null)
+            badInput(validationMessage("400.directory.confirmMode"))
+        val approval = request.forceConfirm ?: request.expectedPreview
+        if (request.dryRun && approval != null) badInput(validationMessage("400.directory.confirm"))
+        val key = execute(id,if (request.dryRun) "dry_run" else "manual",actor,approval,request.forceConfirm != null)
         return historyQuery.detail(actor,id,key)
     }
 
@@ -34,7 +38,8 @@ internal class DirectoryRunFacade(
 
     fun due(): List<String> = sources.due()
 
-    private fun execute(id: String, mode: String, actor: OperatorIdentity?, approval: DirectoryConfirmation?): UUID {
+    private fun execute(id: String, mode: String, actor: OperatorIdentity?, approval: DirectoryConfirmation?,
+                        confirmMissing: Boolean = false): UUID {
         val run = runs.claim(id, mode, actor)
         try {
             val source = run.source
@@ -47,8 +52,8 @@ internal class DirectoryRunFacade(
             }
             val dryRun = mode == "dry_run"
             val plan = if (dryRun) runs.preview(run, actor) { changes.plan(source,snapshot) } else null
-            runs.publish(run, actor, dryRun, snapshot.scopeGrants, approval) { confirm ->
-                plan ?: changes.apply(source, snapshot, approval != null, confirm)
+            runs.publish(run, actor, dryRun, snapshot.scopeGrants, approval, confirmMissing) { confirm ->
+                plan ?: changes.apply(source, snapshot, confirmMissing, approval != null, confirm)
             }
         } catch (failure: Exception) {
             runs.cleanup(run, failure)

@@ -135,48 +135,48 @@ async function save() {
 <style scoped>
 .scenario {
   min-width: 0;
-  padding: 20px 22px;
-  margin-bottom: 16px;
+  padding: var(--space-5) var(--space-6);
+  margin-bottom: var(--space-5);
 }
 .scenario-welcome {
-  padding: 22px 26px;
-  border-radius: 14px;
+  padding: var(--space-6);
+  border-radius: var(--radius-lg);
   margin-bottom: 0;
   min-height: var(--wizard-card-height, 400px);
   display: flex;
   flex-direction: column;
 }
 .scenario-head h2 {
-  font-size: 16.5px;
-  font-weight: 650;
+  font-size: var(--font-size-16);
+  font-weight: var(--weight-semibold);
   letter-spacing: -0.015em;
   margin: 0;
 }
 .scenario-head p {
-  margin: 5px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .choices {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-  margin: 16px 0 18px;
+  gap: var(--space-3);
+  margin: var(--space-5) 0 var(--space-5);
 }
 .choices:not(.welcome) .choice-card {
   min-width: 0;
-  padding-inline: 12px;
+  padding-inline: var(--space-4);
   overflow-wrap: anywhere;
 }
 .choices.welcome {
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
-  margin: 12px 0;
+  gap: var(--space-3);
+  margin: var(--space-4) 0;
 }
 .choices.welcome .choice-card {
-  padding: 11px 15px;
+  padding: var(--space-4) var(--space-5);
 }
 .choices.welcome .choice-top {
-  margin-bottom: 7px;
+  margin-bottom: var(--space-3);
 }
 .choices.welcome .choice-icon {
   width: 28px;
@@ -186,16 +186,16 @@ async function save() {
   display: flex;
   flex-direction: column;
   position: relative;
-  padding: 14px 15px;
+  padding: var(--space-5);
   border: 1.5px solid var(--border);
-  border-radius: 11px;
+  border-radius: var(--radius-md);
   background: var(--surface);
   cursor: pointer;
   transition: border-color var(--dur-fast) var(--ease-apple), background-color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast) var(--ease-apple);
 }
 .choice-card:hover:not(:has(input:disabled)) {
-  border-color: rgba(0, 113, 227, 0.35);
-  background: rgba(0, 113, 227, 0.02);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 4%, transparent);
 }
 .choice-card:has(input:disabled) {
   cursor: default;
@@ -213,19 +213,19 @@ async function save() {
 .choice-card.selected {
   border-color: var(--accent);
   background: var(--accent-soft);
-  box-shadow: 0 0 0 3px rgba(0, 113, 227, 0.08);
+  box-shadow: var(--ring-highlight);
 }
 
 .choice-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 10px;
+  margin-bottom: var(--space-3);
 }
 .choice-icon {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
+  border-radius: var(--radius-sm);
   display: inline-grid;
   place-items: center;
   background: var(--surface-subtle);
@@ -234,19 +234,19 @@ async function save() {
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple);
 }
 .choice-card.selected .choice-icon {
-  background: rgba(0, 113, 227, 0.14);
-  border-color: rgba(0, 113, 227, 0.22);
-  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--accent-soft-text);
 }
 .choice-radio {
   width: 18px;
   height: 18px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1.5px solid var(--border-strong);
   display: inline-grid;
   place-items: center;
   background: var(--surface);
-  color: #ffffff;
+  color: var(--surface);
   transition: background-color var(--dur-fast) var(--ease-apple), border-color var(--dur-fast) var(--ease-apple);
 }
 .choice-card.selected .choice-radio {
@@ -255,8 +255,8 @@ async function save() {
 }
 
 .choice-card strong {
-  font-size: 14px;
-  font-weight: 600;
+  font-size: var(--font-size-14);
+  font-weight: var(--weight-semibold);
   color: var(--text);
   line-height: 1.35;
 }
@@ -265,14 +265,14 @@ async function save() {
 }
 .choice-note {
   display: block;
-  margin-top: 5px;
-  font-size: 12.5px;
+  margin-top: var(--space-2);
+  font-size: var(--font-size-12);
   line-height: 1.5;
   color: var(--text-secondary);
 }
 
 .scenario-alert {
-  margin-bottom: 14px;
+  margin-bottom: var(--space-5);
 }
 
 footer {
@@ -280,28 +280,28 @@ footer {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 12px;
+  gap: var(--space-4);
   flex-wrap: wrap;
-  padding-top: 14px;
+  padding-top: var(--space-5);
   border-top: 1px solid var(--border-subtle);
 }
 .footer-left {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--space-3) var(--space-4);
   margin-right: auto;
 }
 
-@media (max-width: 1100px) {
+@media (width < 1200px) {
   .choices {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-@media (max-width: 640px) {
+@media (width < 600px) {
   .scenario-welcome {
     min-height: 0;
-    padding: 18px;
+    padding: var(--space-5);
   }
   .choices, .choices.welcome {
     grid-template-columns: 1fr;

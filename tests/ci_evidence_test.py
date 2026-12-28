@@ -19,6 +19,7 @@ BUILD = [SCOPE, "Check production environment variables and public distribution"
          "Check bilingual responses and documentation screenshots"]
 UI = [SCOPE, "Run frontend tests", "Build live and demo bundles", "Reject demo data in live JavaScript",
       "Check bilingual layouts in Chrome"]
+GUARDS = ["Enforce Element Plus component guardrails and Tier-3 ratchet", "Enforce Design Tokens"]
 
 
 def successful(name, steps):
@@ -37,8 +38,9 @@ def actions(repo, sha, *, reused=False):
     if reused:
         backend = [successful("build", BUILD), successful("boundaries", ["Accept verified main results"]),
                    {"name": "smoke", "conclusion": "skipped"}]
-    frontend = [successful(app, [SCOPE, "Accept verified main results"] if reused else UI)
-                for app in ("portal-fe", "control-fe")]
+    frontend = [successful("portal-fe", UI), successful("control-fe", UI + GUARDS)]
+    if reused:
+        frontend = [successful(app, [SCOPE, "Accept verified main results"]) for app in ("portal-fe", "control-fe")]
     pages = [] if repo["private"] else [successful("build", ["build"]), successful("deploy", ["deploy"])]
     common = dict(head_branch="main", head_sha=sha, status="completed", run_attempt=1, conclusion="success")
     runs, responses = [], {}
@@ -114,6 +116,31 @@ class EvidenceTest(unittest.TestCase):
         self.runs[1]["conclusion"] = "failure"
         with self.assertRaises(ValueError):
             self.resolve()
+
+    def test_guardrail_step_names_match_the_distribution(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/frontend-ci.yml"
+        steps = [line.strip() for line in workflow.read_text(encoding="utf-8").splitlines()]
+        for name in GUARDS:
+            self.assertEqual(1, steps.count("- name: " + name), name)
+
+    def test_only_successful_control_guardrails_allow_reuse(self):
+        for public, tag in ((False, None), (True, "v1.2.3")):
+            for name in GUARDS:
+                self.push(public=public, tag=tag)
+                portal, control = self.responses["runs/102/jobs?filter=latest&per_page=100"]["jobs"]
+                steps = control["steps"]
+                step = next(s for s in steps if s["name"] == name)
+                self.assertIn(HEAD if tag else BASE, self.resolve())
+                for conclusion in ("skipped", "failure"):
+                    with self.subTest(public=public, name=name, conclusion=conclusion), patch.dict(
+                            step, conclusion=conclusion), self.assertRaises(ValueError):
+                        self.resolve()
+                steps.remove(step)
+                with self.subTest(public=public, missing=name), self.assertRaises(ValueError):
+                    self.resolve()
+                portal["steps"].append(step)
+                with self.subTest(public=public, misplaced=name), self.assertRaises(ValueError):
+                    self.resolve()
 
     def test_public_tag_requires_full_ci_and_pages_at_the_exact_public_commit(self):
         self.push(public=True, tag="v1.2.3")

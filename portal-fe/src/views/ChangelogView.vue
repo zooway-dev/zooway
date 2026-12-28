@@ -57,8 +57,8 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div style="margin-bottom: 18px">
-      <div class="tabs" style="margin: 0">
+    <div class="u-mb-5">
+      <div class="tabs u-m-0">
         <ElButton link class="tab-btn" :class="{ active: category === 'all' }" @click="category = 'all'">{{ tr('全部记录 ({0})', [items.length]) }}</ElButton>
         <ElButton link class="tab-btn" :class="{ active: category === 'protocol' }" @click="category = 'protocol'">{{ tr('协议与入口') }}</ElButton>
         <ElButton link class="tab-btn" :class="{ active: category === 'model' }" @click="category = 'model'">{{ tr('新模型上架') }}</ElButton>
@@ -68,13 +68,13 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div v-if="!filtered.length" class="card empty-state" style="padding: 54px 20px"> {{ tr('暂无匹配的发布历史记录') }} </div>
+    <div v-if="!filtered.length" class="card empty-state u-empty-list"> {{ tr('暂无匹配的发布历史记录') }} </div>
 
     <div v-else class="timeline">
       <article v-for="rel in filtered" :key="rel.id" class="tl-row">
         <div class="tl-rail">
           <div class="tl-date num">
-            <Calendar :size="12" style="vertical-align: -1px; margin-right: 4px" />{{ rel.date }}
+            <Calendar :size="12" class="u-align-icon u-mr-2" />{{ rel.date }}
           </div>
           <div class="tl-ver mono">{{ rel.version }}</div>
         </div>
@@ -107,7 +107,7 @@ onMounted(async () => {
           </ul>
 
           <ElAlert :closable="false" show-icon type="warning" v-if="rel.migrationNote"
-            style="margin-top: 12px">
+            class="u-mt-4">
             <span><strong>{{ tr('迁移指引：') }}</strong> {{ rel.migrationNote }}</span>
           </ElAlert>
         </div>
@@ -120,50 +120,50 @@ onMounted(async () => {
 .cl-wrap { max-width: 1120px; }
 .cl-search { position: relative; display: inline-flex; align-items: center; width: min(290px, 100%); }
 
-.timeline { display: flex; flex-direction: column; gap: 16px; }
+.timeline { display: flex; flex-direction: column; gap: var(--space-5); }
 .tl-row {
   display: grid;
   grid-template-columns: 146px minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--space-5);
   align-items: start;
 }
 .tl-rail {
-  padding-top: 14px;
+  padding-top: var(--space-5);
   text-align: right;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-2);
 }
-.tl-date { font-size: 13px; font-weight: 600; color: var(--text); }
-.tl-ver { font-size: 11.5px; color: var(--text-muted); }
+.tl-date { font-size: var(--font-size-13); font-weight: var(--weight-semibold); color: var(--text); }
+.tl-ver { font-size: var(--font-size-12); color: var(--text-muted); }
 
-.tl-card { padding: 18px 20px; }
-.tl-head { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; margin-bottom: 8px; }
-.tl-head h2 { margin: 0; font-size: 15.5px; font-weight: 650; letter-spacing: -0.015em; color: var(--text); }
-.tl-sum { margin: 0 0 12px; font-size: 13px; color: var(--text-secondary); line-height: 1.6; }
+.tl-card { padding: var(--space-5); }
+.tl-head { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); }
+.tl-head h2 { margin: 0; font-size: var(--font-size-16); font-weight: var(--weight-semibold); letter-spacing: -0.015em; color: var(--text); }
+.tl-sum { margin: 0 0 var(--space-4); font-size: var(--font-size-13); color: var(--text-secondary); line-height: 1.6; }
 
-.tl-models { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
-.tl-models-label { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; color: var(--text-muted); }
+.tl-models { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.tl-models-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-muted); }
 .model-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px;
-  border-radius: 6px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
   color: var(--text);
-  font-size: 11.5px;
+  font-size: var(--font-size-12);
   cursor: pointer;
 }
-.model-pill:hover { border-color: var(--accent); color: var(--accent); }
+.model-pill:hover { border-color: var(--accent); color: var(--accent-soft-text); }
 
-.tl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-.tl-list li { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-secondary); line-height: 1.55; }
-.tl-ic { color: var(--accent); flex-shrink: 0; margin-top: 3px; }
+.tl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.tl-list li { display: flex; align-items: flex-start; gap: var(--space-3); font-size: var(--font-size-13); color: var(--text-secondary); line-height: 1.55; }
+.tl-ic { color: var(--accent-soft-text); flex-shrink: 0; margin-top: var(--space-1); }
 
-@media (max-width: 760px) {
-  .tl-row { grid-template-columns: 1fr; gap: 6px; }
-  .tl-rail { text-align: left; flex-direction: row; align-items: center; gap: 10px; padding-top: 0; }
+@media (width < 840px) {
+  .tl-row { grid-template-columns: 1fr; gap: var(--space-2); }
+  .tl-rail { text-align: left; flex-direction: row; align-items: center; gap: var(--space-3); padding-top: 0; }
 }
 </style>

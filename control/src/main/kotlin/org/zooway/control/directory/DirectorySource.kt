@@ -23,7 +23,8 @@ internal class DirectorySourceInput(val name: String? = null, val kind: String? 
     }
 }
 
-internal data class DirectoryRunRequest(val dryRun: Boolean = true, val forceConfirm: DirectoryConfirmation? = null)
+internal data class DirectoryRunRequest(val dryRun: Boolean = true, val forceConfirm: DirectoryConfirmation? = null,
+    val expectedPreview: DirectoryConfirmation? = null)
 internal data class DirectoryConfirmation(val runId: UUID, val configVersion: Long, val diffDigest: String)
 
 internal val NO_RUN = UUID(0,0)

@@ -35,11 +35,18 @@ internal fun TransactionTemplate.configureWallet(
             val otherExposure = wallets.hasOtherExposure(team, requireNotNull(creditCurrency))
             if (otherExposure == true) conflict("Settle outstanding credit in other currencies before setting this limit")
         }
-        teams.applyBillingTerms(team, billingMode, creditLimit, creditCurrency, prepaidReserveMode,
+        val changedAt = teams.applyBillingTerms(team, billingMode, creditLimit, creditCurrency, prepaidReserveMode,
             newTeam || previous["billing_mode"] != billingMode)
-        if (!newTeam) audit.auditChange("wallet.terms_updated", "team", team, team, summary = mapOf(
-            "billingMode" to billingMode, "currency" to currency, "creditLimit" to creditLimit?.toPlainString(),
-            "prepaidReserveMode" to prepaidReserveMode).filterValues { it != null })
+        if (!newTeam) {
+            val before = previous.getValue("credit_limit") as BigDecimal
+            val changed = creditLimit != null && before.compareTo(creditLimit) != 0
+            audit.auditChange("wallet.terms_updated", "team", team, team, summary = mapOf(
+                "billingMode" to billingMode, "currency" to (if (creditLimit == null) currency else creditCurrency ?: previousCurrency),
+                "creditLimit" to creditLimit?.toPlainString(),
+                "previousCreditLimit" to if (creditLimit != null) before.toPlainString() else null,
+                "creditChangedAt" to if (changed) changedAt.toString() else null,
+                "prepaidReserveMode" to prepaidReserveMode).filterValues { it != null })
+        }
         if (billingMode == "POSTPAID") return@executeWithoutResult
         wallets.openWallet(team, currency)
         val actual = wallets.view(team).currency ?: conflict("This wallet is archived")

@@ -11,6 +11,7 @@ import org.zooway.control.directory.DirectorySource
 import org.zooway.control.directory.store.DirectorySourceQuery
 import org.zooway.control.directory.store.DirectorySourceRepo
 import org.zooway.control.http.conflict
+import org.zooway.control.http.validationMessage
 import org.springframework.dao.DataIntegrityViolationException
 import org.springframework.stereotype.Service
 import org.springframework.web.ErrorResponse
@@ -44,20 +45,25 @@ internal class DirectoryRunService(
     }
 
     fun publish(run: DirectoryLease, actor: OperatorIdentity?, dryRun: Boolean, grants: Set<String>?,
-                approval: DirectoryConfirmation?, evaluate: ((DirectoryDiff) -> Unit) -> DirectoryDiff) = manager.publish(run, dryRun) {
+                approval: DirectoryConfirmation?, confirmMissing: Boolean,
+                evaluate: ((DirectoryDiff) -> Unit) -> DirectoryDiff) = manager.publish(run, dryRun) {
         if (actor != null) query.requireSecurityActor(actor)
         val diff = evaluate { planned ->
+            // An expected preview fences the ordinary apply. It never authorizes a guardrail override.
+            if (approval != null && planned.tripped && !confirmMissing) conflict(validationMessage("409.directory.preview"))
             if (approval != null) history.confirm(run.source,approval,planned.digest,run.key.id)
         }
-        val blocked = diff.tripped && approval == null
+        val blocked = diff.tripped && !confirmMissing
         if (!blocked && !dryRun && grants != null && grants != run.source.observedGrants)
             sources.observeGrants(run.source.id, grants)
         // A final clock check rolls back the business writes too if the local transaction outlasted the lease.
         sources.renew(run)
-        history.finish(run.key,if (blocked) "tripped_guardrail" else "succeeded",200,diff.stats,diff.digest,
-            mapOf("missing_candidates" to diff.missingCandidates,"unowned_disable_candidates" to diff.unownedDisableCandidates,
-                "membership_candidates" to diff.membershipCandidates,"missing_scopes" to diff.missingScopes,
-                "removed_grants" to diff.removedGrants,"confirmedPreview" to approval?.runId))
+        val details = mutableMapOf<String,Any?>("missing_candidates" to diff.missingCandidates,
+            "unowned_disable_candidates" to diff.unownedDisableCandidates,"membership_candidates" to diff.membershipCandidates,
+            "missing_scopes" to diff.missingScopes,"removed_grants" to diff.removedGrants,"confirmedPreview" to approval?.runId)
+        if (dryRun) details["changes"] = diff.changes
+        if (approval != null) details["includedPending"] = confirmMissing
+        history.finish(run.key,if (blocked) "tripped_guardrail" else "succeeded",200,diff.stats,diff.digest,details)
     }
 
     fun cleanup(run: DirectoryLease, failure: Exception) = manager.cleanup(run) { failed(run.key, failure) }

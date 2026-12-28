@@ -42,7 +42,7 @@ async function focusResult() {
   const result = domEl(confirmation.value) || domEl(receipt.value) || (error.value ? domEl(refreshButton.value) : domEl(amount.value)) || domEl(refreshButton.value)
   if (!result) return
   const doc = result.ownerDocument
-  if (doc.activeElement !== doc.body && doc.activeElement !== result.closest('dialog, .el-dialog')) return
+  if (doc.activeElement !== doc.body && doc.activeElement !== result.closest('dialog, .el-dialog, .el-drawer')) return
   result.focus({ preventScroll: true })
   result.scrollIntoView({ block: 'center' })
 }
@@ -233,13 +233,13 @@ watch(() => !!entry.value?.busy, value => emit('busy', value), { flush: 'sync' }
 </template>
 
 <style scoped>
-.diagnostic-setup, .diagnostic-body, .funds, form, .confirm-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
-header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 8px; }
+.diagnostic-setup, .diagnostic-body, .funds, form, .confirm-entry { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
+header { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: var(--space-3); }
 .diagnostic-body p { margin: 0; }
-.row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.funds { border-top: 1px solid var(--border-subtle); padding-top: 16px; }
+.row { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; }
+.funds { border-top: 1px solid var(--border-subtle); padding-top: var(--space-5); }
 form .row { align-items: flex-end; }
 .field { min-width: 0; margin: 0; }
 .reason { flex: 1 1 240px; }
-.confirm-entry { padding: 14px; background: var(--surface-subtle); border-radius: var(--radius-md); white-space: pre-wrap; }
+.confirm-entry { padding: var(--space-5); background: var(--surface-subtle); border-radius: var(--radius-md); white-space: pre-wrap; }
 </style>

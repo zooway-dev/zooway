@@ -1585,7 +1585,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               <CatalogPicker :model-value="pubForm.modelId" :items="modelPickerItems" :label="tr('模型型号')" name-first
                 :disabled="saving || lockedRoutes" :create-kind="canManage && !lockedRoutes ? 'models' : undefined" @update:model-value="selectModel" @create="createRelated" />
             </div>
-            <div class="field" style="grid-column: 1 / -1">
+            <div class="field form-wide">
               <label :for="`${titleId}-pub-active`">{{ tr('对外开放') }}</label>
               <div class="pub-active-control">
                 <ElSwitch :id="`${titleId}-pub-active`" v-model="pubForm.active" :disabled="!canManage" :aria-label="tr('对外开放')" />
@@ -1596,7 +1596,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 </span>
               </div>
             </div>
-            <div v-if="canManageAccess" class="field" style="grid-column: 1 / -1">
+            <div v-if="canManageAccess" class="field form-wide">
               <label>{{ tr('团队访问范围') }}</label>
               <div class="pub-active-control">
                 <ElSegmented v-model="pubForm.openToAllTeams" :options="pubOpenOptions" :disabled="!canManage" :aria-label="tr('团队访问范围')" />
@@ -1608,7 +1608,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 </span>
               </div>
             </div>
-            <div v-else class="field" style="grid-column: 1 / -1">
+            <div v-else class="field form-wide">
               <label>{{ tr('团队访问范围') }}</label>
               <span>{{ pubForm.openToAllTeams ? tr('全部团队可用') : tr('仅显式授权团队') }}</span>
             </div>
@@ -1632,12 +1632,12 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                   <ElOption value="NONE" :label="tr('NONE · 隐藏价格（提示「登录后查看报价」）')" />
                 </ElSelect>
               </div>
-              <ElAlert v-if="pubForm.guestVisible" type="info" :closable="false" show-icon style="grid-column: 1 / -1">
+              <ElAlert v-if="pubForm.guestVisible" type="info" :closable="false" show-icon class="form-wide">
                 <div class="guest-price-preview">
                   <strong>{{ guestPriceHintMap[pubForm.guestPriceMode]?.title }}</strong>
                   <span class="num">{{ tr('前台效果示例：{0}', guestPriceHintMap[pubForm.guestPriceMode]?.preview) }}</span>
                   <span v-if="editorIsNew && pubForm.guestPriceMode !== 'NONE'">{{ tr('以上仅为展示示例。发布后还需设置游客报价，前台才会显示价格。') }}</span>
-                  <span v-else style="font-size: 11.5px; opacity: 0.85">{{ guestPriceHintMap[pubForm.guestPriceMode]?.note }}</span>
+                  <span v-else class="u-size-12 u-dim">{{ guestPriceHintMap[pubForm.guestPriceMode]?.note }}</span>
                 </div>
               </ElAlert>
             </template>
@@ -1646,7 +1646,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
           <p v-if="hiddenRules" class="sub" role="status">{{ tr('已有高级规则仍生效。可在扩展能力中打开对应选项查看。') }}</p>
           <div v-if="!lockedRoutes" class="sub-box">
             <div class="candidate-heading">
-              <div class="sub-box-title" style="margin: 0">{{ !packages.routing ? tr('上游线路') : pubForm.apiEndpointsRows.length ? tr('接入点清单（按协议分别排序）') : tr('绑定上游接入点（主备顺序）') }}</div>
+              <div class="sub-box-title u-m-0">{{ !packages.routing ? tr('上游线路') : pubForm.apiEndpointsRows.length ? tr('接入点清单（按协议分别排序）') : tr('绑定上游接入点（主备顺序）') }}</div>
               <CatalogPicker v-if="packages.routing || !pubForm.endpoints.length" append :names-only="!packages.routing" :label="tr('添加已有接入点')" :items="unusedEndpoints"
                 :disabled="saving || !unusedEndpoints.length" @update:model-value="addPubEp" />
               <ElButton v-if="canManage && (packages.routing || !pubForm.endpoints.length)" class="btn btn-sm" native-type="button" data-create="endpoints" :disabled="saving || !pubForm.modelId" @click="createRelated('endpoints')">
@@ -1673,7 +1673,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                   :width="320"
                 />
               </span>
-              <div style="display: flex; gap: 4px">
+              <div class="u-flex u-gap-2">
                 <ElButton v-if="packages.routing && !pubForm.apiEndpointsRows.length" class="btn btn-sm btn-icon" native-type="button" :aria-label="tr('上移')" :disabled="idx === 0" @click="movePubEp(idx, -1)">
                   <ArrowUp :size="13" :stroke-width="1.8" />
                 </ElButton>
@@ -1708,7 +1708,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
             </template>
             <div class="adv-body">
               <div class="form-grid">
-                <div v-if="pubForm.modelId" class="field" style="grid-column: 1 / -1">
+                <div v-if="pubForm.modelId" class="field form-wide">
                   <label>{{ tr('广场角标') }}</label>
                   <div class="pub-active-control">
                     <div class="chip-grid" role="group" :aria-label="tr('模型广场角标')">
@@ -1756,8 +1756,8 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               </div>
 
               <div v-if="packages.routing" class="sub-box">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
-                  <div class="sub-box-title" style="margin: 0">{{ tr('按协议指定路由') }}</div>
+                <div class="u-row u-between u-mb-3">
+                  <div class="sub-box-title u-m-0">{{ tr('按协议指定路由') }}</div>
                   <ElButton class="btn btn-sm" native-type="button" :disabled="saving || pubForm.apiEndpointsRows.length >= routeProtocols.length" @click="addRoute">
                     <Plus :size="13" :stroke-width="2" />
                     <span>{{ tr('添加协议覆盖') }}</span>
@@ -1810,8 +1810,8 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               </div>
 
               <div v-if="packages.routing" class="sub-box">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
-                  <div class="sub-box-title" style="margin: 0">{{ tr('公开模型请求校验') }}</div>
+                <div class="u-row u-between u-mb-3">
+                  <div class="sub-box-title u-m-0">{{ tr('公开模型请求校验') }}</div>
                   <ElButton class="btn btn-sm" native-type="button" @click="pubForm.requestProfilesRows.push({ key: 'openai-chat', value: 'deepseek-chat' })">
                     <Plus :size="13" :stroke-width="2" />
                     <span>{{ tr('添加校验规则') }}</span>
@@ -1861,7 +1861,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               <ElInput id="endpoint-azure-deployment" v-model="epForm.upstreamModel" class="mono" maxlength="64" required />
             </div>
             <div v-else class="field"><label>{{ tr('上游模型名') }}</label><ElInput v-model="epForm.upstreamModel" class="mono" :placeholder="endpointModelCode ? tr('留空沿用：{0}', endpointModelCode) : tr('留空沿用型号代码')" /><span class="field-focus-tip">{{ endpointModelCode ? tr('可选，留空则沿用型号代码 {0}', endpointModelCode) : tr('可选，留空则沿用型号代码') }}</span></div>
-            <div class="field" style="grid-column: 1 / -1">
+            <div class="field form-wide">
               <label :for="`${titleId}-ep-enabled`">{{ tr('允许接单') }}</label>
               <div class="pub-active-control">
                 <ElSwitch :id="`${titleId}-ep-enabled`" v-model="epForm.enabled" :disabled="!canManage" :aria-label="tr('允许接单')" />
@@ -1877,7 +1877,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
           <ElAlert v-if="!editorIsNew" type="info" :closable="false" show-icon>{{ tr('已创建的接入模型不可变更所属供应商与模型型号（历史采购账单依赖原绑定）。') }}</ElAlert>
 
           <div class="sub-box">
-            <div class="sub-box-title" style="display: flex; align-items: center; gap: 8px">
+            <div class="sub-box-title u-row u-gap-3">
               <span>{{ tr('开放协议') }}</span>
               <ElTag v-if="endpointCategoryLabel" type="info" effect="light" size="small">{{ endpointCategoryLabel }}</ElTag>
               <ElButton
@@ -1937,7 +1937,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
             <div v-else-if="epCostForm.state === 'checking'" class="adv-body" role="status">{{ tr('正在核对…') }}</div>
             <div v-else class="adv-body">
               <div class="form-grid">
-                <div class="field" style="grid-column: 1 / -1">
+                <div class="field form-wide">
                   <label :for="`${titleId}-ep-cost-apply`">{{ tr('同步保存采购价') }}</label>
                   <div class="pub-active-control">
                     <ElSwitch :id="`${titleId}-ep-cost-apply`" v-model="epCostForm.applyOnSave" :disabled="!canCreatePurchase"
@@ -1949,7 +1949,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                     </span>
                   </div>
                 </div>
-                <div class="field" style="grid-column: 1 / -1">
+                <div class="field form-wide">
                   <label>{{ tr('币种') }}</label>
                   <ElSegmented v-model="epCostForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('币种')" @change="markEndpointCostEdited" />
                 </div>
@@ -1992,9 +1992,9 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
             </template>
             <div class="adv-body">
               <div v-if="!endpointAzure?.identity" class="sub-box">
-                <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 6px">
-                  <div class="sub-box-title" style="margin: 0; display: inline-flex; align-items: center; gap: 6px">
-                    <KeyRound :size="14" style="color: var(--accent)" aria-hidden="true" />
+                <div class="u-actions-group u-between u-mb-2">
+                  <div class="sub-box-title u-inline-row-group u-m-0">
+                    <KeyRound :size="14" class="u-accent" aria-hidden="true" />
                     <span>{{ tr('独立凭据覆盖') }}</span>
                     <ContextTip
                       :title="tr('何时按接入模型覆盖凭据')"
@@ -2002,12 +2002,12 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                       :width="340"
                     />
                   </div>
-                  <div v-if="!editorIsNew && epForm.currentCredentialMode !== 'inherit'" style="display: inline-flex; align-items: center; gap: 6px">
+                  <div v-if="!editorIsNew && epForm.currentCredentialMode !== 'inherit'" class="u-inline-row-group">
                     <ElTag :type="badgeTagType(epCredSummary.badgeClass)" effect="light" size="small">{{ epCredSummary.badgeLabel }}</ElTag>
                     <span v-if="epCredSummary.detail" class="mono adv-cred-detail">{{ epCredSummary.detail }}</span>
                   </div>
                 </div>
-                <div class="sub" style="margin-bottom: 10px">{{ tr('默认沿用所属供应商凭据；同一供应商下需要区分不同凭据时可在此覆盖。') }}</div>
+                <div class="sub u-mb-3">{{ tr('默认沿用所属供应商凭据；同一供应商下需要区分不同凭据时可在此覆盖。') }}</div>
                 <div class="form-grid">
                   <div class="field" :class="{ 'provider-action-wide': epForm.credAction === 'keep' }">
                     <label>{{ tr('凭据操作') }}</label>
@@ -2041,7 +2041,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                     <label>{{ tr('环境变量名') }}</label>
                     <ElInput v-model="epForm.apiKeyEnv" class="mono" :placeholder="tr('例如 DEEPSEEK_API_KEY_B')" required />
                   </div>
-                  <div v-else-if="epForm.credAction === 'clear'" class="field" style="justify-content: center">
+                  <div v-else-if="epForm.credAction === 'clear'" class="field u-center">
                     <div class="hint">{{ tr('保存后将{0}，该接入模型恢复沿用所属供应商的凭据。', epForm.currentCredentialMode === 'managed' ? tr('清除托管密文') : tr('清空环境变量覆盖')) }}</div>
                   </div>
                 </div>
@@ -2050,7 +2050,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               <div class="sub-box adv-wide-labels">
                 <div class="sub-box-title">{{ tr('流式用量与异步并发') }}</div>
                 <div class="form-grid">
-                  <div class="field" style="grid-column: 1 / -1">
+                  <div class="field form-wide">
                     <label class="label-with-tip">
                       <span>{{ tr('流式自动补 include_usage') }}</span>
                       <ContextTip
@@ -2066,7 +2066,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                       :aria-label="tr('流式自动补 include_usage')"
                     />
                   </div>
-                  <div class="field" style="grid-column: 1 / -1">
+                  <div class="field form-wide">
                     <label class="label-with-tip" :for="`${titleId}-ep-batch-release`">
                       <span>{{ tr('Batch 超时释放并发') }}</span>
                       <ContextTip
@@ -2088,8 +2088,8 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               </div>
 
               <div class="sub-box">
-                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px">
-                  <div class="sub-box-title" style="margin: 0; display: inline-flex; align-items: center; gap: 6px">
+                <div class="u-row u-between u-mb-3">
+                  <div class="sub-box-title u-inline-row-group u-m-0">
                     <span>{{ tr('协议转换') }}</span>
                     <ContextTip
                       :title="tr('协议转换')"
@@ -2132,7 +2132,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               </div>
 
               <div class="sub-box">
-                <div class="sub-box-title" style="display: inline-flex; align-items: center; gap: 6px">
+                <div class="sub-box-title u-inline-row-group">
                   <span>{{ tr('底层兼容与协议参数（低频）') }}</span>
                   <ContextTip
                     :title="tr('何时调整底层兼容与协议参数')"
@@ -2140,7 +2140,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                     :width="360"
                   />
                 </div>
-                <div class="form-grid adv-compat-grid" style="margin-bottom: 12px">
+                <div class="form-grid adv-compat-grid u-mb-4">
                   <div v-if="!endpointAzure" class="field">
                     <label class="label-with-tip">
                       <span>{{ tr('厂商推理接入点 ID') }}</span>
@@ -2166,8 +2166,8 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 </div>
 
                 <div class="sub-box-divider">
-                  <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px">
-                    <div class="sub-box-title" style="margin: 0; display: inline-flex; align-items: center; gap: 6px">
+                  <div class="u-row u-between u-mb-2">
+                    <div class="sub-box-title u-inline-row-group u-m-0">
                       <span>{{ tr('渠道入参校验') }}</span>
                       <ContextTip
                         :title="tr('渠道入参校验（requestProfiles）')"
@@ -2198,14 +2198,14 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                     </ElButton>
                   </div>
                   <datalist id="ep-profile-list"><option v-for="pf in knownValidationProfiles" :key="pf" :value="pf" /></datalist>
-                  <div v-if="canManage && packages.security" class="hint" style="margin-top: 6px">
+                  <div v-if="canManage && packages.security" class="hint u-mt-2">
                     {{ tr('请求头、时间生成器和代理使用已保存的出站策略。') }}
                     <a href="#/outbound" target="_blank" rel="opener" class="outbound-inline-link">{{ tr('管理出站策略') }}<ArrowUpRight :size="13" /></a>
                   </div>
                 </div>
 
                 <div class="sub-box-divider">
-                  <div class="sub-box-title" style="display: inline-flex; align-items: center; gap: 6px; margin-bottom: 6px">
+                  <div class="sub-box-title u-inline-row-group u-mb-2">
                     <span>{{ tr('渠道能力覆盖') }}</span>
                     <ContextTip
                       :title="tr('渠道能力覆盖（capabilitySupport）')"
@@ -2213,7 +2213,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                       :width="360"
                     />
                   </div>
-                  <div class="sub" style="margin-bottom: 6px">{{ tr('可选。按原生协议用 JSON 声明是否支持 tools / vision / systemInstruction / structuredOutput / thinking。') }}</div>
+                  <div class="sub u-mb-2">{{ tr('可选。按原生协议用 JSON 声明是否支持 tools / vision / systemInstruction / structuredOutput / thinking。') }}</div>
                   <ElInput v-model="epForm.capabilitySupportText" type="textarea" class="mono" :rows="3" placeholder='{"openai-chat": {"tools": true, "vision": false}}' />
                 </div>
               </div>
@@ -2250,10 +2250,10 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 <ElOption value="audio" :label="tr('语音合成/识别')" />
               </ElSelect>
             </div>
-            <div id="model-language-hint" class="sub" style="grid-column: 1 / -1">
+            <div id="model-language-hint" class="sub form-wide">
               {{ tr('出厂名称和简介随界面语言切换。自定义的字段在所有语言下都显示你填写的原文。') }}
             </div>
-            <div v-if="!editorIsNew && !modelAdvancedOpen && modelForm.contextWindow && modelForm.maxOutputTokens" class="field" style="grid-column: 1 / -1">
+            <div v-if="!editorIsNew && !modelAdvancedOpen && modelForm.contextWindow && modelForm.maxOutputTokens" class="field form-wide">
               <label>{{ tr('模型规格') }}</label>
               <ElButton native-type="button" text @click="modelAdvancedOpen = true">
                 {{ tr('上下文 {0} Token，最多输出 {1} Token · 修改', formatTokenLimit(modelForm.contextWindow), formatTokenLimit(modelForm.maxOutputTokens)) }}
@@ -2269,7 +2269,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 <TokenLimitInput id="model-output-limit" v-model="modelForm.maxOutputTokens" :placeholder="tr('留空为未知')" />
               </div>
             </template>
-            <ElAlert v-if="modelLimitWarning" type="warning" :closable="false" show-icon style="grid-column: 1 / -1">
+            <ElAlert v-if="modelLimitWarning" type="warning" :closable="false" show-icon class="form-wide">
               {{ tr('{0}可以先保存，稍后补充。', modelLimitWarning) }}
             </ElAlert>
           </div>
@@ -2294,22 +2294,22 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               <div class="form-grid">
                 <div class="field"><label>{{ tr('模型代码') }}</label><ElInput v-model="modelForm.modelCode" class="mono" :placeholder="tr('留空默认同 ID')" /></div>
                 <div class="field"><label>{{ tr('发布月份') }}</label><ElInput v-model="modelForm.releaseMonth" class="mono" :placeholder="tr('例如 2026-03')" /><span class="field-focus-tip">{{ tr('可选，格式 YYYY-MM，如 2026-03') }}</span></div>
-                <div class="field" style="grid-column: 1 / -1">
+                <div class="field form-wide">
                   <label for="model-description">{{ tr('模型简介') }}</label>
                   <ElInput id="model-description" v-model="modelForm.description" type="textarea" :rows="2" aria-describedby="model-language-hint" />
                   <span class="field-focus-tip">{{ tr('可选') }}</span>
                 </div>
                 <div class="sub-box form-wide">
                   <div class="sub-box-title">{{ tr('输入 / 输出模态') }}</div>
-                  <div style="display: flex; gap: 18px; flex-wrap: wrap">
+                  <div class="u-flex u-gap-5 u-wrap">
                     <div>
-                      <div class="hint" style="margin-bottom: 5px">{{ tr('输入模态') }}</div>
+                      <div class="hint u-mb-2">{{ tr('输入模态') }}</div>
                       <div class="chip-grid">
                         <ElButton v-for="mod in allModalities" :key="`in-${mod}`" native-type="button" class="chip-toggle" :class="{ active: modelForm.inputModalities.includes(mod) }" :aria-pressed="modelForm.inputModalities.includes(mod)" @click="toggleArrayItem(modelForm.inputModalities, mod)"><Check v-if="modelForm.inputModalities.includes(mod)" :size="12" :stroke-width="2.4" aria-hidden="true" /><span>{{ modalityLabels[mod] || mod }}</span></ElButton>
                       </div>
                     </div>
                     <div>
-                      <div class="hint" style="margin-bottom: 5px">{{ tr('输出模态') }}</div>
+                      <div class="hint u-mb-2">{{ tr('输出模态') }}</div>
                       <div class="chip-grid">
                         <ElButton v-for="mod in allModalities" :key="`out-${mod}`" native-type="button" class="chip-toggle" :class="{ active: modelForm.outputModalities.includes(mod) }" :aria-pressed="modelForm.outputModalities.includes(mod)" @click="toggleArrayItem(modelForm.outputModalities, mod)"><Check v-if="modelForm.outputModalities.includes(mod)" :size="12" :stroke-width="2.4" aria-hidden="true" /><span>{{ modalityLabels[mod] || mod }}</span></ElButton>
                       </div>
@@ -2324,9 +2324,9 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 </div>
                 <div v-if="canManagePricing" class="sub-box form-wide">
                   <div class="sub-box-title">{{ tr('参考采购价（每百万 Token，选填）') }}</div>
-                  <div class="hint" style="margin-bottom: 10px">{{ tr('有定价权限的管理员共享此参考价。仅预填首次采购草稿，不更改已生效的价格。清空三项可恢复内置参考价。') }}</div>
+                  <div class="hint u-mb-3">{{ tr('有定价权限的管理员共享此参考价。仅预填首次采购草稿，不更改已生效的价格。清空三项可恢复内置参考价。') }}</div>
                   <div class="form-grid-3">
-                    <div class="field" style="grid-column: 1 / -1">
+                    <div class="field form-wide">
                       <label>{{ tr('币种') }}</label>
                       <ElSegmented v-model="modelCostForm.currency" :options="CURRENCY_OPTIONS" :aria-label="tr('币种')" @change="markModelCostEdited" />
                     </div>
@@ -2397,7 +2397,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 </div>
                 <div class="field"><label>{{ tr('上架日期') }}</label><ElDatePicker v-model="modelForm.releaseDate" type="date" value-format="YYYY-MM-DD" :placeholder="tr('选择日期')" :teleported="false" /></div>
                 <div class="field"><label>{{ tr('官方文档链接') }}</label><ElInput v-model="modelForm.documentationUrl" class="mono" :placeholder="tr('如：{0}', 'https://docs.example.com')" /></div>
-                <div class="field" style="grid-column: 1 / -1">
+                <div class="field form-wide">
                   <label for="model-license">{{ tr('开源协议 / 许可') }}</label>
                   <ElSelect id="model-license" v-model="modelForm.license" filterable allow-create default-first-option clearable
                     value-on-clear="" :placeholder="tr('如：{0}', 'MIT / Apache-2.0 / Commercial')">
@@ -2439,7 +2439,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
             </div>
           </ElDisclosure>
           <div class="form-grid">
-            <div v-if="editorIsNew && !provForm.region" class="field" style="grid-column: 1 / -1">
+            <div v-if="editorIsNew && !provForm.region" class="field form-wide">
               <label for="provider-connection">{{ tr('接入方式') }}</label>
               <ElSelect id="provider-connection" :model-value="provForm.azure" :aria-label="tr('接入方式')"
                 :disabled="!canManage" popper-class="zw-select-popper" @update:model-value="switchConnection">
@@ -2447,7 +2447,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                 <ElOption :value="true" :label="tr('Azure OpenAI 与 Foundry')" />
               </ElSelect>
             </div>
-            <div v-if="provForm.region" class="field" style="grid-column: 1 / -1">
+            <div v-if="provForm.region" class="field form-wide">
               <label for="provider-region">{{ tr('供应商与地域') }}</label>
               <ElSelect
                 id="provider-region"
@@ -2471,16 +2471,16 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               <span v-if="editorIsNew && provForm.region" class="field-focus-tip">{{ tr('已自动填写。同地域新增第二条线路时，可修改 bailian. 后面的名称。') }}</span>
             </div>
             <div class="field"><label>{{ tr('显示名称') }}</label><ElInput v-model="provForm.name" :required="!provForm.azure" :placeholder="resource?.host" /></div>
-            <div v-if="provForm.region" class="field" style="grid-column: 1 / -1">
+            <div v-if="provForm.region" class="field form-wide">
               <label for="provider-workspace">{{ tr('业务空间 ID') }}</label>
               <ElInput id="provider-workspace" v-model="provForm.workspace" class="mono" :required="!provForm.region.shared"
                 :readonly="!editorIsNew" maxlength="63" :placeholder="tr('从百炼控制台的业务空间管理中复制')" />
               <span class="field-focus-tip">{{ provForm.region.shared ? tr('推荐填写；留空将使用共享域名') : tr('当前地域必填') }}</span>
-              <div v-if="regionAddress" class="hint mono" style="overflow-wrap: anywhere">{{ regionAddress }}</div>
+              <div v-if="regionAddress" class="hint mono u-anywhere">{{ regionAddress }}</div>
               <div class="hint" v-if="editorIsNew">{{ tr('请使用{0}地域的 Key，模型和价格按该地域单独配置。{1}', provForm.region.name, provForm.region.shared && !provForm.workspace ? tr('留空将使用共享域名。') : '') }}</div>
               <div class="hint" v-else>{{ tr('切换地域或业务空间请新增供应商，已有任务仍从原地址查询。') }}</div>
             </div>
-            <div v-else class="field" style="grid-column: 1 / -1">
+            <div v-else class="field form-wide">
               <label for="provider-url">{{ provForm.azure ? tr('Azure 资源地址') : tr('默认 Base URL') }}</label>
               <ElInput id="provider-url" v-model="provForm.baseUrl" class="mono" :required="provForm.azure"
                 :placeholder="tr('如：{0}', provForm.azure ? 'https://example.openai.azure.com/openai/v1/' : 'https://api.deepseek.com/v1')" />
@@ -2491,16 +2491,16 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
               <div v-else-if="editorIsNew" class="hint">{{ tr('通用 OpenAI 兼容服务填写到版本路径（通常为 /v1，自动拼接 /chat/completions 或 /models）；阿里云百炼 / 火山方舟等多协议官方站只填域名根地址（勿加 /v1），网关按协议自动拼接路径。') }}</div>
             </div>
             <div class="sub-box form-wide">
-              <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px">
-                <div class="sub-box-title" style="margin: 0; display: inline-flex; align-items: center; gap: 6px">
-                  <KeyRound :size="14" style="color: var(--accent)" />
+              <div class="u-actions-group u-between u-mb-3">
+                <div class="sub-box-title u-inline-row-group u-m-0">
+                  <KeyRound :size="14" class="u-accent" />
                   <span>{{ tr('供应商默认凭据') }}</span>
                 </div>
-                <div v-if="!editorIsNew" style="display: inline-flex; align-items: center; gap: 6px">
+                <div v-if="!editorIsNew" class="u-inline-row-group">
                   <ElTag :type="badgeTagType(formatCredentialSummary({ credentialMode: provForm.currentCredentialMode, credentialMask: provForm.currentCredentialMask, credentialKeyVersion: provForm.currentCredentialKeyVersion, apiKeyEnv: provForm.apiKeyEnv }, false).badgeClass)" effect="light" size="small">
                     {{ formatCredentialSummary({ credentialMode: provForm.currentCredentialMode, credentialMask: provForm.currentCredentialMask, credentialKeyVersion: provForm.currentCredentialKeyVersion, apiKeyEnv: provForm.apiKeyEnv }, false).badgeLabel }}
                   </ElTag>
-                  <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">
+                  <span class="mono u-caption">
                     {{ formatCredentialSummary({ credentialMode: provForm.currentCredentialMode, credentialMask: provForm.currentCredentialMask, credentialKeyVersion: provForm.currentCredentialKeyVersion, apiKeyEnv: provForm.apiKeyEnv }, false).detail }}
                   </span>
                 </div>
@@ -2543,7 +2543,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                   <label for="provider-key-env">{{ tr('环境变量名') }}</label>
                   <ElInput id="provider-key-env" v-model="provForm.apiKeyEnv" class="mono" :placeholder="provForm.region ? tr('例如 DASHSCOPE_API_KEY_') + provForm.region.code.toUpperCase().replaceAll('-', '_') : tr('例如 DEEPSEEK_API_KEY')" required />
                 </div>
-                <div v-else-if="provForm.credAction === 'clear'" class="field" style="justify-content: center">
+                <div v-else-if="provForm.credAction === 'clear'" class="field u-center">
                   <div class="hint">{{ tr('保存后将移除供应商凭据，可能影响所有继承该凭据的接入点。') }}</div>
                 </div>
                 <div v-if="showAuthHeader" class="field">
@@ -2552,7 +2552,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
                     :placeholder="tr('选填，例如 api-key')" autocomplete="off" maxlength="128" clearable />
                 </div>
               </div>
-              <div class="hint mono" style="margin-top: 8px">{{ providerAuthHeaderHint }}</div>
+              <div class="hint mono u-mt-3">{{ providerAuthHeaderHint }}</div>
             </div>
             <div class="field form-wide"><label for="provider-description">{{ tr('供应商简介') }}</label><ElInput id="provider-description" v-model="provForm.description" /><span class="field-focus-tip">{{ tr('可选') }}</span></div>
           </div>
@@ -2601,7 +2601,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
           <ElButton ref="continueEditing" class="btn btn-sm" native-type="button" @click="departure = ''">{{ tr('继续编辑') }}</ElButton>
           <ElButton native-type="button" class="btn btn-sm btn-danger" @click="finishEditor">{{ tr('放弃并离开') }}</ElButton>
         </div>
-        <div v-else style="display: flex; gap: 8px">
+        <div v-else class="u-flex u-gap-3">
           <ElButton class="btn" native-type="button" :disabled="saving" @click="closeEditor(true)">{{ canManage ? tr('取消') : tr('关闭') }}</ElButton>
           <ElButton v-if="canManage" class="btn btn-primary" native-type="submit" :disabled="saving || !!departure">
             <template v-if="editorKind === 'publications' && mixed">
@@ -2618,36 +2618,36 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
 <style scoped>
 .editor-fields { display: contents; }
 .editor-fields a.btn { text-decoration: none; }
-.pub-active-control { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.pub-active-note { font-size: 12px; color: var(--text-muted); line-height: 1.45; }
-.quote-check-wrap { display: inline-flex; align-items: center; gap: 4px; }
+.pub-active-control { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.pub-active-note { font-size: var(--font-size-12); color: var(--text-muted); line-height: 1.45; }
+.quote-check-wrap { display: inline-flex; align-items: center; gap: var(--space-2); }
 .provider-action-wide { grid-column: 1 / -1; }
 .switch-label-text { font-size: inherit; cursor: pointer; }
-.departure { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px; font-size: 13px; }
-.editor-heading, .candidate-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.editor-back { color: var(--accent); padding-inline-start: 0; }
-.editor-heading h3:not(:first-child) { border-left: 1px solid var(--border-strong); padding-left: 14px; }
+.departure { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; padding: var(--space-3); font-size: var(--font-size-13); }
+.editor-heading, .candidate-heading { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.editor-back { color: var(--accent-soft-text); padding-inline-start: 0; }
+.editor-heading h3:not(:first-child) { border-left: 1px solid var(--border-strong); padding-left: var(--space-5); }
 .related-hint { margin-right: auto; }
-.candidate-heading { margin-bottom: 10px; }
+.candidate-heading { margin-bottom: var(--space-3); }
 .candidate-heading .sub-box-title { flex: 1 1 auto; }
 .candidate-heading .btn { white-space: nowrap; }
-.sub-box > .hint { color: var(--text-muted); font-size: 12px; }
+.sub-box > .hint { color: var(--text-muted); font-size: var(--font-size-12); }
 .model-tags { grid-column: 1 / -1; }
-.model-tag-controls { display: flex; flex-direction: column; gap: 10px; }
-.custom-tag-area { display: flex; flex-direction: column; gap: 8px; }
-.custom-tag-input-row { display: flex; align-items: center; gap: 8px; }
+.model-tag-controls { display: flex; flex-direction: column; gap: var(--space-3); }
+.custom-tag-area { display: flex; flex-direction: column; gap: var(--space-3); }
+.custom-tag-input-row { display: flex; align-items: center; gap: var(--space-3); }
 .custom-tag-input-row .el-input { flex: 1 1 220px; min-width: 0; }
-.guest-price-preview { display: flex; flex-direction: column; gap: 3px; }
+.guest-price-preview { display: flex; flex-direction: column; gap: var(--space-1); }
 .tag-chip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 8px 3px 10px;
-  border-radius: 999px;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-3);
+  border-radius: var(--radius-full);
   border: 1px solid var(--border-strong);
   background: var(--surface);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: var(--font-size-12);
 }
 .tag-chip-remove {
   display: inline-flex;
@@ -2657,7 +2657,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
   height: 18px;
   padding: 0;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
@@ -2665,7 +2665,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
 .tag-chip-remove:hover { background: var(--surface-hover); color: var(--text); }
 .chip-more {
   border-style: dashed;
-  color: var(--accent);
+  color: var(--accent-soft-text);
   border-color: var(--accent);
   background: var(--accent-soft);
 }
@@ -2673,23 +2673,23 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--space-2) var(--space-3);
   min-width: 0;
 }
-.adv-title { font-size: 13px; font-weight: 600; color: var(--text); }
-.adv-subtitle { font-size: 12px; color: var(--text-muted); }
+.adv-title { font-size: var(--font-size-13); font-weight: var(--weight-semibold); color: var(--text); }
+.adv-subtitle { font-size: var(--font-size-12); color: var(--text-muted); }
 .adv-summary-side {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   flex-shrink: 0;
 }
-.adv-default-hint { font-size: 11.5px; color: var(--text-muted); }
-.adv-cred-detail { font-size: 11.5px; color: var(--text-muted); }
+.adv-default-hint { font-size: var(--font-size-12); color: var(--text-muted); }
+.adv-cred-detail { font-size: var(--font-size-12); color: var(--text-muted); }
 .adv-body {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: var(--space-4);
 }
 .adv-body > .sub-box {
   background: var(--surface);
@@ -2697,37 +2697,29 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
 .label-with-tip {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   white-space: nowrap;
 }
-.adv-wide-labels {
-  --field-label-w: 192px;
-  --field-label-wrap: nowrap;
-}
-.adv-compat-grid {
-  --field-label-w: 148px;
-  --field-label-wrap: nowrap;
-}
 .sub-box-divider {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
   border-top: 1px solid var(--border-subtle);
 }
 .outbound-inline-link {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  margin-left: 6px;
-  color: var(--accent);
-  font-weight: 500;
+  gap: var(--space-1);
+  margin-left: var(--space-2);
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-medium);
   text-decoration: none;
 }
 .outbound-inline-link:hover { text-decoration: underline; }
 .model-badge-choice {
-  padding: 6px 10px;
+  padding: var(--space-2) var(--space-3);
   min-height: 34px;
   border: 1px solid var(--border-strong);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   white-space: nowrap;
 }
 .model-badge-choice:has(:checked),
@@ -2740,17 +2732,17 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
 @media (pointer: coarse) {
   .model-badge-choice { min-height: 44px; }
 }
-.protocol-order { margin-top: 12px; }
-.protocol-controls, .protocol-hop { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.protocol-order { margin-top: var(--space-4); }
+.protocol-controls, .protocol-hop { display: flex; gap: var(--space-2); align-items: center; flex-wrap: wrap; }
 .protocol-controls > .el-select, .protocol-controls > :nth-child(2) { flex: 1 1 180px; min-width: 0; }
-.protocol-hop { padding: 6px 0 0 12px; }
+.protocol-hop { padding: var(--space-2) 0 0 var(--space-4); }
 .protocol-hop .mono { flex: 1 1 100px; min-width: 0; overflow-wrap: anywhere; }
 .ep-order-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto;
-  gap: 8px;
+  gap: var(--space-3);
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-3);
 }
 .ep-order-row--compact {
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -2758,42 +2750,42 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
 .kv-row {
   display: grid;
   grid-template-columns: 185px 1fr auto;
-  gap: 8px;
+  gap: var(--space-3);
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-3);
 }
 .publish-source-box {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 10px;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-md);
   background: var(--accent-soft);
-  border: 1px solid rgba(0, 113, 227, 0.22);
+  border: 1px solid color-mix(in srgb, var(--accent) 24%, transparent);
 }
 .publish-source-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--space-3) var(--space-4);
 }
 .publish-source-info {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  font-size: 13px;
+  gap: var(--space-3);
+  font-size: var(--font-size-13);
 }
 .publish-source-label {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   color: var(--accent-soft-text);
 }
 .publish-target-field {
-  margin-top: 2px;
+  margin-top: var(--space-1);
 }
-@media (max-width: 720px) {
+@media (width < 840px) {
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .ep-order-row { grid-template-columns: auto minmax(0, 1fr) auto; }
   .ep-order-row .catalog-picker { grid-column: 2 / -1; }
@@ -2801,7 +2793,7 @@ defineExpose({ openCreate, openEdit, openPublishFromEndpoint, closeEditor, cance
   .candidate-heading .sub-box-title { flex-basis: 100%; }
   .modal-footer { flex-wrap: wrap; }
 }
-@media (max-width: 540px) {
+@media (width < 600px) {
   .editor-heading { flex-direction: column; align-items: start; }
   .editor-heading h3:not(:first-child) { border-left: 0; padding-left: 0; }
 }

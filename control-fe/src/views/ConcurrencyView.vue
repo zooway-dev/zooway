@@ -262,7 +262,7 @@ watch(canReadKeys, allowed => {
               ]"
             />
           </h2>
-          <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
+          <div class="u-actions-group">
             <ElButton class="btn btn-primary btn-sm" :disabled="loading || providersFailed" @click="openProv()">
               <Plus :size="14" :stroke-width="2" />
               <span>{{ tr('新增资源池') }}</span>
@@ -277,18 +277,18 @@ watch(canReadKeys, allowed => {
         <div class="table-wrap filtered-table">
           <ElTable
             :data="pagedProviders.map(([key, cfg]) => ({ key, cfg }))"
-            style="width: 100%"
+            class="u-width-full"
             :empty-text="loading ? tr('加载中…') : providersFailed ? tr('无法读取资源池，请刷新后重试。') : provQuery.trim() ? tr('没有匹配项') : tr('暂无供应商并发配置。')"
           >
             <ElTableColumn :label="tr('资源键')" min-width="160">
               <template #default="{ row: { key } }">
-                <span class="mono" style="font-weight: 600; white-space: nowrap">{{ key }}</span>
+                <span class="mono u-semibold u-nowrap">{{ key }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('总额与分配')" min-width="150">
               <template #default="{ row: { cfg } }">
                 <div class="num"><strong>{{ cfg.total }}</strong></div>
-                <div class="num" style="font-size: 11px; color: var(--text-muted); margin-top: 2px; white-space: nowrap">
+                <div class="num u-caption u-mt-1 u-nowrap">
                   {{ tr('基础 {0}% · 补领 {1}%', cfg.basePercent, cfg.grantPercent ?? '—') }}
                 </div>
               </template>
@@ -296,7 +296,7 @@ watch(canReadKeys, allowed => {
             <ElTableColumn :label="tr('实时水位')" min-width="185">
               <template #default="{ row: { cfg } }">
                 <template v-if="cfg.liveUsage">
-                  <div style="display: flex; justify-content: space-between; gap: 8px; font-size: 11.5px; margin-bottom: 4px; white-space: nowrap" class="num">
+                  <div class="num u-flex u-between u-gap-3 u-size-12 u-mb-2 u-nowrap">
                     <span>{{ tr('在途 {0}/{1}', cfg.liveUsage.inFlight == null || cfg.liveUsage.inFlight < 0 ? tr('未知') : cfg.liveUsage.inFlight, cfg.total) }}</span>
                     <span>{{ tr('任务 {0} · {1}P', cfg.liveUsage.durableTasks == null || cfg.liveUsage.durableTasks < 0 ? tr('未知') : cfg.liveUsage.durableTasks, cfg.liveUsage.pods) }}</span>
                   </div>
@@ -304,7 +304,7 @@ watch(canReadKeys, allowed => {
                     <div class="meter-fill" :style="{ width: cfg.liveUsage.inFlight > 0 ? Math.min(100, Math.round((cfg.liveUsage.inFlight / Math.max(1, cfg.total)) * 100)) + '%' : '0%' }" />
                   </div>
                 </template>
-                <span v-else style="color: var(--text-muted); font-size: 12px">{{ tr('实时后端仅返回静态配置') }}</span>
+                <span v-else class="u-caption">{{ tr('实时后端仅返回静态配置') }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('绑定接入点')" min-width="200">
@@ -360,11 +360,11 @@ watch(canReadKeys, allowed => {
             <ElTableColumn :label="tr('维度与目标')">
               <template #default="{ row: r }">
                 <ElTag type="primary" effect="light" size="small">{{ scopeNames[r.scope] }}</ElTag>
-                <span class="mono" style="margin-left: 6px">{{ r.target || tr('（整团队）') }}</span>
+                <span class="mono u-ml-2">{{ r.target || tr('（整团队）') }}</span>
               </template>
             </ElTableColumn>
             <ElTableColumn :label="tr('上限')">
-              <template #default="{ row: r }"><div class="num" style="font-weight: 700">{{ r.limit }}</div></template>
+              <template #default="{ row: r }"><div class="num u-bold">{{ r.limit }}</div></template>
             </ElTableColumn>
             <ElTableColumn :label="tr('热点预分 / 批大小')">
               <template #default="{ row: r }">
@@ -376,7 +376,7 @@ watch(canReadKeys, allowed => {
             </ElTableColumn>
             <ElTableColumn :label="tr('操作')">
               <template #default="{ row: r }">
-                <div style="white-space: nowrap">
+                <div class="u-nowrap">
                   <ElButton class="btn btn-sm" @click="openCust(r)">
                     <Pencil :size="13" :stroke-width="1.8" />
                     <span>{{ tr('编辑') }}</span>
@@ -525,23 +525,23 @@ watch(canReadKeys, allowed => {
 
 <style scoped>
 .tabs, .card-header { flex-wrap: wrap; }
-.card-header h2 { display: inline-flex; align-items: center; gap: 6px; }
+.card-header h2 { display: inline-flex; align-items: center; gap: var(--space-2); }
 .modal-body > * { flex-shrink: 0; }
-.endpoint-tags { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.endpoint-tags { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); }
 .endpoint-tags > * { max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; }
 .endpoint-tags .btn { min-height: 30px; text-align: left; }
 .endpoint-tags .btn svg { flex-shrink: 0; }
-.choice-warning { margin: 0; color: var(--danger); font-size: 13px; overflow-wrap: anywhere; }
-.hint { font-size: 12px; color: var(--text-secondary); }
+.choice-warning { margin: 0; color: var(--danger); font-size: var(--font-size-13); overflow-wrap: anywhere; }
+.hint { font-size: var(--font-size-12); color: var(--text-secondary); }
 .meter {
   height: 6px;
-  border-radius: 999px;
-  background: rgba(118, 118, 128, 0.14);
+  border-radius: var(--radius-full);
+  background: var(--segment-bg);
   overflow: hidden;
 }
 .meter-fill {
   height: 100%;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--accent);
 }
 </style>

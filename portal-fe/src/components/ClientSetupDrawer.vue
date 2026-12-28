@@ -31,7 +31,7 @@ defineExpose({ open, openCreate })
 </script>
 
 <template>
-  <EditorDialog ref="dialog" class="modal" :class="drawer ? 'client-drawer' : 'modal-lg'"
+  <EditorDialog ref="dialog" class="modal" :class="{ 'client-drawer': drawer }" :drawer="drawer" :size="drawer ? 'md' : 'lg'"
     :aria-label="drawer ? tr('接入我的软件') : tr('API Key 管理与安全护栏')" @cancel="panel?.closeCreate()"
     @close="!dialog?.open && panel?.reset()">
     <KeyIssuePanel ref="panel" :team="team" @close="dialog?.close()" @choice="emit('choice', $event)"
@@ -39,18 +39,3 @@ defineExpose({ open, openCreate })
       @open-playground="emit('open-playground', $event)" />
   </EditorDialog>
 </template>
-
-<style scoped>
-/* ElDialog teleports the editor root outside the component's scoped tree. */
-:global(.zw-editor.el-dialog.modal.client-drawer) {
-  inset: 0 0 0 auto;
-  margin: 0 0 0 auto;
-  width: min(610px, 100vw);
-  max-width: 100vw;
-  height: 100dvh;
-  max-height: 100dvh;
-  border-radius: var(--radius-lg) 0 0 var(--radius-lg);
-}
-:global(.client-drawer.zw-editor > .el-dialog__body),
-:global(.client-drawer.zw-editor .modal-inner) { height: 100%; max-height: none; }
-</style>

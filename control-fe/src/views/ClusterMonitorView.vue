@@ -1,4 +1,5 @@
 <script setup>
+import { CHART_COLORS } from '../../../common-fe/src/utils/palette.js'
 import { locale, tr } from '../i18n/index.js'
 import { demoHints } from '../i18n/demoHints.js'
 import { computed, onMounted, ref, watch } from 'vue'
@@ -164,24 +165,24 @@ const seriesLabels = computed(() => (activeNode.value?.series || []).map(p => fo
 const hostSeries = computed(() => {
   const s = activeNode.value?.series || []
   return [
-    { key: 'cpu', label: 'CPU %', color: '#0071e3', values: s.map(p => metricOrNull(p.cpu)) },
-    { key: 'mem', label: tr('内存 %'), color: '#5856d6', values: s.map(p => metricOrNull(p.mem)) },
+    { key: 'cpu', label: 'CPU %', color: CHART_COLORS.blue, values: s.map(p => metricOrNull(p.cpu)) },
+    { key: 'mem', label: tr('内存 %'), color: CHART_COLORS.geekblue, values: s.map(p => metricOrNull(p.mem)) },
   ]
 })
 
 const netSeries = computed(() => {
   const s = activeNode.value?.series || []
   return [
-    { key: 'netIn', label: tr('入站带宽 (Mbps)'), color: '#34c759', values: s.map(p => metricOrNull(p.netIn)) },
-    { key: 'netOut', label: tr('出站带宽 (Mbps)'), color: '#0071e3', values: s.map(p => metricOrNull(p.netOut)) },
+    { key: 'netIn', label: tr('入站带宽 (Mbps)'), color: CHART_COLORS.green, values: s.map(p => metricOrNull(p.netIn)) },
+    { key: 'netOut', label: tr('出站带宽 (Mbps)'), color: CHART_COLORS.blue, values: s.map(p => metricOrNull(p.netOut)) },
   ]
 })
 
 const memSeries = computed(() => {
   const s = activeNode.value?.series || []
   return [
-    { key: 'heapMb', label: 'Heap Used (MiB)', color: '#ff9500', values: s.map(p => metricOrNull(p.heapMb)) },
-    { key: 'directMb', label: 'Direct Buffer (MiB)', color: '#af52de', values: s.map(p => metricOrNull(p.directMb)) },
+    { key: 'heapMb', label: 'Heap Used (MiB)', color: CHART_COLORS.orange, values: s.map(p => metricOrNull(p.heapMb)) },
+    { key: 'directMb', label: 'Direct Buffer (MiB)', color: CHART_COLORS.purple, values: s.map(p => metricOrNull(p.directMb)) },
   ]
 })
 
@@ -189,15 +190,15 @@ const heapSegments = computed(() => {
   const j = activeNode.value?.jvm
   if (!j || !j.heapMaxMb) return []
   if (j.namedPools) {
-    const colors = ['#0071e3', '#34c759', '#ff9500']
+    const colors = [CHART_COLORS.blue, CHART_COLORS.green, CHART_COLORS.orange]
     return Object.entries(j.namedPools).filter(([, p]) => p.type === 'Heap')
       .map(([name, p], i) => ({ key: name, label: name, mb: p.usedMb, pct: p.usedMb / j.heapMaxMb * 100, color: colors[i % colors.length] }))
   }
   const max = j.heapMaxMb
   return [
-    { key: 'eden', label: 'G1 Eden', mb: j.pools.eden.usedMb, pct: (j.pools.eden.usedMb / max) * 100, color: '#0071e3' },
-    { key: 'survivor', label: 'G1 Survivor', mb: j.pools.survivor.usedMb, pct: (j.pools.survivor.usedMb / max) * 100, color: '#34c759' },
-    { key: 'oldGen', label: 'G1 Old Gen', mb: j.pools.oldGen.usedMb, pct: (j.pools.oldGen.usedMb / max) * 100, color: '#ff9500' },
+    { key: 'eden', label: 'G1 Eden', mb: j.pools.eden.usedMb, pct: (j.pools.eden.usedMb / max) * 100, color: CHART_COLORS.blue },
+    { key: 'survivor', label: 'G1 Survivor', mb: j.pools.survivor.usedMb, pct: (j.pools.survivor.usedMb / max) * 100, color: CHART_COLORS.green },
+    { key: 'oldGen', label: 'G1 Old Gen', mb: j.pools.oldGen.usedMb, pct: (j.pools.oldGen.usedMb / max) * 100, color: CHART_COLORS.orange },
   ]
 })
 
@@ -208,21 +209,21 @@ const memoryPoolRows = computed(() => {
   const oh = j.offHeap
   if (j.namedPools) {
     const pools = Object.entries(j.namedPools).map(([name, pool]) => ({
-      group: pool.type, name, used: pool.usedMb, committed: pool.committedMb, max: pool.maxMb, color: pool.type === 'Heap' ? '#0071e3' : '#5856d6',
+      group: pool.type, name, used: pool.usedMb, committed: pool.committedMb, max: pool.maxMb, color: pool.type === 'Heap' ? CHART_COLORS.blue : CHART_COLORS.geekblue,
     }))
     return pools.concat(Object.entries(oh).map(([name, buffer]) => ({
-      group: 'Off-Heap', name, used: buffer.usedMb, committed: buffer.capacityMb, max: buffer.maxMb, color: '#af52de',
+      group: 'Off-Heap', name, used: buffer.usedMb, committed: buffer.capacityMb, max: buffer.maxMb, color: CHART_COLORS.purple,
     })))
   }
   return [
-    { group: 'Heap', name: 'G1 Eden Space', used: p.eden.usedMb, committed: p.eden.committedMb, max: p.eden.maxMb, color: '#0071e3' },
-    { group: 'Heap', name: 'G1 Survivor Space', used: p.survivor.usedMb, committed: p.survivor.committedMb, max: p.survivor.maxMb, color: '#34c759' },
-    { group: 'Heap', name: 'G1 Old Gen', used: p.oldGen.usedMb, committed: p.oldGen.committedMb, max: p.oldGen.maxMb, color: '#ff9500' },
-    { group: 'Non-Heap', name: 'Metaspace', used: p.metaspace.usedMb, committed: p.metaspace.committedMb, max: p.metaspace.maxMb, color: '#5856d6' },
-    { group: 'Non-Heap', name: 'CodeCache', used: p.codeCache.usedMb, committed: p.codeCache.committedMb, max: p.codeCache.maxMb, color: '#00a3c4' },
-    { group: 'Non-Heap', name: 'Compressed Class', used: p.compressedClass.usedMb, committed: p.compressedClass.committedMb, max: p.compressedClass.maxMb, color: '#8e8e93' },
-    { group: 'Off-Heap', name: tr('Direct Buffer ({0} 块)', oh.direct.count), used: oh.direct.usedMb, committed: oh.direct.capacityMb, max: oh.direct.maxMb, color: '#af52de' },
-    { group: 'Off-Heap', name: tr('Mapped Buffer ({0} 块)', oh.mapped.count), used: oh.mapped.usedMb, committed: oh.mapped.capacityMb, max: null, color: '#64748b' },
+    { group: 'Heap', name: 'G1 Eden Space', used: p.eden.usedMb, committed: p.eden.committedMb, max: p.eden.maxMb, color: CHART_COLORS.blue },
+    { group: 'Heap', name: 'G1 Survivor Space', used: p.survivor.usedMb, committed: p.survivor.committedMb, max: p.survivor.maxMb, color: CHART_COLORS.green },
+    { group: 'Heap', name: 'G1 Old Gen', used: p.oldGen.usedMb, committed: p.oldGen.committedMb, max: p.oldGen.maxMb, color: CHART_COLORS.orange },
+    { group: 'Non-Heap', name: 'Metaspace', used: p.metaspace.usedMb, committed: p.metaspace.committedMb, max: p.metaspace.maxMb, color: CHART_COLORS.geekblue },
+    { group: 'Non-Heap', name: 'CodeCache', used: p.codeCache.usedMb, committed: p.codeCache.committedMb, max: p.codeCache.maxMb, color: CHART_COLORS.cyan },
+    { group: 'Non-Heap', name: 'Compressed Class', used: p.compressedClass.usedMb, committed: p.compressedClass.committedMb, max: p.compressedClass.maxMb, color: CHART_COLORS.neutral },
+    { group: 'Off-Heap', name: tr('Direct Buffer ({0} 块)', oh.direct.count), used: oh.direct.usedMb, committed: oh.direct.capacityMb, max: oh.direct.maxMb, color: CHART_COLORS.purple },
+    { group: 'Off-Heap', name: tr('Mapped Buffer ({0} 块)', oh.mapped.count), used: oh.mapped.usedMb, committed: oh.mapped.capacityMb, max: null, color: CHART_COLORS.magenta },
   ]
 })
 
@@ -231,10 +232,10 @@ const threadSegments = computed(() => {
   if (!st) return []
   const total = Math.max(1, st.runnable + st.waiting + st.timedWaiting + st.blocked)
   return [
-    { key: 'runnable', label: 'RUNNABLE', count: st.runnable, pct: (st.runnable / total) * 100, color: '#34c759' },
-    { key: 'waiting', label: 'WAITING', count: st.waiting, pct: (st.waiting / total) * 100, color: '#0071e3' },
-    { key: 'timedWaiting', label: 'TIMED_WAITING', count: st.timedWaiting, pct: (st.timedWaiting / total) * 100, color: '#5856d6' },
-    { key: 'blocked', label: 'BLOCKED', count: st.blocked, pct: (st.blocked / total) * 100, color: '#ff3b30' },
+    { key: 'runnable', label: 'RUNNABLE', count: st.runnable, pct: (st.runnable / total) * 100, color: CHART_COLORS.green },
+    { key: 'waiting', label: 'WAITING', count: st.waiting, pct: (st.waiting / total) * 100, color: CHART_COLORS.blue },
+    { key: 'timedWaiting', label: 'TIMED_WAITING', count: st.timedWaiting, pct: (st.timedWaiting / total) * 100, color: CHART_COLORS.geekblue },
+    { key: 'blocked', label: 'BLOCKED', count: st.blocked, pct: (st.blocked / total) * 100, color: CHART_COLORS.red },
   ]
 })
 
@@ -307,18 +308,18 @@ watch(timeRange, load, { deep: true })
 <template>
   <div>
     <div class="page-head">
-      <div style="flex: 1; min-width: 280px">
-        <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap">
+      <div class="u-grow u-min-w-entity">
+        <div class="u-actions-group">
           <h1>{{ tr('节点与 JVM / Netty 监控') }}</h1>
           <ElTag type="primary" effect="light" size="small">{{ deployModeLabel }}</ElTag>
           <ElTag type="info" effect="light" size="small" class="mono">{{ clusterMeta.seriesMode || 'latest-30m' }}</ElTag>
         </div>
         <p>
           {{ tr('以真实 JVM / Pod 实例为主体，动态组合 Gateway / Protocol / Control 运行态；支持最近 {0} 小时任意绝对时段回查，同时兼容 Prometheus + Grafana 外接。', clusterMeta.retentionHours || 72) }}
-          <span v-if="clusterMeta.statusAsOf" class="mono" style="margin-left: 6px; font-size: 11.5px; color: var(--text-muted); white-space: nowrap">{{ tr('采样截至 {0}', fmtTime(clusterMeta.statusAsOf, clusterMeta.timeZone)) }}</span>
+          <span v-if="clusterMeta.statusAsOf" class="mono u-caption u-ml-2 u-nowrap">{{ tr('采样截至 {0}', fmtTime(clusterMeta.statusAsOf, clusterMeta.timeZone)) }}</span>
         </p>
       </div>
-      <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; flex-shrink: 0">
+      <div class="u-actions-group u-fixed">
         <TimeRangePicker
           v-model="timeRange"
           align="left"
@@ -327,7 +328,7 @@ watch(timeRange, load, { deep: true })
           :max-hours="clusterMeta.retentionHours || 72"
         />
         <ElTooltip v-if="adminSession.mode === 'demo'" :content="demoHints.topology" :disabled="!demoHints.topology">
-          <div class="tabs" style="margin: 0">
+          <div class="tabs u-m-0">
             <button type="button" class="tab-btn" :class="{ active: demoTopology === 'multi-pod' }" @click="demoTopology = 'multi-pod'">{{ tr('独立多 Pod') }}</button>
             <button type="button" class="tab-btn" :class="{ active: demoTopology === 'hybrid' }" @click="demoTopology = 'hybrid'">{{ tr('混合嵌入') }}</button>
             <button type="button" class="tab-btn" :class="{ active: demoTopology === 'embedded' }" @click="demoTopology = 'embedded'">{{ tr('单进程') }}</button>
@@ -346,7 +347,7 @@ watch(timeRange, load, { deep: true })
       </div>
     </div>
 
-    <ElAlert v-if="!supported" type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+    <ElAlert v-if="!supported" type="warning" :closable="false" show-icon class="u-mb-5">
       {{ tr('当前实时后端尚未接入实例指标接口') }} <code class="mono">GET /admin/cluster/nodes</code>{{ tr('（详见') }} <code class="mono">docs/frontend-api-gaps.md</code>{{ tr('）') }}<template v-if="DEMO_MODE_ENABLED">{{ demoHints.cluster }}</template>{{ tr('。') }}
     </ElAlert>
 
@@ -381,7 +382,7 @@ watch(timeRange, load, { deep: true })
           </div>
           <div class="eb-stat">
             <span>{{ tr('采集源') }}</span>
-            <strong style="color: var(--accent)">{{ clusterMeta.seriesMode || 'latest-30m' }} · {{ clusterMeta.retentionHours || 72 }}h</strong>
+            <strong class="u-accent">{{ clusterMeta.seriesMode || 'latest-30m' }} · {{ clusterMeta.retentionHours || 72 }}h</strong>
           </div>
         </div>
       </section>
@@ -390,27 +391,27 @@ watch(timeRange, load, { deep: true })
         <!-- Multi-Pod Cluster KPIs -->
         <div class="kpi-grid">
           <div class="kpi-card">
-            <div class="kpi-label"><span>{{ tr('在线 JVM 实例') }}</span><Server :size="15" style="color: var(--accent)" /></div>
+            <div class="kpi-label"><span>{{ tr('在线 JVM 实例') }}</span><Server :size="15" class="u-accent" /></div>
             <div class="kpi-value num">{{ clusterTotals.totalPods }}</div>
             <div class="kpi-sub">{{ tr('按真实进程去重，不重复统计嵌入模块') }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label"><span>{{ tr('集群在途请求') }}</span><Activity :size="15" style="color: var(--info)" /></div>
+            <div class="kpi-label"><span>{{ tr('集群在途请求') }}</span><Activity :size="15" class="u-info" /></div>
             <div class="kpi-value num">{{ clusterTotals.totalInFlight }}</div>
             <div class="kpi-sub">{{ tr('含流式 SSE、异步提交与 Realtime 连接') }}</div>
           </div>
           <div class="kpi-card">
-            <div class="kpi-label"><span>{{ tr('集群实时吞吐带宽') }}</span><ArrowDownUp :size="15" style="color: var(--ok)" /></div>
-            <div class="kpi-value num" style="font-size: 22px">
-              ↓ {{ clusterTotals.totalNetIn }} / ↑ {{ clusterTotals.totalNetOut }} <span style="font-size: 13px; color: var(--text-muted)">Mbps</span>
+            <div class="kpi-label"><span>{{ tr('集群实时吞吐带宽') }}</span><ArrowDownUp :size="15" class="u-ok" /></div>
+            <div class="kpi-value num u-size-20">
+              ↓ {{ clusterTotals.totalNetIn }} / ↑ {{ clusterTotals.totalNetOut }} <span class="u-size-13 u-muted">Mbps</span>
             </div>
             <div class="kpi-sub">{{ tr('入站（上游回包）/ 出站（对客 SSE & 媒体）') }}</div>
           </div>
           <div class="kpi-card">
             <div class="kpi-label">
               <span>{{ tr('在线异常实例') }}</span>
-              <AlertTriangle v-if="clusterTotals.warnCount" :size="15" style="color: var(--danger)" />
-              <ShieldCheck v-else-if="clusterTotals.totalPods" :size="15" style="color: var(--ok)" />
+              <AlertTriangle v-if="clusterTotals.warnCount" :size="15" class="u-danger" />
+              <ShieldCheck v-else-if="clusterTotals.totalPods" :size="15" class="u-ok" />
             </div>
             <div class="kpi-value num" :style="{ color: clusterTotals.warnCount ? 'var(--danger)' : clusterTotals.totalPods ? 'var(--ok)' : 'var(--text-muted)' }">{{ clusterTotals.warnCount }}</div>
             <div class="kpi-sub">{{ !clusterTotals.totalPods ? tr('当前没有在线实例') : clusterTotals.warnCount ? tr('选择异常实例查看详情') : tr('在线实例全部健康') }}</div>
@@ -419,7 +420,7 @@ watch(timeRange, load, { deep: true })
 
         <!-- Module Filter Strip + Instance Cards -->
         <div class="filter-row">
-          <div class="tabs" style="margin: 0">
+          <div class="tabs u-m-0">
             <button type="button" class="tab-btn" :class="{ active: nodeFilter === 'online' }" :aria-pressed="nodeFilter === 'online'" @click="nodeFilter = 'online'">{{ tr('在线实例 ({0})', onlineNodes.length) }}</button>
             <button v-if="clusterTotals.warnCount" type="button" class="tab-btn" :class="{ active: nodeFilter === 'abnormal' }" :aria-pressed="nodeFilter === 'abnormal'" @click="nodeFilter = 'abnormal'">{{ tr('仅异常 ({0})', clusterTotals.warnCount) }}</button>
             <button v-for="(label, mod) in moduleLabelMap" :key="mod" type="button" class="tab-btn"
@@ -427,7 +428,7 @@ watch(timeRange, load, { deep: true })
             <button v-if="offlineNodes.length" type="button" class="tab-btn" :class="{ active: nodeFilter === 'offline' }"
               :aria-pressed="nodeFilter === 'offline'" @click="nodeFilter = 'offline'">{{ tr('历史离线 ({0})', offlineNodes.length) }}</button>
           </div>
-          <span style="font-size: 12px; color: var(--text-muted)">
+          <span class="u-caption">
             <span class="mono">{{ clusterMeta.metricsPath || '/actuator/prometheus' }}</span> {{ tr('{0} · {1} · 保留 {2}h', clusterMeta.prometheusExposed == null ? '—' : clusterMeta.prometheusExposed ? tr('已就绪') : tr('未启用'), clusterMeta.seriesMode || 'latest-30m', clusterMeta.retentionHours || 72) }}
           </span>
         </div>
@@ -443,7 +444,7 @@ watch(timeRange, load, { deep: true })
             @click="selectedInstance = nodeKey(n)"
           >
             <div class="pod-head">
-              <div style="display: flex; align-items: center; gap: 6px; min-width: 0">
+              <div class="u-row u-gap-2 u-min-w-zero">
                 <span class="pod-dot" :class="n.status === 'offline' ? 'dot-offline' : n.status === 'healthy' ? 'dot-ok' : 'dot-warn'" />
                 <span class="mono pod-name" :title="n.instance">{{ n.instance }}</span>
               </div>
@@ -478,7 +479,7 @@ watch(timeRange, load, { deep: true })
 
       <!-- SELECTED INSTANCE DEEP TELEMETRY -->
       <template v-if="activeNode">
-        <ElAlert v-if="activeNode.warningNote" type="warning" :closable="false" show-icon style="margin-bottom: 16px">
+        <ElAlert v-if="activeNode.warningNote" type="warning" :closable="false" show-icon class="u-mb-5">
           <strong>{{ activeNode.instance }}</strong>{{ tr('：{0}', activeNode.warningNote) }}
         </ElAlert>
 
@@ -486,14 +487,14 @@ watch(timeRange, load, { deep: true })
         <div class="charts-2col">
           <section class="card">
             <div class="card-header">
-              <h2><Cpu :size="15" style="color: var(--accent)" /> {{ tr('{0} · 主机 CPU 与内存', activeNode.instance) }}</h2>
-              <span class="num" style="font-size: 12px; color: var(--text-muted)">
+              <h2><Cpu :size="15" class="u-accent" /> {{ tr('{0} · 主机 CPU 与内存', activeNode.instance) }}</h2>
+              <span class="num u-caption">
                 {{ activeNode.hostMetrics.cpuCores ?? '—' }} vCPU · Load {{ fmtNum(activeNode.hostMetrics.load1m, 2) }} · {{ fmtNum(activeNode.hostMetrics.memUsedMb, 0) }}/{{ fmtNum(activeNode.hostMetrics.memTotalMb, 0) }} MiB
               </span>
             </div>
             <div class="card-body">
-              <div style="display: flex; justify-content: flex-end; margin-bottom: 4px">
-                <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">FD {{ activeNode.hostMetrics.fdUsed ?? '—' }} / {{ activeNode.hostMetrics.fdMax ?? '—' }}</span>
+              <div class="u-flex u-end u-mb-2">
+                <span class="mono u-caption">FD {{ activeNode.hostMetrics.fdUsed ?? '—' }} / {{ activeNode.hostMetrics.fdMax ?? '—' }}</span>
               </div>
               <MultiSeriesChart :labels="seriesLabels" :series="hostSeries" unit="%" legend-mode="top" :height="170" />
             </div>
@@ -501,14 +502,14 @@ watch(timeRange, load, { deep: true })
 
           <section class="card">
             <div class="card-header">
-              <h2><Network :size="15" style="color: var(--ok)" /> {{ tr('{0} · 出入网络带宽', activeNode.instance) }}</h2>
-              <span class="num" style="font-size: 12px; color: var(--text-muted)">
+              <h2><Network :size="15" class="u-ok" /> {{ tr('{0} · 出入网络带宽', activeNode.instance) }}</h2>
+              <span class="num u-caption">
                 {{ tr('活跃 TCP {0} · PID {1}', activeNode.hostMetrics.activeTcp ?? '—', activeNode.pid) }}
               </span>
             </div>
             <div class="card-body">
-              <div style="display: flex; justify-content: flex-end; margin-bottom: 4px">
-                <span class="num" style="font-size: 11.5px; color: var(--text-muted)">↓ {{ fmtNum(activeNode.hostMetrics.netInMbps, 2) }} / ↑ {{ fmtNum(activeNode.hostMetrics.netOutMbps, 2) }} Mbps</span>
+              <div class="u-flex u-end u-mb-2">
+                <span class="num u-caption">↓ {{ fmtNum(activeNode.hostMetrics.netInMbps, 2) }} / ↑ {{ fmtNum(activeNode.hostMetrics.netOutMbps, 2) }} Mbps</span>
               </div>
               <MultiSeriesChart :labels="seriesLabels" :series="netSeries" unit=" Mbps" legend-mode="top" :height="170" />
             </div>
@@ -519,10 +520,10 @@ watch(timeRange, load, { deep: true })
         <div class="charts-2col">
           <section class="card">
             <div class="card-header">
-              <h2><HardDrive :size="15" style="color: var(--warn)" /> {{ tr('JVM 内存分区（Heap / Non-Heap / 堆外）') }}</h2>
-              <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ activeNode.jvm.version }}</span>
+              <h2><HardDrive :size="15" class="u-warn" /> {{ tr('JVM 内存分区（Heap / Non-Heap / 堆外）') }}</h2>
+              <span class="mono u-caption">{{ activeNode.jvm.version }}</span>
             </div>
-            <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+            <div class="card-body u-stack u-gap-4">
               <!-- Stacked Heap Bar -->
               <div>
                 <div class="jb-head num">
@@ -565,7 +566,7 @@ watch(timeRange, load, { deep: true })
               </div>
 
               <!-- Heap vs Direct Buffer Dual Line Trend -->
-              <div style="padding-top: 8px; border-top: 1px solid var(--border-subtle)">
+              <div class="u-pt-3 u-top-divider">
                 <MultiSeriesChart :labels="seriesLabels" :series="memSeries" unit="M" legend-mode="top" :height="165" />
               </div>
             </div>
@@ -573,14 +574,14 @@ watch(timeRange, load, { deep: true })
 
           <section class="card">
             <div class="card-header">
-              <h2><Zap :size="15" style="color: var(--info)" /> {{ tr('JVM GC 与线程状态画像') }}</h2>
-              <span class="num" style="font-size: 12px; color: var(--text-muted)">
+              <h2><Zap :size="15" class="u-info" /> {{ tr('JVM GC 与线程状态画像') }}</h2>
+              <span class="num u-caption">
                 Committed Heap {{ activeNode.jvm.heapCommittedMb }} MiB
               </span>
             </div>
-            <div class="card-body" style="display: flex; flex-direction: column; gap: 14px">
+            <div class="card-body u-stack u-gap-4">
               <!-- GC KPI Grid -->
-              <div class="kv-grid" style="margin-bottom: 0">
+              <div class="kv-grid u-mb-0">
                 <div class="kv-box">
                   <div class="kv-k">{{ tr('Young GC 次数 / P99 停顿') }}</div>
                   <div class="kv-v num">{{ tr('{0} 次 · {1}', activeNode.jvm.gc.youngCount ?? '—', fmtUnit(activeNode.jvm.gc.youngPauseP99Ms, ' ms', 1)) }}</div>
@@ -606,7 +607,7 @@ watch(timeRange, load, { deep: true })
                     {{ activeNode.jvm.threads.deadlocked > 0 ? tr('{0} 死锁', activeNode.jvm.threads.deadlocked) : tr('0 死锁') }}
                   </div>
                   <div class="kv-sub">
-                    <ShieldCheck :size="12" style="vertical-align: -2px; color: var(--ok)" /> {{ tr('周期性无锁健康检查') }}
+                    <ShieldCheck :size="12" class="u-align-icon u-ok" /> {{ tr('周期性无锁健康检查') }}
                   </div>
                 </div>
               </div>
@@ -614,12 +615,12 @@ watch(timeRange, load, { deep: true })
               <!-- ThreadMXBean State Breakdown -->
               <div class="sub-panel">
                 <div class="pool-head">
-                  <span style="font-weight: 600; font-size: 13px">{{ tr('线程状态分布') }}</span>
-                  <span class="num" style="font-size: 12px; color: var(--text-muted)">
+                  <span class="u-semibold u-size-13">{{ tr('线程状态分布') }}</span>
+                  <span class="num u-caption">
                     {{ tr('活跃') }} <strong>{{ activeNode.jvm.threads.live }}</strong> {{ tr('· 守护 {0} · 峰值 {1}', activeNode.jvm.threads.daemon, activeNode.jvm.threads.peak) }}
                   </span>
                 </div>
-                <div class="stacked-bar" style="margin-bottom: 10px">
+                <div class="stacked-bar u-mb-3">
                   <div
                     v-for="seg in threadSegments"
                     :key="seg.key"
@@ -643,24 +644,24 @@ watch(timeRange, load, { deep: true })
 
               <!-- BufferPoolMXBean Quick Summary -->
               <div class="sub-panel">
-                <div class="pool-head" style="margin-bottom: 8px">
+                <div class="pool-head u-mb-3">
                   <div class="pool-label">
                     {{ tr('JVM 堆外缓冲池') }}
                     <ContextTip :title="tr('JVM 堆外缓冲池')" :summary="tr('数据来自 BufferPoolMXBean，分别统计直接缓冲区和内存映射缓冲区的使用量。')" />
                   </div>
-                  <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">Direct / Mapped</span>
+                  <span class="mono u-caption">Direct / Mapped</span>
                 </div>
-                <div class="kv-grid" style="margin-bottom: 0">
+                <div class="kv-grid u-mb-0">
                   <div class="kv-mini">
                     <span class="kv-k">Direct ByteBuffer</span>
-                    <div class="num" style="font-weight: 650; font-size: 13.5px">
+                    <div class="num u-semibold u-size-13">
                       {{ fmtNum(activeNode.jvm.offHeap.direct.usedMb, 2) }}<template v-if="metricOrNull(activeNode.jvm.offHeap.direct.maxMb) !== null"> / {{ fmtNum(activeNode.jvm.offHeap.direct.maxMb, 0) }}</template> MiB
                     </div>
                     <div class="kv-sub num">{{ tr('{0} 块 · 容量 {1}', activeNode.jvm.offHeap.direct.count ?? '—', fmtUnit(activeNode.jvm.offHeap.direct.capacityMb, ' MiB', 2)) }}</div>
                   </div>
                   <div class="kv-mini">
                     <span class="kv-k">Mapped ByteBuffer</span>
-                    <div class="num" style="font-weight: 650; font-size: 13.5px">
+                    <div class="num u-semibold u-size-13">
                       {{ fmtUnit(activeNode.jvm.offHeap.mapped.usedMb, ' MiB', 2) }}
                     </div>
                     <div class="kv-sub num">{{ tr('{0} 块 · 容量 {1}', activeNode.jvm.offHeap.mapped.count ?? '—', fmtUnit(activeNode.jvm.offHeap.mapped.capacityMb, ' MiB', 2)) }}</div>
@@ -672,16 +673,16 @@ watch(timeRange, load, { deep: true })
         </div>
 
         <!-- ROW 3: Dynamically Composed Subsystem Panels (Netty + Control side-by-side when Embedded!) -->
-        <div :class="hasNetty && hasControl ? 'charts-2col' : 'single-col'" style="margin-bottom: 0">
+        <div :class="hasNetty && hasControl ? 'charts-2col' : 'single-col'" class="u-mb-0">
           <!-- Netty & WebFlux Engine Panel -->
           <section v-if="hasNetty" class="card">
             <div class="card-header">
-              <h2><Layers :size="15" style="color: var(--accent)" /> {{ tr('Netty & WebFlux 响应式运行态') }}</h2>
-              <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">
+              <h2><Layers :size="15" class="u-accent" /> {{ tr('Netty & WebFlux 响应式运行态') }}</h2>
+              <span class="mono u-caption">
                 PooledByteBufAllocator · {{ activeNode.netty.eventLoop.threads }} EventLoop
               </span>
             </div>
-            <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+            <div class="card-body u-stack u-gap-4">
               <!-- PooledByteBufAllocator + EventLoop -->
               <div class="netty-grid">
                 <div class="kv-box">
@@ -690,7 +691,7 @@ watch(timeRange, load, { deep: true })
                   <div class="kv-sub num">{{ activeNode.netty.allocator.directArenas ?? '—' }} Arenas<template v-if="metricOrNull(activeNode.netty.allocator.chunkSizeMb) !== null"> · Chunk {{ fmtNum(activeNode.netty.allocator.chunkSizeMb, 1) }}M</template></div>
                 </div>
                 <div class="kv-box">
-                  <div class="kv-k" style="display: inline-flex; align-items: center; gap: 4px">
+                  <div class="kv-k u-inline-row-group">
                     <span>{{ tr('Pinned Direct（防泄漏雷达）') }}</span>
                     <ContextTip
                       tone="warn"
@@ -728,30 +729,30 @@ watch(timeRange, load, { deep: true })
 
               <!-- Gateway HttpServer Inbound Streams (if module includes gateway) -->
               <div v-if="activeNode.netty.httpServer" class="sub-panel">
-                <div class="pool-head" style="margin-bottom: 6px">
-                  <span style="font-weight: 600; font-size: 13px">{{ tr('Gateway Netty HttpServer 入口连接') }}</span>
-                  <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ tr('305s 总超时链路') }}</span>
+                <div class="pool-head u-mb-2">
+                  <span class="u-semibold u-size-13">{{ tr('Gateway Netty HttpServer 入口连接') }}</span>
+                  <span class="mono u-caption">{{ tr('305s 总超时链路') }}</span>
                 </div>
                 <div class="inbound-row num">
                   <span>{{ tr('活跃连接') }} <strong>{{ activeNode.netty.httpServer.activeConnections }}</strong></span>
-                  <span>{{ tr('活跃 SSE 流') }} <strong style="color: var(--accent)">{{ activeNode.netty.httpServer.sseStreams }}</strong></span>
-                  <span>Realtime WebSocket <strong style="color: var(--info)">{{ activeNode.netty.httpServer.wsConnections }}</strong></span>
+                  <span>{{ tr('活跃 SSE 流') }} <strong class="u-accent">{{ activeNode.netty.httpServer.sseStreams }}</strong></span>
+                  <span>Realtime WebSocket <strong class="u-info">{{ activeNode.netty.httpServer.wsConnections }}</strong></span>
                 </div>
               </div>
 
               <!-- Reactor Netty Client Connection Pools -->
-              <div class="sub-panel" style="display: flex; flex-direction: column; gap: 10px">
+              <div class="sub-panel u-stack u-gap-3">
                 <div class="pool-label">
                   {{ tr('Reactor Netty 出站连接池') }}
                   <ContextTip :title="tr('Reactor Netty 出站连接池')" :summary="tr('按 ConnectionProvider 统计各连接池的活跃连接、空闲连接和等待请求。')" />
                 </div>
                 <div v-for="pool in activeNode.netty.clientPools" :key="pool.name" class="cp-item">
                   <div class="pool-head">
-                    <span style="font-size: 12.5px; font-weight: 550">{{ pool.name }}</span>
-                    <span class="num" style="font-size: 12px">
+                    <span class="u-size-12 u-semibold">{{ pool.name }}</span>
+                    <span class="num u-size-12">
                       {{ tr('活跃') }} <strong>{{ pool.active }}</strong> {{ tr('· 空闲 {0} · 上限 {1}', pool.idle, pool.max) }}
-                      <ElTag v-if="pool.pending > 0" type="danger" effect="light" size="small" style="margin-left: 6px">{{ tr('排队 {0}', pool.pending) }}</ElTag>
-                      <span v-else style="color: var(--text-muted); margin-left: 6px">{{ tr('排队 0') }}<template v-if="metricOrNull(pool.acquireP99Ms) !== null"> · P99 {{ fmtNum(pool.acquireP99Ms, 1) }} ms</template></span>
+                      <ElTag v-if="pool.pending > 0" type="danger" effect="light" size="small" class="u-ml-2">{{ tr('排队 {0}', pool.pending) }}</ElTag>
+                      <span v-else class="u-muted u-ml-2">{{ tr('排队 0') }}<template v-if="metricOrNull(pool.acquireP99Ms) !== null"> · P99 {{ fmtNum(pool.acquireP99Ms, 1) }} ms</template></span>
                     </span>
                   </div>
                   <div class="pb-track">
@@ -771,15 +772,15 @@ watch(timeRange, load, { deep: true })
           <!-- Control Servlet & HikariCP Panel -->
           <section v-if="hasControl" class="card">
             <div class="card-header">
-              <h2><Database :size="15" style="color: var(--info)" /> {{ tr('Control Servlet 与 HikariCP 数据库运行态') }}</h2>
-              <span class="mono" style="font-size: 11.5px; color: var(--text-muted)">{{ activeNode.control.servlet.container }}</span>
+              <h2><Database :size="15" class="u-info" /> {{ tr('Control Servlet 与 HikariCP 数据库运行态') }}</h2>
+              <span class="mono u-caption">{{ activeNode.control.servlet.container }}</span>
             </div>
-            <div class="card-body" style="display: flex; flex-direction: column; gap: 12px">
+            <div class="card-body u-stack u-gap-4">
               <!-- Servlet Container Thread Pool -->
               <div class="sub-panel">
                 <div class="pool-head">
-                  <span style="font-weight: 600; font-size: 13px">{{ tr('Servlet 容器业务线程池') }}</span>
-                  <span class="num" style="font-size: 12px">
+                  <span class="u-semibold u-size-13">{{ tr('Servlet 容器业务线程池') }}</span>
+                  <span class="num u-size-12">
                     {{ tr('繁忙') }} <strong>{{ activeNode.control.servlet.busyThreads ?? '—' }}</strong> {{ tr('· 当前 {0} · 上限 {1} · 队列 {2}', activeNode.control.servlet.currentThreads ?? '—', activeNode.control.servlet.maxThreads ?? '—', activeNode.control.servlet.queueSize ?? '—') }}
                   </span>
                 </div>
@@ -797,8 +798,8 @@ watch(timeRange, load, { deep: true })
               <!-- HikariCP Main Pool -->
               <div class="sub-panel">
                 <div class="pool-head">
-                  <span style="font-weight: 600; font-size: 13px">{{ tr('HikariCP 主业务连接池（PostgreSQL）') }}</span>
-                  <span class="num" style="font-size: 12px">
+                  <span class="u-semibold u-size-13">{{ tr('HikariCP 主业务连接池（PostgreSQL）') }}</span>
+                  <span class="num u-size-12">
                     {{ tr('活跃') }} <strong>{{ activeNode.control.hikariMain.active ?? '—' }}</strong> {{ tr('· 空闲 {0} · 上限 {1} · 排队 {2}', activeNode.control.hikariMain.idle ?? '—', activeNode.control.hikariMain.max ?? '—', activeNode.control.hikariMain.pending ?? '—') }}<template v-if="metricOrNull(activeNode.control.hikariMain.acquireP99Ms) !== null"> · P99 {{ fmtNum(activeNode.control.hikariMain.acquireP99Ms, 1) }} ms</template>
                   </span>
                 </div>
@@ -807,7 +808,6 @@ watch(timeRange, load, { deep: true })
                     class="pb-fill"
                     :style="{
                       width: Math.max(5, pctOf(activeNode.control.hikariMain.active, activeNode.control.hikariMain.max)) + '%',
-                      background: 'var(--accent)',
                     }"
                   />
                 </div>
@@ -817,7 +817,7 @@ watch(timeRange, load, { deep: true })
               <div class="sub-panel">
                 <div class="pool-head">
                   <span class="pool-label">{{ tr('供应商并发补领连接池') }}</span>
-                  <span class="num" style="font-size: 12px">
+                  <span class="num u-size-12">
                     {{ tr('本实例占用 / 上限') }} <strong>{{ activeNode.control.hikariGrant.active }} / {{ activeNode.control.hikariGrant.max }}</strong>
                     {{ tr('· 近 15 分钟拒绝 {0} 次', activeNode.control.hikariGrant.busyRejections15m) }}
                   </span>
@@ -831,7 +831,7 @@ watch(timeRange, load, { deep: true })
                     }"
                   />
                 </div>
-                <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px">
+                <div class="u-caption u-mt-2">
                   {{ tr('补领使用独立连接池。连接用尽时，新请求直接返回繁忙，避免挤占管理和账务查询的连接。') }}
                 </div>
               </div>
@@ -845,189 +845,189 @@ watch(timeRange, load, { deep: true })
 
 <style scoped>
 .embedded-banner {
-  padding: 16px 18px;
-  margin-bottom: 16px;
+  padding: var(--space-5);
+  margin-bottom: var(--space-5);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 16px;
+  gap: var(--space-5);
   flex-wrap: wrap;
 }
-.eb-left { display: flex; flex-direction: column; gap: 6px; min-width: 280px; }
-.eb-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.eb-name { font-weight: 700; font-size: 15px; }
-.eb-meta { font-size: 12px; color: var(--text-muted); }
-.eb-metrics { display: flex; gap: 22px; flex-wrap: wrap; }
-.eb-stat { display: flex; flex-direction: column; gap: 2px; }
-.eb-stat span { font-size: 11.5px; color: var(--text-muted); }
-.eb-stat strong { font-size: 14px; font-weight: 650; color: var(--text); }
+.eb-left { display: flex; flex-direction: column; gap: var(--space-2); min-width: 280px; }
+.eb-title-row { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; }
+.eb-name { font-weight: var(--weight-bold); font-size: var(--font-size-16); }
+.eb-meta { font-size: var(--font-size-12); color: var(--text-muted); }
+.eb-metrics { display: flex; gap: var(--space-6); flex-wrap: wrap; }
+.eb-stat { display: flex; flex-direction: column; gap: var(--space-1); }
+.eb-stat span { font-size: var(--font-size-12); color: var(--text-muted); }
+.eb-stat strong { font-size: var(--font-size-14); font-weight: var(--weight-semibold); color: var(--text); }
 
 .filter-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
   flex-wrap: wrap;
 }
 
 .pod-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 10px;
-  margin-bottom: 16px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
   align-items: stretch;
 }
-@media (max-width: 1120px) {
+@media (width < 1200px) {
   .pod-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
-@media (max-width: 820px) {
+@media (width < 840px) {
   .pod-grid { grid-template-columns: 1fr; }
 }
 
 .pod-card {
-  padding: 12px;
+  padding: var(--space-4);
   text-align: left;
   cursor: pointer;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-3);
   transition: border-color var(--dur-fast) var(--ease-apple), box-shadow var(--dur-fast) var(--ease-apple);
 }
 .pod-card:hover { border-color: var(--border-strong); }
 .pod-card.active {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px rgba(0, 113, 227, 0.14);
+  box-shadow: var(--ring-highlight);
 }
-.pod-card.warn:not(.active) { border-color: rgba(161, 82, 6, 0.35); }
-.pod-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
-.pod-dot { width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; }
-.dot-ok { background: #34c759; box-shadow: 0 0 0 3px rgba(52, 199, 89, 0.16); }
+.pod-card.warn:not(.active) { border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.pod-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.pod-dot { width: 7px; height: 7px; border-radius: var(--radius-full); flex-shrink: 0; }
+.dot-ok { background: var(--ok); outline: 3px solid var(--ok-soft); }
 .dot-offline { background: var(--text-muted); }
-.dot-warn { background: #ff9500; box-shadow: 0 0 0 3px rgba(255, 149, 0, 0.2); }
-.pod-name { font-weight: 650; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pod-mods { display: flex; gap: 3px; flex-shrink: 0; }
-.pod-role { height: 18px; line-height: 16px; padding: 0 5px; font-size: 9.5px; letter-spacing: 0.02em; flex-shrink: 0; }
-.pod-meta { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dot-warn { background: var(--warn); outline: 3px solid var(--warn-soft); }
+.pod-name { font-weight: var(--weight-semibold); font-size: var(--font-size-12); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pod-mods { display: flex; gap: var(--space-1); flex-shrink: 0; }
+.pod-role { height: 18px; line-height: 16px; padding: 0 var(--space-2); font-size: var(--font-size-12); letter-spacing: 0.02em; flex-shrink: 0; }
+.pod-meta { font-size: var(--font-size-12); color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.pod-bars { display: flex; flex-direction: column; gap: 5px; }
-.pb-row { display: grid; grid-template-columns: 28px 1fr 32px; align-items: center; gap: 6px; font-size: 11px; color: var(--text-muted); }
+.pod-bars { display: flex; flex-direction: column; gap: var(--space-2); }
+.pb-row { display: grid; grid-template-columns: 28px 1fr 32px; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-muted); }
 .pb-row strong { text-align: right; color: var(--text); }
-.pb-track { height: 6px; border-radius: 999px; background: rgba(118, 118, 128, 0.14); overflow: hidden; }
-.pb-fill { height: 100%; border-radius: 999px; transition: width 240ms var(--ease-apple); }
-.pod-foot { display: flex; justify-content: space-between; font-size: 11px; color: var(--text-muted); padding-top: 6px; border-top: 1px solid var(--border-subtle); }
+.pb-track { height: 6px; border-radius: var(--radius-full); background: var(--segment-bg); overflow: hidden; }
+.pb-fill { height: 100%; background: var(--accent); border-radius: var(--radius-full); transition: width var(--dur-mid) var(--ease-apple); }
+.pod-foot { display: flex; justify-content: space-between; font-size: var(--font-size-12); color: var(--text-muted); padding-top: var(--space-2); border-top: 1px solid var(--border-subtle); }
 
 .charts-2col {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
 }
 .single-col {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--space-5);
+  margin-bottom: var(--space-5);
 }
-@media (max-width: 1120px) {
+@media (width < 1200px) {
   .charts-2col { grid-template-columns: 1fr; }
 }
 
-.mini-legend { display: flex; align-items: center; gap: 14px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; flex-wrap: wrap; }
-.lg-item { display: inline-flex; align-items: center; gap: 5px; }
-.lg-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
-.lg-right { margin-left: auto; font-size: 11.5px; color: var(--text-muted); }
+.mini-legend { display: flex; align-items: center; gap: var(--space-5); font-size: var(--font-size-12); color: var(--text-secondary); margin-bottom: var(--space-2); flex-wrap: wrap; }
+.lg-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.lg-dot { width: 8px; height: 8px; border-radius: var(--radius-full); flex-shrink: 0; }
+.lg-right { margin-left: auto; font-size: var(--font-size-12); color: var(--text-muted); }
 .line-svg { width: 100%; height: auto; display: block; }
 
-.jb-head { display: flex; justify-content: space-between; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-bottom: 6px; }
+.jb-head { display: flex; justify-content: space-between; gap: var(--space-3); font-size: var(--font-size-12); color: var(--text-secondary); margin-bottom: var(--space-2); }
 .stacked-bar {
   height: 10px;
-  border-radius: 999px;
-  background: rgba(118, 118, 128, 0.14);
+  border-radius: var(--radius-full);
+  background: var(--segment-bg);
   overflow: hidden;
   display: flex;
-  gap: 2px;
+  gap: var(--space-1);
 }
-.sb-seg { height: 100%; transition: width 240ms var(--ease-apple); }
+.sb-seg { height: 100%; transition: width var(--dur-mid) var(--ease-apple); }
 
-.pool-matrix { display: flex; flex-direction: column; gap: 7px; }
+.pool-matrix { display: flex; flex-direction: column; gap: var(--space-3); }
 .pm-row {
   display: grid;
   grid-template-columns: minmax(175px, 1.35fr) 1fr 94px;
   align-items: center;
-  gap: 10px;
-  font-size: 12px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
 }
-.pm-name { display: inline-flex; align-items: center; gap: 6px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.pm-tag { font-size: 10px; color: var(--text-muted); background: var(--surface-subtle); padding: 0 5px; border-radius: 4px; border: 1px solid var(--border-subtle); }
-.pm-val { text-align: right; font-size: 12px; white-space: nowrap; }
+.pm-name { display: inline-flex; align-items: center; gap: var(--space-2); color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pm-tag { font-size: var(--font-size-12); color: var(--text-muted); background: var(--surface-subtle); padding: 0 var(--space-2); border-radius: var(--radius-xs); border: 1px solid var(--border-subtle); }
+.pm-val { text-align: right; font-size: var(--font-size-12); white-space: nowrap; }
 .pm-val .muted { color: var(--text-muted); }
 
 .kv-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-bottom: 14px;
+  gap: var(--space-3);
+  margin-bottom: var(--space-5);
 }
 .netty-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  gap: var(--space-3);
   align-items: stretch;
 }
 .kv-box {
-  padding: 11px 13px;
-  border-radius: 10px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
   background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
 .kv-mini {
-  padding: 9px 11px;
-  border-radius: 8px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
   background: var(--surface-subtle);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
 }
-.kv-k { font-size: 12px; color: var(--text-muted); margin-bottom: 3px; }
-.kv-v { font-size: 14.5px; font-weight: 650; color: var(--text); }
-.kv-sub { font-size: 12px; color: var(--text-muted); margin-top: 2px; }
+.kv-k { font-size: var(--font-size-12); color: var(--text-muted); margin-bottom: var(--space-1); }
+.kv-v { font-size: var(--font-size-14); font-weight: var(--weight-semibold); color: var(--text); }
+.kv-sub { font-size: var(--font-size-12); color: var(--text-muted); margin-top: var(--space-1); }
 
 .sub-panel {
-  padding: 14px 0 0;
+  padding: var(--space-5) 0 0;
   border-top: 1px solid var(--border-subtle);
   background: transparent;
 }
-.pool-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 6px; flex-wrap: wrap; }
-.pool-label { display: inline-flex; align-items: center; gap: 5px; font-weight: 600; font-size: 13px; }
+.pool-head { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); flex-wrap: wrap; }
+.pool-label { display: inline-flex; align-items: center; gap: var(--space-2); font-weight: var(--weight-semibold); font-size: var(--font-size-13); }
 
 .thread-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 8px;
+  gap: var(--space-3);
 }
 .th-cell {
   background: var(--surface-subtle);
-  border-radius: 8px;
-  padding: 8px 11px;
+  border-radius: var(--radius-sm);
+  padding: var(--space-3) var(--space-4);
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   min-width: 0;
 }
-.th-label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-muted); white-space: nowrap; }
-.th-cell strong { font-size: 14px; }
+.th-label { display: inline-flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-12); color: var(--text-muted); white-space: nowrap; }
+.th-cell strong { font-size: var(--font-size-14); }
 
 .inbound-row {
   display: flex;
-  gap: 20px;
+  gap: var(--space-5);
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: var(--font-size-12);
   color: var(--text-secondary);
 }
-.inbound-row strong { color: var(--text); margin-left: 4px; }
-.cp-item { display: flex; flex-direction: column; gap: 4px; }
+.inbound-row strong { color: var(--text); margin-left: var(--space-2); }
+.cp-item { display: flex; flex-direction: column; gap: var(--space-2); }
 </style>

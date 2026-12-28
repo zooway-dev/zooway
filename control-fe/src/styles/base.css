@@ -1,77 +1,76 @@
 @import '../../../common-fe/src/styles/base.css';
 
-:root { --table-gutter: 18px; }
 .table-filters > .el-input { width: min(280px, 100%); }
 
-/* Desktop enterprise horizontal left-label / right-control form fields */
-@media (min-width: 721px) {
-  .field:has(> label:first-child),
-  label.field {
+/* Only desktop filters and standalone short fields use a side label. The
+   entity group's display:contents children share tracks with other filters. */
+.filter-grid { display: grid; gap: var(--space-4) var(--space-5); }
+@media (min-width: 840px) {
+  :is(.field:has(> label:first-child), label.field):not(.zw-editor *, .form-grid *, .form-grid-3 *, .form-stack *) {
     display: grid;
-    grid-template-columns: var(--field-label-w, max-content) minmax(0, 1fr);
-    column-gap: 10px;
-    row-gap: 4px;
+    grid-template-columns: max-content minmax(0, 1fr);
+    column-gap: var(--space-3);
     align-items: center;
-  }
-  .field:has(> label:first-child) > label:first-child {
-    grid-column: 1;
-    grid-row: 1;
-    margin: 0;
-    text-align: var(--field-label-align, left);
-    line-height: 1.35;
-    white-space: var(--field-label-wrap, nowrap);
-  }
-  .field:has(> label:first-child) > :not(label:first-child) {
-    grid-column: 2 / -1;
-    min-width: 0;
-    text-align: left;
-  }
-  label.field {
-    text-align: var(--field-label-align, left);
-    line-height: 1.35;
-  }
-  label.field > * {
-    grid-column: 2 / -1;
-    min-width: 0;
-    text-align: left;
-  }
-  .field:has(> label:first-child) > :is(.el-segmented, .el-switch, .inline-check, .switch-label) {
-    justify-self: start;
-  }
-  .field:has(> label:first-child):has(> textarea, > .chip-grid, > .member-order, > .sub-box, > .model-tag-controls, > ol) > label:first-child {
-    align-self: start;
-    padding-top: 7px;
-  }
-
-  /* Keep full-width fields and paired rows on the same label tracks. */
-  .form-grid.form-rows {
-    display: grid;
     align-content: start;
-    grid-auto-rows: max-content;
   }
-  .form-rows > * { grid-column: 1 / -1; }
-  .form-rows > :is(.form-grid, .form-stack) { grid-template-columns: subgrid; }
-
-  /* An inline entity group uses display:contents. Its fields participate
-     directly in the enclosing filter grid, including the label tracks. */
-  .form-grid-3 > .efg-inline > .field {
-    grid-column: span 2;
-    display: grid;
+  .field:not(.zw-editor *, .form-grid *, .form-grid-3 *) > label:first-child {
+    margin: 0;
+    line-height: 1.5;
+    white-space: nowrap;
+  }
+  :is(.field:has(> label:first-child), label.field):not(.zw-editor *, .form-grid *, .form-grid-3 *) > :not(:where(label:first-child)) {
+    grid-column: 2 / -1;
+    min-width: 0;
+  }
+  .filter-grid {
+    grid-template-columns: repeat(2, max-content minmax(0, 1fr));
+    column-gap: var(--space-4);
+  }
+  .filter-grid > *, .filter-grid > .efg-inline > *,
+  .filter-extra > *, .filter-extra > .efg-inline > * { grid-column: span 2; min-width: 0; }
+  .filter-grid .field:has(> label:first-child):not(.zw-editor *) {
     grid-template-columns: subgrid;
-    column-gap: 10px;
-    align-items: center;
+    column-gap: var(--space-3);
   }
-  .form-grid-3:is(.cost-filters, .audit-filter-grid, .triage-grid) {
-    column-gap: 14px;
-    row-gap: 10px;
-  }
-  .form-grid-3:is(.cost-filters, .audit-filter-grid, .triage-grid) .field > .el-input {
-    max-width: 100%;
-  }
-  :is(.entity-filter-group, .filter-panel, .cost-filters, .audit-filter-grid, .filter-bar) .field > .field-focus-tip {
-    max-width: min(340px, 85vw, 100%);
-    overflow-wrap: anywhere;
-  }
+  .filter-grid .field > .el-input { max-width: 100%; }
+  /* Additional query fields share the same tracks when expanded. */
+  .filter-grid > .filter-extra { grid-template-columns: subgrid; }
+  :is(.filter-grid, .filter-extra) > :is(.filter-extra, .form-wide) { grid-column: 1 / -1; }
+  .filter-grid > .filter-query { grid-column: 1 / span 2; }
+  .filter-grid > .filter-submit { grid-column: -3 / -1; }
+}
+.filter-grid:has(> .filter-extra), .filter-grid > .filter-extra {
+  display: grid;
+  align-items: start;
+  row-gap: var(--space-3);
+}
+.filter-grid > .filter-extra {
+  column-gap: inherit;
+  padding-top: var(--space-3);
+  border-top: 1px dashed var(--border-subtle);
+}
+.filter-grid > .filter-more { justify-self: start; }
+.filter-grid > .filter-submit {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.filter-grid:has(> .filter-extra) .field > .field-focus-tip { grid-column: 1 / -1; }
+/* A query always starts its row. Its hint can use the line below all the
+   controls without reserving several empty lines in the first cell. */
+.filter-grid:has(> .filter-query) { container-type: inline-size; }
+.filter-grid > .field.filter-query > .field-focus-tip { width: 100cqi; max-width: 100cqi; }
+@media (min-width: 1200px) {
+  .filter-grid:not(:has(> .filter-extra)) { grid-template-columns: repeat(3, max-content minmax(0, 1fr)); }
+}
+@media (min-width: 1280px) {
+  .filter-grid { grid-template-columns: repeat(3, max-content minmax(0, 1fr)); }
+}
+:is(.entity-filter-group, .filter-panel, .filter-grid, .filter-bar) .field > .field-focus-tip {
+  max-width: min(340px, 85vw, 100%);
+  overflow-wrap: anywhere;
 }
 
 /* Modal & structured forms stretch entity selectors to their grid column;
@@ -91,7 +90,7 @@
   flex: 1 1 auto;
 }
 
-.tabs { margin-bottom: 18px; }
+.tabs { margin-bottom: var(--space-5); }
 .page-head .tabs { flex-wrap: wrap; }
 
 /* English action labels can be longer than the space in a toolbar or dialog.
@@ -102,10 +101,10 @@ html:lang(en) :is(.btn:not(.btn-icon), .tab-btn) {
   height: auto;
   max-width: 100%;
   line-height: 1.35;
-  padding-block: 4px;
+  padding-block: var(--space-2);
   white-space: normal;
 }
-html:lang(en) :is(.btn.btn-sm, .tab-btn) { min-height: 28px; }
+html:lang(en) :is(.btn.btn-sm, .tab-btn) { min-height: var(--compact-control-height); }
 html:lang(en) :is(.btn, .tab-btn, .card-header, .modal-header, .kpi-label) svg { flex-shrink: 0; }
 html:lang(en) :is(.card-header, .modal-header, .modal-footer, .alert, .sub, .hint, .field, .kpi-sub, .empty-state) {
   overflow-wrap: anywhere;
@@ -113,9 +112,9 @@ html:lang(en) :is(.card-header, .modal-header, .modal-footer, .alert, .sub, .hin
 html:lang(en) :is(.card-header, .modal-header, .modal-footer, .filter-bar) > * { min-width: 0; }
 html:lang(en) .select option { white-space: normal; }
 html:lang(en) table.data-table th { white-space: normal; text-wrap: balance; }
-@media (max-width: 1360px) {
-  html:lang(en) table.data-table :is(th, td) { padding-inline: 8px; }
+@media (width < 1440px) {
+  html:lang(en) table.data-table :is(th, td) { padding-inline: var(--space-3); }
 }
-@media (max-width: 720px) {
+@media (width < 840px) {
   .history-filter { --hf-container-w: 100%; }
 }

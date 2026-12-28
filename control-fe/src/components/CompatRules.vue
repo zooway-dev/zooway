@@ -253,21 +253,21 @@ async function retest() {
 </template>
 
 <style scoped>
-.compat { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; min-width: 0; flex-shrink: 0; }
+.compat { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); min-width: 0; flex-shrink: 0; }
 p { margin: 0; }
-.table-wrap { border: 1px solid var(--border); border-radius: 10px; }
-.zw-table :deep(td) { white-space: normal; overflow-wrap: anywhere; font-size: 12px; }
+.table-wrap { border: 1px solid var(--border); border-radius: var(--radius-md); }
+.zw-table :deep(td) { white-space: normal; overflow-wrap: anywhere; font-size: var(--font-size-12); }
 .zw-table :deep(td:nth-child(2)) { min-width: 175px; width: 24%; }
-.zw-table :deep(td button) { display: flex; margin-top: 6px; }
+.zw-table :deep(td button) { display: flex; margin-top: var(--space-2); }
 fieldset { margin: 0; min-width: 0; }
-legend { font-weight: 600; }
-.options { margin-top: 10px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr)); gap: 10px; }
+legend { font-weight: var(--weight-semibold); }
+.options { margin-top: var(--space-3); display: grid; grid-template-columns: repeat(auto-fit, minmax(min(295px, 100%), 1fr)); gap: var(--space-3); }
 .options :deep(.el-checkbox) { align-items: flex-start; }
-.options :deep(.el-checkbox__input) { margin-top: 3px; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; }
-.retest-review, .comparison { white-space: pre-line; overflow-wrap: anywhere; font-size: 13px; }
-.comparison { display: grid; justify-items: start; gap: 8px; }
-@media (max-width: 580px) {
+.options :deep(.el-checkbox__input) { margin-top: var(--space-1); }
+.actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: var(--space-3); }
+.retest-review, .comparison { white-space: pre-line; overflow-wrap: anywhere; font-size: var(--font-size-13); }
+.comparison { display: grid; justify-items: start; gap: var(--space-3); }
+@media (width < 600px) {
   .zw-table :deep(:is(table, tbody, tr, td)) { display: block; width: 100%; }
   .zw-table :deep(thead) { display: none; }
   .zw-table :deep(td:nth-child(2)) { width: 100%; }

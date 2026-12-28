@@ -3,6 +3,8 @@ package org.zooway.protocol.llm.transport
 import org.zooway.common.billing.BillingMode
 import org.zooway.common.billing.mq.BillingMqUnavailable
 import org.zooway.common.catalog.RuntimeCatalog.ForbiddenRule
+import org.zooway.common.catalog.rewrite.AttemptRewrite
+import org.zooway.common.catalog.rewrite.REWRITE_REVISION_HEADER
 import org.zooway.common.delegation.ATTEMPT_RESULT_HEADER
 import org.zooway.common.delegation.FAILOVER_HEADER
 import org.zooway.common.delegation.PROVIDER_ACCEPTED_HEADER
@@ -94,7 +96,15 @@ internal class NativeChatTransport(
         val endpoint = execution.endpoint
         val protocolHeaders = HttpHeaders()
         adapter.setProtocolHeaders(protocolHeaders, if (execution.conversion == null) execution.requestHeaders else HttpHeaders.EMPTY)
-        endpoint.upstreamHeaders.writeTo(protocolHeaders)
+        val rewrite = execution.rewrite
+        endpoint.upstreamHeaders.writeTo(protocolHeaders, rewrite?.values?.now)
+        if (rewrite != null) try {
+            rewrite.headers?.writeRequest(execution.requestHeaders, protocolHeaders, rewrite.values)
+        } catch (_: IllegalArgumentException) {
+            throw rejectedBeforeProvider(execution.requestHeaders,
+                ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Invalid outbound rewrite header"))
+        }
+        val replyRules = rewrite?.takeIf { it.headers != null && execution.requestHeaders.containsHeader(REWRITE_REVISION_HEADER) }
         val (uri, streaming) = wire.prepare(request, protocolHeaders, execution, adapter.upstreamPath)
         val pending = AtomicReference<ObjectNode?>(request)
         val errorsOnly = reporting.captureMode == "errors-only"
@@ -186,6 +196,8 @@ internal class NativeChatTransport(
                         }
                         val events = adapter.events(replyReader, mapper, record, publicModel, hideError, conversion, execution.hideUsageFrame,
                             sanitize, relay.answer?.let { it::accept })
+                        // SSE can commit before the first usage event. Only immutable attempt context and HTTP fields are used.
+                        if (successful && replyRules != null) replyRules.headers?.writeResponse(headers, downstream.headers, replyRules.values)
                         relay.forward(upstream, downstream, adapter.maxEventBytes, publicModel != null || conversion != null || sanitize != null,
                             events, conversion?.let { it::eof })
                     } else {
@@ -195,7 +207,7 @@ internal class NativeChatTransport(
                             upstream.withInferenceBody(execution.attempt, reporting.indexBodyText) else upstream
                         response.forwardJson(downstream, adapter, record, sseRelay,
                             publicModel, reportResult, reportRejection, hideError, execution.conversion?.takeIf { successful },
-                            execution.attempt, endpoint.forbiddenRules, errorsOnly && successful, sanitize, captureBody)
+                            execution.attempt, endpoint.forbiddenRules, errorsOnly && successful, sanitize, captureBody, replyRules)
                     }
                     if (successful) result else result.thenReturn("http_error")
                 }
@@ -289,6 +301,7 @@ internal class NativeChatTransport(
         captureError: Boolean,
         sanitize: ((ObjectNode) -> Boolean)?,
         captureBody: Boolean,
+        replyRules: AttemptRewrite?,
     ): Mono<String> {
         val body = bodyToMono(ByteArray::class.java).onErrorMap(Exception::class.java, ::upstreamReadFailure)
         return body.defaultIfEmpty(ByteArray(0)).flatMap { bytes ->
@@ -317,6 +330,8 @@ internal class NativeChatTransport(
             if (sanitize != null && InferenceLog.enabled && (captureBody || captureError && masked))
                 InferenceLog.body(attempt, "received_no_stream_info", output, reporting.indexBodyText)
             copyStatusAndTypeTo(downstream, MediaType.APPLICATION_JSON_VALUE)
+            if (replyRules != null && statusCode().is2xxSuccessful && !masked && reason == "complete" && reply != null)
+                replyRules.headers?.writeResponse(headers().asHttpHeaders(), downstream.headers, replyRules.values)
             val refusal = if (!statusCode().is2xxSuccessful)
                 reportRefusal(downstream, statusCode().value(), reply, record, forbiddenRules) else null
             if (masked) downstream.headers.contentType = MediaType.APPLICATION_JSON

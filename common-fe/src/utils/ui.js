@@ -6,6 +6,7 @@ import { ElCheckbox, ElCheckboxGroup } from 'element-plus/es/components/checkbox
 import { ElCollapse, ElCollapseItem } from 'element-plus/es/components/collapse/index.mjs'
 import { ElDatePicker as BaseElDatePicker } from 'element-plus/es/components/date-picker/index.mjs'
 import { ElDialog } from 'element-plus/es/components/dialog/index.mjs'
+import { ElDrawer } from 'element-plus/es/components/drawer/index.mjs'
 import { ElPagination } from 'element-plus/es/components/pagination/index.mjs'
 import { ElPopconfirm as BaseElPopconfirm } from 'element-plus/es/components/popconfirm/index.mjs'
 import { ElOption, ElSelect as BaseElSelect } from 'element-plus/es/components/select/index.mjs'
@@ -18,7 +19,7 @@ export { ElSegmented } from 'element-plus/es/components/segmented/index.mjs'
 export { ElSlider } from 'element-plus/es/components/slider/index.mjs'
 export { ElSwitch } from 'element-plus/es/components/switch/index.mjs'
 export { ElTag } from 'element-plus/es/components/tag/index.mjs'
-export { ElButton, ElCheckbox, ElCheckboxGroup, ElCollapse, ElCollapseItem, ElDialog, ElOption, ElPagination, ElTableColumn }
+export { ElButton, ElCheckbox, ElCheckboxGroup, ElCollapse, ElCollapseItem, ElDialog, ElDrawer, ElOption, ElPagination, ElTableColumn }
 export { default as elEn } from 'element-plus/es/locale/lang/en.mjs'
 export { default as elZhCn } from 'element-plus/es/locale/lang/zh-cn.mjs'
 
@@ -34,7 +35,7 @@ function findEnclosingDialog(instance, inner) {
   for (const node of [inner?.value?.$el, instance?.vnode?.el]) {
     if (!node) continue
     const el = node.nodeType === 1 ? node : node.parentElement
-    const dialog = el?.closest?.('[popover]') || el?.closest?.('dialog, .el-dialog')
+    const dialog = el?.closest?.('[popover]') || el?.closest?.('dialog, .el-dialog, .el-drawer')
     if (dialog) return dialog
   }
   return null
@@ -53,7 +54,6 @@ function useDialogTarget(inner) {
     if (!host) {
       host = dialog.ownerDocument.createElement('div')
       host.dataset.dialogPoppers = ''
-      host.style.display = 'contents'
       dialog.append(host)
     }
     target.value = host
@@ -61,10 +61,8 @@ function useDialogTarget(inner) {
   return target
 }
 
-// Native <dialog>.showModal() lives in the browser top layer above <body>.
-// Teleporting poppers inside the enclosing <dialog> with fixed strategy keeps them
-// above the dialog backdrop and outside scrollable .modal-body clipping, even for ElDatePicker
-// (whose CommonPicker hardcodes teleported="" and ignores :teleported="false").
+// Keep poppers inside the editor's focus trap but outside its scrolling body.
+// CommonPicker always teleports, so disabling teleport alone cannot do this.
 function withDialogPopper(attrs, dialogTarget, includeStrategy = false) {
   const explicitTarget = attrs.appendTo ?? attrs['append-to']
   if (dialogTarget && !explicitTarget) {
@@ -333,19 +331,35 @@ export const ElTooltip = defineComponent({
     const inner = ref(null)
     const dialog = useDialogTarget(inner)
     expose(forwardExposed(inner))
+    // A focused trigger can sit inside another overlay. Only consume Escape
+    // while its tooltip is open so a second press reaches the editor.
+    let visible = false
+    function dismiss(event) {
+      if (event.key !== 'Escape' || !visible || event.isComposing || event.defaultPrevented) return
+      event.stopPropagation()
+      event.preventDefault()
+      if (!event.repeat) inner.value?.hide()
+    }
+    const visibility = {
+      onBeforeShow() { visible = true },
+      onBeforeHide() { visible = false },
+    }
     return () => {
       const defaults = {
         showAfter: attrs.showAfter ?? attrs['show-after'] ?? 120,
         placement: attrs.placement ?? 'top',
       }
       const tipText = !attrs.disabled && typeof attrs.content === 'string' && attrs.content ? attrs.content : null
-      const wrappedSlots = tipText && slots.default
+      const keyboard = attrs.trigger === 'focus' || (Array.isArray(attrs.trigger) && attrs.trigger.includes('focus'))
+      const wrappedSlots = (tipText || keyboard) && slots.default
         ? {
             ...slots,
             default: () => {
               const nodes = slots.default()
               if (Array.isArray(nodes) && nodes.length === 1 && nodes[0] && typeof nodes[0] === 'object') {
-                return [cloneVNode(nodes[0], { 'data-el-tooltip': tipText })]
+                const triggerAttrs = { 'data-el-tooltip': tipText }
+                if (keyboard) triggerAttrs.onKeydownCapture = dismiss
+                return [cloneVNode(nodes[0], triggerAttrs)]
               }
               return nodes
             },
@@ -353,7 +367,7 @@ export const ElTooltip = defineComponent({
         : slots
       return h(
         BaseElTooltip,
-        { ...defaults, ...withDialogPopper(attrs, dialog.value, true), ref: inner },
+        mergeProps(defaults, withDialogPopper(attrs, dialog.value, true), keyboard ? visibility : {}, { ref: inner }),
         wrappedSlots,
       )
     }

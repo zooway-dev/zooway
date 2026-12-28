@@ -14,15 +14,18 @@ export const demoBuild = typeof __DEMO_BUILD__ === 'undefined' || __DEMO_BUILD__
 
 export const columnHeaders = { Accept: 'application/vnd.llmgateway.control.v1+json' }
 
-// Both lookups use URL paths. Reject pasted credentials before constructing a URL.
-export function checkedKeyId(id) {
-  const invalid = () => new Error(tr('请只填写 Key 的内部 UUID，勿粘贴密钥。'))
-  if (typeof id !== 'string' || id.length !== 36) throw invalid()
+// Reject pasted credentials before constructing a URL, including exact ledger lookups.
+export function checkedUuid(id, message) {
+  if (typeof id !== 'string' || id.length !== 36) throw new Error(message)
   for (let i = 0; i < id.length; i++) {
     const separator = i === 8 || i === 13 || i === 18 || i === 23
-    if (separator ? id[i] !== '-' : !'0123456789abcdefABCDEF'.includes(id[i])) throw invalid()
+    if (separator ? id[i] !== '-' : !'0123456789abcdefABCDEF'.includes(id[i])) throw new Error(message)
   }
   return id.toLowerCase()
+}
+
+export function checkedKeyId(id) {
+  return checkedUuid(id, tr('请只填写 Key 的内部 UUID，勿粘贴密钥。'))
 }
 
 // Demo rows mirror SQL column names. Nested evidence keeps the supplier's original keys.

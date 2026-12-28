@@ -97,9 +97,9 @@ onMounted(check)
 </template>
 
 <style scoped>
-form { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; max-width: 640px; }
+form { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); max-width: 640px; }
 label { flex: 1 1 260px; margin: 0; }
 .hint { width: 100%; margin: 0; }
-.mail-alert { margin-top: 10px; }
+.mail-alert { margin-top: var(--space-3); }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 </style>

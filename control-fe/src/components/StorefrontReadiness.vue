@@ -85,8 +85,8 @@ onBeforeUnmount(() => { ++revision })
       <div class="items">
         <div class="item" v-for="row in rows" :key="row.name">
           <div class="title">
-            <CheckCircle2 v-if="row.ok" :size="15" style="color: var(--ok)" />
-            <CircleAlert v-else :size="15" style="color: var(--warn)" />
+            <CheckCircle2 v-if="row.ok" :size="15" class="u-ok" />
+            <CircleAlert v-else :size="15" class="u-warn" />
             <strong>{{ row.name }}</strong>
             <ElTag :type="row.ok ? 'info' : 'warning'" effect="light" size="small">{{ row.status }}</ElTag>
           </div>
@@ -133,16 +133,16 @@ onBeforeUnmount(() => { ++revision })
 </template>
 
 <style scoped>
-.readiness { margin-bottom: 16px; padding: 0; }
-.summary, .hint, .title, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.summary { width: 100%; padding: 14px 42px 14px 18px; min-height: 48px; border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.readiness { margin-bottom: var(--space-5); padding: 0; }
+.summary, .hint, .title, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-3); }
+.summary { width: 100%; padding: var(--space-5) var(--space-8) var(--space-5) var(--space-5); min-height: 48px; border: none; background: transparent; color: inherit; font: inherit; cursor: pointer; }
 .summary .el-tag { margin-left: auto; }
 .summary .mono, .first-paid .mono { white-space: normal; overflow-wrap: anywhere; text-align: left; }
-.hint { justify-content: space-between; padding: 0 18px 12px; margin: 0; }
+.hint { justify-content: space-between; padding: 0 var(--space-5) var(--space-4); margin: 0; }
 .items { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 255px), 1fr)); }
-.item { display: flex; flex-direction: column; padding: 14px 18px; border-top: 1px solid var(--border); }
-.note, .actions { font-size: 12.5px; line-height: 1.6; color: var(--text-muted); }
-.note { padding: 7px 0; overflow-wrap: anywhere; }
-.actions { margin-top: auto; gap: 14px; }
+.item { display: flex; flex-direction: column; padding: var(--space-5); border-top: 1px solid var(--border); }
+.note, .actions { font-size: var(--font-size-12); line-height: 1.6; color: var(--text-muted); }
+.note { padding: var(--space-3) 0; overflow-wrap: anywhere; }
+.actions { margin-top: auto; gap: var(--space-5); }
 .actions button { min-height: 28px; }
 </style>

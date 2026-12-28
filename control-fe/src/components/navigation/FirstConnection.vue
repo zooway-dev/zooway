@@ -113,7 +113,7 @@ function jumpStep(targetId, idx) {
 <style scoped>
 .first-connection {
   --wizard-card-height: 400px;
-  margin: clamp(4px, 2.5vh, 26px) auto 24px;
+  margin: var(--space-6) auto;
   max-width: 1120px;
 }
 
@@ -121,20 +121,20 @@ function jumpStep(targetId, idx) {
   width: 100%;
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 18px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
 }
 .step-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   flex-shrink: 0;
   padding: 0;
   border: 0;
   background: transparent;
   font: inherit;
-  font-size: 13px;
-  font-weight: 500;
+  font-size: var(--font-size-13);
+  font-weight: var(--weight-medium);
   color: var(--text-muted);
   cursor: default;
   white-space: nowrap;
@@ -142,7 +142,7 @@ function jumpStep(targetId, idx) {
 }
 .step-pill.done {
   color: var(--ok);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
   cursor: pointer;
 }
 .step-pill.done:hover:not(:disabled) {
@@ -150,23 +150,23 @@ function jumpStep(targetId, idx) {
 }
 .step-pill.active {
   color: var(--text);
-  font-weight: 600;
+  font-weight: var(--weight-semibold);
 }
 .step-num {
   width: 22px;
   height: 22px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   display: inline-grid;
   place-items: center;
-  font-size: 11.5px;
-  font-weight: 650;
+  font-size: var(--font-size-12);
+  font-weight: var(--weight-semibold);
   background: var(--segment-bg);
   color: var(--text-secondary);
   transition: background-color var(--dur-fast) var(--ease-apple), color var(--dur-fast) var(--ease-apple);
 }
 .step-pill.active .step-num {
   background: var(--accent);
-  color: #ffffff;
+  color: var(--surface);
 }
 .step-pill.done .step-num {
   background: var(--ok-soft);
@@ -176,7 +176,7 @@ function jumpStep(targetId, idx) {
   flex: 1 1 0;
   min-width: 20px;
   height: 1.5px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--border-strong);
   transition: background-color var(--dur-mid) var(--ease-apple);
 }
@@ -189,8 +189,8 @@ function jumpStep(targetId, idx) {
   align-items: flex-start;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 12px 16px;
-  margin-bottom: 16px;
+  gap: var(--space-4) var(--space-5);
+  margin-bottom: var(--space-5);
 }
 .head-copy {
   min-width: 0;
@@ -198,29 +198,29 @@ function jumpStep(targetId, idx) {
 }
 .head-copy h1 {
   margin: 0;
-  font-size: 22px;
-  font-weight: 700;
+  font-size: var(--font-size-20);
+  font-weight: var(--weight-bold);
   letter-spacing: -0.025em;
   line-height: 1.25;
 }
 .head-sub {
-  margin: 4px 0 0;
-  font-size: 13.5px;
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-13);
   color: var(--text-secondary);
   line-height: 1.5;
 }
 .skip-btn {
-  margin-top: 2px;
+  margin-top: var(--space-1);
   color: var(--text-secondary);
 }
 .skip-btn:hover {
   color: var(--text);
 }
 
-@media (max-width: 680px) {
+@media (width < 600px) {
   .setup-stepper {
     flex-wrap: wrap;
-    gap: 8px 10px;
+    gap: var(--space-3);
   }
   .step-line {
     min-width: 14px;

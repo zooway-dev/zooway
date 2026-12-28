@@ -2,6 +2,8 @@ package org.zooway.control.billing.reports
 
 import org.zooway.common.i18n.uiText
 import org.zooway.control.billing.ledgerRequest
+import org.zooway.control.billing.wallet.WalletView
+import org.zooway.control.billing.wallet.walletView
 import org.zooway.control.db.ControlListPage
 import org.zooway.control.db.listPage
 import org.zooway.control.http.HistoryWindow
@@ -101,15 +103,25 @@ private const val HOLD_COLUMNS = """h.request_id,h.hold_native_billing_id AS nat
         h.hold_updated_at AS last_update_time"""
 private const val HOLD_ORDER = "h.hold_created_at DESC,h.request_id,h.ledger_week"
 
-private fun JdbcTemplate.entryHistory(team: UUID, window: HistoryWindow?, reference: UUID?): WalletHistory {
-    require(window != null || reference != null)
+private fun JdbcTemplate.entryHistory(team: UUID, window: HistoryWindow): WalletHistory {
     val range = walletHistory(window,"e","create_time")
-    val args = listOf(team) + range.args
-    if (reference == null) return WalletHistory(ENTRY_JOINS + range.clause, args)
-    // Human funding and receipt references are opaque. Resolve the original posting week even after a late retry.
-    val exact = """ AND e.reference=? AND (e.kind,e.ledger_week) IN
-        (SELECT kind,ledger_week FROM billing_reference_week WHERE kind IN ('funding','receipt') AND reference=? AND NOT deleted)"""
-    return WalletHistory(ENTRY_JOINS + range.clause + exact, args + listOf(reference.toString(),reference.toString()))
+    return WalletHistory(ENTRY_JOINS + range.clause, listOf(team) + range.args)
+}
+
+// Only an exact admin lookup spans both books. A postpaid receipt needs neither a prepaid
+// wallet nor a posting week. The same reference can independently identify one row in each book.
+private fun JdbcTemplate.entryByReference(team: UUID, page: ControlListPage, window: HistoryWindow?, reference: UUID): Map<String, Any> {
+    val range = if (window == null) "" else " WHERE create_time>=? AND create_time<?"
+    val rows = """FROM (
+        SELECT $ENTRY_COLUMNS $ENTRY_JOINS AND e.kind='funding' AND e.reference=? AND e.ledger_week=(
+            SELECT ledger_week FROM billing_reference_week WHERE kind='funding' AND reference=? AND NOT deleted)
+        UNION ALL
+        SELECT 'receipt',reference::text,'',currency,amount,reason,operator_id::text,create_time
+        FROM billing_credit_receipt WHERE team_id=? AND reference=? AND NOT deleted
+    ) postings$range"""
+    val args = mutableListOf<Any>(team, reference.toString(), reference.toString(), team, reference)
+    if (window != null) args.addAll(listOf(window.fromSql, window.toSql))
+    return listPage(page, "SELECT count(*) $rows", "SELECT * $rows ORDER BY create_time DESC,kind", args)
 }
 
 private fun JdbcTemplate.walletRows(columns: String, order: String, filter: WalletHistory, limit: Int, offset: Int): List<Map<String, Any?>> {
@@ -118,7 +130,7 @@ private fun JdbcTemplate.walletRows(columns: String, order: String, filter: Wall
 }
 
 internal fun JdbcTemplate.walletEntries(team: UUID, limit: Int, offset: Int, window: HistoryWindow) =
-    walletRows(ENTRY_COLUMNS, ENTRY_ORDER, entryHistory(team,window,null), limit, offset)
+    walletRows(ENTRY_COLUMNS, ENTRY_ORDER, entryHistory(team,window), limit, offset)
 
 internal fun JdbcTemplate.walletReservations(team: UUID, state: String?, limit: Int, offset: Int, window: HistoryWindow?) =
     walletRows(HOLD_COLUMNS, HOLD_ORDER, teamHoldHistory(team,state,window), limit, offset)
@@ -127,7 +139,8 @@ private fun JdbcTemplate.historyPage(page: ControlListPage, columns: String, ord
     listPage(page,"SELECT count(*) ${filter.clause}","SELECT $columns ${filter.clause} ORDER BY $order",filter.args)
 
 internal fun JdbcTemplate.walletEntryPage(team: UUID, page: ControlListPage, window: HistoryWindow?, reference: UUID? = null) =
-    historyPage(page,ENTRY_COLUMNS,ENTRY_ORDER,entryHistory(team,window,reference))
+    if (reference == null) historyPage(page,ENTRY_COLUMNS,ENTRY_ORDER,entryHistory(team,requireNotNull(window)))
+    else entryByReference(team,page,window,reference)
 
 internal fun JdbcTemplate.walletHoldPage(team: UUID, state: String?, page: ControlListPage, window: HistoryWindow?, requestId: String? = null) =
     historyPage(page,HOLD_COLUMNS,HOLD_ORDER,teamHoldHistory(team,state,window,requestId))
@@ -147,6 +160,20 @@ internal data class WalletHistoryPage(val page: Int? = null, val size: Int? = nu
 @Repository
 @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
 internal class WalletHistoryQuery(private val db: JdbcTemplate) {
+    fun adminWallet(team: UUID): WalletView {
+        val wallet = db.walletView(team).forDisplay()
+        if (wallet.prepaid) return wallet
+        // The audit attempt starts before the team lock and may finish after another change.
+        // Order by the actual team update, and never substitute an older, unmatched limit.
+        val before = db.query("""SELECT summary->>'previousCreditLimit' FROM (
+            SELECT summary FROM operator_audit WHERE team_id=? AND team_id<>'00000000-0000-0000-0000-000000000000'
+                AND NOT deleted AND action='wallet.terms_updated' AND summary->>'creditChangedAt' IS NOT NULL
+            ORDER BY (summary->>'creditChangedAt')::timestamptz DESC,id DESC LIMIT 1
+        ) latest WHERE (summary->>'creditLimit')::numeric=? AND summary->>'currency'=?""",
+            { row,_ -> row.getString(1) }, team, wallet.creditLimit, wallet.creditCurrency).singleOrNull()
+        return wallet.copy(previousCreditLimit = before)
+    }
+
     fun adminEntries(team: UUID, paging: WalletHistoryPage, from: Instant?, to: Instant?, reference: UUID?): Any {
         val page = paging.numbered(reference != null)
         if (page == null) return entries(team,paging.limit ?: 50,paging.offset ?: 0,HistoryWindow.require(from,to))

@@ -40,6 +40,6 @@ const funding = computed(() => {
 </template>
 
 <style scoped>
-.model-cost, .price-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.model-cost { font-size: 13px; line-height: 1.6; color: var(--text-secondary); overflow-wrap: anywhere; }
+.model-cost, .price-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); }
+.model-cost { font-size: var(--font-size-13); line-height: 1.6; color: var(--text-secondary); overflow-wrap: anywhere; }
 </style>

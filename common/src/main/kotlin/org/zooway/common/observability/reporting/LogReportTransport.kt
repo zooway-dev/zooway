@@ -5,9 +5,12 @@ import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
+import java.nio.ByteBuffer
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.Duration
 import org.springframework.web.util.UriUtils
+import reactor.adapter.JdkFlowAdapter
+import reactor.core.publisher.Mono
 
 internal class LogReportTransport(private val base: URI, private val role: String, private val token: String, private val grant: org.zooway.common.slots.SlotGrant? = null) : AutoCloseable {
     private val client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2))
@@ -26,9 +29,13 @@ internal class LogReportTransport(private val base: URI, private val role: Strin
         return Position(offset(response), lines)
     }
 
-    fun put(uri: URI, start: Long, bytes: ByteArray, observed: Long?): Long {
+    fun put(uri: URI, start: Long, bytes: ByteArray, length: Int, observed: Long?): Long {
+        // The file read owns this array. Give each subscription its own cursor on the frozen prefix
+        // instead of copying the batch into the JDK byte-array publisher's intermediate chunks.
+        val content = Mono.fromSupplier { ByteBuffer.wrap(bytes, 0, length).asReadOnlyBuffer() }
+        val body = HttpRequest.BodyPublishers.fromPublisher(JdkFlowAdapter.publisherToFlowPublisher(content), length.toLong())
         val response = send(request(uri, observed).header("Upload-Offset", start.toString())
-            .header("Content-Type", "application/octet-stream").PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)))
+            .header("Content-Type", "application/octet-stream").PUT(body))
         if (response.statusCode() != 204) {
             if (response.statusCode() != 409) throw ReportStatus(response.statusCode())
             throw ReportStatus(409, offset(response), response.headers().firstValue("Upload-Verify-Start").orElse("").toLongOrNull(),

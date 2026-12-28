@@ -136,7 +136,7 @@ defineExpose({ reset, active })
   <div v-if="active" class="turnstile-box">
     <div v-if="demoEnabled && isDemo" class="turnstile-demo">
       <ElCheckbox class="turnstile-demo-label" :model-value="demoChecked" @change="toggleDemoCheck($event)">
-        <ShieldCheck :size="15" style="color: var(--accent)" />
+        <ShieldCheck :size="15" class="u-accent" />
         <span>{{ tr('演示模式 · 模拟通过 Cloudflare Turnstile 人机校验') }}</span>
       </ElCheckbox>
     </div>
@@ -149,27 +149,27 @@ defineExpose({ reset, active })
 .turnstile-box {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .turnstile-mount {
   min-height: 65px;
 }
 .turnstile-demo {
-  padding: 10px 12px;
-  border-radius: 8px;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-subtle);
 }
 .turnstile-demo-label {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
+  gap: var(--space-3);
+  font-size: var(--font-size-12);
   color: var(--text);
   cursor: pointer;
 }
 .turnstile-err {
-  font-size: 12px;
+  font-size: var(--font-size-12);
   color: var(--danger);
 }
 </style>

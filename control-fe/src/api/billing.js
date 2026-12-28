@@ -155,6 +155,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
       const list = adminSession.demo.teams.find(t => t.id === teamId)?.wallet?.[kind] || []
       const time = row => Date.parse(row.createTime || row.createdAt)
       const rows = list.filter(row => (!state || row.state === state) &&
+        (kind !== 'entries' || (reference ? ['funding', 'receipt'].includes(row.kind) : row.kind !== 'receipt')) &&
         (!requestId || row.requestId === requestId) && (!reference || row.reference === reference) &&
         (!from || time(row) >= Date.parse(from)) && (!to || time(row) < Date.parse(to)))
         .sort((a,b) => time(b) - time(a) || (a.kind || '').localeCompare(b.kind || '') ||
@@ -196,10 +197,9 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
           t.billingMode = body.billingMode || t.billingMode
           t.wallet.billingMode = t.billingMode
           if (body.prepaidReserveMode) t.wallet.prepaidReserveMode = body.prepaidReserveMode
-          if (body.creditLimit !== undefined) t.wallet.creditLimit = String(body.creditLimit)
           if (t.billingMode === 'POSTPAID') {
             t.wallet.creditLimit ??= '-1'
-            if (body.creditLimit !== undefined && body.creditLimit !== '-1') t.wallet.creditCurrency = body.currency
+            if (body.creditLimit != null) demo.demoCreditChange(adminSession, t, body)
             t.wallet.creditUsed = t.wallet.postpaid?.find(r => r.currency === t.wallet.creditCurrency)?.outstanding ?? '0'
           }
           if (t.billingMode === 'PREPAID') {
@@ -341,13 +341,13 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
       if (to) query.set('to', to)
       return liveRequest(`/billing/${resource}?${query}`, { scope: resource === 'tasks' ? taskReadScope() : 'finance' })
     },
-    async listBillingRequests({ teamId, memberId, from, to, status, pendingOnly = false, publicModel, protocol, endpointId, credentialKind, page = 1, size = 50 } = {}) {
+    async listBillingRequests({ teamId, memberId, from, to, status, pendingOnly = false, publicModel, protocol, endpointId, credentialKind, lossEndpoint, lossCurrency, page = 1, size = 50 } = {}) {
       if (demoBuild && adminSession.mode === 'demo') {
-        return demo.demoBillingRequests(adminSession.demo, { teamId, memberId, from, to, status, pendingOnly, publicModel, protocol, endpointId, credentialKind, page, size })
+        return demo.demoBillingRequests(adminSession.demo, { teamId, memberId, from, to, status, pendingOnly, publicModel, protocol, endpointId, credentialKind, lossEndpoint, lossCurrency, page, size })
       }
       const query = new URLSearchParams({ page: String(page), size: String(size) })
       if (pendingOnly) query.set('pendingOnly', 'true')
-      const filters = { teamId, memberId, from, to, status, publicModel, protocol, endpointId, credentialKind }
+      const filters = { teamId, memberId, from, to, status, publicModel, protocol, endpointId, credentialKind, lossEndpoint, lossCurrency }
       for (const [name, value] of Object.entries(filters)) if (value) query.set(name, value)
       return liveRequest(`/billing/requests?${query}`, { scope: 'finance' })
     },
@@ -536,7 +536,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
     // B2C Commerce: Payment Channels, Recharge Offers, Recharge Orders, Manual Complete, Referrals (finance)
     async listRechargeChannels() {
       if (demoBuild && adminSession.mode === 'demo') {
-        return JSON.parse(JSON.stringify(adminSession.demo.rechargeChannels || []))
+        return demo.demoChannelReadiness(adminSession.demo)
       }
       return liveRequest('/billing/recharge/channels', { scope: 'finance' })
     },
@@ -607,7 +607,12 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
       const query = new URLSearchParams({ publicModel })
       return liveRequest(`/billing/recharge/first-paid-usage?${query}`, { scope: 'finance' })
     },
-    async listRechargeOrders({ teamId = '', status = '', channel = '', page = 1, size = 20 } = {}) {
+    async retailIssues({ issue, from, to, page, size }) {
+      if (demoBuild && adminSession.mode === 'demo') return demo.demoRetailIssues(adminSession.demo, { issue, from, to, page, size })
+      const query = new URLSearchParams({ issue, from, to, page: String(page), size: String(size) })
+      return liveRequest(`/billing/recharge/issues?${query}`, { scope: 'finance' })
+    },
+    async listRechargeOrders({ teamId = '', status = '', channel = '', from, to, page = 1, size = 20 } = {}) {
       const p = Math.max(1, Number(page) || 1)
       const s = Math.max(1, Math.min(200, Number(size) || 20))
       if ((p - 1) * s > 10000) {
@@ -615,6 +620,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
       }
       if (demoBuild && adminSession.mode === 'demo') {
         let rows = [...(adminSession.demo.rechargeOrders || [])]
+        if (from && to) rows = rows.filter(r => Date.parse(r.createTime) >= Date.parse(from) && Date.parse(r.createTime) < Date.parse(to))
         if (teamId) rows = rows.filter(r => r.teamId === teamId)
         if (status) rows = rows.filter(r => r.status === status)
         if (channel) rows = rows.filter(r => r.channel === channel)
@@ -629,6 +635,7 @@ export function createBillingApi({ adminSession, liveRequest, liveDownload, hasP
       if (teamId) q.set('teamId', teamId)
       if (status) q.set('status', status)
       if (channel) q.set('channel', channel)
+      if (from && to) { q.set('from', from); q.set('to', to) }
       return liveRequest(`/billing/recharge/orders?${q}`, { scope: 'finance' })
     },
     async getRechargeOrder(id) {

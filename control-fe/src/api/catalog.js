@@ -569,7 +569,7 @@ export function createCatalogApi({ adminSession, liveRequest, hasPerm }, demo) {
       await liveRequest(`/accounts/customer-concurrency-limits/${encodeURIComponent(ruleId)}`, { scope: 'catalog', method: 'DELETE' })
     },
 
-    // [PROPOSED] Outbound Security & Protocol Extensions (headers / generators / proxy / isolation)
+    // Outbound transport and per-protocol rewrite groups.
     async getOutboundSecurity() {
       if (demoBuild && adminSession.mode === 'demo') {
         return { supported: true, data: JSON.parse(JSON.stringify(adminSession.demo.outboundSecurity)) }
@@ -578,7 +578,7 @@ export function createCatalogApi({ adminSession, liveRequest, hasPerm }, demo) {
         return { supported: true, data: await liveRequest('/outbound/security', { scope: 'catalog' }) }
       } catch (e) {
         if (e.status === 404) {
-          return { supported: false, data: JSON.parse(JSON.stringify(adminSession.demo.outboundSecurity)) }
+          return { supported: false, data: null }
         }
         throw e
       }
@@ -591,15 +591,23 @@ export function createCatalogApi({ adminSession, liveRequest, hasPerm }, demo) {
       await liveRequest('/outbound/security', { scope: 'catalog', method: 'PUT', body: policy })
       return { supported: true }
     },
-    async saveOutboundTarget(kind, id, patch) {
+    async saveOutboundTarget(kind, id, patch, expectedRevision) {
       if (demoBuild && adminSession.mode === 'demo') {
+        checkDemoRevision(expectedRevision)
         const list = adminSession.demo[kind] || []
         const target = list.find(x => x.id === id)
-        if (target) Object.assign(target, JSON.parse(JSON.stringify(patch)))
+        if (!target) return { supported: false }
+        const changes = JSON.parse(JSON.stringify(patch))
+        for (const [key, value] of Object.entries(changes)) {
+          if (value == null) continue
+          target[key] = key === 'proxy' && value.type === 'inherit' ? null : value
+        }
+        adminSession.demo.catalogRevision++
         return { supported: true }
       }
       try {
-        await liveRequest(`/outbound/${kind}/${encodeURIComponent(id)}`, { scope: 'catalog', method: 'PUT', body: patch })
+        const query = expectedRevision == null ? '' : '?' + new URLSearchParams({ expectedRevision })
+        await liveRequest(`/outbound/${kind}/${encodeURIComponent(id)}` + query, { scope: 'catalog', method: 'PUT', body: patch })
         return { supported: true }
       } catch (e) {
         if (e.status === 404) return { supported: false }

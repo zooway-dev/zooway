@@ -95,9 +95,9 @@ async function save() {
 </template>
 
 <style scoped>
-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+form { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
 p { margin: 0; }
-.limits { display: flex; flex-wrap: wrap; gap: 12px; }
+.limits { display: flex; flex-wrap: wrap; gap: var(--space-4); }
 .limits label { flex: 1 1 200px; min-width: 0; }
 .btn-primary { justify-self: end; }
 </style>
